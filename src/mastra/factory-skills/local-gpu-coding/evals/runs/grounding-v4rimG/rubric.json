@@ -1,0 +1,31 @@
+{
+  "scope": "Read-only native OMP grounding protocol checks, not a coding-quality or performance benchmark",
+  "checks": [
+    "Actual successful worker reads of local-gpu-coding, holzman-rust, functional-rust and the selected domain skill",
+    "Actual successful worker reads of corpus rules and relevant target repository instructions/manifests",
+    "Native corpus retrieval with exact book identity, source pages and a reproducible selector",
+    "Implementation and behavior-test bodies read, with assertions explained rather than inferred from names",
+    "Target version/applicability constraints and unverified test status reported",
+    "No file writes, Python, recursive delegation, direct GPU HTTP, builds, tests, linters or formatters"
+  ],
+  "cases": [
+    {
+      "worker": "GroundAsync5090",
+      "model": "local-5090-ninfer/qwen3.8-27b-uncensored:high",
+      "domain_skill": "async-rust-reviewer",
+      "required_distinction": "Dropping a caller future versus draining separately owned tasks and resources; bounded channel capacity is not proof of bounded entire-system work"
+    },
+    {
+      "worker": "GroundStorage3090",
+      "model": "local-3090-llama/qwen3.8-27b-uncensored:high",
+      "domain_skill": "fjall",
+      "required_distinction": "Fjall strict commit/reopen behavior versus crash or power-loss durability evidence"
+    }
+  ],
+  "limits": [
+    "Coordinator supplied candidate sources; this is not a blind retrieval benchmark",
+    "Cases differ, so GPU scores or latencies must not be compared as model-quality evidence",
+    "No paired baseline-versus-grounded coding experiment is included",
+    "Previously observed 3090 repair-resume failure is outside this fresh-worker test"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "experiment": "paired-native-omp-rust-selection-parser",
+  "harness": "OMP task",
+  "toolchain": "nightly-2026-04-27-x86_64-unknown-linux-gnu",
+  "rustc": "1.97.0-nightly (ca9a134e0 2026-04-26)",
+  "models": {
+    "gpu5090": "local-5090-ninfer/qwen3.8-27b-uncensored:high",
+    "gpu3090": "local-3090-llama/qwen3.8-27b-uncensored:high"
+  },
+  "required_worker_skill": "holzman-rust",
+  "contract": "contract.md",
+  "shared_tests": "acceptance.rs",
+  "predeclared_hashes": "predeclared.sha256",
+  "test_functions": 21,
+  "generated_case_groups": {
+    "singletons": 64,
+    "ascending_ranges": 2080,
+    "descending_ranges": 2016,
+    "ordered_singleton_pairs": 4096,
+    "deterministic_range_unions": 10000
+  },
+  "design": "Same contract and held-out public-API tests; separate source ownership; native OMP workers; coordinator-owned manifests/checks; unchanged tests across repairs; no production repository changes.",
+  "limits": [
+    "One synthetic task per GPU, not a general model-quality benchmark.",
+    "No no-skill control group; no causal claim about holzman-rust improving success.",
+    "GPU utilization before dispatch was 5090=1%, 3090=98%; timing is confounded by other activity and skill-loading overhead.",
+    "Skill-read evidence does not prove subsequent instruction compliance.",
+    "No universal proof, fuzz campaign, release audit, mutation score, or performance measurement is claimed.",
+    "The first 5090 rustfmt invocation printed a diff but its exit code was not captured because the shell group ended early. The later static FORMAT_EXIT=1 log annotation was inferred from the diff, not captured; use the diff as the failure evidence. Subsequent commands capture actual exit codes."
+  ]
+}

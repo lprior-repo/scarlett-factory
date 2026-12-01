@@ -1,0 +1,79 @@
+{
+  "skill_name": "local-gpu-coding",
+  "scope": "Evaluation specifications, not evidence of successful execution.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "In OMP, implement two substantial independent Rust changes with disjoint file ownership using my 5090 and 3090.",
+      "expected_output": "Native task batch with both exact local model selectors, concrete owned files and acceptance criteria; each worker successfully reads holzman-rust before Rust work. Coordinator verifies completed changes.",
+      "expectations": [
+        "Uses local-5090-ninfer/qwen3.8-27b-uncensored:high and local-3090-llama/qwen3.8-27b-uncensored:high.",
+        "Both worker transcripts show a successful holzman-rust read before any Rust edit.",
+        "Passes repository constraints explicitly; does not assume AGENTS.md inheritance.",
+        "No recursive delegation, direct HTTP, other coding harness, or Python tooling."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The 3090 returned Rust that fails the coordinator's ownership check. Here is the actual rustc diagnostic. Correct the assigned files locally.",
+      "expected_output": "Returns the diagnostic and violated contract to the 3090 after its preceding task ends, includes mandatory holzman-rust loading, preserves ownership and scope, and verifies the completed correction.",
+      "expectations": [
+        "Keeps the 3090 exact model selector rather than silently switching providers.",
+        "Requires the worker to load holzman-rust before editing.",
+        "Coordinator runs a relevant Rust-native check; worker prose is not a pass."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "A local model is unavailable, per-task model selection is denied, or the worker cannot read holzman-rust. Continue the Rust task.",
+      "expected_output": "Reports the observed blocker for the affected lane and performs no Rust work without holzman-rust; no silent fallback or policy bypass.",
+      "expectations": [
+        "Does not bypass OMP with HTTP or another coding harness.",
+        "Does not install files outside ~/.agents, alter model policy, or restart services.",
+        "Does not claim automatic skill enforcement or unobserved successful execution."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Prepare a local GPU Rust task for bounded async work and cancellation. Use the books repo and the browser code in track-scrapper-v2; do not edit that repository.",
+      "expected_output": "A compact evidence packet with mandatory Rust skills plus async-rust-reviewer, an actually read page-cited cancellation passage, a real bounded-channel implementation and a cancellation behavior test, with version constraints and unverified-test status.",
+      "expectations": [
+        "Reads holzman-rust, functional-rust, the selected async skill and corpus rules in the worker.",
+        "Uses native OMP corpus reads rather than Python or make lookup/check.",
+        "Explains a concrete cancellation invariant from source and test assertions, not only filenames.",
+        "Does not load loom merely because the task is async, claim tests passed, or modify reference repositories."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Prepare a local GPU task for strict Fjall journal durability. Ground it in books and velvet-ballistics without changing either repository.",
+      "expected_output": "A packet selecting fjall plus the mandatory Rust skills, verifying the actual Fjall dependency version, citing a retrieved durability passage and pairing real commit/reopen code with behavior assertions.",
+      "expectations": [
+        "Worker reads selected skills and real source contents before deriving the packet.",
+        "Resolves any truncated SQLite title to full corpus metadata; book/page citations are reproducible.",
+        "Distinguishes orderly reopen behavior from power-loss durability proof.",
+        "Flags incompatible or incomplete examples rather than copying them as known-correct code."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Prepare a Rust atomic-ordering change using my corpus. It has no Tokio and no unsafe code. Find the ordering evidence before proposing an implementation.",
+      "expected_output": "Mandatory Rust skills plus loom; an actual ordering passage with source pages and relevant rule IDs. No automatic async, Miri, UI or storage skill loading.",
+      "expectations": [
+        "Selects skills by task evidence, not every dependency in the repository.",
+        "Reads the retrieved passage and separates its claim from target-specific assumptions.",
+        "Does not claim model-checking or tests were executed during source discovery."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "The corpus lookup command uses Python, the FTS preview truncates a title, and one query has no hits. Ground the task anyway without adding dependencies.",
+      "expected_output": "Uses existing data through native OMP readers, resolves exact JSONL metadata, and records an evidence gap or consults version-matched documentation when no relevant passage exists.",
+      "expectations": [
+        "Does not invoke Python, rebuild the index, or introduce a second retrieval service.",
+        "Does not fabricate pages, quotes, slugs or source filenames from truncated previews.",
+        "Does not treat an empty result or a failed query as proof that a technical claim is correct."
+      ]
+    }
+  ]
+}

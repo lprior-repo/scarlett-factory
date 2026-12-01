@@ -1,0 +1,15 @@
+[Unit]
+Description=Feed velvet-ballistics beads to Scarlett Factory lanes
+After=scarlett.service
+Requires=scarlett.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/Scarlett
+EnvironmentFile=%h/.config/scarlett/env
+ExecStart=%h/.local/share/mise/installs/node/24.14.0/bin/node --no-warnings scripts/velvet-factory.ts feed
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target

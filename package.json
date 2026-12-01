@@ -20,15 +20,19 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@mastra/auth-workos": "latest",
-    "@mastra/core": "latest",
-    "@mastra/factory": "latest",
+    "@mastra/code-sdk": "file:vendor/mastra-code-sdk-1.22.0-alpha.12.tgz",
+    "@mastra/core": "file:vendor/mastra-core-1.87.0-alpha.12.tgz",
+    "@mastra/factory": "file:vendor/mastra-factory-0.32.0-alpha.12.tgz",
     "@mastra/pg": "latest",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "latest",
-    "mastra": "latest",
+    "mastra": "1.40.3-alpha.12",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "@mastra/code-sdk": "$@mastra/code-sdk",
+    "@mastra/core": "$@mastra/core"
   }
 }

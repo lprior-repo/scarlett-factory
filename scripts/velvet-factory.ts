@@ -1,0 +1,583 @@
+/**
+ * Keeps Scarlett's Factory busy on velvet-ballistics beads.
+ *
+ *   node scripts/velvet-factory.ts feed          # loop forever (systemd unit)
+ *   node scripts/velvet-factory.ts feed --once   # one reconcile + dispatch pass
+ *
+ * Each lane is one Factory project on the same repository, pinned to one model
+ * (Factory picks models per project, not per card). A pass:
+ *   1. ensures every lane whose model is available exists, is linked to the
+ *      repository with the JJ setup command, and runs its Work board unattended;
+ *   2. settles finished cards: a merged pull request closes its bead, a canceled
+ *      card releases its claim, a card done without a merge is flagged once;
+ *   3. tops each lane up to LANE_SLOTS cards in Planning/Building, claiming each
+ *      bead in the coordination checkout before its card exists.
+ */
+
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+const exec = promisify(execFile);
+
+const FACTORY = process.env.FACTORY_URL ?? 'http://127.0.0.1:4111';
+const VELVET = join(homedir(), 'src', 'velvet-ballistics');
+const STATE_FILE = join(homedir(), '.local', 'state', 'scarlett', 'velvet-feeder.json');
+const BASE_PROJECT = '25f2524e-439f-4a78-b524-c13801228534';
+const ACTOR = 'scarlett-factory';
+const OWNER = 'Lewis';
+const LANE_SLOTS = 2;
+// Every phase that auto-starts a Factory run occupies a lane slot.
+const ACTIVE_STAGES = ['planning', 'execute', 'review', 'pr-review'];
+/** Phases that implement a bead; they run only on local-model lanes. */
+const IMPLEMENT_STAGES = ['intake', 'planning', 'execute'];
+const TICK_MS = 120_000;
+const HTTP_TIMEOUT_MS = 60_000;
+const DESCRIPTION_MAX = 8000;
+const BEAD_TAG = /^\[(vb-[a-z0-9.]+)\]/;
+// Runs in the repository checkout at session start. AGENTS.md requires the Git
+// and JJ roots to be the same isolated workspace.
+const JJ_SETUP =
+  'set -e; [ -d .jj ] || jj git init --colocate >/dev/null; test "$(jj root)" = "$(git rev-parse --show-toplevel)"';
+
+interface Lane {
+  key: string;
+  name: string;
+  model: RegExp;
+  /** Implementation runs on local models only; cloud lanes are drained, never fed. */
+  implements: boolean;
+}
+
+const LANES: Lane[] = [
+  { key: '5090', name: 'velvet-ballistics', model: /^local-5090\//, implements: true },
+  { key: '3090', name: 'velvet-ballistics · 3090', model: /^local-3090\//, implements: true },
+  { key: 'haiku', name: 'velvet-ballistics · Haiku', model: /^anthropic\/.*haiku/, implements: false },
+  { key: 'luna', name: 'velvet-ballistics · Luna', model: /^openai(-codex)?\/.*luna/, implements: false },
+];
+
+interface Bead {
+  id: string;
+  title: string;
+  description?: string;
+  priority: number;
+  issue_type: string;
+  status: string;
+  assignee?: string;
+  created_at: string;
+}
+
+interface CardRef {
+  id: string;
+  revision: number;
+}
+
+interface Card extends CardRef {
+  title: string;
+  stages: string[];
+  mergedPullRequest?: string;
+}
+
+type Settled = 'closed' | 'released' | 'flagged' | 'requeued';
+interface FeederState {
+  /** Keyed by card id: a bead requeued from a cloud lane gets a second card. */
+  settled: Record<string, Settled>;
+  /** A bead write has not reached DoltHub yet. */
+  pushPending?: boolean;
+}
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${FACTORY}${path}`, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status}: ${text.slice(0, 500)}`);
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+async function bd(...args: string[]): Promise<string> {
+  const { stdout } = await exec('bd', ['--actor', ACTOR, ...args], { cwd: VELVET, maxBuffer: 64 * 1024 * 1024 });
+  return stdout;
+}
+
+async function loadState(): Promise<FeederState> {
+  try {
+    return JSON.parse(await readFile(STATE_FILE, 'utf8')) as FeederState;
+  } catch {
+    return { settled: {} };
+  }
+}
+
+async function saveState(state: FeederState): Promise<void> {
+  await mkdir(dirname(STATE_FILE), { recursive: true });
+  await writeFile(STATE_FILE, `${JSON.stringify(state, null, 2)}\n`);
+}
+
+function log(message: string): void {
+  console.log(`${new Date().toISOString()} ${message}`);
+}
+
+// ── Lanes ────────────────────────────────────────────────────────────────────
+
+interface Project {
+  id: string;
+  name: string;
+  defaultModelId?: string | null;
+}
+
+interface Connection {
+  id: string;
+  integrationId: string;
+  installationId: string;
+  repositories?: { repositoryId: string }[];
+}
+
+interface BoardPhase {
+  key: string;
+  name?: string;
+  description?: string | null;
+  kind: string;
+  autoStart?: boolean;
+  runner?: { instructions?: string; goal?: { objective: string; maxRuns?: number } } | null;
+  exitTool?: { id: string; autoApprove?: boolean; autoApproveWhen?: unknown } | null;
+  [field: string]: unknown;
+}
+const PHASE_FIELDS = [
+  'key',
+  'name',
+  'description',
+  'kind',
+  'runner',
+  'nextPhases',
+  'autoStart',
+  'autoStartWhen',
+  'exitTool',
+  'tools',
+  'outcomes',
+];
+
+// Lane runs loop Planning -> Building -> Review -> Building until the reviewer approves. Each
+// goal's maxRuns is the round cap; 50 is the Factory's maximum, so the loop never ends early.
+const WORK_MAX_RUNS = 50;
+
+const PLANNER_INSTRUCTIONS =
+  'Load these skills first: planner (16-section bead template), rust-contract (domain types, typestates, errors), ' +
+  'test-planner (unit, BDD, proptest, mutation plan), explore (map the files, APIs and risks), rust-corpus-grounding ' +
+  '(cite the Rust rules the plan relies on) and scott-ddd-refactor (make illegal states unrepresentable). When the ' +
+  'bead touches Verus, Kani, Flux, Loom or fuzzing, also load proof-planner, then proof-plan-reviewer to vet that ' +
+  'proof plan. Write the plan in the planner template with EARS requirements, contracts, atomic phased tasks with ' +
+  'acceptance criteria and verification commands, and a test plan. Do not run planner.nu or create beads. Submit ' +
+  'the plan with submit_plan.';
+
+const EXECUTE_INSTRUCTIONS =
+  'Load holzman-rust, functional-rust and rust-corpus-grounding for the implementation, test-writer and ' +
+  'bdd-enforcer for the tests, red-queen to attack the tests with adversarial cases, and architectural-drift to ' +
+  'keep files under 1000 lines. Load the specialist when the change needs it: async-rust-reviewer (tokio, async), ' +
+  'proof-to-implementation then proof-writer, verus, kani, flux-rs, loom, miri, rust-fuzzer (proofs and fuzzing), ' +
+  'fjall (storage), scott-ddd-refactor (DDD), moon-v2 (CI). Before submitting, load qa-enforcer and run every gate ' +
+  'and verification command the plan names, then evidence-packaging (formal-verifier when proofs changed) to record ' +
+  'what each command proved. Follow the repository AGENTS.md gates. Production code has no unwrap or panic; every ' +
+  'claim needs a test.';
+
+const PLAN_OBJECTIVE =
+  'The plan is done when its plan file is written and covers this card completely: the contract ' +
+  '(preconditions, postconditions, invariants, error cases); EARS requirements, including at least one ' +
+  'unwanted-behaviour requirement; the files to change and the change to each; a test plan with unit, ' +
+  'Given/When/Then scenario and property tests where invariants apply, including a happy and an error path; ' +
+  'acceptance criteria each mapped to a test or command; phased tasks, each atomic and independently ' +
+  'verifiable; risks and assumptions. Continue while any of that is missing. Met once submit_plan has been ' +
+  'called with that file.';
+
+const REVIEW_INSTRUCTIONS =
+  'Load black-hat-reviewer, test-reviewer, truth-serum, rust-corpus-grounding, functional-rust and ' +
+  'architectural-drift. Add async-rust-reviewer, and proof-reviewer or verus-reviewer, when the change is async or ' +
+  'has proofs, and holzman-rust when it is on a hot path. Review the pull request head against the approved plan ' +
+  'and the card\'s acceptance criteria. Request changes for any unproven claim, missing test, unwrap or panic in ' +
+  'production code, or failed gate. Record the verdict with factory_record_review_verdict on the head SHA you ' +
+  'reviewed; that call is required before any outcome. Request changes: record it, then report outcome "changes" ' +
+  'so the card returns to Building. Approve only when every check passes: record approve and report no outcome.';
+
+const REVIEW_OBJECTIVE =
+  'Done when this pull request head has been reviewed and factory_record_review_verdict has been called for ' +
+  'that head SHA. Request changes: the card was reported to Building with the outcome changes. Approve: the ' +
+  'verdict is approve and no outcome was reported. Continue while the verdict call is missing.';
+
+const REVIEW_OUTCOMES = [
+  { key: 'changes', label: 'Changes requested: back to Building', to: 'execute' },
+  { key: 'rest', label: 'Needs a person before review can go on', to: 'intake' },
+  { key: 'done', label: 'Merged or closed', to: 'done' },
+  { key: 'cancel', label: 'Not worth reviewing', to: 'canceled' },
+];
+
+/** The Work board policy for one phase; other phases pass through unchanged. */
+function workPolicy(phase: BoardPhase): BoardPhase {
+  if (phase.key === 'planning' && phase.runner) {
+    return {
+      ...phase,
+      runner: {
+        ...phase.runner,
+        instructions: PLANNER_INSTRUCTIONS,
+        goal: { objective: PLAN_OBJECTIVE, maxRuns: WORK_MAX_RUNS },
+      },
+    };
+  }
+  if (phase.key === 'execute' && phase.runner) {
+    const goal = phase.runner.goal;
+    return {
+      ...phase,
+      runner: {
+        ...phase.runner,
+        instructions: EXECUTE_INSTRUCTIONS,
+        ...(goal ? { goal: { ...goal, maxRuns: Math.max(goal.maxRuns ?? 0, WORK_MAX_RUNS) } } : {}),
+      },
+    };
+  }
+  if (phase.key === 'pr-review' && phase.runner) {
+    return {
+      ...phase,
+      runner: {
+        ...phase.runner,
+        instructions: REVIEW_INSTRUCTIONS,
+        goal: { objective: REVIEW_OBJECTIVE, maxRuns: WORK_MAX_RUNS },
+      },
+      outcomes: REVIEW_OUTCOMES,
+    };
+  }
+  return phase;
+}
+
+/** The phase as the Work board should hold it: unattended, planned by the planner skill, reviewed in a loop. */
+function unattendedPhase(phase: BoardPhase): BoardPhase {
+  const picked: BoardPhase = { key: phase.key, kind: phase.kind };
+  for (const field of PHASE_FIELDS) if (phase[field] !== undefined) picked[field] = phase[field];
+  if (phase.kind === 'working') picked.autoStart = true;
+  if (phase.exitTool?.id === 'submit_plan') picked.exitTool = { ...phase.exitTool, autoApprove: true };
+  return workPolicy(picked);
+}
+
+/** Stable JSON: key order from the server must not read as a change. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item,
+  );
+}
+
+async function ensureUnattendedBoard(projectId: string): Promise<void> {
+  const { board } = await api<{
+    board: { name: string; description?: string | null; revision: number; phases: BoardPhase[] };
+  }>('GET', `/web/factory/projects/${projectId}/boards/work`);
+  const phases = board.phases.map(unattendedPhase);
+  const current = board.phases.map(phase => {
+    const picked: Record<string, unknown> = {};
+    for (const field of PHASE_FIELDS) if (phase[field] !== undefined) picked[field] = phase[field];
+    return picked;
+  });
+  if (canonical(phases) === canonical(current)) return;
+  await api('PATCH', `/web/factory/projects/${projectId}/boards/work`, {
+    name: board.name,
+    description: board.description ?? null,
+    phases,
+    expectedRevision: board.revision,
+  });
+  log(`board: ${projectId} work policy applied`);
+}
+
+async function ensureRepository(projectId: string, base: Connection): Promise<void> {
+  const { environment } = await api<{
+    environment: { repositories: { projectRepositoryId: string; setupCommand: string | null }[] };
+  }>('GET', `/web/factory/projects/${projectId}/environment`);
+  if (environment.repositories.length === 0) {
+    const { connection } = await api<{ connection: Connection }>(
+      'POST',
+      `/web/factory/projects/${projectId}/source-control-connections`,
+      { integrationId: base.integrationId, installationId: base.installationId },
+    );
+    await api('POST', `/web/factory/projects/${projectId}/source-control-connections/${connection.id}/repositories`, {
+      repositoryId: base.repositories![0]!.repositoryId,
+      setupCommand: JJ_SETUP,
+    });
+    log(`repository: linked to ${projectId}`);
+    return;
+  }
+  const stale = environment.repositories.filter(repo => repo.setupCommand !== JJ_SETUP);
+  if (stale.length === 0) return;
+  await api('PATCH', `/web/factory/projects/${projectId}/environment`, {
+    repositories: stale.map(repo => ({ projectRepositoryId: repo.projectRepositoryId, setupCommand: JJ_SETUP })),
+  });
+  log(`repository: JJ setup set on ${projectId}`);
+}
+
+/** Lanes whose model Factory can run now, each with its project ready. */
+async function readyLanes(): Promise<{ lane: Lane; projectId: string }[]> {
+  const { models } = await api<{ models: { id: string }[] }>('GET', '/web/config/models');
+  const { projects } = await api<{ projects: Project[] }>('GET', '/web/factory/projects');
+  const { connections } = await api<{ connections: Connection[] }>(
+    'GET',
+    `/web/factory/projects/${BASE_PROJECT}/source-control-connections`,
+  );
+  const base = connections.find(connection => connection.repositories?.length);
+  if (!base) throw new Error('The base velvet-ballistics project has no linked repository');
+
+  const ready: { lane: Lane; projectId: string }[] = [];
+  for (const lane of LANES) {
+    const modelId = models
+      .map(model => model.id)
+      .filter(id => lane.model.test(id))
+      .sort()
+      .at(-1);
+    if (!modelId) continue;
+    let project = projects.find(candidate => candidate.name === lane.name);
+    if (!project) {
+      ({ project } = await api<{ project: Project }>('POST', '/web/factory/projects', {
+        name: lane.name,
+        defaultModelId: modelId,
+        modelScope: 'factory',
+      }));
+      log(`lane ${lane.key}: created project ${project.id} on ${modelId}`);
+    } else if (project.defaultModelId !== modelId) {
+      await api('PATCH', `/web/factory/projects/${project.id}`, { defaultModelId: modelId, modelScope: 'factory' });
+      log(`lane ${lane.key}: model -> ${modelId}`);
+    }
+    await ensureRepository(project.id, base);
+    await ensureUnattendedBoard(project.id);
+    ready.push({ lane, projectId: project.id });
+  }
+  return ready;
+}
+
+// ── Cards ────────────────────────────────────────────────────────────────────
+
+interface ListedCard extends CardRef {
+  title: string;
+  stages: string[];
+  workItem?: { sources?: { sourceType: string; url?: string; metadata?: { merged?: boolean } }[] };
+}
+
+/** The bead cards of a project. The list answers the whole board; its `cursor` is a since-token, not a page. */
+async function beadCards(projectId: string): Promise<Map<string, Card>> {
+  const cards = new Map<string, Card>();
+  const { workItems } = await api<{ workItems: ListedCard[] }>('GET', `/web/factory/projects/${projectId}/work-items`);
+  for (const item of workItems) {
+    const beadId = BEAD_TAG.exec(item.title)?.[1];
+    if (!beadId) continue;
+    const merged = item.workItem?.sources?.find(
+      source => source.sourceType === 'pull-request' && source.metadata?.merged === true,
+    );
+    cards.set(beadId, {
+      id: item.id,
+      revision: item.revision,
+      title: item.title,
+      stages: item.stages,
+      ...(merged ? { mergedPullRequest: merged.url ?? 'a merged pull request' } : {}),
+    });
+  }
+  return cards;
+}
+
+function cardDescription(bead: Bead): string {
+  const notes = [
+    '---',
+    'Notes from the repository owner for this Factory card:',
+    `- This card implements bead ${bead.id}. The coordinator already claimed it in the beads database. Do not run \`bd\` in this clone: its tracker config points at a stale remote. Put follow-up work in the pull request description.`,
+    "- This Factory session's directory under ~/src/isoloated/scarlett/ is the isolated workspace the owner assigned for this bead. Session setup initialized a colocated JJ repository. Before editing, check that `git rev-parse --show-toplevel` and `jj root` both resolve to this checkout, and stop if they do not.",
+    "- The owner asks you to commit on this session's branch, push it, and open a pull request against main. Do not merge it.",
+    '- No assistant, model, or tool attribution in commits, pull request text, code, or comments.',
+  ].join('\n');
+  const header = `Bead ${bead.id} · P${bead.priority} · ${bead.issue_type}\n\n`;
+  const room = DESCRIPTION_MAX - header.length - notes.length - 64;
+  let body = (bead.description ?? '').trim() || '(no description in the bead)';
+  if (body.length > room) body = `${body.slice(0, room)}\n\n[bead description truncated]`;
+  return `${header}${body}\n\n${notes}`;
+}
+
+async function createCard(projectId: string, bead: Bead): Promise<CardRef> {
+  const { workItem } = await api<{ workItem: CardRef }>('POST', `/web/factory/projects/${projectId}/work-items`, {
+    title: `[${bead.id}] ${bead.title}`.slice(0, 500),
+    description: cardDescription(bead),
+    board: 'work',
+  });
+  return workItem;
+}
+
+async function moveToPlanning(projectId: string, card: CardRef, beadId: string): Promise<void> {
+  await api('POST', `/web/factory/projects/${projectId}/work-items/${card.id}/transition`, {
+    board: 'work',
+    stage: 'planning',
+    expectedRevision: card.revision,
+    requestId: randomUUID(),
+    cause: `velvet feeder dispatched ${beadId}`,
+  });
+}
+
+// ── Pass ─────────────────────────────────────────────────────────────────────
+
+async function readyBeads(): Promise<Bead[]> {
+  const beads = JSON.parse(await bd('ready', '-n', '1000', '--json')) as Bead[];
+  return beads
+    .filter(bead => bead.issue_type !== 'epic' && bead.status === 'open')
+    // Beads held by other agents stay theirs; only unassigned and owner-held beads are fed.
+    .filter(bead => !bead.assignee || bead.assignee === OWNER)
+    .sort((a, b) => a.priority - b.priority || a.created_at.localeCompare(b.created_at));
+}
+
+/** Reopens a bead; clears the assignee only when the feeder set it. */
+async function releaseClaim(beadId: string): Promise<void> {
+  const [bead] = JSON.parse(await bd('show', beadId, '--json')) as Bead[];
+  await bd('update', beadId, '--status', 'open', ...(bead?.assignee === ACTOR ? ['--assignee', ''] : []));
+}
+
+/** Settles a finished card's bead; `onWrite` fires before each bead write. */
+async function settle(beadId: string, card: Card, state: FeederState, onWrite: () => void): Promise<void> {
+  if (state.settled[card.id]) return;
+  if (card.mergedPullRequest) {
+    onWrite();
+    await bd('close', beadId, '--reason', `Merged in ${card.mergedPullRequest}`);
+    state.settled[card.id] = 'closed';
+    log(`${beadId}: closed (${card.mergedPullRequest})`);
+  } else if (card.stages.includes('canceled')) {
+    onWrite();
+    await releaseClaim(beadId);
+    await bd('comments', 'add', beadId, `Factory card "${card.title}" was canceled; claim released.`);
+    state.settled[card.id] = 'released';
+    log(`${beadId}: released (card canceled)`);
+  } else if (card.stages.includes('done')) {
+    onWrite();
+    await bd(
+      'comments',
+      'add',
+      beadId,
+      `Factory card "${card.title}" finished without a merged pull request; needs a person to decide whether the bead is done.`,
+    );
+    state.settled[card.id] = 'flagged';
+    log(`${beadId}: flagged (done without merge)`);
+  }
+}
+
+/**
+ * Moves a cloud lane's implementation card back to the local lanes: cancels the
+ * card (stopping its session) and reopens the bead for the next dispatch.
+ */
+async function requeue(projectId: string, beadId: string, card: Card, state: FeederState): Promise<void> {
+  await api('POST', `/web/factory/projects/${projectId}/work-items/${card.id}/transition`, {
+    board: 'work',
+    stage: 'canceled',
+    expectedRevision: card.revision,
+    requestId: randomUUID(),
+    cause: `velvet feeder: implementation of ${beadId} runs on local models`,
+  });
+  await releaseClaim(beadId);
+  await bd('comments', 'add', beadId, `Factory card "${card.title}" ran implementation on a cloud model; canceled and requeued to a local lane.`);
+  state.settled[card.id] = 'requeued';
+  log(`${beadId}: requeued from cloud card ${card.id}`);
+}
+
+async function pass(state: FeederState): Promise<void> {
+  let wrote = false;
+  try {
+    await dispatchPass(state, () => {
+      wrote = true;
+    });
+  } finally {
+    // Every bead write reaches DoltHub, including writes made before a failure;
+    // a failed push is retried next pass.
+    if (wrote || state.pushPending) {
+      try {
+        await bd('dolt', 'push');
+        state.pushPending = false;
+      } catch (error) {
+        state.pushPending = true;
+        log(`dolt push failed, retrying next pass: ${(error as Error).message.split('\n')[0]}`);
+      }
+    }
+    await saveState(state);
+  }
+}
+
+/** Settles finished cards and tops up every lane; `onWrite` fires before each bead write. */
+async function dispatchPass(state: FeederState, onWrite: () => void): Promise<void> {
+  const lanes = await readyLanes();
+  const cardsByLane = new Map<string, Map<string, Card>>();
+  const carded = new Set<string>();
+  for (const { lane, projectId } of lanes) {
+    const cards = await beadCards(projectId);
+    cardsByLane.set(lane.key, cards);
+    for (const [beadId, card] of cards) {
+      // Cloud lanes keep only review work: implementation goes back to a local lane.
+      if (!lane.implements && !state.settled[card.id] && card.stages.some(stage => IMPLEMENT_STAGES.includes(stage))) {
+        onWrite();
+        await requeue(projectId, beadId, card, state);
+      }
+      if (state.settled[card.id] === 'requeued') continue;
+      carded.add(beadId);
+      await settle(beadId, card, state, onWrite);
+    }
+  }
+
+  const queue = (await readyBeads()).filter(bead => !carded.has(bead.id));
+  for (const { lane, projectId } of lanes) {
+    if (!lane.implements) continue;
+    const cards = [...cardsByLane.get(lane.key)!.entries()];
+    let free = LANE_SLOTS - cards.filter(([, card]) => card.stages.some(stage => ACTIVE_STAGES.includes(stage))).length;
+    // A card left in Intake by a failed move goes first: its bead is already claimed.
+    for (const [beadId, card] of cards) {
+      if (free <= 0) break;
+      if (!card.stages.includes('intake') || state.settled[card.id]) continue;
+      await moveToPlanning(projectId, card, beadId);
+      log(`${beadId}: moved to Planning in lane ${lane.key}`);
+      free -= 1;
+    }
+    while (free > 0) {
+      const bead = queue.shift();
+      if (!bead) break;
+      try {
+        onWrite();
+        // The feeder is always the audit actor. A bead the owner holds keeps its
+        // assignee and is only marked in progress; an unassigned one is claimed.
+        await bd('update', bead.id, ...(bead.assignee ? ['--status', 'in_progress'] : ['--claim']));
+      } catch (error) {
+        log(`${bead.id}: claim refused, skipping (${(error as Error).message.split('\n')[0]})`);
+        continue;
+      }
+      let card: CardRef;
+      try {
+        card = await createCard(projectId, bead);
+      } catch (error) {
+        await releaseClaim(bead.id);
+        throw error;
+      }
+      // A failed move leaves the card in Intake; the next pass retries it.
+      await moveToPlanning(projectId, card, bead.id);
+      log(`${bead.id}: dispatched to lane ${lane.key}`);
+      free -= 1;
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const [command, flag] = process.argv.slice(2);
+  if (command !== 'feed') {
+    console.error('usage: node scripts/velvet-factory.ts feed [--once]');
+    process.exit(2);
+  }
+  const state = await loadState();
+  for (;;) {
+    try {
+      await pass(state);
+    } catch (error) {
+      log(`pass failed: ${(error as Error).stack ?? error}`);
+      if (flag === '--once') process.exit(1);
+    }
+    if (flag === '--once') return;
+    await sleep(TICK_MS);
+  }
+}
+
+await main();

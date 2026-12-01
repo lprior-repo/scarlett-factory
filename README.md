@@ -1,4 +1,41 @@
-# Mastra Factory (self-hosted)
+# Scarlett — customized Mastra Factory
+
+Scarlett is a self-hosted [Mastra Factory](https://factory.mastra.ai/) customized to work velvet-ballistics beads around the clock on local LLMs (RTX 5090 and 3090 lanes), with Haiku and Luna lanes once those providers are signed in.
+
+It runs a patched Mastra build: `vendor/*.tgz` are packed from the `factory-local-single-user` branch of the Mastra fork (local single-user auth, GitHub token mode, review fixes, and the `coAuthor: false` opt-out that keeps `Co-Authored-By` trailers out of agent commits). Rebuild them from that branch and reinstall with `npm install @mastra/<pkg>@file:vendor/<tarball>` after changing the fork.
+
+## Velvet feeder
+
+`scripts/velvet-factory.ts` keeps each model lane full of velvet-ballistics beads:
+
+- **Lanes** are Factory projects, one per model. A lane takes up to 2 cards in a run-starting phase (`planning`, `execute`, `review`, `pr-review`).
+- **Dispatch** picks ready, non-epic, open beads that are unassigned or assigned to Lewis, in priority order. It marks each bead in progress as `scarlett-factory` (`bd --actor scarlett-factory`), creates a card titled `[vb-id] title`, and moves it to Planning. Beads held by other agents are skipped.
+- **Settle:** a card whose pull request merged closes its bead. A canceled card releases the bead. A card that finished without a merge gets a comment asking a person to decide.
+- **Sync:** every pass that changes a bead pushes the beads database to DoltHub. A failed push is retried on the next pass.
+- **State** lives in `~/.local/state/scarlett/velvet-feeder.json`.
+
+Run one pass by hand with `node --no-warnings scripts/velvet-factory.ts feed --once`; without `--once` it repeats every 2 minutes.
+
+Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its own `TMPDIR` in `.tmp/`.
+
+## Services and logs
+
+Both run as systemd user services (linger is on, so they survive logout and reboot). Copies of the units are in `deploy/systemd/`; they read `~/.config/scarlett/env`, which holds `PATH` (Node 24.14.0 plus the mise tool paths for `bd`, `jj`, `gh`, `cargo`) and `NODE_NO_WARNINGS=1`.
+
+| Service | What it runs | Logs |
+| --- | --- | --- |
+| `scarlett.service` | `npm run dev` on http://127.0.0.1:4111 | `journalctl --user -u scarlett -f` |
+| `scarlett-velvet-feeder.service` | the velvet feeder loop | `journalctl --user -u scarlett-velvet-feeder -f` |
+
+```bash
+systemctl --user status scarlett scarlett-velvet-feeder
+systemctl --user restart scarlett           # the feeder restarts with it
+cp deploy/systemd/*.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+```
+
+The velvet beads database server logs to `~/src/velvet-ballistics/.beads/dolt-server.log`.
+
+## Upstream template
 
 Mastra Factory is an open source environment for building software with coding agents. Connect your repository to turn issues into plans, implementations, and reviewed pull requests.
 
@@ -13,8 +50,8 @@ Read the [documentation](https://factory.mastra.ai/) or [watch the Mastra Factor
 | Service     | Provider                                   | Configured by                       |
 | ----------- | ------------------------------------------ | ----------------------------------- |
 | Storage     | PostgreSQL with pgvector                   | `DATABASE_URL`                      |
-| Auth        | [WorkOS](https://workos.com)               | `WORKOS_*`                          |
-| Source code | Your own GitHub App                        | `GITHUB_APP_*`                      |
+| Auth        | Local single user (`LocalFactoryAuth`), no sign-in, loopback only | —                    |
+| Source code | GitHub access token or GitHub App, and/or GitLab access token | `GITHUB_ACCESS_TOKEN` (or `gh` login), `GITHUB_APP_*`, `GITLAB_*` |
 | Sandboxes   | Local — agent commands run on this machine | —                                   |
 | Secrets     | AES encryption of stored credentials       | `FACTORY_CREDENTIAL_ENCRYPTION_KEY` |
 
@@ -39,15 +76,15 @@ To change a service, replace its instance in `src/mastra/index.ts`. See [Configu
    npm run db:up
    ```
 
-1. Create a [WorkOS](https://dashboard.workos.com) application. Set `WORKOS_API_KEY`, `WORKOS_CLIENT_ID`, and a 32+ character `WORKOS_COOKIE_PASSWORD`. Add `http://localhost:4111/auth/callback` as a redirect URI.
-1. [Create a GitHub App](https://factory.mastra.ai/configure/github) and fill in the `GITHUB_APP_*` variables.
+1. Generate a secret with `openssl rand -base64 32` and set `FACTORY_STATE_SECRET`.
+1. Connect source control. For GitHub, log in with the GitHub CLI (`gh auth login`, with the `repo`, `read:org`, and `workflow` scopes) or set `GITHUB_ACCESS_TOKEN` to a classic personal access token with those scopes. Factory then acts as you: Connect GitHub records your account, the repository picker lists the repositories you can reach, and only repositories you can push to can be linked. This mode receives no GitHub webhooks. For a team or for webhook delivery, [create a GitHub App](https://factory.mastra.ai/configure/github) and set the `GITHUB_APP_*` variables instead, with the callback `http://localhost:4111/auth/github/callback`; webhook delivery then requires a publicly reachable receiver. For GitLab, set `GITLAB_ACCESS_TOKEN`.
 1. Install Git and your repository's build tools on this machine, then start the server:
 
    ```bash
    npm run dev
    ```
 
-Open the local URL printed by the server and sign in. The onboarding wizard asks you to select the repository agents should change and connect a model provider.
+Open http://localhost:4111. There is no sign-in: every request from this machine is the local admin user, and the server listens on 127.0.0.1 only. The onboarding wizard asks you to select the repository agents should change and connect a model provider.
 
 ## Run your first issue
 
@@ -66,13 +103,13 @@ Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/
 | [Linear](https://factory.mastra.ai/configure/linear)       | Add a `LinearIntegration` to `integrations`.                              |
 | [Jira](https://factory.mastra.ai/configure/jira)           | Add a `JiraIntegration` to `integrations`.                                |
 | [Slack](https://factory.mastra.ai/configure/slack)         | Add a `SlackIntegration` to `integrations`.                               |
-| [Auth](https://factory.mastra.ai/configure/auth)           | Replace `MastraAuthWorkos` with another auth provider.                    |
+| [Auth](https://factory.mastra.ai/configure/auth)           | Replace `LocalFactoryAuth` with a hosted auth provider for multi-user use. |
 | [Storage](https://factory.mastra.ai/configure/storage)     | Replace `PgFactoryStorage` with another Factory storage adapter.          |
 | [Sandboxes](https://factory.mastra.ai/configure/sandboxes) | Replace `LocalFactorySandbox`, for example with `E2BFactorySandbox`.      |
 
 ## Deploy
 
-Run Factory as a persistent Node.js service on a virtual machine or in a container. Set `MASTRACODE_PUBLIC_URL` to the public HTTPS origin, update your WorkOS and GitHub App callback URLs to match, and supply the `.env` values through the deployment environment. Then build and start the server:
+Run Factory as a persistent Node.js service on a virtual machine or in a container. Set `MASTRACODE_PUBLIC_URL` to the public HTTPS origin, update your GitHub App callback URL to match, and supply the `.env` values through the deployment environment. Then build and start the server:
 
 ```bash
 npm run build
@@ -93,7 +130,7 @@ See [self-hosting](https://factory.mastra.ai/deployment#self-host) for runtime r
 ## Troubleshooting
 
 - **Runtime:** Use a Node.js version that matches `engines.node` in this project's `package.json`.
-- **Port changes:** Set `PORT` and update `MASTRACODE_PUBLIC_URL` to match. Update your WorkOS and GitHub App callback URLs.
+- **Port changes:** Set `PORT`, then update `MASTRACODE_PUBLIC_URL` and your GitHub App callback URL to match.
 - **Missing issues:** Check repository access and your **Work Intake** selections. See [intake troubleshooting](https://factory.mastra.ai/troubleshooting#intake-is-empty).
 
 See [Troubleshooting](https://factory.mastra.ai/troubleshooting) or [Environment variables](https://factory.mastra.ai/reference/configuration).
