@@ -356,15 +356,22 @@ async function ensurePullRequestRoutes(projectId: string, lane: Lane): Promise<v
       log(`intake: "${route.name}" disabled on lane ${lane.key}`);
       continue;
     }
-    const conditions = route.when?.conditions ?? [];
-    const gated = conditions.some(
-      condition => 'field' in condition && condition.field === NOT_FROM_FACTORY.field,
-    );
+    const isFromFactory = (condition: RuleCondition | RuleGroup): boolean =>
+      'field' in condition && condition.field === NOT_FROM_FACTORY.field;
+    const isGate = (condition: RuleCondition | RuleGroup): boolean =>
+      isFromFactory(condition) &&
+      'operator' in condition &&
+      condition.operator === NOT_FROM_FACTORY.operator &&
+      (condition as RuleCondition).value === NOT_FROM_FACTORY.value;
+    // Only a top-level AND applies the gate to every pull request the route takes.
+    const and = route.when?.operator === 'AND' ? route.when.conditions : null;
+    const gated = and !== null && and.some(isGate) && and.filter(isFromFactory).length === 1;
     if (route.enabled && gated) continue;
-    // Appending to an OR group would widen the route, so anything but AND is wrapped.
+    // Any other `pullRequest.fromFactory` test is replaced; appending to an OR group would widen
+    // the route, so anything but AND is wrapped.
     const when: RuleGroup =
-      route.when?.operator === 'AND'
-        ? { operator: 'AND', conditions: [...conditions, NOT_FROM_FACTORY] }
+      and !== null
+        ? { operator: 'AND', conditions: [...and.filter(condition => !isFromFactory(condition)), NOT_FROM_FACTORY] }
         : { operator: 'AND', conditions: route.when ? [route.when, NOT_FROM_FACTORY] : [NOT_FROM_FACTORY] };
     await api('PATCH', path, { enabled: true, ...(gated ? {} : { when }), expectedRevision: route.revision });
     log(`intake: "${route.name}" files only pull requests no Factory card opened, on lane ${lane.key}`);
