@@ -37,7 +37,10 @@ const LANE_SLOTS = 3;
 const ACTIVE_STAGES = ['planning', 'execute', 'review', 'pr-review'];
 // Both lanes link the same repository, so these default routes would file each lane's pull
 // requests as a second, review-running card on the other lane. A Factory-authored pull request
-// joins the card that authored it without any route.
+// joins the card that authored it without any route. The cost: a pull request opened outside
+// Factory gets no card on either lane, so Factory never reviews it. No route field tells a
+// Factory-authored pull request from one opened by hand (both carry the owner's login), so
+// keeping the routes on one lane would bring the duplicates back.
 const DUPLICATE_PR_ROUTES = ['Pull requests go to Review', 'Pull requests from outside authors wait in Intake'];
 const TICK_MS = 120_000;
 const HTTP_TIMEOUT_MS = 60_000;
