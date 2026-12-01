@@ -121,6 +121,15 @@ interface FeederState {
   pushPending?: boolean;
 }
 
+/** A Factory API response outside 2xx; `status` tells a refusal (4xx) from a server fault. */
+class FactoryHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${FACTORY}${path}`, {
     method,
@@ -129,7 +138,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status}: ${text.slice(0, 500)}`);
+  if (!response.ok) throw new FactoryHttpError(`${method} ${path} -> ${response.status}: ${text.slice(0, 500)}`, response.status);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -525,7 +534,14 @@ async function tend(
       log(`${beadId}: retried, ${failure}`);
       return false;
     } catch (error) {
-      log(`${beadId}: retry refused, ${failure}: ${(error as Error).message.split('\n')[0]}`);
+      const message = (error as Error).message.split('\n')[0];
+      // Only Factory refusing the retry parks the card; a transport or server fault is tried again next pass.
+      if (!(error instanceof FactoryHttpError && error.status >= 400 && error.status < 500)) {
+        delete state.retried[decision.id];
+        log(`${beadId}: retry not sent, ${failure}: ${message}; trying again next pass`);
+        return true;
+      }
+      log(`${beadId}: retry refused, ${failure}: ${message}`);
     }
   }
   if (!state.reported[decision.id]) {
