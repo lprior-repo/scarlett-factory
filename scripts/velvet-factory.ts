@@ -12,8 +12,12 @@
  *      files pull requests only on the card that authored them;
  *   2. settles finished cards: a merged pull request closes its bead, a canceled
  *      card releases its claim, a card done without a merge is flagged once;
- *   3. tops each lane up to LANE_SLOTS cards in Planning/Building/Review, claiming each
- *      bead in the coordination checkout before its card exists.
+ *   3. tends stalled cards: a failed run Factory can retry is retried once; a card whose
+ *      run failed in a way Factory will not retry is parked, reported on its bead once,
+ *      and holds no slot;
+ *   4. tops each lane up to LANE_GPU_SLOTS cards in Planning/Building (the phases that
+ *      run on the lane's GPU) and LANE_MAX_CARDS in flight, claiming each bead in the
+ *      coordination checkout before its card exists.
  */
 
 import { execFile } from 'node:child_process';
@@ -32,9 +36,16 @@ const STATE_FILE = join(homedir(), '.local', 'state', 'scarlett', 'velvet-feeder
 const BASE_PROJECT = '25f2524e-439f-4a78-b524-c13801228534';
 const ACTOR = 'scarlett-factory';
 const OWNER = 'Lewis';
-const LANE_SLOTS = 3;
-// Every phase that auto-starts a Factory run occupies a lane slot.
+// Each lane's model server answers one request at a time, so only the phases that run on
+// it count against its slots; a card Luna reviews or that waits on a merge does not.
+const GPU_STAGES = ['planning', 'execute'];
 const ACTIVE_STAGES = ['planning', 'execute', 'review', 'pr-review'];
+const LANE_GPU_SLOTS = 3;
+const LANE_MAX_CARDS = 8;
+// Parked cards past this many mean a fault a person must fix, so the lane takes no new beads.
+const LANE_PARKED_MAX = 3;
+// The decision list runs newest first, 50 a page; a card's newest decision is within this many pages.
+const DECISION_PAGES = 10;
 // Both lanes link the same repository, so the default pull request routes would file every pull
 // request once per lane. A Factory-authored pull request joins the card that authored it without
 // any route, so the lane that files pull requests (`filesPullRequests`) keeps these routes only for
@@ -82,13 +93,30 @@ interface CardRef {
 interface Card extends CardRef {
   title: string;
   stages: string[];
+  /** When the card entered the stage it holds now, in epoch ms. */
+  stageEnteredAt: number;
   mergedPullRequest?: string;
+}
+
+interface Decision {
+  id: string;
+  workItemId?: string;
+  role?: string;
+  status: string;
+  canRetry?: boolean;
+  failureCode?: string;
+  lastError?: string;
+  createdAt: string;
 }
 
 type Settled = 'closed' | 'released' | 'flagged';
 interface FeederState {
   /** Keyed by card id. */
   settled: Record<string, Settled>;
+  /** Failed decisions the feeder retried, keyed by decision id. */
+  retried: Record<string, string>;
+  /** Failed decisions reported on their bead as parked, keyed by decision id. */
+  reported: Record<string, string>;
   /** A bead write has not reached DoltHub yet. */
   pushPending?: boolean;
 }
@@ -111,10 +139,11 @@ async function bd(...args: string[]): Promise<string> {
 }
 
 async function loadState(): Promise<FeederState> {
+  const fresh: FeederState = { settled: {}, retried: {}, reported: {} };
   try {
-    return JSON.parse(await readFile(STATE_FILE, 'utf8')) as FeederState;
+    return { ...fresh, ...(JSON.parse(await readFile(STATE_FILE, 'utf8')) as Partial<FeederState>) };
   } catch {
-    return { settled: {} };
+    return fresh;
   }
 }
 
@@ -422,6 +451,7 @@ async function readyLanes(): Promise<{ lane: Lane; projectId: string }[]> {
 interface ListedCard extends CardRef {
   title: string;
   stages: string[];
+  stageHistory?: { stage: string; enteredAt: string; exitedAt?: string }[];
   workItem?: { sources?: { sourceType: string; url?: string; metadata?: { merged?: boolean } }[] };
 }
 
@@ -435,15 +465,82 @@ async function beadCards(projectId: string): Promise<Map<string, Card>> {
     const merged = item.workItem?.sources?.find(
       source => source.sourceType === 'pull-request' && source.metadata?.merged === true,
     );
+    const entered = (item.stageHistory ?? [])
+      .filter(entry => entry.exitedAt === undefined)
+      .map(entry => Date.parse(entry.enteredAt));
     cards.set(beadId, {
       id: item.id,
       revision: item.revision,
       title: item.title,
       stages: item.stages,
+      stageEnteredAt: entered.length > 0 ? Math.max(...entered) : 0,
       ...(merged ? { mergedPullRequest: merged.url ?? 'a merged pull request' } : {}),
     });
   }
   return cards;
+}
+
+/** The newest decision of each card in `cardIds`. */
+async function latestDecisions(projectId: string, cardIds: Set<string>): Promise<Map<string, Decision>> {
+  const latest = new Map<string, Decision>();
+  let before: string | undefined;
+  for (let page = 0; page < DECISION_PAGES && latest.size < cardIds.size; page++) {
+    const query = new URLSearchParams({ limit: '50', ...(before ? { before } : {}) });
+    const { decisions, nextCursor } = await api<{ decisions: Decision[]; nextCursor?: string }>(
+      'GET',
+      `/web/factory/projects/${projectId}/decisions?${query}`,
+    );
+    for (const decision of decisions) {
+      const cardId = decision.workItemId;
+      if (cardId && cardIds.has(cardId) && !latest.has(cardId)) latest.set(cardId, decision);
+    }
+    if (!nextCursor) break;
+    before = nextCursor;
+  }
+  return latest;
+}
+
+/**
+ * Retries a card's failed run once when Factory allows it. Returns whether the card is parked: its
+ * run in the current stage failed and Factory will not run it again. A failure Factory marks
+ * non-retryable stays parked (a fresh run could duplicate work whose end was lost); it is
+ * reported on the bead once for a person.
+ */
+async function tend(
+  projectId: string,
+  beadId: string,
+  card: Card,
+  decision: Decision | undefined,
+  state: FeederState,
+  onWrite: () => void,
+): Promise<boolean> {
+  if (decision?.status !== 'failed') return false;
+  // A failure from before the card entered its current stage belongs to a phase it has left.
+  if (Date.parse(decision.createdAt) < card.stageEnteredAt) return false;
+  const failure = `${decision.role ?? 'phase'} run failed (${decision.failureCode ?? 'unknown'})`;
+  if (decision.canRetry && !state.retried[decision.id]) {
+    state.retried[decision.id] = new Date().toISOString();
+    try {
+      await api('POST', `/web/factory/projects/${projectId}/decisions/${decision.id}/retry`);
+      log(`${beadId}: retried, ${failure}`);
+      return false;
+    } catch (error) {
+      log(`${beadId}: retry refused, ${failure}: ${(error as Error).message.split('\n')[0]}`);
+    }
+  }
+  if (!state.reported[decision.id]) {
+    onWrite();
+    await bd(
+      'comments',
+      'add',
+      beadId,
+      `Factory card "${card.title}" is parked: its ${failure} and Factory will not run it again` +
+        ` (${(decision.lastError ?? '').slice(0, 300)}). A person must restart or cancel the card.`,
+    );
+    state.reported[decision.id] = new Date().toISOString();
+    log(`${beadId}: parked, ${failure}`);
+  }
+  return true;
 }
 
 function cardDescription(bead: Bead): string {
@@ -551,10 +648,11 @@ async function pass(state: FeederState): Promise<void> {
   }
 }
 
-/** Settles finished cards and tops up every lane; `onWrite` fires before each bead write. */
+/** Settles finished cards, tends stalled ones, and tops up every lane; `onWrite` fires before each bead write. */
 async function dispatchPass(state: FeederState, onWrite: () => void): Promise<void> {
   const lanes = await readyLanes();
   const cardsByLane = new Map<string, Map<string, Card>>();
+  const parkedByLane = new Map<string, Set<string>>();
   const carded = new Set<string>();
   for (const { lane, projectId } of lanes) {
     const cards = await beadCards(projectId);
@@ -563,12 +661,30 @@ async function dispatchPass(state: FeederState, onWrite: () => void): Promise<vo
       carded.add(beadId);
       await settle(beadId, card, state, onWrite);
     }
+    const active = [...cards].filter(
+      ([, card]) => !state.settled[card.id] && card.stages.some(stage => ACTIVE_STAGES.includes(stage)),
+    );
+    const decisions = await latestDecisions(projectId, new Set(active.map(([, card]) => card.id)));
+    const parked = new Set<string>();
+    for (const [beadId, card] of active) {
+      if (await tend(projectId, beadId, card, decisions.get(card.id), state, onWrite)) parked.add(card.id);
+    }
+    parkedByLane.set(lane.key, parked);
   }
 
   const queue = (await readyBeads()).filter(bead => !carded.has(bead.id));
   for (const { lane, projectId } of lanes) {
     const cards = [...cardsByLane.get(lane.key)!.entries()];
-    let free = LANE_SLOTS - cards.filter(([, card]) => card.stages.some(stage => ACTIVE_STAGES.includes(stage))).length;
+    const parked = parkedByLane.get(lane.key)!;
+    const live = cards.filter(
+      ([, card]) => !parked.has(card.id) && card.stages.some(stage => ACTIVE_STAGES.includes(stage)),
+    );
+    const onGpu = live.filter(([, card]) => card.stages.some(stage => GPU_STAGES.includes(stage))).length;
+    let free = Math.min(LANE_GPU_SLOTS - onGpu, LANE_MAX_CARDS - live.length);
+    if (parked.size >= LANE_PARKED_MAX) {
+      log(`lane ${lane.key}: ${parked.size} cards parked, taking no new beads`);
+      free = 0;
+    }
     // A card left in Intake by a failed move goes first: its bead is already claimed.
     for (const [beadId, card] of cards) {
       if (free <= 0) break;
