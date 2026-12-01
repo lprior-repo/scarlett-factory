@@ -35,13 +35,12 @@ const OWNER = 'Lewis';
 const LANE_SLOTS = 3;
 // Every phase that auto-starts a Factory run occupies a lane slot.
 const ACTIVE_STAGES = ['planning', 'execute', 'review', 'pr-review'];
-// Both lanes link the same repository, so these default routes would file each lane's pull
-// requests as a second, review-running card on the other lane. A Factory-authored pull request
-// joins the card that authored it without any route. The cost: a pull request opened outside
-// Factory gets no card on either lane, so Factory never reviews it. No route field tells a
-// Factory-authored pull request from one opened by hand (both carry the owner's login), so
-// keeping the routes on one lane would bring the duplicates back.
-const DUPLICATE_PR_ROUTES = ['Pull requests go to Review', 'Pull requests from outside authors wait in Intake'];
+// Both lanes link the same repository, so the default pull request routes would file every pull
+// request once per lane. A Factory-authored pull request joins the card that authored it without
+// any route, so the lane that files pull requests (`filesPullRequests`) keeps these routes only for
+// those no Factory card opened (`pullRequest.fromFactory` is false), and the other lane turns them off.
+const PULL_REQUEST_ROUTES = ['Pull requests go to Review', 'Pull requests from outside authors wait in Intake'];
+const NOT_FROM_FACTORY: RuleCondition = { field: 'pullRequest.fromFactory', operator: 'equals', value: false };
 const TICK_MS = 120_000;
 const HTTP_TIMEOUT_MS = 60_000;
 const DESCRIPTION_MAX = 8000;
@@ -55,11 +54,13 @@ interface Lane {
   key: string;
   name: string;
   model: RegExp;
+  /** Files and reviews pull requests no Factory card opened. Exactly one lane does. */
+  filesPullRequests: boolean;
 }
 
 const LANES: Lane[] = [
-  { key: '5090', name: 'velvet-ballistics', model: /^local-5090\// },
-  { key: '3090', name: 'velvet-ballistics · 3090', model: /^local-3090\// },
+  { key: '5090', name: 'velvet-ballistics', model: /^local-5090\//, filesPullRequests: true },
+  { key: '3090', name: 'velvet-ballistics · 3090', model: /^local-3090\//, filesPullRequests: false },
 ];
 
 interface Bead {
@@ -318,26 +319,55 @@ async function ensureRepository(projectId: string, base: Connection): Promise<vo
   log(`repository: JJ setup set on ${projectId}`);
 }
 
+interface RuleCondition {
+  field: string;
+  operator: string;
+  value?: unknown;
+}
+
+interface RuleGroup {
+  operator: 'AND' | 'OR';
+  conditions: (RuleCondition | RuleGroup)[];
+}
+
 interface IntakeRoute {
   id: string;
   name: string;
   enabled: boolean;
   revision: number;
+  when: RuleGroup | null;
 }
 
-/** Turns off the routes that would file this lane's pull requests on the other lane too. */
-async function ensureAuthoredPullRequestsOnly(projectId: string): Promise<void> {
+/**
+ * Keeps each pull request on one lane: the filing lane takes only pull requests no Factory card
+ * opened, and the other lane files none (a Factory card's own pull request joins it unrouted).
+ */
+async function ensurePullRequestRoutes(projectId: string, lane: Lane): Promise<void> {
   const { intakeRoutes } = await api<{ intakeRoutes: IntakeRoute[] }>(
     'GET',
     `/web/factory/projects/${projectId}/intake-routes`,
   );
   for (const route of intakeRoutes) {
-    if (!route.enabled || !DUPLICATE_PR_ROUTES.includes(route.name)) continue;
-    await api('PATCH', `/web/factory/projects/${projectId}/intake-routes/${route.id}`, {
-      enabled: false,
-      expectedRevision: route.revision,
-    });
-    log(`intake: "${route.name}" disabled on ${projectId}`);
+    if (!PULL_REQUEST_ROUTES.includes(route.name)) continue;
+    const path = `/web/factory/projects/${projectId}/intake-routes/${route.id}`;
+    if (!lane.filesPullRequests) {
+      if (!route.enabled) continue;
+      await api('PATCH', path, { enabled: false, expectedRevision: route.revision });
+      log(`intake: "${route.name}" disabled on lane ${lane.key}`);
+      continue;
+    }
+    const conditions = route.when?.conditions ?? [];
+    const gated = conditions.some(
+      condition => 'field' in condition && condition.field === NOT_FROM_FACTORY.field,
+    );
+    if (route.enabled && gated) continue;
+    // Appending to an OR group would widen the route, so anything but AND is wrapped.
+    const when: RuleGroup =
+      route.when?.operator === 'AND'
+        ? { operator: 'AND', conditions: [...conditions, NOT_FROM_FACTORY] }
+        : { operator: 'AND', conditions: route.when ? [route.when, NOT_FROM_FACTORY] : [NOT_FROM_FACTORY] };
+    await api('PATCH', path, { enabled: true, ...(gated ? {} : { when }), expectedRevision: route.revision });
+    log(`intake: "${route.name}" files only pull requests no Factory card opened, on lane ${lane.key}`);
   }
 }
 
@@ -374,7 +404,7 @@ async function readyLanes(): Promise<{ lane: Lane; projectId: string }[]> {
     }
     await ensureRepository(project.id, base);
     await ensureUnattendedBoard(project.id);
-    await ensureAuthoredPullRequestsOnly(project.id);
+    await ensurePullRequestRoutes(project.id, lane);
     ready.push({ lane, projectId: project.id });
   }
   return ready;
