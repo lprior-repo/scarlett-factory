@@ -121,13 +121,20 @@ interface FeederState {
   pushPending?: boolean;
 }
 
-/** A Factory API response outside 2xx; `status` tells a refusal (4xx) from a server fault. */
+/** A Factory API response outside 2xx; `status` tells a refusal from a transient fault. */
 class FactoryHttpError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
     super(message);
     this.status = status;
   }
+}
+
+/** Timeout, too-early and rate-limit answers pass; other 4xx are Factory refusing the request. */
+const TRANSIENT_STATUSES = new Set([408, 425, 429]);
+
+function isRefusal(error: unknown): boolean {
+  return error instanceof FactoryHttpError && error.status >= 400 && error.status < 500 && !TRANSIENT_STATUSES.has(error.status);
 }
 
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -536,7 +543,7 @@ async function tend(
     } catch (error) {
       const message = (error as Error).message.split('\n')[0];
       // Only Factory refusing the retry parks the card; a transport or server fault is tried again next pass.
-      if (!(error instanceof FactoryHttpError && error.status >= 400 && error.status < 500)) {
+      if (!isRefusal(error)) {
         delete state.retried[decision.id];
         log(`${beadId}: retry not sent, ${failure}: ${message}; trying again next pass`);
         return true;
