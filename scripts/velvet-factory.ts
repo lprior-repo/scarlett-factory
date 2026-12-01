@@ -4,13 +4,15 @@
  *   node scripts/velvet-factory.ts feed          # loop forever (systemd unit)
  *   node scripts/velvet-factory.ts feed --once   # one reconcile + dispatch pass
  *
- * Each lane is one Factory project on the same repository, pinned to one model
- * (Factory picks models per project, not per card). A pass:
+ * Each lane is one Factory project on the same repository, pinned to one local GPU
+ * model (Factory picks the work model per project); every lane reviews on the model
+ * Scarlett's `contextModels.review` names. A pass:
  *   1. ensures every lane whose model is available exists, is linked to the
- *      repository with the JJ setup command, and runs its Work board unattended;
+ *      repository with the JJ setup command, runs its Work board unattended, and
+ *      files pull requests only on the card that authored them;
  *   2. settles finished cards: a merged pull request closes its bead, a canceled
  *      card releases its claim, a card done without a merge is flagged once;
- *   3. tops each lane up to LANE_SLOTS cards in Planning/Building, claiming each
+ *   3. tops each lane up to LANE_SLOTS cards in Planning/Building/Review, claiming each
  *      bead in the coordination checkout before its card exists.
  */
 
@@ -30,11 +32,13 @@ const STATE_FILE = join(homedir(), '.local', 'state', 'scarlett', 'velvet-feeder
 const BASE_PROJECT = '25f2524e-439f-4a78-b524-c13801228534';
 const ACTOR = 'scarlett-factory';
 const OWNER = 'Lewis';
-const LANE_SLOTS = 2;
+const LANE_SLOTS = 3;
 // Every phase that auto-starts a Factory run occupies a lane slot.
 const ACTIVE_STAGES = ['planning', 'execute', 'review', 'pr-review'];
-/** Phases that implement a bead; they run only on local-model lanes. */
-const IMPLEMENT_STAGES = ['intake', 'planning', 'execute'];
+// Both lanes link the same repository, so these default routes would file each lane's pull
+// requests as a second, review-running card on the other lane. A Factory-authored pull request
+// joins the card that authored it without any route.
+const DUPLICATE_PR_ROUTES = ['Pull requests go to Review', 'Pull requests from outside authors wait in Intake'];
 const TICK_MS = 120_000;
 const HTTP_TIMEOUT_MS = 60_000;
 const DESCRIPTION_MAX = 8000;
@@ -48,15 +52,11 @@ interface Lane {
   key: string;
   name: string;
   model: RegExp;
-  /** Implementation runs on local models only; cloud lanes are drained, never fed. */
-  implements: boolean;
 }
 
 const LANES: Lane[] = [
-  { key: '5090', name: 'velvet-ballistics', model: /^local-5090\//, implements: true },
-  { key: '3090', name: 'velvet-ballistics · 3090', model: /^local-3090\//, implements: true },
-  { key: 'haiku', name: 'velvet-ballistics · Haiku', model: /^anthropic\/.*haiku/, implements: false },
-  { key: 'luna', name: 'velvet-ballistics · Luna', model: /^openai(-codex)?\/.*luna/, implements: false },
+  { key: '5090', name: 'velvet-ballistics', model: /^local-5090\// },
+  { key: '3090', name: 'velvet-ballistics · 3090', model: /^local-3090\// },
 ];
 
 interface Bead {
@@ -81,9 +81,9 @@ interface Card extends CardRef {
   mergedPullRequest?: string;
 }
 
-type Settled = 'closed' | 'released' | 'flagged' | 'requeued';
+type Settled = 'closed' | 'released' | 'flagged';
 interface FeederState {
-  /** Keyed by card id: a bead requeued from a cloud lane gets a second card. */
+  /** Keyed by card id. */
   settled: Record<string, Settled>;
   /** A bead write has not reached DoltHub yet. */
   pushPending?: boolean;
@@ -167,23 +167,22 @@ const PHASE_FIELDS = [
 const WORK_MAX_RUNS = 50;
 
 const PLANNER_INSTRUCTIONS =
-  'Load these skills first: planner (16-section bead template), rust-contract (domain types, typestates, errors), ' +
-  'test-planner (unit, BDD, proptest, mutation plan), explore (map the files, APIs and risks), rust-corpus-grounding ' +
-  '(cite the Rust rules the plan relies on) and scott-ddd-refactor (make illegal states unrepresentable). When the ' +
-  'bead touches Verus, Kani, Flux, Loom or fuzzing, also load proof-planner, then proof-plan-reviewer to vet that ' +
-  'proof plan. Write the plan in the planner template with EARS requirements, contracts, atomic phased tasks with ' +
-  'acceptance criteria and verification commands, and a test plan. Do not run planner.nu or create beads. Submit ' +
-  'the plan with submit_plan.';
+  'Load rust-contract first: model the domain types, typestates, preconditions, postconditions, invariants and ' +
+  'error taxonomy this bead needs. Then load test-planner and plan the unit, Given/When/Then, proptest and mutation ' +
+  'tests that prove that contract. Load explore to map the files, APIs and risks. Add context skills only when the ' +
+  'bead needs them: proof-planner then proof-plan-reviewer (Verus, Kani, Flux, Loom, fuzzing), async-rust-reviewer ' +
+  '(tokio), fjall (storage), scott-ddd-refactor (DDD). Write the plan with EARS requirements, the contract, atomic ' +
+  'phased tasks with acceptance criteria and verification commands, and the test plan. Do not run planner.nu or ' +
+  'create beads. Submit the plan with submit_plan.';
 
 const EXECUTE_INSTRUCTIONS =
-  'Load holzman-rust, functional-rust and rust-corpus-grounding for the implementation, test-writer and ' +
-  'bdd-enforcer for the tests, red-queen to attack the tests with adversarial cases, and architectural-drift to ' +
-  'keep files under 1000 lines. Load the specialist when the change needs it: async-rust-reviewer (tokio, async), ' +
-  'proof-to-implementation then proof-writer, verus, kani, flux-rs, loom, miri, rust-fuzzer (proofs and fuzzing), ' +
-  'fjall (storage), scott-ddd-refactor (DDD), moon-v2 (CI). Before submitting, load qa-enforcer and run every gate ' +
-  'and verification command the plan names, then evidence-packaging (formal-verifier when proofs changed) to record ' +
-  'what each command proved. Follow the repository AGENTS.md gates. Production code has no unwrap or panic; every ' +
-  'claim needs a test.';
+  'Implement the approved contract to the standard review enforces: load functional-rust and holzman-rust. Load ' +
+  'test-writer and write every test the plan names, each able to fail on a plausible bug. Add context skills only ' +
+  'when the change needs them: async-rust-reviewer, proof-to-implementation then proof-writer, verus, kani, flux-rs, ' +
+  'loom, miri, rust-fuzzer, fjall, moon-v2. Run every gate and verification command the plan names; follow AGENTS.md ' +
+  'gates. No unwrap or panic in production code. Back from review with changes requested: fix every Blocking ' +
+  'finding in the pull request review and push to the same branch. After opening or updating the pull request you ' +
+  'must report outcome "review"; a run that ends without it leaves the card parked.';
 
 const PLAN_OBJECTIVE =
   'The plan is done when its plan file is written and covers this card completely: the contract ' +
@@ -195,13 +194,14 @@ const PLAN_OBJECTIVE =
   'called with that file.';
 
 const REVIEW_INSTRUCTIONS =
-  'Load black-hat-reviewer, test-reviewer, truth-serum, rust-corpus-grounding, functional-rust and ' +
-  'architectural-drift. Add async-rust-reviewer, and proof-reviewer or verus-reviewer, when the change is async or ' +
-  'has proofs, and holzman-rust when it is on a hot path. Review the pull request head against the approved plan ' +
-  'and the card\'s acceptance criteria. Request changes for any unproven claim, missing test, unwrap or panic in ' +
-  'production code, or failed gate. Record the verdict with factory_record_review_verdict on the head SHA you ' +
-  'reviewed; that call is required before any outcome. Request changes: record it, then report outcome "changes" ' +
-  'so the card returns to Building. Approve only when every check passes: record approve and report no outcome.';
+  'Load functional-rust and holzman-rust (the code standard), test-reviewer (tests must catch plausible bugs, not ' +
+  'restate the code) and black-hat-reviewer (parity with the approved contract, evidence for every claim). Add ' +
+  'context skills when the change needs them: async-rust-reviewer, proof-reviewer or verus-reviewer. Review the ' +
+  'pull request head against the approved plan and acceptance criteria; run the tests and mutate the changed logic ' +
+  'at least once. Request changes for any unproven claim, a test a mutation survives, unwrap or panic in production ' +
+  'code, or a failed gate. Record the verdict with factory_record_review_verdict on the head SHA you reviewed; that ' +
+  'call is required before any outcome. Request changes: record it, then report outcome "changes" so the card ' +
+  'returns to Building. Approve only when every check passes: record approve and report no outcome.';
 
 const REVIEW_OBJECTIVE =
   'Done when this pull request head has been reviewed and factory_record_review_verdict has been called for ' +
@@ -315,6 +315,29 @@ async function ensureRepository(projectId: string, base: Connection): Promise<vo
   log(`repository: JJ setup set on ${projectId}`);
 }
 
+interface IntakeRoute {
+  id: string;
+  name: string;
+  enabled: boolean;
+  revision: number;
+}
+
+/** Turns off the routes that would file this lane's pull requests on the other lane too. */
+async function ensureAuthoredPullRequestsOnly(projectId: string): Promise<void> {
+  const { intakeRoutes } = await api<{ intakeRoutes: IntakeRoute[] }>(
+    'GET',
+    `/web/factory/projects/${projectId}/intake-routes`,
+  );
+  for (const route of intakeRoutes) {
+    if (!route.enabled || !DUPLICATE_PR_ROUTES.includes(route.name)) continue;
+    await api('PATCH', `/web/factory/projects/${projectId}/intake-routes/${route.id}`, {
+      enabled: false,
+      expectedRevision: route.revision,
+    });
+    log(`intake: "${route.name}" disabled on ${projectId}`);
+  }
+}
+
 /** Lanes whose model Factory can run now, each with its project ready. */
 async function readyLanes(): Promise<{ lane: Lane; projectId: string }[]> {
   const { models } = await api<{ models: { id: string }[] }>('GET', '/web/config/models');
@@ -348,6 +371,7 @@ async function readyLanes(): Promise<{ lane: Lane; projectId: string }[]> {
     }
     await ensureRepository(project.id, base);
     await ensureUnattendedBoard(project.id);
+    await ensureAuthoredPullRequestsOnly(project.id);
     ready.push({ lane, projectId: project.id });
   }
   return ready;
@@ -403,6 +427,10 @@ async function createCard(projectId: string, bead: Bead): Promise<CardRef> {
     title: `[${bead.id}] ${bead.title}`.slice(0, 500),
     description: cardDescription(bead),
     board: 'work',
+    // Factory files a builder's pull request on the card that authored it only when that card has
+    // a source of its own (a source-less card would become a pull-request card); without one every
+    // build's pull request lands on a separate card and the bead card parks in Building.
+    externalSource: { integrationId: 'beads', type: 'issue', externalId: `beads:${bead.id}` },
   });
   return workItem;
 }
@@ -461,24 +489,6 @@ async function settle(beadId: string, card: Card, state: FeederState, onWrite: (
   }
 }
 
-/**
- * Moves a cloud lane's implementation card back to the local lanes: cancels the
- * card (stopping its session) and reopens the bead for the next dispatch.
- */
-async function requeue(projectId: string, beadId: string, card: Card, state: FeederState): Promise<void> {
-  await api('POST', `/web/factory/projects/${projectId}/work-items/${card.id}/transition`, {
-    board: 'work',
-    stage: 'canceled',
-    expectedRevision: card.revision,
-    requestId: randomUUID(),
-    cause: `velvet feeder: implementation of ${beadId} runs on local models`,
-  });
-  await releaseClaim(beadId);
-  await bd('comments', 'add', beadId, `Factory card "${card.title}" ran implementation on a cloud model; canceled and requeued to a local lane.`);
-  state.settled[card.id] = 'requeued';
-  log(`${beadId}: requeued from cloud card ${card.id}`);
-}
-
 async function pass(state: FeederState): Promise<void> {
   let wrote = false;
   try {
@@ -510,12 +520,6 @@ async function dispatchPass(state: FeederState, onWrite: () => void): Promise<vo
     const cards = await beadCards(projectId);
     cardsByLane.set(lane.key, cards);
     for (const [beadId, card] of cards) {
-      // Cloud lanes keep only review work: implementation goes back to a local lane.
-      if (!lane.implements && !state.settled[card.id] && card.stages.some(stage => IMPLEMENT_STAGES.includes(stage))) {
-        onWrite();
-        await requeue(projectId, beadId, card, state);
-      }
-      if (state.settled[card.id] === 'requeued') continue;
       carded.add(beadId);
       await settle(beadId, card, state, onWrite);
     }
@@ -523,7 +527,6 @@ async function dispatchPass(state: FeederState, onWrite: () => void): Promise<vo
 
   const queue = (await readyBeads()).filter(bead => !carded.has(bead.id));
   for (const { lane, projectId } of lanes) {
-    if (!lane.implements) continue;
     const cards = [...cardsByLane.get(lane.key)!.entries()];
     let free = LANE_SLOTS - cards.filter(([, card]) => card.stages.some(stage => ACTIVE_STAGES.includes(stage))).length;
     // A card left in Intake by a failed move goes first: its bead is already claimed.
