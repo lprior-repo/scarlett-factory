@@ -1,4 +1,4 @@
-//! Split the joined metadata of a GitHub or GitLab card, writing only facts the PATCH changed.
+//! Split joined card metadata, writing only provider facts the PATCH changed.
 
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
@@ -69,15 +69,24 @@ impl MetadataPatch {
 enum Provider {
     GitHub,
     GitLab,
+    Jira,
+    Linear,
+    IncidentIo,
+    Slack,
+    Custom,
 }
 
 pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<MetadataPatch> {
     let integration = source["integration_id"].as_str()?;
     let kind = source["source_type"].as_str()?;
     let provider = match (integration, kind) {
-        ("github", "issue" | "pull-request") => Provider::GitHub,
-        ("gitlab", "issue" | "pull-request") => Provider::GitLab,
-        _ => return None,
+        (_, "slack-thread") | ("slack", _) => Provider::Slack,
+        ("github", _) => Provider::GitHub,
+        ("gitlab", _) => Provider::GitLab,
+        ("jira", _) => Provider::Jira,
+        ("linear", _) => Provider::Linear,
+        ("incidentio", _) => Provider::IncidentIo,
+        _ => Provider::Custom,
     };
     let url = source["url"].as_str();
     let mut joined = board["metadata"].as_object().cloned().unwrap_or_default();
@@ -116,15 +125,15 @@ pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<Me
     if before_key != after_key {
         patch.key = Some(after_key);
     }
-    let after_state = state(after);
-    if state(&joined) != after_state {
+    let after_state = provider.state(after);
+    if provider.state(&joined) != after_state {
         patch.state = Some(after_state.map(str::to_owned));
     }
     if !labels(&joined).eq(labels(after)) {
         patch.labels = Some(labels(after).map(str::to_owned).collect());
     }
-    let author = text(after.get("author"));
-    if text(joined.get("author")) != author {
+    let author = provider.author(after);
+    if provider.author(&joined) != author {
         patch.author = Some(author.map(str::to_owned));
     }
     let board = next.map_or(Value::Null, |mut metadata| {
@@ -136,14 +145,6 @@ pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<Me
         board,
         source: patch,
     })
-}
-
-fn state(metadata: &Map<String, Value>) -> Option<&str> {
-    if metadata.get("merged").and_then(Value::as_bool) == Some(true) {
-        Some("merged")
-    } else {
-        text(metadata.get("state"))
-    }
 }
 
 fn labels(metadata: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -197,6 +198,40 @@ impl Provider {
                 }
                 number_key(separator, metadata.get(field))
             }
+            Self::Jira => text(metadata.get("identifier"))
+                .or_else(|| text(metadata.get("key")))
+                .map(str::to_owned),
+            Self::Linear | Self::IncidentIo | Self::Custom => {
+                text(metadata.get("identifier")).map(str::to_owned)
+            }
+            Self::Slack => None,
+        }
+    }
+
+    fn state(self, metadata: &Map<String, Value>) -> Option<&str> {
+        let shared = || text(metadata.get("state"));
+        match self {
+            Self::GitHub | Self::GitLab
+                if metadata.get("merged").and_then(Value::as_bool) == Some(true) =>
+            {
+                Some("merged")
+            }
+            Self::Linear => text(metadata.get("linearState")).or_else(shared),
+            Self::IncidentIo => text(metadata.get("incidentioState")).or_else(shared),
+            Self::Slack => None,
+            _ => shared(),
+        }
+    }
+
+    fn author(self, metadata: &Map<String, Value>) -> Option<&str> {
+        let author = text(metadata.get("author"));
+        let creator = || text(metadata.get("creator"));
+        match self {
+            Self::Jira | Self::IncidentIo => author.or_else(creator),
+            Self::Linear => author
+                .or_else(creator)
+                .or_else(|| text(metadata.get("linearCreator"))),
+            _ => author,
         }
     }
 }

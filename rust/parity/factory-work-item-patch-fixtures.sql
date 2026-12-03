@@ -100,31 +100,31 @@ ON CONFLICT (id) DO NOTHING;
 
 -- Provider metadata fixtures: attached predates origin, and its row must not change.
 DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.work_item.updated'
-  AND (targets::jsonb -> 0 ->> 'id') ~ '^72000000-0000-4000-8000-00000000008[1-4]$';
+  AND (targets::jsonb -> 0 ->> 'id') ~ '^72000000-0000-4000-8000-00000000008[1-46-9a]$';
 DELETE FROM factory_work_item_sources WHERE org_id = 'local'
-  AND id::text ~ '^73000000-0000-4000-8000-00000000008[1-5]$';
+  AND id::text ~ '^73000000-0000-4000-8000-00000000008[1-9a]$';
 DELETE FROM factory_board_items WHERE org_id = 'local'
-  AND id::text ~ '^72000000-0000-4000-8000-00000000008[1-4]$';
+  AND id::text ~ '^72000000-0000-4000-8000-00000000008[1-46-9a]$';
 DELETE FROM factory_work_items WHERE org_id = 'local'
-  AND id::text ~ '^71000000-0000-4000-8000-00000000008[1-4]$';
+  AND id::text ~ '^71000000-0000-4000-8000-00000000008[1-46-9a]$';
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, description, revision, created_at, updated_at)
-SELECT ('71000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
+SELECT ('71000000-0000-4000-8000-00000000008' || to_hex(n))::uuid, 'local',
   'a1000000-0000-4000-8000-000000000001', 'Metadata fixture ' || n, 'Before', 4, '2026-01-10', '2026-01-10'
-FROM generate_series(1, 4) AS n;
+FROM generate_series(1, 10) AS n WHERE n <> 5;
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
   stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
-SELECT ('72000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
-  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || n,
+SELECT ('72000000-0000-4000-8000-00000000008' || to_hex(n))::uuid, 'local',
+  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || to_hex(n),
   'work', '["planning"]', '[]', '{}',
   CASE WHEN n = 1 THEN '{"keep":true,"opaque":"preserve","factoryPullRequestReconciliation":"open"}'::jsonb
        ELSE '{"keep":true}'::jsonb END,
   7, 'local', '2026-01-10', '2026-01-10', '2026-01-10'
-FROM generate_series(1, 4) AS n;
+FROM generate_series(1, 10) AS n WHERE n <> 5;
 INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider,
   integration_id, source_type, external_id, source_key, url, key, state, author, labels, metadata, role, revision,
   synced_at, created_at, updated_at)
-SELECT ('73000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
-  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || work,
+SELECT ('73000000-0000-4000-8000-00000000008' || to_hex(n))::uuid, 'local',
+  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || to_hex(work),
   provider, provider, kind, kind || ':patch-' || n, provider || ':' || kind || ':patch-' || n,
   url, key, state, author, '["old"]', metadata::jsonb, role, 3,
   '2026-01-10', CASE WHEN role = 'attached' THEN '2026-01-09' ELSE '2026-01-10' END::timestamptz, '2026-01-10'
@@ -139,6 +139,16 @@ FROM (VALUES
   (4, 4, 'gitlab', 'pull-request', 'https://gitlab.example/group/sub/project/-/merge_requests/7/diffs',
     'stored-mr-key', 'opened', NULL, '{"gitlabMergeRequestIid":7,"state":"opened","labels":["old"]}', 'origin'),
   (5, 1, 'gitlab', 'issue', NULL, 'attached-key', 'closed', 'attached-author',
-    '{"identifier":"attached-key","labels":["old"],"sentinel":"unchanged"}', 'attached')
+    '{"identifier":"attached-key","labels":["old"],"sentinel":"unchanged"}', 'attached'),
+  (6, 6, 'jira', 'issue', NULL, 'ENG-3', 'open', 'old-author',
+    '{"identifier":"ENG-3","key":"ENG-3","state":"open","author":"old-author","labels":["old"]}', 'origin'),
+  (7, 7, 'linear', 'issue', NULL, 'APP-8', 'open', 'old-author',
+    '{"identifier":"APP-8","linearState":"open","author":"old-author","labels":["old"]}', 'origin'),
+  (8, 8, 'incidentio', 'incident', NULL, 'INC-6', 'open', 'old-author',
+    '{"identifier":"INC-6","incidentioState":"open","author":"old-author","source":"initial","labels":["old"]}', 'origin'),
+  (9, 9, 'github', 'slack-thread', NULL, 'unchanged-key', 'unchanged-state', 'old-author',
+    '{"state":"old","author":"old-author","labels":["old"]}', 'origin'),
+  (10, 10, 'fixture-custom', 'issue', NULL, 'CUSTOM-1', 'open', 'old-author',
+    '{"identifier":"CUSTOM-1","state":"open","author":"old-author","labels":["old"]}', 'attached')
 ) AS fixture(n, work, provider, kind, url, key, state, author, metadata, role);
 COMMIT;

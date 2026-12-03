@@ -376,6 +376,39 @@ check_source_metadata() {
     card_snapshot "${prefix}4" > "$root/$mode.gitlab-pull.json"
     jq -e '.sources[0].key == "stored-mr-key" and .sources[0].state == "merged" and
         .sources[0].revision == 4 and .card.revision == 7' "$root/$mode.gitlab-pull.json"
+
+    patch "$mode" jira "${prefix}6" \
+        '{"metadata":{"identifier":"","key":"ENG-4","author":null,"creator":"jira-creator","state":"closed","merged":true}}' 200
+    card_snapshot "${prefix}6" > "$root/$mode.jira.json"
+    jq -e '.card.metadata == {keep:true,merged:true} and .card.revision == 8 and
+        (.sources[0] | .revision == 4 and .key == "ENG-4" and .author == "jira-creator" and .state == "closed" and
+        (.metadata | has("merged") | not))' "$root/$mode.jira.json"
+
+    patch "$mode" linear "${prefix}7" \
+        '{"metadata":{"identifier":null,"linearState":"completed","state":"otherwise","author":"","creator":"","linearCreator":"linear-user"}}' 200
+    card_snapshot "${prefix}7" > "$root/$mode.linear.json"
+    jq -e '.sources[0] | .revision == 4 and .key == null and .author == "linear-user" and .state == "completed"' \
+        "$root/$mode.linear.json"
+
+    patch "$mode" incidentio "${prefix}8" \
+        '{"metadata":{"identifier":"INC-7","incidentioState":"resolved","state":"otherwise","author":null,"creator":"incident-user","source":{"ticket":"external"}}}' 200
+    card_snapshot "${prefix}8" > "$root/$mode.incidentio.json"
+    jq -e '.sources[0] | .revision == 4 and .key == "INC-7" and .author == "incident-user" and .state == "resolved" and
+        .metadata.source == {ticket:"external"}' "$root/$mode.incidentio.json"
+
+    patch "$mode" slack-thread "${prefix}9" \
+        '{"metadata":{"githubIssueNumber":123,"identifier":"ignored-key","state":"ignored-state","author":"thread-user"}}' 200
+    card_snapshot "${prefix}9" > "$root/$mode.slack-thread.json"
+    jq -e '.card.metadata == {keep:true,githubIssueNumber:123} and
+        (.sources[0] | .revision == 4 and .key == "unchanged-key" and .state == "unchanged-state" and .author == "thread-user")' \
+        "$root/$mode.slack-thread.json"
+
+    patch "$mode" custom-attached-only "${prefix}a" \
+        '{"metadata":{"identifier":"CUSTOM-2","state":"archived","author":"","creator":"not-an-author","merged":true}}' 200
+    card_snapshot "${prefix}a" > "$root/$mode.custom-attached-only.json"
+    jq -e '.card.metadata == {keep:true,merged:true} and (.sources[0] |
+        .role == "attached" and .revision == 4 and .key == "CUSTOM-2" and .author == null and .state == "archived")' \
+        "$root/$mode.custom-attached-only.json"
 }
 
 for mode in original native; do
@@ -461,7 +494,8 @@ for step in before title repeat clear source merge null rollback race; do
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
-for step in github-source-only github-repeat github-clear gitlab-mixed gitlab-url-fallback github-pull gitlab-pull; do
+for step in github-source-only github-repeat github-clear gitlab-mixed gitlab-url-fallback github-pull gitlab-pull \
+    jira linear incidentio slack-thread custom-attached-only; do
     filter='.workItem |= (del(.updatedAt, .changedAt) | .workItem |=
         (del(.syncedAt) | .sources |= map(del(.syncedAt, .updatedAt))))'
     diff -u <(jq -S "$filter" "$root/original.$step.body") <(jq -S "$filter" "$root/native.$step.body")
