@@ -17,9 +17,8 @@ use super::factory_metrics_storage::{
 };
 use super::factory_projects::is_uuid;
 
-const DECISIONS: &str = "SELECT id::text, evaluation_id, work_item_id, decision, status, attempts, \
-    COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at \
-    FROM factory_deferred_decisions WHERE org_id = ";
+pub(super) const DECISION_COLUMNS: &str = "id::text, evaluation_id, work_item_id, decision, status, attempts, \
+    COALESCE(failure_occurrence, 0) AS failure_occurrence, failure_code, last_error, created_at, updated_at, completed_at";
 const CARDS: &str = "SELECT b.id::text, b.stage_history, w.id IS NOT NULL AS has_work, \
     (COALESCE(b.board, 'work') IN ('work', 'review')) AS built_in_work, \
     (b.board = 'review' OR (b.board IS NULL AND source.source_type = 'pull-request')) IS TRUE AS alias_review \
@@ -54,10 +53,10 @@ pub(super) enum ReadError {
 }
 
 #[derive(sqlx::FromRow)]
-struct Decision {
-    id: String,
+pub(super) struct Decision {
+    pub(super) id: String,
     evaluation_id: String,
-    work_item_id: Option<String>,
+    pub(super) work_item_id: Option<String>,
     decision: Value,
     status: String,
     attempts: i32,
@@ -161,15 +160,7 @@ pub(super) async fn read(
     let Some(query) = DecisionQuery::parse(pairs) else {
         return Ok(Read::InvalidCursor);
     };
-    if split_migration_pending_on(&mut tx, org, project).await? {
-        return Ok(Read::NeedsMigration);
-    }
-    match require_seeded_work(&mut *tx, org, project).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::UnsupportedBoard) => return Ok(Read::NeedsMigration),
-        Err(error) => return Err(ReadError::Board(error)),
-    }
-    if review_board_in_use(&mut *tx, org, project).await? {
+    if !stored_projection_ready(&mut tx, org, project).await? {
         return Ok(Read::NeedsMigration);
     }
 
@@ -187,13 +178,7 @@ pub(super) async fn read(
         .iter()
         .any(|row| row.skill_card().is_some() || row.transition_to_work().is_some());
     let roles = if needs_roles {
-        sqlx::query_as::<_, (String, String)>(PHASE_ROLES)
-            .bind(org)
-            .bind(project)
-            .fetch_all(&mut *tx)
-            .await?
-            .into_iter()
-            .collect::<HashMap<_, _>>()
+        work_roles(&mut tx, org, project).await?
     } else {
         HashMap::new()
     };
@@ -254,13 +239,44 @@ pub(super) async fn read(
     })?))
 }
 
+pub(super) async fn stored_projection_ready(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, ReadError> {
+    if split_migration_pending_on(connection, org, project).await? {
+        return Ok(false);
+    }
+    match require_seeded_work(&mut *connection, org, project).await {
+        Ok(()) => Ok(!review_board_in_use(connection, org, project).await?),
+        Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
+        Err(error) => Err(ReadError::Board(error)),
+    }
+}
+
+pub(super) async fn work_roles(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<HashMap<String, String>, sqlx::Error> {
+    Ok(sqlx::query_as::<_, (String, String)>(PHASE_ROLES)
+        .bind(org)
+        .bind(project)
+        .fetch_all(connection)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 async fn decision_rows(
     connection: &mut PgConnection,
     org: &str,
     project: &str,
     query: &DecisionQuery<'_>,
 ) -> Result<Vec<Decision>, sqlx::Error> {
-    let mut sql = QueryBuilder::<Postgres>::new(DECISIONS);
+    let mut sql = QueryBuilder::<Postgres>::new("SELECT ");
+    sql.push(DECISION_COLUMNS)
+        .push(" FROM factory_deferred_decisions WHERE org_id = ");
     sql.push_bind(org)
         .push(" AND factory_project_id = ")
         .push_bind(project);
@@ -304,6 +320,36 @@ impl Decision {
             return None;
         }
         self.field("stage")
+    }
+
+    pub(super) fn needs_work_role(&self) -> bool {
+        self.field("role").is_none() && self.transition_to_work().is_some()
+    }
+
+    pub(super) fn audit_metadata(&self) -> impl Serialize + '_ {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Metadata<'a> {
+            decision_id: &'a str,
+            effect: WireText<'a>,
+        }
+        Metadata {
+            decision_id: &self.id,
+            effect: WireText(self.field("type").unwrap_or("unknown"), 64),
+        }
+    }
+
+    pub(super) fn action_response(
+        &self,
+        roles: &HashMap<String, String>,
+    ) -> Result<Vec<u8>, serde_json::Error> {
+        #[derive(Serialize)]
+        struct Response<'a> {
+            decision: Summary<'a>,
+        }
+        serde_json::to_vec(&Response {
+            decision: self.summary(roles, false),
+        })
     }
 
     fn summary<'a>(&'a self, roles: &'a HashMap<String, String>, overtaken: bool) -> Summary<'a> {

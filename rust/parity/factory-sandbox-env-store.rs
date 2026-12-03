@@ -1,11 +1,11 @@
 //! Scoped writes to the installed Factory sandbox-env and revision tables.
 
-use axum::http::{HeaderMap, header};
-use serde_json::{Map, Value, json};
+use axum::http::HeaderMap;
+use serde_json::{Map, json};
 use sqlx::{PgPool, PgTransaction};
 
 use super::{
-    factory_js_text, factory_sandbox_env_input::AppliesTo, factory_sandbox_env_read::SandboxEnv,
+    factory_audit_write, factory_sandbox_env_input::AppliesTo, factory_sandbox_env_read::SandboxEnv,
 };
 
 pub(super) enum Command<'a> {
@@ -161,35 +161,23 @@ async fn audit(
     action: &str,
     applies: Option<AppliesTo>,
     headers: &HeaderMap,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), factory_audit_write::Error> {
     let targets = json!([{ "type": "sandbox_env", "id": scope.name, "name": scope.name }]);
     let mut metadata = Map::new();
     if let Some(applies) = applies {
         metadata.insert("appliesTo".to_owned(), json!(applies.wire()));
     }
-    metadata.insert("__actorProfile".to_owned(), json!({ "name": "Local user" }));
-    let mut context = Map::new();
-    if let Some(location) = headers
-        .get("x-forwarded-for")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.split(',').next())
-        .map(|h| h.trim_matches(factory_js_text::is_whitespace))
-        .filter(|h| !h.is_empty())
-    {
-        context.insert("location".to_owned(), json!(location));
-    }
-    if let Some(user_agent) = headers
-        .get(header::USER_AGENT)
-        .and_then(|h| h.to_str().ok())
-        .filter(|h| !h.is_empty())
-    {
-        context.insert("userAgent".to_owned(), json!(user_agent));
-    }
-    sqlx::query(
-        "INSERT INTO audit_events \
-            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
-         VALUES (gen_random_uuid(), $1, $2, 'human', $3, $4, $5, $6, $7, date_trunc('milliseconds', statement_timestamp()))",
-    ).bind(scope.org).bind(scope.actor).bind(action).bind(targets).bind(Value::Object(metadata))
-        .bind(scope.project).bind(Value::Object(context)).execute(pool).await?;
-    Ok(())
+    factory_audit_write::record(
+        pool,
+        factory_audit_write::Event {
+            org: scope.org,
+            actor: scope.actor,
+            project: scope.project,
+            action,
+            targets,
+            metadata,
+        },
+        headers,
+    )
+    .await
 }

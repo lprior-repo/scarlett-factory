@@ -121,6 +121,7 @@ cp rust/parity/factory-attention-query.rs rust/app/src/units/factory_attention_q
 cp rust/parity/attention-page-inputs.jsonl rust/app/src/units/
 cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
+cp rust/parity/factory-audit-write.rs rust/app/src/units/factory_audit_write.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
@@ -130,6 +131,7 @@ cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_act
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
 cp rust/parity/factory-decision-attention.rs rust/app/src/units/factory_decision_attention.rs
 cp rust/parity/factory-decision-attention-sql.rs rust/app/src/units/factory_decision_attention_sql.rs
+cp rust/parity/factory-decision-dismiss.rs rust/app/src/units/factory_decision_dismiss.rs
 cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
 cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
 cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
@@ -273,7 +275,17 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-decision-list.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The shipped Factory and Rust matched all 16 cases without normalization. The candidate served them in native-only mode with zero fallback. The replay covers status filters, default and capped pages, equal timestamps, cursor validation and millisecond rounding, failed decision summaries, and refusal for foreign and malformed project IDs. It exercises a migrated, seeded Work board under loopback auth, not legacy Review projections or approval, cancellation, and retry mutations.
+The shipped Factory and Rust matched all 16 cases without normalization. The candidate served them in native-only mode with zero fallback. The replay covers status filters, default and capped pages, equal timestamps, cursor validation and millisecond rounding, failed decision summaries, and refusal for foreign and malformed project IDs. It exercises reads on a migrated, seeded Work board, not legacy Review projections.
+
+### Factory decision dismissal
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-decision-dismiss.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only candidate matched six refusal recordings without fallback. The ordered replay also compared linked and unlinked decision responses, repeated dismissals, concurrent requests with one winner, and audit and receipt rows in PostgreSQL. Forced receipt deletion failure rolled back the dismissal. This covers persisted proposals in migrated Work projects under loopback auth; approval, retry, and live runner behavior are separate.
 
 ### Factory intake history
 

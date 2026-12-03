@@ -9,6 +9,7 @@ mod factory_attention_page;
 mod factory_attention_query;
 mod factory_attention_receipts;
 mod factory_audit_read;
+mod factory_audit_write;
 mod factory_board_cursors;
 mod factory_board_delete;
 mod factory_board_reads;
@@ -18,6 +19,7 @@ mod factory_card_activity_read;
 mod factory_card_search;
 mod factory_decision_attention;
 mod factory_decision_attention_sql;
+mod factory_decision_dismiss;
 mod factory_decision_list;
 mod factory_decision_query;
 mod factory_disabled_integrations;
@@ -870,6 +872,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/decisions",
             any(decisions_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/decisions/{decision_id}/dismiss",
+            any(factory_decision_dismiss::handle),
         )
         .route(
             "/web/factory/projects/{id}/attention",

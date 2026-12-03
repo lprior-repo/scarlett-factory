@@ -54,16 +54,16 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Intake | 15 | 1 | 14 |
 | Work items and sessions | 12 | 4 | 8 |
 | Runs and automations | 2 | 0 | 2 |
-| Decisions and run queue | 5 | 2 | 3 |
+| Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 1 | 3 |
-| **Total** | **66** | **28** | **38** |
+| **Total** | **66** | **29** | **37** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.
 
-The [decision list replay](parity/README.md#factory-decision-list) matched 16 cases with zero fallback in native-only mode. It covers migrated Work board reads; legacy Review projections and decision mutations are not verified by this replay.
+The [decision list replay](parity/README.md#factory-decision-list) matched 16 cases with zero fallback in native-only mode. The [dismissal replay](parity/README.md#factory-decision-dismissal) matched six refusal cases and compared successful dismissals, audit and receipt effects, and atomic rollback against the original. Both cover migrated Work projects, not legacy Review projections or a live dispatcher.
 
 The [sandbox environment replay](parity/README.md#sandbox-environment-variables) matched 21 native-only HTTP cases and verified persisted changes, audits, revisions, and ciphertext compatibility. The [attention receipt replay](parity/README.md#factory-attention-receipts) matched nine native-only recordings and compared the full receipt lifecycle against PostgreSQL. These are lab profiles, not proof of live workspace refresh or parked agent handling.
 
