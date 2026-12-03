@@ -1,14 +1,21 @@
-//! Read-only refusals for revision-checked board removal in the quiescent lab.
-//! Successful deletes stay with the service that owns the compiled board cache and audits.
+//! Revision-checked removal of a stored custom board and its target intake routes.
 
-use axum::http::StatusCode;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use crate::original::{self, Original};
+
+use super::factory_audit_write::{self, Event};
+use super::factory_intake_order_store::{forget_derived_order, lock_order};
+use super::factory_intake_registry::bump_definition_version;
 use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
 use super::factory_js_text::parse_expected_revision;
 use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
+use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
 
 const WORK_KEY: &str = "work";
 const REVIEW_KEY: &str = "review";
@@ -31,29 +38,73 @@ const INTAKE_READY: &str = "SELECT EXISTS (SELECT 1 FROM factory_intake_route_lo
     WHERE org_id = $1 AND factory_project_id = $2 AND jsonb_typeof(seeded_defaults::jsonb) = 'array' \
         AND seeded_defaults::jsonb ?& $3)";
 
-pub(super) struct Refusal {
-    pub status: StatusCode,
-    pub body: Value,
+struct Refusal {
+    status: StatusCode,
+    body: Value,
 }
 
-fn refuse(status: StatusCode, body: Value) -> Option<Refusal> {
-    Some(Refusal { status, body })
+enum Preflight {
+    Refuse(Refusal),
+    Delegate,
+    Ready(i64),
+}
+
+fn refuse(status: StatusCode, body: Value) -> Preflight {
+    Preflight::Refuse(Refusal { status, body })
+}
+
+pub(super) async fn handle(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    original: Original,
+    request: Request,
+) -> Response {
+    let Some(query) = query_pairs(&request) else {
+        return original::proxy(State(original), request).await;
+    };
+    let expected = query
+        .iter()
+        .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
+    let native = matches!(original, Original::Disabled);
+    let headers = request.headers();
+    match preflight(pool, "local", project, key, expected, native).await {
+        Ok(Preflight::Refuse(refusal)) => native_json(refusal.status, refusal.body, headers),
+        Ok(Preflight::Ready(expected)) => match delete(pool, "local", project, key, expected).await
+        {
+            Ok(Ok(removed)) => {
+                audit(pool, project, key, removed, headers).await;
+                let mut response = StatusCode::NO_CONTENT.into_response();
+                add_cors(headers, response.headers_mut());
+                response
+            }
+            Ok(Err(refusal)) => native_json(refusal.status, refusal.body, headers),
+            Err(error) => internal(error, headers),
+        },
+        Ok(Preflight::Delegate) => original::proxy(State(original), request).await,
+        Err(error) if native => internal(error, headers),
+        Err(error) => {
+            eprintln!("Native board delete refusal fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
 }
 
 /// The caller authenticates the local organization administrator before invoking this.
-pub(super) async fn refusal(
+async fn preflight(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
     board_key: &str,
     expected_revision: Option<&str>,
-) -> Result<Option<Refusal>, sqlx::Error> {
+    native: bool,
+) -> Result<Preflight, sqlx::Error> {
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
     }
     if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
         // The project lookup uses UUID, but the vendor scopes the board by the raw text.
-        return Ok(None);
+        return Ok(Preflight::Delegate);
     }
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -74,7 +125,7 @@ pub(super) async fn refusal(
         ));
     }
     if board_key == REVIEW_KEY {
-        return Ok(None);
+        return Ok(Preflight::Delegate);
     }
     if board_key == WORK_KEY {
         return Ok(refuse(
@@ -104,7 +155,7 @@ pub(super) async fn refusal(
         ));
     };
     if split_migration_pending_on(&mut tx, org_id, project_id).await? {
-        return Ok(None);
+        return Ok(Preflight::Delegate);
     }
     let (cards, unsupported): (i64, bool) = sqlx::query_as(CENSUS)
         .bind(org_id)
@@ -113,7 +164,7 @@ pub(super) async fn refusal(
         .fetch_one(&mut *tx)
         .await?;
     if unsupported {
-        return Ok(None);
+        return Ok(Preflight::Delegate);
     }
     if cards > 0 {
         return Ok(refuse(
@@ -125,8 +176,11 @@ pub(super) async fn refusal(
             }),
         ));
     }
+    if native {
+        return Ok(Preflight::Ready(expected));
+    }
     if current == expected {
-        return Ok(None);
+        return Ok(Preflight::Delegate);
     }
     let intake_ready: bool = sqlx::query_scalar(INTAKE_READY)
         .bind(org_id)
@@ -134,13 +188,143 @@ pub(super) async fn refusal(
         .bind(DEFAULT_INTAKE_ROUTE_KEYS)
         .fetch_one(&mut *tx)
         .await?;
-    Ok(intake_ready.then(|| Refusal {
+    Ok(if intake_ready {
+        Preflight::Refuse(stale(board_key, current, expected))
+    } else {
+        Preflight::Delegate
+    })
+}
+
+fn stale(key: &str, current: i64, expected: i64) -> Refusal {
+    Refusal {
         status: StatusCode::CONFLICT,
         body: json!({
             "error":"revision_mismatch",
-            "message":format!("Board \"{board_key}\" is at revision {current}, not {expected}; reload it and try again."),
+            "message":format!("Board \"{key}\" is at revision {current}, not {expected}; reload it and try again."),
         }),
-    }))
+    }
+}
+
+struct RemovedBoard {
+    name: String,
+    routes: Vec<(String, String)>,
+}
+
+async fn delete(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    key: &str,
+    expected: i64,
+) -> Result<Result<RemovedBoard, Refusal>, sqlx::Error> {
+    // The original commits any first-use intake defaults even when the revision is stale.
+    factory_intake_bootstrap::ensure(pool, org, project).await?;
+    let mut tx = pool.begin().await?;
+    let Some((name, current)): Option<(String, i64)> = sqlx::query_as(
+        "SELECT name, revision::bigint FROM factory_boards \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3 FOR UPDATE",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(Err(Refusal {
+            status: StatusCode::NOT_FOUND,
+            body: json!({"error":"board_not_found","message":format!("Board \"{key}\" does not exist in this project.")}),
+        }));
+    };
+    if current != expected {
+        return Ok(Err(stale(key, current, expected)));
+    }
+    lock_order(&mut tx, org, project).await?;
+    sqlx::query_scalar::<_, String>(
+        "DELETE FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3 RETURNING board_key",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3")
+        .bind(org).bind(project).bind(key).execute(&mut *tx).await?;
+    let routes: Vec<(String, String)> = sqlx::query_as(
+        "WITH removed AS (
+            DELETE FROM factory_intake_routes
+            WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3
+            RETURNING id, name, position
+         ) SELECT id::text, name FROM removed ORDER BY position",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !routes.is_empty() {
+        forget_derived_order(&mut tx, org, project).await?;
+    }
+    sqlx::query(
+        "UPDATE factory_intake_route_locks SET intake_order = (
+            SELECT COALESCE(jsonb_agg(value ORDER BY pos), '[]'::jsonb)
+            FROM jsonb_array_elements(intake_order) WITH ORDINALITY AS entry(value, pos)
+            WHERE value <> to_jsonb($3::text)
+         ) WHERE org_id = $1 AND factory_project_id = $2 AND intake_order ? $3::text",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
+    bump_definition_version(&mut tx, org, project).await?;
+    tx.commit().await?;
+    Ok(Ok(RemovedBoard { name, routes }))
+}
+
+async fn audit(
+    pool: &PgPool,
+    project: &str,
+    key: &str,
+    removed: RemovedBoard,
+    headers: &HeaderMap,
+) {
+    let board = Event {
+        org: "local",
+        actor: "local",
+        project,
+        action: "factory.board.deleted",
+        targets: json!([{"type":"board","id":key,"name":removed.name}]),
+        metadata: json!({}),
+    };
+    if let Err(error) = factory_audit_write::record(pool, board, headers).await {
+        eprintln!("Native board delete audit failed: {error}");
+    }
+    for (id, name) in removed.routes {
+        let rule = Event {
+            org: "local",
+            actor: "local",
+            project,
+            action: "factory.intake_route.deleted",
+            targets: json!([{"type":"intake_route","id":id,"name":name}]),
+            metadata: json!({"boardKey":key,"cause":"board_deleted"}),
+        };
+        if let Err(error) = factory_audit_write::record(pool, rule, headers).await {
+            eprintln!("Native board delete intake audit failed: {error}");
+        }
+    }
+}
+
+fn internal(error: sqlx::Error, headers: &HeaderMap) -> Response {
+    eprintln!("Native board delete failed: {error}");
+    let message = match error.as_database_error() {
+        Some(error) => std::borrow::Cow::Borrowed(error.message()),
+        None => std::borrow::Cow::Owned(error.to_string()),
+    };
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"internal_error","message":message}),
+        headers,
+    )
 }
 
 /// The vendor's `z.string().min(1).max(128)`, which counts UTF-16 code units.

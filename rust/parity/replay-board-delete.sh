@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Run in the network-isolated lab with the project fixture loaded. Check refusals in one
-# recording, then exercise a real delete through the same front door with a warm catalog.
+# Record comparison-mode refusals, then compare original and Rust-only removal in the isolated lab.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -26,8 +25,11 @@ recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 root=$(mktemp -d "$lab/board-delete-replay.XXXXXX")
 printf 'Board delete recording: %s\n' "$root"
+wrapper=$root/native-only
+printf '#!/bin/bash\nunset SCARLETT_PARITY_COLD_BOARD_DELETES\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+chmod +x "$wrapper"
 base=
-project=a1000000-0000-4000-8000-000000000001
+project=a5100000-0000-4000-8000-000000000001
 project_path=/web/factory/projects/$project
 headers=(-H 'User-Agent: scarlett-parity-board-delete' -H 'Accept: application/json')
 server=
@@ -83,12 +85,12 @@ seed_state() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
-VALUES ('71000000-0000-4000-8000-000000000101', 'local', 'a1000000-0000-4000-8000-000000000001',
+VALUES ('71000000-0000-4000-8000-000000000101', 'local', 'a5100000-0000-4000-8000-000000000001',
         'Board delete occupied fixture', '2026-02-03T10:00:00Z', '2026-02-03T10:00:00Z')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
                                 stage_history, sessions, created_by, created_at, updated_at)
-VALUES ('72000000-0000-4000-8000-000000000101', 'local', 'a1000000-0000-4000-8000-000000000001',
+VALUES ('72000000-0000-4000-8000-000000000101', 'local', 'a5100000-0000-4000-8000-000000000001',
         '71000000-0000-4000-8000-000000000101', 'custom-occupied', '["open"]', '[]', '{}', 'local',
         '2026-02-03T10:00:00Z', '2026-02-03T10:00:00Z');
 COMMIT;
@@ -139,38 +141,121 @@ jq -e '.passed == 16 and .total == 16 and
 dump_state "$root/candidate.tsv"
 diff -u "$root/before.tsv" "$root/candidate.tsv"
 
-# A successful mutation must still update the original's live cache, as well as the database.
-audit_count() {
-    sql -c "SELECT count(*) FROM audit_events WHERE org_id = 'local' AND factory_project_id = '$project'"
-}
-audit_before=$(audit_count)
-version_before=$(sql -c "SELECT version FROM factory_board_definition_versions WHERE org_id = 'local' AND factory_project_id = '$project'")
-start_server native 4128 "$candidate"
-curl -fsS --max-time 10 "$base$project_path/boards" |
-    jq -e '[.boards[].id] | index("custom-empty") != null'
-status=$(curl -fsS --max-time 10 "${headers[@]}" -X DELETE -o "$root/success.body" \
-    -w '%{http_code}' "$base$project_path/boards/custom-empty?expectedRevision=1")
-[[ $status == 204 && ! -s $root/success.body ]]
-curl -fsS --max-time 10 "$base$project_path/boards" |
-    jq -e '[.boards[].id] | sort == ["custom-occupied", "work"]'
-stop_server
-[[ $(( $(audit_count) - audit_before )) == 3 ]]
-awk -v path="$project_path/boards/custom-empty?expectedRevision=1" '
-    index($0, "DELETE") && index($0, path) { found = 1 }
-    END { exit !found }
-' "$root/native.journal"
-sql <<SQL | grep -x t
-SELECT NOT EXISTS (SELECT 1 FROM factory_boards
-         WHERE org_id = 'local' AND factory_project_id = '$project' AND board_key = 'custom-empty')
-   AND NOT EXISTS (SELECT 1 FROM factory_board_phases
-         WHERE org_id = 'local' AND factory_project_id = '$project' AND board_key = 'custom-empty')
-   AND NOT EXISTS (SELECT 1 FROM factory_intake_routes
-         WHERE org_id = 'local' AND factory_project_id = '$project' AND board_key = 'custom-empty')
-   AND EXISTS (SELECT 1 FROM factory_intake_routes
-         WHERE org_id = 'local' AND factory_project_id = '$project' AND board_key = 'custom-occupied')
-   AND (SELECT NOT (intake_order::jsonb ? 'custom-empty') FROM factory_intake_route_locks
-         WHERE org_id = 'local' AND factory_project_id = '$project')
-   AND (SELECT version <> '$version_before' FROM factory_board_definition_versions
-         WHERE org_id = 'local' AND factory_project_id = '$project');
+sql <<'SQL'
+CREATE FUNCTION fail_delete_version_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.org_id = 'local' AND NEW.factory_project_id = 'a5100000-0000-4000-8000-000000000001' THEN
+    RAISE EXCEPTION 'board-delete parity rollback fixture';
+  END IF;
+  RETURN NEW;
+END
+$$;
 SQL
-printf 'Board refusals matched without writes; the delegated delete updated storage, audit and catalog.\n'
+
+exercise_delete() {
+    local label=$1 mode=$2
+    shift 2
+    local dir=$root/$label url status version first second ids
+    mkdir "$dir"
+    seed_state
+    sql -c "DELETE FROM audit_events WHERE org_id='local' AND factory_project_id='$project'
+        AND action IN ('factory.board.deleted','factory.intake_route.deleted')
+        AND targets->0->>'name' IN ('custom-empty','empty-a','empty-b')"
+    version=$(sql -c "SELECT version FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id='$project'")
+    ids=$(sql -c "SELECT jsonb_object_agg(name, id) FROM factory_intake_routes
+        WHERE org_id='local' AND factory_project_id='$project' AND board_key='custom-empty'")
+    start_server "$label" 4128 "$@"
+    url=$base$project_path/boards/custom-empty
+    curl -fsS --max-time 10 "${headers[@]}" "$base$project_path/boards" |
+        jq -e '[.boards[].id] | index("custom-empty") != null'
+    if [[ $mode == explicit ]]; then
+        dump_state "$dir/before-rollback"
+        sql -c 'CREATE TRIGGER fail_delete_version_fixture BEFORE UPDATE ON factory_board_definition_versions
+            FOR EACH ROW EXECUTE FUNCTION fail_delete_version_fixture()'
+        status=$(curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/rollback.body" \
+            -w '%{http_code}' "$url?expectedRevision=1")
+        [[ $status == 500 ]]
+        sql -c 'DROP TRIGGER fail_delete_version_fixture ON factory_board_definition_versions'
+        dump_state "$dir/after-rollback"
+        diff -u "$dir/before-rollback" "$dir/after-rollback"
+    else
+        sql <<SQL
+DELETE FROM factory_intake_routes WHERE org_id='local' AND factory_project_id='$project' AND board_key='work';
+UPDATE factory_intake_route_locks
+  SET seeded_defaults='[]', intake_order_origin=NULL, intake_order='["custom-empty","custom-occupied","work"]'
+  WHERE org_id='local' AND factory_project_id='$project';
+SQL
+        status=$(curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/stale.body" \
+            -w '%{http_code}' "$url?expectedRevision=2")
+        [[ $status == 409 ]]
+        [[ $(sql -c "SELECT jsonb_array_length(seeded_defaults) FROM factory_intake_route_locks
+            WHERE org_id='local' AND factory_project_id='$project'") == 13 ]]
+        [[ $(sql -c "SELECT version FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id='$project'") == "$version" ]]
+    fi
+    if [[ $mode == explicit ]]; then
+        curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/race-a.body" \
+            -w '%{http_code}' "$url?expectedRevision=1" >"$dir/race-a.status" & first=$!
+        curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/race-b.body" \
+            -w '%{http_code}' "$url?expectedRevision=1" >"$dir/race-b.status" & second=$!
+        wait "$first"
+        wait "$second"
+        [[ $(printf '%s\n' "$( <"$dir/race-a.status")" "$( <"$dir/race-b.status")" | sort) == $'204\n404' ]]
+        if [[ $( <"$dir/race-a.status") == 204 ]]; then
+            [[ ! -s $dir/race-a.body ]]
+        else
+            [[ ! -s $dir/race-b.body ]]
+        fi
+    else
+        status=$(curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/success.body" \
+            -w '%{http_code}' "$url?expectedRevision=1")
+        [[ $status == 204 && ! -s $dir/success.body ]]
+    fi
+
+    sql <<SQL >"$dir/effects.tsv"
+SELECT 'version', version <> '$version' FROM factory_board_definition_versions
+  WHERE org_id='local' AND factory_project_id='$project';
+SELECT 'board', board_key, revision, position FROM factory_boards
+  WHERE org_id='local' AND factory_project_id='$project' ORDER BY board_key;
+SELECT 'phase', board_key, phase_key, position FROM factory_board_phases
+  WHERE org_id='local' AND factory_project_id='$project' ORDER BY board_key, position;
+SELECT 'route', name, board_key, position, revision FROM factory_intake_routes
+  WHERE org_id='local' AND factory_project_id='$project' ORDER BY position, name;
+SELECT 'lock', intake_order, intake_order_origin, seeded_defaults FROM factory_intake_route_locks
+  WHERE org_id='local' AND factory_project_id='$project';
+SELECT 'audit', action, actor_id, actor_type, targets->0->>'name', metadata, context,
+       CASE WHEN action='factory.board.deleted' THEN targets->0->>'id'
+         ELSE ((targets->0->>'id') = ('$ids'::jsonb ->> (targets->0->>'name')))::text END
+  FROM audit_events WHERE org_id='local' AND factory_project_id='$project'
+    AND action IN ('factory.board.deleted','factory.intake_route.deleted')
+  ORDER BY action, targets->0->>'name';
+SQL
+    grep -Fx $'version\tt' "$dir/effects.tsv"
+    [[ $(grep -c '^audit' "$dir/effects.tsv") == 3 ]]
+    [[ $(grep -Ec $'^audit\tfactory.intake_route.deleted\t.*\ttrue$' "$dir/effects.tsv") == 2 ]]
+    if [[ $mode == explicit ]]; then
+        grep -E '^lock[[:space:]].*"custom-occupied".*[[:space:]]explicit[[:space:]]' "$dir/effects.tsv"
+    else
+        grep -E $'^lock\t\t\t\\[' "$dir/effects.tsv"
+    fi
+    if grep -E $'^(board|phase)\tcustom-empty\t|^route\t(empty-a|empty-b)\t|^lock.*"custom-empty"' "$dir/effects.tsv"; then
+        return 1
+    fi
+    grep -E $'^route\toccupied-a\tcustom-occupied\t' "$dir/effects.tsv"
+    curl -fsS --max-time 10 "${headers[@]}" "$base$project_path/boards" >"$dir/catalog.body"
+    jq -e '[.boards[].id] | sort == ["custom-occupied", "work"]' "$dir/catalog.body"
+    status=$(curl -sS --max-time 10 "${headers[@]}" -o "$dir/detail.body" -w '%{http_code}' "$url")
+    [[ $status == 404 ]]
+    stop_server
+}
+
+for mode in explicit cold-derived; do
+    exercise_delete "original-$mode" "$mode" npm --prefix "$lab" run dev
+    exercise_delete "native-$mode" "$mode" "$wrapper"
+    [[ ! -s $root/native-$mode.journal ]]
+    for artifact in effects.tsv catalog.body detail.body; do
+        cmp "$root/original-$mode/$artifact" "$root/native-$mode/$artifact"
+    done
+done
+cmp "$root/original-explicit/rollback.body" "$root/native-explicit/rollback.body"
+cmp "$root/original-cold-derived/stale.body" "$root/native-cold-derived/stale.body"
+printf 'PASS: board delete refusals, cascade, explicit and derived order, cold stale seed, concurrent delete, audit and rollback; successful Rust deletions ran without Node\n'

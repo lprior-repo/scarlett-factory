@@ -62,14 +62,14 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Environment and builds | 5 | 3 | 2 |
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
-| Boards | 7 | 3 | 4 |
+| Boards | 7 | 4 | 3 |
 | Intake | 15 | 11 | 4 |
 | Work items and sessions | 12 | 6 | 6 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **44** | **22** |
+| **Total** | **66** | **45** | **21** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -91,7 +91,7 @@ The [intake replays](parity/README.md#factory-intake-order) cover native order r
 
 The [intake dry-run replay](parity/README.md#factory-intake-dry-run) covers saved rules and unsaved drafts, the newest 200 outside items, recent filing counts, and why matching rules lost to an earlier board. It compares default-rule and order initialization for a cold project without filing cards or writing decisions or audits. The single-item tester and **Route again** are separate.
 
-The [board catalog replay](parity/README.md#factory-board-catalog-and-work-definition) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. This does not cover board writes or all browser routes.
+The [board catalog replay](parity/README.md#factory-board-catalog-and-stored-definitions) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. Separate replays compare ordinary custom board creation and removal with the original, including persisted phases, revisions, rollback and audits. Replacement, reset and the board-phase endpoint still require the original.
 
 For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/factory.js`: its `buildApiRoutes` adds auth, conditional MCP, telemetry, projects, sandbox environment, feed, audit, and connect routes as well as `assembleFactoryApiRoutes`. Follow the latter in `dist/routes/surface.js` for filesystem, config and credentials, OAuth, voice, skills, source-control sessions and settings, configured integrations and their disabled responses, intake, conditional knowledge, work items, boards, and automation runs. Trace controller and host-registered routes and server middleware separately. Record the method, path, and relevant registration/auth/readiness conditions; a handler present in Rust is not proof that every request variant avoids fallback.
 

@@ -287,10 +287,14 @@ order and audit events, concurrent attempts at the same key, and rollback on an 
 Review takeover and complex validation errors still require the original. Proxy comparison mode
 continues to send all board writes to the original rather than sharing a native writer with Node.
 
-`replay-board-delete.sh` checks read-only delete refusals on settled snapshots in the same lab. It
-sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board deletes delegate.
-Successful deletes still delegate because the original owns immediate board-cache invalidation and
-the associated audit events.
+`replay-board-delete.sh` checks delete refusals and compares successful ordinary custom board
+removal against the original. It verifies phases and target routes are removed, explicit intake
+order is pruned and derived order invalidated, a stale deletion still seeds missing defaults,
+and the board and route audits identify what was removed. It also checks simultaneous deletes and
+rollback on a late version write. Rust-only mode owns supported deletions; comparison mode leaves
+every successful delete with the original. Review still requires the original.
+`SCARLETT_PARITY_COLD_BOARD_DELETES=yes` opts comparison mode into native read-only refusals.
+Without it, all comparison-mode board deletes use the original.
 
 ### Whole-board and scoped work-item reads
 

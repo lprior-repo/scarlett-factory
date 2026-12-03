@@ -336,21 +336,30 @@ pub(super) async fn create_custom_board(
     let created = inserted.rows_affected() == 1;
     if created {
         insert_phases(&mut tx, Scope { org, project }, &board.key, &board.phases).await?;
-        sqlx::query(
-            "INSERT INTO factory_board_definition_versions \
-                 (id, org_id, factory_project_id, version, updated_at) \
-             VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
-                 date_trunc('milliseconds', statement_timestamp())) \
-             ON CONFLICT (org_id, factory_project_id) DO UPDATE \
-             SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at",
-        )
-        .bind(org)
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
+        bump_definition_version(&mut tx, org, project).await?;
     }
     tx.commit().await?;
     Ok(created)
+}
+
+pub(super) async fn bump_definition_version(
+    connection: &mut sqlx::PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_board_definition_versions \
+             (id, org_id, factory_project_id, version, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
+             date_trunc('milliseconds', statement_timestamp())) \
+         ON CONFLICT (org_id, factory_project_id) DO UPDATE \
+         SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at",
+    )
+    .bind(org)
+    .bind(project)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn registry(
