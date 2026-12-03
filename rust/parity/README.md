@@ -111,6 +111,7 @@ lab=$PWD
 mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
+cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
@@ -278,6 +279,16 @@ bash rust/parity/replay-factory-sandbox-envs.sh "$lab" "$lab" /path/to/native-ru
 The shipped Factory and the Node-free front door matched 21 metadata reads and request refusals with zero fallback. A separate lifecycle compares successful create, replacement, applicability changes, and deletion in PostgreSQL. It checks metadata-only responses, `Cache-Control: no-store`, both revision tokens, and local audit events. The original decrypts the Rust-written values. A forced revision write failure rolls back the variable without recording a success event. Without a credential key, the native route refuses PUT and PATCH before reading a body.
 
 Writes are enabled only in the isolated native-only profile with `SCARLETT_PARITY_COLD_SANDBOX_ENVS=yes`. The proof does not cover live workspace refresh, cross-replica cache invalidation, nonlocal authorization, or provider-backed build callbacks. Node remains authoritative outside the lab.
+
+### Factory attention receipts
+
+With the project fixture loaded and no other server running, run in the isolated lab:
+
+```bash
+bash rust/parity/replay-attention-receipts.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+Rust Anything matched nine stable cases with zero fallback in native-only mode. A separate ordered run checks 18 requests and PostgreSQL snapshots per runtime, including preserved read and archive timestamps, stale-decision refusals, and isolation between users and organizations. The two delegated cases (parked agent and uppercase project ID) remain outside the native slice. Bulk read is not covered.
 
 ### Audit history and stored transcripts
 

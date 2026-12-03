@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod factory_attention_receipts;
 mod factory_audit_read;
 mod factory_board_cursors;
 mod factory_board_delete;
@@ -855,6 +856,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/decisions",
             any(decisions_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/attention/{kind}/{source_id}/{occurrence}/{action}",
+            any(factory_attention_receipts::handle),
         )
         .route(
             "/web/factory/projects/{id}/run-queue",
