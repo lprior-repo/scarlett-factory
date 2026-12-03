@@ -330,27 +330,7 @@ pub(super) async fn read_order(
     drop(connection);
 
     let mut transaction = pool.begin().await?;
-    let row = sqlx::query(
-        "SELECT intake_order, intake_order_origin, intake_evaluator FROM factory_intake_route_locks \
-         WHERE org_id = $1 AND factory_project_id = $2 FOR UPDATE",
-    )
-    .bind(org)
-    .bind(project)
-    .fetch_one(&mut *transaction)
-    .await?;
-    let lock = LockRow::try_from(row)?;
-    let locked_at: DateTime<Utc> =
-        DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
-            .ok_or_else(|| database_error("current time is outside the JavaScript Date range"))?;
-    sqlx::query(
-        "UPDATE factory_intake_route_locks SET locked_at = $3 \
-         WHERE org_id = $1 AND factory_project_id = $2",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(locked_at)
-    .execute(&mut *transaction)
-    .await?;
+    let lock = lock_order(&mut transaction, org, project).await?;
     let mut keys = board_keys(&mut transaction, org, project).await?;
     let extra = registry_keys
         .iter()
@@ -380,6 +360,77 @@ pub(super) async fn read_order(
     }
     transaction.commit().await?;
     Ok(to_intake_order(lock, reconciled))
+}
+
+async fn lock_order(
+    connection: &mut sqlx::PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<LockRow, sqlx::Error> {
+    let locked_at: DateTime<Utc> =
+        DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
+            .ok_or_else(|| database_error("current time is outside the JavaScript Date range"))?;
+    sqlx::query(
+        "UPDATE factory_intake_route_locks SET locked_at = $3 \
+         WHERE org_id = $1 AND factory_project_id = $2 \
+         RETURNING intake_order, intake_order_origin, intake_evaluator",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(locked_at)
+    .fetch_one(connection)
+    .await?
+    .try_into()
+}
+
+/// Permanently switch from derived order to the caller's complete board permutation.
+pub(super) async fn set_order(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    keys: &[&str],
+    registry: &[String],
+) -> Result<bool, sqlx::Error> {
+    let mut remaining: HashSet<&str> = registry.iter().map(String::as_str).collect();
+    if keys.len() != remaining.len() || !keys.iter().all(|key| remaining.remove(key)) {
+        return Ok(false);
+    }
+    let mut transaction = pool.begin().await?;
+    lock_order(&mut transaction, org, project).await?;
+    sqlx::query(
+        "UPDATE factory_intake_route_locks SET intake_order = $3, intake_order_origin = 'explicit' \
+         WHERE org_id = $1 AND factory_project_id = $2",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(sqlx::types::Json(keys))
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(true)
+}
+
+pub(super) async fn set_evaluator(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    evaluator: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let before = lock_order(&mut transaction, org, project)
+        .await?
+        .project_evaluator;
+    sqlx::query(
+        "UPDATE factory_intake_route_locks SET intake_evaluator = $3 \
+         WHERE org_id = $1 AND factory_project_id = $2",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(evaluator)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(before)
 }
 
 #[cfg(test)]

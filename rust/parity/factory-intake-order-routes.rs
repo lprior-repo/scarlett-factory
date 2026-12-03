@@ -1,24 +1,33 @@
-//! Scarlett's local `GET /web/factory/projects/:id/intake-order` contract.
+//! Scarlett's local Factory intake order read and edit.
 
 use std::collections::HashMap;
 
 use axum::Extension;
+use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
+use super::factory_audit_write;
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{ArrivalRule, ArrivalTarget, compare};
-use super::factory_intake_order_store::read_order;
+use super::factory_intake_order_input::{OrderEdit, parse};
+use super::factory_intake_order_store::{read_order, set_evaluator, set_order};
 use super::factory_intake_registry::{RegisteredBoard, registry};
 use super::factory_intake_sample::{SampleError, sample};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original, plain_loopback_request};
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
+};
+
+const LOCAL: &str = "local";
+const BODY_LIMIT: usize = 4_718_592;
+type Reply = (StatusCode, Value);
 
 #[derive(Debug, thiserror::Error)]
 enum OrderError {
@@ -30,21 +39,26 @@ enum OrderError {
     Sample(#[from] SampleError),
     #[error("cannot read a stored intake rule: {0}")]
     RuleShape(String),
+    #[error("intake order became unavailable after updating it")]
+    Unavailable,
 }
 
-pub(super) async fn read(
+pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if request.method() == Method::PUT {
+        return update(original, storage, path, request).await;
+    }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
         return original::proxy(State(original), request).await;
     };
-    match get(&storage.pool, "local", &project).await {
+    match get(&storage.pool, LOCAL, &project).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) => {
@@ -54,22 +68,153 @@ pub(super) async fn read(
     }
 }
 
-async fn get(
+async fn update(
+    original: Original,
+    storage: ProjectReads,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if !storage.native_features
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(project)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    let pool = &storage.pool;
+    match project_exists(pool, LOCAL, &project).await {
+        Ok(true) => {}
+        Ok(false) => return native_json(StatusCode::NOT_FOUND, not_found(), request.headers()),
+        Err(error) => return write_error(error, request.headers()),
+    }
+    match split_pending(pool, LOCAL, &project).await {
+        Ok(false) => {}
+        Ok(true) => return original::proxy(State(original), request).await,
+        Err(error) => return write_error(error, request.headers()),
+    }
+    let (parts, body) = request.into_parts();
+    let reply = |status, body| native_json(status, body, &parts.headers);
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return reply(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+        );
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let Ok(value) = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_request","message":"Invalid JSON body."}),
+        );
+    };
+    let edit = match parse(&value) {
+        Ok(edit) => edit,
+        Err(message) => {
+            return reply(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error":"invalid_intake_route","message":message}),
+            );
+        }
+    };
+    match apply(pool, &project, edit, &parts.headers).await {
+        Ok((status, body)) => reply(status, body),
+        Err(error) => write_error(error, &parts.headers),
+    }
+}
+
+fn write_error(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
+    eprintln!("Native intake order update error: {error}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"Internal Server Error"}),
+        headers,
+    )
+}
+
+async fn apply(
     pool: &PgPool,
-    org: &str,
     project: &str,
-) -> Result<Option<(StatusCode, Value)>, OrderError> {
+    edit: OrderEdit<'_>,
+    headers: &HeaderMap,
+) -> Result<Reply, OrderError> {
+    let registered = registry(pool, LOCAL, project).await?;
+    ensure(pool, LOCAL, project).await?;
+    if let Some(keys) = edit.board_keys {
+        let available: Vec<_> = registered
+            .into_iter()
+            .map(|board| board.arrival.id)
+            .collect();
+        let before = read_order(pool, LOCAL, project, &available).await?;
+        if !set_order(pool, LOCAL, project, &keys, &available).await? {
+            return Ok((
+                StatusCode::CONFLICT,
+                json!({
+                    "error":"intake_order_set_mismatch",
+                    "message":"The intake order must list every board of the project exactly once; reload the boards and try again.",
+                }),
+            ));
+        }
+        audit(
+            pool,
+            project,
+            "factory.intake_order.updated",
+            json!({"before":before.board_keys,"after":keys}),
+            headers,
+        )
+        .await;
+    }
+    if let Some(evaluator) = edit.evaluator {
+        let before = set_evaluator(pool, LOCAL, project, evaluator).await?;
+        if before.as_deref() != Some(evaluator) {
+            audit(
+                pool,
+                project,
+                "factory.intake_order.evaluator_updated",
+                json!({"before":before,"after":evaluator}),
+                headers,
+            )
+            .await;
+        }
+    }
+    get(pool, LOCAL, project)
+        .await?
+        .ok_or(OrderError::Unavailable)
+}
+
+async fn audit(pool: &PgPool, project: &str, action: &str, metadata: Value, headers: &HeaderMap) {
+    let event = factory_audit_write::Event {
+        org: LOCAL,
+        actor: LOCAL,
+        project,
+        action,
+        targets: json!([{"type":"factory_project","id":project}]),
+        metadata,
+    };
+    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
+        eprintln!("Native intake order audit failed: {error}");
+    }
+}
+
+fn not_found() -> Value {
+    json!({"error":"Project not found"})
+}
+
+async fn split_pending(pool: &PgPool, org: &str, project: &str) -> Result<bool, sqlx::Error> {
+    Ok(
+        std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
+            || split_migration_pending(pool, org, project).await?,
+    )
+}
+
+async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
     if !project_exists(pool, org, project).await? {
-        return Ok(Some((
-            StatusCode::NOT_FOUND,
-            json!({"error":"Project not found"}),
-        )));
+        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
     // listShared is a split-table read. The original process still owns any in-flight legacy
     // card copying and its dry-run mode; do not silently compare against an incomplete sample.
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-        || split_migration_pending(pool, org, project).await?
-    {
+    if split_pending(pool, org, project).await? {
         return Ok(None);
     }
     let registry = registry(pool, org, project).await?;

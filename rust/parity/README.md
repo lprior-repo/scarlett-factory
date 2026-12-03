@@ -179,6 +179,7 @@ cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config
 cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
 cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
 cp rust/parity/factory-intake-order-compare.rs rust/app/src/units/factory_intake_order_compare.rs
+cp rust/parity/factory-intake-order-input.rs rust/app/src/units/factory_intake_order_input.rs
 cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
 cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
 cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
@@ -349,11 +350,19 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-intake-order.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares 24 loopback GET responses in native-only mode with no Node on the candidate's `PATH`. It covers the legacy, project, and forced evaluators, new-board placement, the 200-item comparison sample, and project isolation. It also compares persisted boards, migration markers, default routes, and intake order from a reset fixture. Reordering writes, nonlocal authorization, and legacy storage awaiting a split are outside this profile.
+The replay compares 24 loopback GET responses in native-only mode with no Node on the candidate's `PATH`. It covers the legacy, project, and forced evaluators, new-board placement, the 200-item comparison sample, and project isolation. It also compares persisted boards, migration markers, default routes, and intake order from a reset fixture.
 
 The same runner compares the local intake route list against cold and warm storage. It checks board filters, custom and retired boards, cross-board moves, malformed data outside the filtered board, and target warnings. The cold comparison ignores generated route IDs and timestamps and compares persisted bootstrap state; the warm comparison keeps exact responses.
 
 The isolated `e3100000-*` fixture is reset before each cold comparison and remains in the disposable database for inspection.
+
+For local updates in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-order-write.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+Nineteen PUT responses matched with zero fallback. The replay checks that edits name every available board once, including retired Review while it has active cards. It also verifies forced evaluator precedence, persisted order and audit metadata, and that rejected permutations or unchanged evaluators do not create audit rows. Chromium used **Save order** and showed the persisted ordering after reload. Nonlocal authorization, comparison-mode writes, and projects with legacy storage awaiting a split still use the original.
 
 ### Absent integration status
 

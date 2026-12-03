@@ -36,6 +36,7 @@ mod factory_intake_config;
 mod factory_intake_history;
 mod factory_intake_history_routes;
 mod factory_intake_order_compare;
+mod factory_intake_order_input;
 mod factory_intake_order_routes;
 mod factory_intake_order_store;
 mod factory_intake_registry;
@@ -929,7 +930,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/intake-order",
-            any(factory_intake_order_routes::read),
+            any(factory_intake_order_routes::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake/not-routed",
