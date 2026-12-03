@@ -21,7 +21,7 @@ pub(super) fn parse(value: &Value) -> Result<OrderEdit<'_>, String> {
     let mut messages = Vec::new();
     let board_keys = object
         .get("boardKeys")
-        .and_then(|value| parse_keys(value, &mut messages));
+        .and_then(|value| parse_keys("boardKeys", value, &mut messages));
     let evaluator = match object.get("evaluator").map(Value::as_str) {
         None => None,
         Some(Some("route-list")) => Some("route-list"),
@@ -49,9 +49,13 @@ pub(super) fn parse(value: &Value) -> Result<OrderEdit<'_>, String> {
     })
 }
 
-fn parse_keys<'a>(value: &'a Value, messages: &mut Vec<String>) -> Option<Vec<&'a str>> {
+pub(super) fn parse_keys<'a>(
+    path: &str,
+    value: &'a Value,
+    messages: &mut Vec<String>,
+) -> Option<Vec<&'a str>> {
     let Some(items) = value.as_array() else {
-        messages.push(format!("boardKeys: {}", type_error("array", value)));
+        messages.push(format!("{path}: {}", type_error("array", value)));
         return None;
     };
     let mut keys = Vec::with_capacity(items.len().min(MAX_BOARDS));
@@ -59,29 +63,31 @@ fn parse_keys<'a>(value: &'a Value, messages: &mut Vec<String>) -> Option<Vec<&'
         if let Some(key) = item.as_str() {
             if key.is_empty() {
                 messages.push(format!(
-                    "boardKeys.{index}: Too small: expected string to have >=1 characters"
+                    "{path}.{index}: Too small: expected string to have >=1 characters"
                 ));
             } else if key.chars().take(MAX_BOARD_KEY + 1).count() > MAX_BOARD_KEY {
                 messages.push(format!(
-                    "boardKeys.{index}: Too big: expected string to have <={MAX_BOARD_KEY} characters"
+                    "{path}.{index}: Too big: expected string to have <={MAX_BOARD_KEY} characters"
                 ));
             }
             keys.push(key);
         } else {
-            messages.push(format!("boardKeys.{index}: {}", type_error("string", item)));
+            messages.push(format!("{path}.{index}: {}", type_error("string", item)));
         }
     }
     if items.is_empty() {
-        messages.push("boardKeys: Too small: expected array to have >=1 items".to_owned());
+        messages.push(format!(
+            "{path}: Too small: expected array to have >=1 items"
+        ));
     } else if items.len() > MAX_BOARDS {
         messages.push(format!(
-            "boardKeys: Too big: expected array to have <={MAX_BOARDS} items"
+            "{path}: Too big: expected array to have <={MAX_BOARDS} items"
         ));
     }
     if keys.len() == items.len() {
         let mut unique = HashSet::with_capacity(keys.len());
         if !keys.iter().all(|key| unique.insert(*key)) {
-            messages.push("boardKeys: Each board may appear only once.".to_owned());
+            messages.push(format!("{path}: Each board may appear only once."));
         }
     }
     Some(keys)

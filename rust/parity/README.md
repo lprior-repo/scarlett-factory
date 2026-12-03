@@ -177,6 +177,8 @@ cp rust/parity/factory-intake-board-compile.rs rust/app/src/units/factory_intake
 cp rust/parity/factory-intake-board-migrations.rs rust/app/src/units/factory_intake_board_migrations.rs
 cp rust/parity/factory-intake-bootstrap.rs rust/app/src/units/factory_intake_bootstrap.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
+cp rust/parity/factory-intake-dry-run.rs rust/app/src/units/factory_intake_dry_run.rs
+cp rust/parity/factory-intake-dry-sample.rs rust/app/src/units/factory_intake_dry_sample.rs
 cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
 cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
 cp rust/parity/factory-intake-order-compare.rs rust/app/src/units/factory_intake_order_compare.rs
@@ -424,6 +426,16 @@ bash rust/parity/replay-factory-intake-reroute.sh "$lab" /path/to/native-rust-an
 ```
 
 The preview counts cards without moving them. It distinguishes saved and forced evaluators, includes cards older than the 200-card order sample, and leaves worked cards and cards without a matching rule alone. The apply replay checks placement at the destination's initial phase, a revision conflict after planning, unchanged source data, selective decision and receipt retirement, audit summaries, and a native feed notification. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
+
+### Factory intake dry run
+
+In the disposable lab:
+
+```bash
+bash rust/parity/replay-factory-intake-dry-run.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay compares saved and draft results against the original with Node off the candidate's `PATH`. It covers the 200-item limit, stable ties, duplicate source keys, the 30-day filing counts, draft refusals, and closed-issue facts scoped to the project. It checks that drafts leave stored rules and order untouched and that neither path files cards or writes audit events.
 
 ### Absent integration status
 

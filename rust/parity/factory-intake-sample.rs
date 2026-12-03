@@ -12,7 +12,7 @@ use sqlx::{PgPool, Row};
 use thiserror::Error;
 
 use super::factory_intake_order_compare::ArrivalBoard;
-use super::factory_work_item_wire::{CardWireError, card_wire};
+use super::factory_work_item_wire::{CardWireError, card_wire, owns_provider_key};
 
 const INCOMPLETE_SCOPE_SQL: &str = "SELECT EXISTS (\
     SELECT 1 FROM factory_board_items b \
@@ -22,7 +22,7 @@ const INCOMPLETE_SCOPE_SQL: &str = "SELECT EXISTS (\
 macro_rules! shared_cards_sql {
     ($filter:literal, $limit:literal) => {
         concat!(
-            "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
+            "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, b.created_at, \
              (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
               FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
              FROM factory_board_items b \
@@ -39,6 +39,10 @@ macro_rules! shared_cards_sql {
 const SAMPLE_SQL: &str = shared_cards_sql!("", "LIMIT 200");
 const UNTOUCHED_SQL: &str = shared_cards_sql!(
     "AND jsonb_array_length(b.stages) = 1 AND b.sessions = '{}'::jsonb",
+    ""
+);
+pub(super) const SOURCED_SQL: &str = shared_cards_sql!(
+    "AND EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id)",
     ""
 );
 
@@ -136,7 +140,11 @@ pub(super) async fn untouched_cards<'boards>(
     Ok(())
 }
 
-async fn check_scope(pool: &PgPool, org: &str, project: &str) -> Result<(), SampleError> {
+pub(super) async fn check_scope(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<(), SampleError> {
     let incomplete: bool = sqlx::query_scalar(INCOMPLETE_SCOPE_SQL)
         .bind(org)
         .bind(project)
@@ -162,7 +170,7 @@ fn boardless_pull_request(board: Option<&str>, sources: &[Value]) -> bool {
 
 /// Board is not an intake fact. Let the shared adapter normalize legacy review and
 /// boardless pull-request rows while neutralizing only its unrelated placement guard.
-fn card_wire_for_facts(
+pub(super) fn card_wire_for_facts(
     board: &Value,
     work: &Value,
     sources: &[Value],
@@ -184,10 +192,13 @@ pub(super) fn card_rule_facts(card: &Value) -> Result<Map<String, Value>, Sample
     let card = card.as_object().ok_or(SampleError::Shape)?;
     let metadata = object_or_empty(card.get("metadata"));
     let work = object_or_empty(card.get("workItem"));
-    let sources = work
-        .get("sources")
-        .and_then(Value::as_array)
-        .ok_or(SampleError::Shape)?;
+    let sources = if work.is_empty() {
+        &[][..]
+    } else {
+        work.get("sources")
+            .and_then(Value::as_array)
+            .ok_or(SampleError::Shape)?
+    };
     let source = card.get("externalSource").and_then(Value::as_object);
     let normalized = source.map(|source| normalized_provider(source, metadata));
     let pr = pull_request_facts(metadata, source, sources);
@@ -208,7 +219,13 @@ fn basic_facts(
 ) -> Result<Map<String, Value>, SampleError> {
     let labels = labels_fact(metadata, work, source.is_some(), normalized);
     let author = if source.is_some() {
-        work.get("author").cloned().unwrap_or(Value::Null)
+        if work.is_empty() {
+            normalized.and_then(|source| source.get("author"))
+        } else {
+            work.get("author")
+        }
+        .cloned()
+        .unwrap_or(Value::Null)
     } else {
         metadata
             .get("author")
@@ -322,10 +339,11 @@ fn add_source_facts(
             .unwrap_or(integration),
     );
     let key = fallback_field(work, normalized, "key");
-    if let Some(repository) = key
-        .as_ref()
-        .and_then(|key| repository(Some(source), Some(key)))
-    {
+    let metadata = work
+        .get("metadata")
+        .filter(|value| !value.is_null())
+        .or_else(|| normalized.and_then(|row| row.get("metadata")));
+    if let Some(repository) = repository(source, key.as_ref(), metadata) {
         facts.insert("source.repository".into(), Value::String(repository));
     }
     Ok(())
@@ -393,28 +411,6 @@ fn is_pull_request_card(source: &Map<String, Value>) -> bool {
     source.get("type").and_then(Value::as_str) == Some("pull-request")
 }
 
-fn shared_provider_key(key: &str) -> bool {
-    matches!(
-        key,
-        "assignee"
-            | "assignees"
-            | "author"
-            | "createdAt"
-            | "creator"
-            | "externalSourceMissingAt"
-            | "identifier"
-            | "issueRef"
-            | "labels"
-            | "labelColors"
-            | "number"
-            | "priority"
-            | "sourceCreatedAt"
-            | "state"
-            | "stateType"
-            | "updatedAt"
-    )
-}
-
 fn normalized_provider(
     source: &Map<String, Value>,
     metadata: &Map<String, Value>,
@@ -436,60 +432,42 @@ fn normalized_provider(
                 .collect(),
         ),
     );
-    if let Some(author) = nonempty_string(metadata.get("author")) {
+    let field = |key| nonempty_string(metadata.get(key));
+    let provider_author = match integration {
+        "linear" => field("creator").or_else(|| field("linearCreator")),
+        "jira" | "incidentio" => field("creator"),
+        _ => None,
+    };
+    if let Some(author) = field("author").or(provider_author) {
         result.insert("author".into(), Value::String(author.into()));
     }
-    if let Some(state) = if metadata.get("merged") == Some(&Value::Bool(true)) {
-        Some("merged")
-    } else {
-        nonempty_string(metadata.get("state"))
-    } {
+    let state = match integration {
+        _ if kind == "slack-thread" => None,
+        "github" | "gitlab" if metadata.get("merged") == Some(&Value::Bool(true)) => Some("merged"),
+        "linear" => field("linearState").or_else(|| field("state")),
+        "incidentio" => field("incidentioState").or_else(|| field("state")),
+        "slack" => None,
+        _ => field("state"),
+    };
+    if let Some(state) = state {
         result.insert("state".into(), Value::String(state.into()));
     }
     let key = match integration {
+        _ if kind == "slack-thread" => None,
         "github" => github_key(url, metadata, kind),
         "gitlab" => gitlab_key(url, metadata, kind),
-        _ => nonempty_string(metadata.get("identifier")).map(str::to_owned),
+        "jira" => field("identifier")
+            .or_else(|| field("key"))
+            .map(str::to_owned),
+        "slack" => None,
+        _ => field("identifier").map(str::to_owned),
     };
     if let Some(key) = key {
         result.insert("key".into(), Value::String(key));
     }
-    let provider_keys = |key: &str| {
-        shared_provider_key(key)
-            || match integration {
-                "github" => matches!(
-                    key,
-                    "githubRepositoryId"
-                        | "githubIssueNumber"
-                        | "githubPullRequestNumber"
-                        | "githubAssigneesUpdatedAt"
-                        | "githubLabelsUpdatedAt"
-                        | "draft"
-                        | "merged"
-                        | "headBranch"
-                        | "baseBranch"
-                        | "requestedReviewers"
-                        | "closesWorkItemIds"
-                ),
-                "gitlab" => matches!(
-                    key,
-                    "gitlabHost"
-                        | "gitlabProjectId"
-                        | "gitlabIssueIid"
-                        | "gitlabMergeRequestIid"
-                        | "draft"
-                        | "merged"
-                        | "headBranch"
-                        | "baseBranch"
-                        | "requestedReviewers"
-                        | "closesWorkItemIds"
-                ),
-                _ => false,
-            }
-    };
     let provider: Map<String, Value> = metadata
         .iter()
-        .filter(|(key, _)| provider_keys(key))
+        .filter(|(key, _)| owns_provider_key(integration, kind, key))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     if !provider.is_empty() {
@@ -574,12 +552,32 @@ fn gitlab_key(url: &str, metadata: &Map<String, Value>, kind: &str) -> Option<St
     })
 }
 
-fn repository(source: Option<&Map<String, Value>>, key: Option<&Value>) -> Option<String> {
-    let integration = source?.get("integrationId")?.as_str()?;
-    let key = key?.as_str()?;
+fn repository(
+    source: &Map<String, Value>,
+    key: Option<&Value>,
+    metadata: Option<&Value>,
+) -> Option<String> {
+    let integration = source.get("integrationId")?.as_str()?;
+    let key = key.and_then(Value::as_str);
+    let field = |name| nonempty_string(metadata.and_then(|metadata| metadata.get(name)));
+    let issue_prefix = || {
+        let (prefix, number) = key?.rsplit_once('-')?;
+        (prefix.starts_with(|c: char| c.is_ascii_alphabetic())
+            && prefix
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            && !number.is_empty()
+            && number.bytes().all(|c| c.is_ascii_digit()))
+        .then_some(prefix)
+    };
     match integration {
-        "github" => github_repository(key),
-        "gitlab" => gitlab_repository(key),
+        "github" => github_repository(key?),
+        "gitlab" => gitlab_repository(key?),
+        "jira" => field("project").or_else(issue_prefix).map(str::to_owned),
+        "linear" => field("linearTeam")
+            .or_else(|| field("teamKey"))
+            .or_else(issue_prefix)
+            .map(str::to_owned),
         _ => None,
     }
 }

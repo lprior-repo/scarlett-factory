@@ -34,6 +34,8 @@ mod factory_intake_board_compile;
 mod factory_intake_board_migrations;
 mod factory_intake_bootstrap;
 mod factory_intake_config;
+mod factory_intake_dry_run;
+mod factory_intake_dry_sample;
 mod factory_intake_history;
 mod factory_intake_history_routes;
 mod factory_intake_order_compare;
@@ -965,6 +967,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake-order",
             any(factory_intake_order_routes::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake/dry-run",
+            any(factory_intake_dry_run::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake/not-routed",

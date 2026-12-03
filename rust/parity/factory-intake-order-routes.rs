@@ -38,7 +38,7 @@ const BODY_LIMIT: usize = 4_718_592;
 type Reply = (StatusCode, Value);
 
 #[derive(Debug, thiserror::Error)]
-enum OrderError {
+pub(super) enum OrderError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -461,9 +461,13 @@ async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, O
     )))
 }
 
-async fn routes(pool: &PgPool, org: &str, project: &str) -> Result<Vec<ArrivalRule>, OrderError> {
+pub(super) async fn routes(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Vec<ArrivalRule>, OrderError> {
     let rows = sqlx::query(
-        "SELECT id::text AS id, enabled, board_key, phase_key, join_closed_issue, \
+        "SELECT id::text AS id, name, enabled, board_key, phase_key, join_closed_issue, \
             on_events, opened_files_pull_requests, when_condition \
         FROM factory_intake_routes WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position",
     )
@@ -489,6 +493,7 @@ async fn routes(pool: &PgPool, org: &str, project: &str) -> Result<Vec<ArrivalRu
                 .transpose()?;
             Ok(ArrivalRule {
                 id: row.try_get("id")?,
+                name: row.try_get("name")?,
                 enabled: row.try_get("enabled")?,
                 pull_request_opened_moves_only: !opened_files
                     && on.iter().any(|e| e == "pull_request.opened"),

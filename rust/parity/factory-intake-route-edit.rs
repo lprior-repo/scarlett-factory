@@ -147,7 +147,7 @@ fn can_write(original: &Original, storage: &ProjectReads, request: &Request) -> 
         && local_mutation_request(request)
 }
 
-async fn read_body(body: Body) -> Result<Value, Refusal> {
+pub(super) async fn read_body(body: Body) -> Result<Value, Refusal> {
     let bytes = to_bytes(body, BODY_LIMIT).await.map_err(|_| Refusal {
         status: StatusCode::PAYLOAD_TOO_LARGE,
         code: "Request body too large",
@@ -163,7 +163,7 @@ async fn read_body(body: Body) -> Result<Value, Refusal> {
     })
 }
 
-struct Refusal {
+pub(super) struct Refusal {
     status: StatusCode,
     code: &'static str,
     message: Option<String>,
@@ -186,7 +186,7 @@ impl Refusal {
         }
     }
 
-    fn invalid(message: String) -> Self {
+    pub(super) fn invalid(message: String) -> Self {
         Self::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_intake_route",
@@ -210,7 +210,7 @@ impl Refusal {
         )
     }
 
-    fn response(self, headers: &HeaderMap) -> Response {
+    pub(super) fn response(self, headers: &HeaderMap) -> Response {
         let body = self.message.map_or_else(
             || json!({"error":self.code}),
             |message| json!({"error":self.code,"message":message}),

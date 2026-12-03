@@ -54,6 +54,8 @@ pub enum RuleOperator {
 pub struct ArrivalRule {
     #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
     pub enabled: bool,
     #[serde(default)]
     pub on: Vec<String>,
@@ -304,7 +306,7 @@ fn route_kinds_taken_whole(route: &ArrivalRule) -> Vec<&'static str> {
         .collect()
 }
 
-fn allows_arrival(route: &ArrivalRule, facts: &Map<String, Value>) -> bool {
+pub(super) fn allows_arrival(route: &ArrivalRule, facts: &Map<String, Value>) -> bool {
     route.enabled
         && !route.target.join_closed_issue
         && places_arrival(route, arrival_kind(facts))
@@ -319,7 +321,7 @@ fn takes_arrival(board: &ArrivalBoard, route: &ArrivalRule, facts: &Map<String, 
     )
 }
 
-fn places_new(route: &ArrivalRule) -> bool {
+pub(super) fn places_new(route: &ArrivalRule) -> bool {
     route
         .on
         .iter()
@@ -372,7 +374,7 @@ fn arrival_kind(facts: &Map<String, Value>) -> &'static str {
     }
 }
 
-fn landing_phase<'a>(board: &'a ArrivalBoard, phase: Option<&'a str>) -> &'a str {
+pub(super) fn landing_phase<'a>(board: &'a ArrivalBoard, phase: Option<&'a str>) -> &'a str {
     phase
         .filter(|key| {
             board
@@ -383,7 +385,11 @@ fn landing_phase<'a>(board: &'a ArrivalBoard, phase: Option<&'a str>) -> &'a str
         .map_or(&board.initial_phase, |key| key)
 }
 
-fn placement_takes(board: &ArrivalBoard, phase: &str, facts: &Map<String, Value>) -> bool {
+pub(super) fn placement_takes(
+    board: &ArrivalBoard,
+    phase: &str,
+    facts: &Map<String, Value>,
+) -> bool {
     let Some(review) = board.pull_request_review.as_deref() else {
         return true;
     };

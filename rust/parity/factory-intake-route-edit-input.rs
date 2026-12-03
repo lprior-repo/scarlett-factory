@@ -1,10 +1,13 @@
-//! Validate the shipped strict intake rule POST and PATCH contracts before starting a write.
+//! Validate the shipped strict intake rule edits and drafts before loading stored rules.
+
+use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
-use super::factory_intake_order_input::{type_error, unrecognized_keys};
+use super::factory_intake_order_input::{parse_keys, type_error, unrecognized_keys};
 use super::factory_intake_rules::RuleTarget;
 use super::factory_js_text::is_whitespace;
+use super::factory_projects::is_uuid;
 
 const EVENTS: &[&str] = &[
     "work_item.opened",
@@ -109,6 +112,25 @@ pub(super) struct Patch<'a> {
     pub(super) expected_revision: i64,
 }
 
+pub(super) struct Draft<'a> {
+    pub(super) boards: Option<Vec<DraftBoard<'a>>>,
+    pub(super) order: Option<Vec<&'a str>>,
+}
+
+pub(super) struct DraftBoard<'a> {
+    pub(super) key: &'a str,
+    pub(super) rules: Vec<DraftRule<'a>>,
+}
+
+pub(super) struct DraftRule<'a> {
+    pub(super) id: Option<&'a str>,
+    pub(super) name: &'a str,
+    pub(super) enabled: bool,
+    pub(super) when: Option<&'a Value>,
+    pub(super) target: RuleTarget<'a>,
+    pub(super) on: Option<Vec<&'a str>>,
+}
+
 #[derive(Default)]
 struct Issues {
     messages: Vec<String>,
@@ -145,6 +167,196 @@ impl Issues {
     fn include(&mut self, other: Self) {
         self.blocked |= other.blocked;
         self.messages.extend(other.messages);
+    }
+}
+
+pub(super) fn parse_draft(value: &Value) -> Result<Draft<'_>, String> {
+    let Some(object) = value.as_object() else {
+        return Err(type_error("object", value));
+    };
+    let mut issues = Issues::default();
+    let boards = object
+        .get("boards")
+        .and_then(|v| draft_boards(v, &mut issues));
+    let order = object
+        .get("order")
+        .and_then(|v| parse_keys("order", v, &mut issues.messages));
+    issues.strict(object, &["boards", "order"], "");
+    if issues.messages.is_empty() {
+        Ok(Draft { boards, order })
+    } else {
+        Err(issues.messages.join("; "))
+    }
+}
+
+fn draft_boards<'a>(value: &'a Value, issues: &mut Issues) -> Option<Vec<DraftBoard<'a>>> {
+    const MAX_BOARDS: usize = 10_000;
+    let Some(boards) = value.as_array() else {
+        issues.expected("boards", "array", Some(value));
+        return None;
+    };
+    let mut inner = Issues::default();
+    let parsed: Vec<_> = boards
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| draft_board(value, &format!("boards.{index}"), &mut inner))
+        .collect();
+    array_limit(boards, "boards", MAX_BOARDS, &mut inner);
+    if !inner.blocked {
+        let mut seen = HashSet::with_capacity(parsed.len());
+        if !parsed.iter().all(|board| seen.insert(board.key)) {
+            inner.add("boards", "Each board may appear only once.", false);
+        }
+    }
+    issues.include(inner);
+    Some(parsed)
+}
+
+fn draft_board<'a>(value: &'a Value, path: &str, issues: &mut Issues) -> Option<DraftBoard<'a>> {
+    let Some(object) = value.as_object() else {
+        issues.expected(path, "object", Some(value));
+        return None;
+    };
+    let key = board_or_phase_key(object.get("boardKey"), &format!("{path}.boardKey"), issues);
+    let list_path = format!("{path}.routes");
+    let rules = object.get("routes");
+    let parsed = if let Some(rules) = rules.and_then(Value::as_array) {
+        let parsed = rules
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| {
+                draft_rule(value, key, &format!("{list_path}.{index}"), issues)
+            })
+            .collect();
+        array_limit(rules, &list_path, 100, issues);
+        Some(parsed)
+    } else {
+        issues.expected(&list_path, "array", rules);
+        None
+    };
+    issues.strict(object, &["boardKey", "routes"], path);
+    Some(DraftBoard {
+        key: key?,
+        rules: parsed?,
+    })
+}
+
+fn draft_rule<'a>(
+    value: &'a Value,
+    board: Option<&'a str>,
+    path: &str,
+    issues: &mut Issues,
+) -> Option<DraftRule<'a>> {
+    let Some(object) = value.as_object() else {
+        issues.expected(path, "object", Some(value));
+        return None;
+    };
+    let mut rule = Issues::default();
+    let id = object
+        .get("id")
+        .and_then(|value| draft_id(value, &mut rule));
+    let name = required_name(object.get("name"), &mut rule);
+    let enabled = optional_bool(object, "enabled", "enabled", &mut rule) != Some(false);
+    let when = parse_when(object, &mut rule).filter(|value| !value.is_null());
+    let target = draft_target(object.get("target"), board, &mut rule);
+    let on = object
+        .get("on")
+        .and_then(|value| parse_events(value, &mut rule));
+    issues.blocked |= rule.blocked;
+    issues.messages.extend(
+        rule.messages
+            .into_iter()
+            .map(|issue| format!("{path}.{issue}")),
+    );
+    issues.strict(
+        object,
+        &["id", "name", "enabled", "when", "target", "on"],
+        path,
+    );
+    Some(DraftRule {
+        id,
+        name: name?,
+        enabled,
+        when,
+        target: target?,
+        on,
+    })
+}
+
+fn draft_target<'a>(
+    value: Option<&'a Value>,
+    board: Option<&'a str>,
+    issues: &mut Issues,
+) -> Option<RuleTarget<'a>> {
+    let Some(object) = value.and_then(Value::as_object) else {
+        issues.expected("target", "object", value);
+        return None;
+    };
+    let phase = object
+        .get("phaseKey")
+        .filter(|value| !value.is_null())
+        .and_then(|value| board_or_phase_key(Some(value), "target.phaseKey", issues));
+    let move_to = identifier(
+        object,
+        "moveToBoardKey",
+        "target.moveToBoardKey",
+        true,
+        issues,
+    );
+    let join =
+        optional_bool(object, "joinClosedIssue", "target.joinClosedIssue", issues) == Some(true);
+    issues.strict(
+        object,
+        &["phaseKey", "moveToBoardKey", "joinClosedIssue"],
+        "target",
+    );
+    Some(RuleTarget {
+        board: board?,
+        phase,
+        join,
+        move_to,
+    })
+}
+
+fn draft_id<'a>(value: &'a Value, issues: &mut Issues) -> Option<&'a str> {
+    let Some(text) = value.as_str() else {
+        issues.expected("id", "string", Some(value));
+        return None;
+    };
+    if !is_uuid(text) {
+        issues.add("id", "Invalid string: must match pattern /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/", false);
+    }
+    Some(text)
+}
+
+fn board_or_phase_key<'a>(
+    value: Option<&'a Value>,
+    path: &str,
+    issues: &mut Issues,
+) -> Option<&'a str> {
+    let Some(text) = value.and_then(Value::as_str) else {
+        issues.expected(path, "string", value);
+        return None;
+    };
+    if text.is_empty() {
+        issues.add(
+            path,
+            "Too small: expected string to have >=1 characters",
+            false,
+        );
+    } else {
+        string_limit(text, 128, path, issues);
+    }
+    Some(text)
+}
+
+fn array_limit(values: &[Value], path: &str, max: usize, issues: &mut Issues) {
+    if values.len() > max {
+        issues.add(
+            path,
+            format!("Too big: expected array to have <={max} items"),
+            false,
+        );
     }
 }
 

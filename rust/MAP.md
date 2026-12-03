@@ -1,6 +1,6 @@
 # Scarlett Rust migration
 
-The target is **all of the Scarlett-shipped Mastra Factory in standalone Rust**: the Factory service and background runtime, Dioxus/Wasm browser client, both Velvet workers, and the behavior they rely on. The rest of the upstream Mastra monorepo is out of scope. Until the lift and cutover pass, the existing Node entry points remain authoritative. The temporary N-API bridge is a test adapter, not a dependency of the target binary.
+This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migration: the Factory service and background runtime, Dioxus/Wasm browser client, both Velvet workers, and their dependencies. The wider migration also covers packages in the pinned public Mastra workspace that Scarlett does not call. Until the lift and cutover pass, the existing Node entry points remain authoritative. The temporary N-API bridge is a test adapter, not a dependency of the target binary.
 
 | Surface | Status | Evidence or next gate |
 | --- | --- | --- |
@@ -13,13 +13,13 @@ The target is **all of the Scarlett-shipped Mastra Factory in standalone Rust**:
 
 Rust Anything's source analyzer calls Scarlett a library and does not enumerate the routes mounted by the vendored Factory package. Use the HTTP recorder for this server, and check the installed package's `dist/routes/contracts` and route implementations against the obligation ledger. Do not treat its incomplete inventory or the 128-case baseline as the app's contract.
 
-Characterize each service boundary, gate the unit, wire it into the test front door, and replay the original cases. The full migration requires `rust-anything obligations . --check` and `rust-anything app lift .` to pass for the Factory boundary without waiving missing Factory coverage. Then run the release build with no Node, npm, or vendored JavaScript available: exercise boot and restart against a copy of existing Factory data, an intake-to-completion lifecycle with a real provider and sandbox, live updates in the browser, and both worker service loops. Cutover also requires native deployment entry points. No coverage waivers, family attestations, or live cutover were applied.
+Characterize each service boundary, wire it into the native candidate, and replay the original cases. The full migration requires `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers. For Scarlett, run the release build with no Node, npm, or vendored JavaScript available: exercise boot and restart against a copy of existing Factory data, an intake-to-completion lifecycle with a real provider and sandbox, live browser updates, and both worker service loops. Cutover also requires native deployment entry points. No coverage waivers, family attestations, or live cutover were applied.
 
 See [isolated recording and replay](parity/README.md) for commands and observed results.
 
 ## Scope inventory
 
-Use the patched Factory bundle Scarlett ships as the behavior reference, including its feature-gated and disabled-mode behavior. Replace the Core, Code SDK, server, storage, or provider functionality that Factory actually invokes; do not port their unrelated exports or require downstream Mastra apps to migrate. Standalone Studio, the standalone Mastra Code TUI, and unrelated CLI commands or adapters are out of scope. Factory's own launcher, auth, and credential-enabled integrations remain in scope. External services such as PostgreSQL and model and source-control APIs remain external.
+Use the patched Factory bundle Scarlett ships as the Scarlett behavior reference, including its feature-gated and disabled-mode behavior. Trace the Core, Code SDK, server, storage, and provider functionality Factory invokes without treating that call graph as the full Mastra inventory. Standalone Studio, the Mastra Code TUI, and unrelated CLI commands and adapters belong to the upstream inventory. External services such as PostgreSQL and model and source-control APIs remain external.
 
 The installed packages do not contain the full authored source. The public `@mastra/factory@0.32.0-alpha.12` [npm provenance](https://registry.npmjs.org/-/npm/v1/attestations/@mastra%2ffactory@0.32.0-alpha.12) identifies [upstream commit `f342fd8`](https://github.com/mastra-ai/mastra/tree/f342fd8c07f68339b254d15efa4ce91028efb116). Use it to read source, not as proof that it matches `vendor/*.tgz`. The Scarlett lockfile lists 33 distinct Mastra package names; a dependency appearing there is not evidence Factory calls it.
 
@@ -51,19 +51,19 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 3 | 4 |
-| Intake | 15 | 10 | 5 |
-| Work items and sessions | 12 | 5 | 7 |
+| Intake | 15 | 11 | 4 |
+| Work items and sessions | 12 | 6 | 6 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **42** | **24** |
+| **Total** | **66** | **44** | **22** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
-The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes source metadata across the shipped provider adapters and custom providers, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. Legacy Review placements still require the original.
+The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes source metadata across the shipped provider adapters and custom providers, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. It also verifies the local feed stream and board-cache invalidation for native card edits. Legacy Review placements still require the original.
 
-The same replay verifies the local feed stream and board-cache invalidation for native card edits. Move events, other writers, and cross-process delivery still require the original broker.
+The [local work-item DELETE replay](parity/README.md#local-work-item-deletion) covers nine matching responses, including scoped refusals, and compares rollback, child detachment, cleanup, audit and feed effects in PostgreSQL. Cross-process feed delivery and other writers outside these native paths still require the original broker.
 
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.
 
@@ -77,6 +77,8 @@ The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 na
 
 The [intake replays](parity/README.md#factory-intake-order) cover native order reads and updates, rule lists, reordering, individual rule changes, and reroute preview and apply. PostgreSQL checks persisted rule state and audits, plus card placement, conflicts, and decision retirement on reroute. Chromium exercises board order, rule order, and rule creation, editing, and deletion through native requests, with changes visible after reload. Nonlocal authorization still requires the original.
 
+The [intake dry-run replay](parity/README.md#factory-intake-dry-run) covers saved rules and unsaved drafts, the newest 200 outside items, recent filing counts, and why matching rules lost to an earlier board. It checks that a dry run does not file cards or write audit events. The single-item tester and **Route again** are separate.
+
 The [board catalog replay](parity/README.md#factory-board-catalog-and-work-definition) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. This does not cover board writes or all browser routes.
 
 For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/factory.js`: its `buildApiRoutes` adds auth, conditional MCP, telemetry, projects, sandbox environment, feed, audit, and connect routes as well as `assembleFactoryApiRoutes`. Follow the latter in `dist/routes/surface.js` for filesystem, config and credentials, OAuth, voice, skills, source-control sessions and settings, configured integrations and their disabled responses, intake, conditional knowledge, work items, boards, and automation runs. Trace controller and host-registered routes and server middleware separately. Record the method, path, and relevant registration/auth/readiness conditions; a handler present in Rust is not proof that every request variant avoids fallback.
@@ -87,7 +89,7 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 | --- | --- | --- |
 | Factory HTTP | `dist/factory.js` → `dist/routes/surface.js` → route and integration registrations | Inventory registered routes and conditional variants. Port project and board writes, intake mutations, decisions, and other remaining routes with authorization and persisted-effect evidence. |
 | Factory runtime | `dist/factory.js` startup and shutdown; `dist/rules`, `dist/session`, `dist/sandbox`, `dist/board-engine`, `dist/environment` | Prove dispatch and approvals, feed delivery, idle and parked sessions, sandbox lifecycle, build jobs, and recovery after restart. |
-| Agent execution | Factory's controller, workflows, and tools from Core and Code SDK | Replace the execution path Factory calls: model selection and provider streaming, tool and workspace execution, memory and transcripts, cancellation, and session resumption. Generic Core/SDK parity is not required. |
+| Agent execution | Factory's controller, workflows, and tools from Core and Code SDK | Replace the execution path Factory calls: model selection and provider streaming, tool and workspace execution, memory and transcripts, cancellation, and session resumption. Track other Core and SDK contracts in the upstream inventory. |
 | Launch and workers | Factory process startup, shutdown, and both Velvet workers | Own production config, startup health and teardown in Rust. Isolated worker checks do not cover live dependencies, the full service cadence, or cutover. |
 | Storage and providers | Factory storage domains, `@mastra/pg` behavior Factory uses, and Factory integrations | Prove schema reconciliation and compatibility on existing data, writes, memory/vector behavior where used, and provider effects. Trace from Factory wiring rather than the lockfile. |
 | Ingress and identity | `dist/auth.js`, `dist/mcp/routes.js`, integration registration and server adapters | Built-in local, bearer, and organization-scoped requests, webhook validation, and stream/connection lifecycle need independent evidence. |
