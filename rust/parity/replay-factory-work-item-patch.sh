@@ -25,8 +25,11 @@ export TZ=UTC PGOPTIONS='-c timezone=UTC'
 project=a1000000-0000-4000-8000-000000000001
 manual=72000000-0000-4000-8000-000000000011
 sourced=72000000-0000-4000-8000-000000000012
+assignment_prefix=72000000-0000-4000-8000-00000000002
 port=43763
 pid=
+lock_fd=
+lock_pid=
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 [[ $(sql -c "SELECT count(*) FROM factory_projects WHERE id = '$project' AND org_id = 'local'") == 1 ]]
 stop() {
@@ -37,7 +40,19 @@ stop() {
         pid=
     fi
 }
+release_lock() {
+    if [[ -n $lock_fd ]]; then
+        printf '\\q\n' >&"$lock_fd" 2>/dev/null || true
+        exec {lock_fd}>&-
+        lock_fd=
+    fi
+    if [[ -n $lock_pid ]]; then
+        wait "$lock_pid"
+        lock_pid=
+    fi
+}
 cleanup() {
+    release_lock || true
     stop
     sql <<'SQL' >/dev/null 2>&1 || true
 DROP TRIGGER IF EXISTS parity_reject_board_patch ON factory_board_items;
@@ -81,7 +96,8 @@ jq -e --argjson count "$(wc -l < "$refusals")" \
 sql <<'SQL'
 CREATE FUNCTION parity_reject_board_patch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.id = '72000000-0000-4000-8000-000000000011' AND NEW.metadata::jsonb @> '{"reject":true}' THEN
+    IF NEW.id IN ('72000000-0000-4000-8000-000000000011', '72000000-0000-4000-8000-000000000025')
+        AND NEW.metadata::jsonb @> '{"reject":true}' THEN
         RAISE EXCEPTION 'parity board write failed after the split work-row update';
     END IF;
     RETURN NEW;
@@ -195,6 +211,113 @@ check_relations() {
       end)'
 }
 
+assignment_snapshot() {
+    sql <<SQL
+SELECT jsonb_build_object('card', to_jsonb(b), 'work', to_jsonb(w),
+    'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY a.ctid), '[]'::jsonb)
+        FROM audit_events a WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
+        AND a.action = 'factory.work_item.updated' AND a.targets::jsonb -> 0 ->> 'id' = '$1'))
+FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id
+WHERE b.org_id = 'local' AND b.id = '$1';
+SQL
+}
+
+# Hold a real PostgreSQL row lock until the app has done its route read and is
+# waiting to write. This distinguishes a late conflict from an early rejection.
+check_late_assignment() {
+    local mode=$1 label=$2 card=$3 external_board=$4 error=$5 blocker request blocked=false i
+    local prefix="$root/$mode.$label"
+    assignment_snapshot "$card" > "$prefix.before"
+    mkfifo "$prefix.in"
+    sql < "$prefix.in" > "$prefix.lock" 2>&1 & lock_pid=$!
+    exec {lock_fd}> "$prefix.in"
+    printf "BEGIN;\nSELECT pg_backend_pid();\nSELECT id FROM factory_board_items WHERE id='%s' FOR UPDATE;\n" \
+        "$card" >&"$lock_fd"
+    for ((i=0; i<50; i++)); do
+        [[ $(wc -l < "$prefix.lock") -ge 2 ]] && break
+        sleep .1
+    done
+    [[ $(wc -l < "$prefix.lock") -ge 2 ]] || { cat "$prefix.lock" >&2; return 1; }
+    read -r blocker < "$prefix.lock"
+    [[ $blocker =~ ^[0-9]+$ ]]
+    patch "$mode" "$label" "$card" '{"board":"work","stages":["planning"]}' 409 & request=$!
+    for ((i=0; i<50; i++)); do
+        if [[ $(sql -c "SELECT count(*) FROM pg_stat_activity WHERE $blocker = ANY(pg_blocking_pids(pid))") -gt 0 ]]; then
+            blocked=true
+            break
+        fi
+        kill -0 "$request" 2>/dev/null || break
+        sleep .1
+    done
+    [[ $blocked == true ]] || { printf 'Assignment never blocked: %s %s\n' "$mode" "$label" >&2; return 1; }
+    printf "UPDATE factory_board_items SET board=NULLIF('%s',''), revision=revision+1 WHERE id='%s';\nCOMMIT;\n" \
+        "$external_board" "$card" >&"$lock_fd"
+    wait "$request"
+    release_lock
+    jq -e --arg error "$error" '. == {error:$error}' "$prefix.body"
+    assignment_snapshot "$card" > "$prefix.after"
+    diff -u <(jq -S --arg board "$external_board" \
+        '.card.board = (if $board == "" then null else $board end) | .card.revision += 1' "$prefix.before") \
+        <(jq -S . "$prefix.after")
+}
+
+check_assignments() {
+    local mode=$1 primary="${assignment_prefix}1" custom="${assignment_prefix}3"
+    local race="${assignment_prefix}4" rollback="${assignment_prefix}5" left right a b
+    local body='{"board":"work","stages":["planning"]}'
+    assignment_snapshot "$primary" > "$root/$mode.assign.before"
+    patch "$mode" assign "$primary" "$body" 200
+    assignment_snapshot "$primary" > "$root/$mode.assign.after"
+    jq -e --slurpfile before "$root/$mode.assign.before" --slurpfile wire "$root/$mode.assign.body" '
+        $before[0] as $b | $wire[0].workItem as $w |
+        ($w.stageHistory[-1].enteredAt) as $stamp |
+        .work == $b.work and .card.board == "work" and .card.stages == ["planning"] and
+        .card.revision == $b.card.revision + 1 and .card.updated_at > $b.card.updated_at and
+        .card.changed_at > $b.card.changed_at and $w.updatedAt == $stamp and
+        .card.stage_history == ($b.card.stage_history |
+            .[1] += {exitedAt:$stamp,exitedBy:"local"} | .[2] += {exitedAt:$stamp,exitedBy:"local"} |
+            . + [{stage:"planning",enteredAt:$stamp,by:"local"}]) and
+        $w.stageHistory == .card.stage_history and
+        (.audit | length) == 1' "$root/$mode.assign.after"
+    jq -e '.audit[0].metadata.fields == ["board","stages"]' "$root/$mode.assign.after"
+    patch "$mode" assign-repeat "$primary" '{"board":"not-installed"}' 409
+    jq -e '. == {error:"board_already_assigned"}' "$root/$mode.assign-repeat.body"
+    assignment_snapshot "$primary" | cmp "$root/$mode.assign.after" -
+
+    assignment_snapshot "$custom" > "$root/$mode.assign-custom.before"
+    patch "$mode" assign-custom "$custom" '{"board":"assignment-custom","stages":["landing"]}' 200
+    assignment_snapshot "$custom" > "$root/$mode.assign-custom.after"
+    jq -e --slurpfile before "$root/$mode.assign-custom.before" '
+        .card.board == "assignment-custom" and .card.stages == ["landing"] and
+        .card.stage_history == $before[0].card.stage_history and
+        .card.revision == $before[0].card.revision + 1 and .work == $before[0].work
+    ' "$root/$mode.assign-custom.after"
+
+    patch "$mode" assign-race-left "$race" "$body" '200 409' & left=$!
+    patch "$mode" assign-race-right "$race" "$body" '200 409' & right=$!
+    wait "$left"
+    wait "$right"
+    read -r a < "$root/$mode.assign-race-left.status"
+    read -r b < "$root/$mode.assign-race-right.status"
+    [[ "$a $b" == '200 409' || "$a $b" == '409 200' ]]
+    if [[ $a == 200 ]]; then
+        cp "$root/$mode.assign-race-left.body" "$root/$mode.assign-race.body"
+        jq -e '. == {error:"board_already_assigned"}' "$root/$mode.assign-race-right.body"
+    else
+        cp "$root/$mode.assign-race-right.body" "$root/$mode.assign-race.body"
+        jq -e '. == {error:"board_already_assigned"}' "$root/$mode.assign-race-left.body"
+    fi
+    assignment_snapshot "$race" | jq -e '
+        .card.board == "work" and .card.revision == 10 and (.card.stage_history | length) == 1 and (.audit | length) == 1'
+
+    assignment_snapshot "$rollback" > "$root/$mode.assign-rollback.before"
+    patch "$mode" assign-rollback "$rollback" \
+        '{"board":"work","stages":["planning"],"title":"Must roll back","metadata":{"reject":true}}' 500
+    assignment_snapshot "$rollback" | cmp "$root/$mode.assign-rollback.before" -
+    check_late_assignment "$mode" assign-revision "${assignment_prefix}2" '' work_item_update_conflict
+    check_late_assignment "$mode" assign-board-conflict "${assignment_prefix}6" work board_already_assigned
+}
+
 for mode in original native; do
     sql -f "$fixtures"
     start "$mode"
@@ -226,6 +349,7 @@ for mode in original native; do
     snapshot > "$root/$mode.race.json"
     python3 "$source_dir/factory-feed-checks.py" "$port"
     check_relations "$mode"
+    check_assignments "$mode"
     stop
     jq -e --slurpfile description "$root/$mode.race-description.body" \
         --slurpfile title "$root/$mode.race-title.body" '
@@ -257,6 +381,11 @@ for step in title repeat clear source merge null parent-set parent-repeat parent
     diff -u <(jq -S '.workItem |= (del(.updatedAt, .changedAt) | .workItem |= del(.updatedAt))' "$root/original.$step.body") \
         <(jq -S '.workItem |= (del(.updatedAt, .changedAt) | .workItem |= del(.updatedAt))' "$root/native.$step.body")
 done
+for step in assign assign-custom assign-race; do
+    filter='.workItem |= (.updatedAt as $now | del(.updatedAt, .changedAt) | .stageHistory |= map(with_entries(
+        if (.key == "enteredAt" or .key == "exitedAt") and .value == $now then .value = "<assignment>" else . end)))'
+    diff -u <(jq -S "$filter" "$root/original.$step.body") <(jq -S "$filter" "$root/native.$step.body")
+done
 for step in before title repeat clear source merge null rollback race; do
     filter='.cards |= map(del(.updated_at, .changed_at)) | .work |= map(del(.updated_at))'
     # Either writer can go first. The per-mode audit target was checked against
@@ -266,4 +395,4 @@ for step in before title repeat clear source merge null rollback race; do
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
-printf 'Matched local PATCH responses, parent relations, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'
+printf 'Matched local PATCH responses, parent relations, first board assignments, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'

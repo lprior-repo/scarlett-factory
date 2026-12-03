@@ -7,3 +7,8 @@
 {"name":"stage-needs-governed-transition","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"stages\":[\"execute\"]}"}
 {"name":"cannot-reassign-existing-board","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","headers":{"Host":"127.0.0.1:4111","Origin":"http://127.0.0.1:4111","Content-Type":"application/json"},"body":"{\"board\":\"missing\",\"stages\":[\"intake\"]}"}
 {"name":"session-schema-refuses-string","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"sessions\":{\"execute\":\"new-session\"}}"}
+{"name":"missing-board-before-missing-phase","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000023","body":"{\"board\":\"not-installed\"}"}
+{"name":"first-assignment-requires-a-phase","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000023","body":"{\"board\":\"assignment-custom\"}"}
+{"name":"first-assignment-requires-one-phase","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000023","body":"{\"board\":\"assignment-custom\",\"stages\":[\"landing\",\"finished\"]}"}
+{"name":"assignment-phase-must-belong-to-board","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000023","body":"{\"board\":\"assignment-custom\",\"stages\":[\"planning\"]}"}
+{"name":"board-installed-in-another-project-does-not-count","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000021","body":"{\"board\":\"assignment-custom\",\"stages\":[\"landing\"]}"}

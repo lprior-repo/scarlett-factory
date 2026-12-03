@@ -1,4 +1,4 @@
-//! Local non-stage work-item edits in the native-only Factory profile.
+//! Local work-item edits in the native-only Factory profile.
 
 use std::sync::Arc;
 
@@ -76,6 +76,11 @@ pub(super) async fn handle(
         }
         Ok(Outcome::NotFound) => reply(StatusCode::NOT_FOUND, "Work item not found"),
         Ok(Outcome::BoardAlreadyAssigned) => reply(StatusCode::CONFLICT, "board_already_assigned"),
+        Ok(Outcome::BoardNotInstalled) => reply(StatusCode::BAD_REQUEST, "board_not_installed"),
+        Ok(Outcome::InvalidMigrationPhase) => {
+            reply(StatusCode::BAD_REQUEST, "invalid_board_migration_phase")
+        }
+        Ok(Outcome::RevisionConflict) => reply(StatusCode::CONFLICT, "work_item_update_conflict"),
         Ok(Outcome::InvalidRelation(message)) => native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"invalid_work_item_relation","message":message}),

@@ -303,7 +303,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It checks parent links by card ID, rejects both kinds of cycles, and verifies that concurrent requests cannot create a cycle. It also opens `GET /web/factory/projects/:id/feed-events` on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy projections, board assignment, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
+The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, title edits, description clearing, session merging, and manual-card metadata. It verifies scoped parent links and cycle prevention, first assignment to Work and a custom board, stage history, and conflicts when the board or revision changes before the write. It also opens `GET /web/factory/projects/:id/feed-events` on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy placements, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
 
 ### Factory run queue
 

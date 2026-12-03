@@ -1,10 +1,12 @@
-//! Local split-table execution for ordinary Factory work-item PATCH updates.
+//! Local split-table execution for Factory work-item PATCH updates.
 
+use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, Row, types::Json};
 use thiserror::Error;
 
 use super::factory_http_snapshot::write_js_object;
+use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
@@ -14,6 +16,8 @@ pub(super) enum Error {
     Sql(#[from] sqlx::Error),
     #[error("work-item patch card projection failed: {0}")]
     Wire(#[from] CardWireError),
+    #[error("work-item patch board registry failed: {0}")]
+    Registry(#[from] RegistryError),
 }
 
 pub(super) enum Outcome {
@@ -25,8 +29,18 @@ pub(super) enum Outcome {
     NotFound,
     GovernedTransition,
     BoardAlreadyAssigned,
+    BoardNotInstalled,
+    InvalidMigrationPhase,
+    RevisionConflict,
     InvalidRelation(&'static str),
     Fallback,
+}
+
+struct Assignment<'a> {
+    board: &'a str,
+    stages: &'a Value,
+    stage: &'a Value,
+    expected_revision: i64,
 }
 
 /// Updates a card only when the request can be reproduced without legacy migration or governance.
@@ -37,6 +51,63 @@ pub(super) async fn patch(
     id: &str,
     patch: &Map<String, Value>,
 ) -> Result<Outcome, Error> {
+    // The original validates against an unlocked snapshot before updating. Even if the
+    // locked row still has no board, a different revision must reject the assignment.
+    let assignment = if let Some(key) = patch.get("board").and_then(Value::as_str) {
+        let row = sqlx::query(
+            "SELECT b.factory_project_id, b.board, b.revision::bigint AS revision, \
+             (SELECT s.source_type FROM factory_work_item_sources s \
+              WHERE s.org_id = b.org_id AND s.factory_project_id = b.factory_project_id \
+                AND s.work_item_id = b.work_item_id \
+              ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1) AS source_type \
+             FROM factory_board_items b \
+             JOIN factory_projects p ON p.org_id = b.org_id AND p.id::text = b.factory_project_id \
+             WHERE b.org_id = $1 AND b.id = $2::uuid",
+        )
+        .bind(org)
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        let Some(row) = row else {
+            return missing_card(&mut *pool.acquire().await?, org, id).await;
+        };
+        let project: String = row.try_get("factory_project_id")?;
+        let current: Option<String> = row.try_get("board")?;
+        let source_type: Option<String> = row.try_get("source_type")?;
+        if legacy_placement(current.as_deref(), source_type.as_deref()) {
+            return Ok(Outcome::Fallback);
+        }
+        let boards = registry(pool, org, &project).await?;
+        if current.is_some() {
+            return Ok(Outcome::BoardAlreadyAssigned);
+        }
+        let Some(board) = boards.iter().find(|board| board.arrival.id == key) else {
+            return Ok(Outcome::BoardNotInstalled);
+        };
+        let Some(stages @ Value::Array(list)) = patch.get("stages") else {
+            return Ok(Outcome::InvalidMigrationPhase);
+        };
+        let [stage] = list.as_slice() else {
+            return Ok(Outcome::InvalidMigrationPhase);
+        };
+        if !stage
+            .as_str()
+            .is_some_and(|stage| board.arrival.phase_kinds.contains_key(stage))
+        {
+            return Ok(Outcome::InvalidMigrationPhase);
+        }
+        if key == "review" {
+            return Ok(Outcome::Fallback);
+        }
+        Some(Assignment {
+            board: key,
+            stages,
+            stage,
+            expected_revision: row.try_get("revision")?,
+        })
+    } else {
+        None
+    };
     let parent_patch = patch.get("parentWorkItemId");
     let (_project_guard, mut tx) = if parent_patch.is_some() {
         let Some(project) = relation_scope(pool, org, id).await? else {
@@ -61,8 +132,16 @@ pub(super) async fn patch(
         return missing_card(&mut tx, org, id).await;
     };
 
-    let board: Value = row.try_get("board")?;
+    let mut board: Value = row.try_get("board")?;
     let board_kind: Option<String> = row.try_get("board_kind")?;
+    if let Some(assignment) = &assignment {
+        if board_kind.is_some() {
+            return Ok(Outcome::BoardAlreadyAssigned);
+        }
+        if board["revision"].as_i64() != Some(assignment.expected_revision) {
+            return Ok(Outcome::RevisionConflict);
+        }
+    }
     let work_item_id: String = row.try_get("work_item_id")?;
     let project: String = row.try_get("factory_project_id")?;
     // Read the split work row after acquiring the card lock, so a concurrent writer
@@ -93,20 +172,13 @@ pub(super) async fn patch(
         .iter()
         .find(|source| source["role"] != "attached")
         .or_else(|| sources.first());
-    if board_kind.as_deref() == Some("review")
-        || (board_kind.is_none()
-            && primary.and_then(|source| source["source_type"].as_str()) == Some("pull-request"))
-    {
+    if legacy_placement(
+        board_kind.as_deref(),
+        primary.and_then(|source| source["source_type"].as_str()),
+    ) {
         return Ok(Outcome::Fallback);
     }
-    if patch.contains_key("board") {
-        return Ok(if board_kind.is_some() {
-            Outcome::BoardAlreadyAssigned
-        } else {
-            Outcome::Fallback
-        });
-    }
-    if patch.contains_key("stages") {
+    if assignment.is_none() && patch.contains_key("stages") {
         return Ok(Outcome::GovernedTransition);
     }
     let parent = parent_patch.and_then(Value::as_str);
@@ -137,11 +209,21 @@ pub(super) async fn patch(
     let sessions = sessions.filter(|value| changed(&board["sessions"], value));
     let metadata = metadata.filter(|value| changed(&board["metadata"], value));
     let parent_changed = parent_patch.is_some() && parent != board["parent_board_item_id"].as_str();
+    let stage_write = if let Some(assignment) = &assignment {
+        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let Some(history) = advance_history(&mut board, assignment.stage, user, &now) else {
+            return Ok(Outcome::Fallback);
+        };
+        Some((history, now))
+    } else {
+        None
+    };
     let board_changed = (title_changed && sources.is_empty())
         || description_changed
         || sessions.is_some()
         || metadata.is_some()
-        || parent_changed;
+        || parent_changed
+        || stage_write.is_some();
     let wrote_work = title_changed || description_changed;
 
     if wrote_work {
@@ -171,23 +253,31 @@ pub(super) async fn patch(
          sessions = COALESCE($3, sessions), \
          metadata = CASE WHEN $4 THEN $5 ELSE metadata END, \
          parent_board_item_id = CASE WHEN $7 THEN $8 ELSE parent_board_item_id END, \
+         board = COALESCE($9, b.board), \
+         stages = COALESCE($10, b.stages), \
+         stage_history = COALESCE($11, b.stage_history), \
          revision = revision + CASE WHEN $6 THEN 1 ELSE 0 END, \
-         updated_at = CASE WHEN $6 THEN date_trunc('milliseconds', statement_timestamp()) ELSE updated_at END, \
+         updated_at = CASE WHEN $6 THEN COALESCE($12::text::timestamptz, \
+             date_trunc('milliseconds', statement_timestamp())) ELSE updated_at END, \
          changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
              date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
          WHERE b.org_id = $1 AND b.id = $2::uuid \
          RETURNING to_jsonb(b)",
-    )
-    .bind(org)
-    .bind(id)
-    .bind(sessions)
-    .bind(metadata.is_some())
-    .bind(metadata.filter(|value| !value.is_null()))
-    .bind(board_changed)
-    .bind(parent_changed)
-    .bind(parent)
-    .fetch_one(&mut *tx)
-    .await?
+        )
+        .bind(org)
+        .bind(id)
+        .bind(sessions)
+        .bind(metadata.is_some())
+        .bind(metadata.filter(|value| !value.is_null()))
+        .bind(board_changed)
+        .bind(parent_changed)
+        .bind(parent)
+        .bind(assignment.as_ref().map(|assignment| assignment.board))
+        .bind(assignment.as_ref().map(|assignment| assignment.stages))
+        .bind(stage_write.as_ref().map(|(history, _)| history))
+        .bind(stage_write.as_ref().map(|(_, now)| now.as_str()))
+        .fetch_one(&mut *tx)
+        .await?
     } else {
         board
     };
@@ -214,6 +304,31 @@ pub(super) async fn patch(
         project,
         changed,
     })
+}
+
+fn legacy_placement(board: Option<&str>, source_type: Option<&str>) -> bool {
+    board == Some("review") || (board.is_none() && source_type == Some("pull-request"))
+}
+
+fn advance_history(board: &mut Value, next: &Value, user: &str, now: &str) -> Option<Value> {
+    let mut history = board.get_mut("stage_history")?.take();
+    let entries = history.as_array_mut()?;
+    let stages = board["stages"].as_array()?;
+    for old in stages.iter().filter(|old| *old != next) {
+        if let Some(entry) = entries
+            .iter_mut()
+            .rev()
+            .find(|entry| entry["stage"] == *old && entry.get("exitedAt").is_none())
+        {
+            let open = entry.as_object_mut()?;
+            open.insert("exitedAt".into(), Value::String(now.to_owned()));
+            open.insert("exitedBy".into(), Value::String(user.to_owned()));
+        }
+    }
+    if !stages.contains(next) {
+        entries.push(serde_json::json!({"stage":next,"enteredAt":now,"by":user}));
+    }
+    Some(history)
 }
 
 async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
