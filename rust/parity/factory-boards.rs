@@ -365,7 +365,7 @@ fn next_phases_of(value: Option<Value>) -> Result<Option<Vec<String>>, String> {
 
 /// Vendor `currentRuleGroup`: `null` passes through; otherwise every member's field is renamed
 /// and nested groups recurse. A group without a `conditions` list is malformed (the vendor throws).
-fn current_rule_group(group: Value) -> Result<Value, String> {
+pub(super) fn current_rule_group(group: Value) -> Result<Value, String> {
     match group {
         Value::Null => Ok(Value::Null),
         Value::Object(mut map) => {
@@ -407,7 +407,7 @@ fn renamed_field(field: &str) -> Option<&'static str> {
 }
 
 /// Vendor `toPhaseRecord` `exitTool`: only an `autoApproveWhen` that is set gets renamed.
-fn current_exit_tool(mut exit_tool: Value) -> Result<Value, String> {
+pub(super) fn current_exit_tool(mut exit_tool: Value) -> Result<Value, String> {
     if let Some(rules @ Value::Object(_)) = exit_tool.get_mut("autoApproveWhen") {
         *rules = current_rule_group(std::mem::take(rules))?;
     }

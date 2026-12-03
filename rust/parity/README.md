@@ -157,10 +157,18 @@ cp -r rust/parity/factory-skill-originals-assets rust/app/src/units/
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
+cp rust/parity/factory-intake-board-compile.rs rust/app/src/units/factory_intake_board_compile.rs
+cp rust/parity/factory-intake-board-migrations.rs rust/app/src/units/factory_intake_board_migrations.rs
+cp rust/parity/factory-intake-bootstrap.rs rust/app/src/units/factory_intake_bootstrap.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
 cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
 cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
+cp rust/parity/factory-intake-order-compare.rs rust/app/src/units/factory_intake_order_compare.rs
+cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
+cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
+cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
+cp rust/parity/factory-intake-sample.rs rust/app/src/units/factory_intake_sample.rs
 cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
@@ -296,6 +304,18 @@ bash rust/parity/replay-factory-intake-history.sh "$lab" /path/to/native-rust-an
 ```
 
 The loopback routes show unresolved arrivals oldest first and summarize card-move rules skipped in the last 30 days. The replay checks cursor paging, request refusals, tenant and project isolation, and rule counts across the database page boundary, with Node absent from the candidate's `PATH`. Routing an item again and nonlocal authorization are not covered.
+
+### Factory intake order
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-intake-order.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay compares 24 loopback GET responses in native-only mode with no Node on the candidate's `PATH`. It covers the legacy, project, and forced evaluators, new-board placement, the 200-item comparison sample, and project isolation. It also compares persisted boards, migration markers, default routes, and intake order from a reset fixture. Reordering writes, nonlocal authorization, and legacy storage awaiting a split are outside this profile.
+
+The isolated `e3100000-*` fixture is reset before each cold comparison and remains in the disposable database for inspection.
 
 ### Absent integration status
 

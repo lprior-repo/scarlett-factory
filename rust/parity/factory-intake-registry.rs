@@ -1,0 +1,584 @@
+//! PostgreSQL registry used by the native intake-order read.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+use icu_collator::{Collator, CollatorBorrowed};
+use icu_locale::locale;
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool, Row};
+
+use super::factory_boards::{current_exit_tool, current_rule_group};
+use super::factory_intake_board_compile::compile;
+use super::factory_intake_board_migrations::{RetiredSettings, migrate, work_seed};
+use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
+
+const WORK: &str = "work";
+const REVIEW: &str = "review";
+const FACTORY: &str = "factory";
+const MIGRATIONS: [(&str, bool); 4] = [
+    ("work-phase-runners-v1", true),
+    ("self-review-switch-v1", false),
+    ("auto-run-switch-v1", false),
+    ("work-phase-outcomes-v1", true),
+];
+const REVIEW_PHASES: [(&str, &str, &str); 4] = [
+    ("intake", "Intake", "resting"),
+    ("review", "Reviewing", "working"),
+    ("done", "Done", "terminal"),
+    ("canceled", "Canceled", "terminal"),
+];
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum RegistryError {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("cannot read stored board {board}: {message}")]
+    StoredBoard { board: String, message: String },
+    #[error("cannot run {key}: {message}")]
+    Migration { key: &'static str, message: String },
+    #[error("cannot load the board-key collation")]
+    Collation,
+    #[error("another writer changed the project's board definition")]
+    ConcurrentWrite,
+}
+
+pub(super) struct RegisteredBoard {
+    pub(super) name: String,
+    pub(super) arrival: ArrivalBoard,
+}
+
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    org: &'a str,
+    project: &'a str,
+}
+
+struct StoredBoard {
+    id: String,
+    key: String,
+    position: i32,
+    revision: i32,
+    created_by: String,
+    updated_by: String,
+    definition: Value,
+}
+
+impl StoredBoard {
+    fn untouched_review(&self) -> bool {
+        self.key == REVIEW
+            && self.revision == 1
+            && self.created_by == FACTORY
+            && self.updated_by == FACTORY
+            && self.definition["name"] == "Review"
+            && self.definition["phases"].as_array().is_some_and(|phases| {
+                phases.len() == REVIEW_PHASES.len()
+                    && phases
+                        .iter()
+                        .zip(REVIEW_PHASES)
+                        .all(|(phase, (key, name, kind))| {
+                            phase["key"] == key && phase["name"] == name && phase["kind"] == kind
+                        })
+            })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Version {
+    version: String,
+    seeded_boards: Option<sqlx::types::Json<Vec<String>>>,
+    applied_migrations: Option<sqlx::types::Json<Vec<String>>>,
+}
+
+impl Version {
+    fn work_known(&self) -> bool {
+        self.seeded_boards
+            .as_ref()
+            .is_some_and(|keys| keys.iter().any(|key| key == WORK))
+    }
+
+    fn applied(&self) -> &[String] {
+        self.applied_migrations
+            .as_ref()
+            .map_or(&[], |keys| keys.as_slice())
+    }
+
+    fn complete(&self) -> bool {
+        MIGRATIONS
+            .iter()
+            .all(|(key, _)| self.applied().iter().any(|applied| applied == key))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Split {
+    Legacy,
+    Pending,
+    Done,
+}
+
+impl Split {
+    async fn status(connection: &mut PgConnection) -> Result<Self, sqlx::Error> {
+        if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+            return Ok(Self::Legacy);
+        }
+        let (legacy_table, split_marker): (bool, bool) = sqlx::query_as(
+            "SELECT to_regclass('work_items') IS NOT NULL, \
+                    to_regclass('factory_work_item_split_state') IS NOT NULL",
+        )
+        .fetch_one(&mut *connection)
+        .await?;
+        if !legacy_table {
+            return Ok(Self::Done);
+        }
+        let latest: Option<(String, i64)> = sqlx::query_as(
+            "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
+             FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1",
+        )
+        .fetch_optional(&mut *connection)
+        .await?;
+        let Some(latest) = latest else {
+            return Ok(Self::Done);
+        };
+        if !split_marker {
+            return Ok(Self::Pending);
+        }
+        let finished: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
+             WHERE id = 'work_item_split' AND legacy_id = $1 \
+               AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)",
+        )
+        .bind(latest.0)
+        .bind(latest.1)
+        .fetch_one(connection)
+        .await?;
+        Ok(if finished { Self::Done } else { Self::Pending })
+    }
+
+    async fn review_in_use(
+        self,
+        connection: &mut PgConnection,
+        scope: Scope<'_>,
+    ) -> Result<bool, sqlx::Error> {
+        const OPEN_PLACEMENT: &str = "WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
+                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages) stage \
+                             WHERE stage NOT IN ('done', 'canceled') OR stage IS NULL)";
+        let tables: &[&str] = match self {
+            Self::Legacy => &["work_items"],
+            Self::Pending => &["factory_board_items", "work_items"],
+            Self::Done => &["factory_board_items"],
+        };
+        for table in tables {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} {OPEN_PLACEMENT})");
+            if sqlx::query_scalar::<_, bool>(&sql)
+                .bind(scope.org)
+                .bind(scope.project)
+                .fetch_one(&mut *connection)
+                .await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn occupied_phases(
+        self,
+        connection: &mut PgConnection,
+        scope: Scope<'_>,
+        review_in_use: bool,
+    ) -> Result<Option<HashMap<String, HashSet<String>>>, sqlx::Error> {
+        let query = match self {
+            Self::Pending => return Ok(None),
+            Self::Legacy => {
+                "SELECT board, stages FROM work_items WHERE org_id = $1 AND factory_project_id = $2"
+            }
+            Self::Done => {
+                "SELECT board, stages FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2"
+            }
+        };
+        let rows: Vec<(Option<String>, sqlx::types::Json<Vec<String>>)> = sqlx::query_as(query)
+            .bind(scope.org)
+            .bind(scope.project)
+            .fetch_all(connection)
+            .await?;
+        let mut occupied = HashMap::<_, HashSet<_>>::new();
+        for (board, sqlx::types::Json(stages)) in rows {
+            let legacy_review = board.as_deref() == Some(REVIEW) && !review_in_use;
+            let destination = if legacy_review {
+                WORK.to_owned()
+            } else {
+                board.unwrap_or_else(|| WORK.to_owned())
+            };
+            let phases = occupied.entry(destination).or_default();
+            phases.extend(stages.into_iter().map(|stage| {
+                if legacy_review && stage == REVIEW {
+                    "pr-review".to_owned()
+                } else {
+                    stage
+                }
+            }));
+        }
+        Ok(Some(occupied))
+    }
+}
+
+pub(super) async fn registry(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Vec<RegisteredBoard>, RegistryError> {
+    let scope = Scope { org, project };
+    let mut connection = pool.acquire().await?;
+    let split = Split::status(&mut connection).await?;
+    let marker = version_row(&mut connection, scope).await?;
+    if !marker
+        .as_ref()
+        .is_some_and(|current| current.work_known() && current.complete())
+    {
+        drop(connection);
+        // The original logs a failed seed/migration and compiles the rows still available.
+        if let Err(error) = prepare(pool, scope, split, marker).await {
+            eprintln!("Could not prepare stored boards for project {project}: {error}");
+        }
+        connection = pool.acquire().await?;
+    }
+    let mut boards = load_boards(&mut connection, scope).await?;
+    let own_review = boards
+        .iter()
+        .any(|board| board.key == REVIEW && !board.untouched_review());
+    let retired_review_in_use = !own_review && split.review_in_use(&mut connection, scope).await?;
+    // Work is the only code board Scarlett declares. Stored boards follow in sidebar order.
+    let mut result = Vec::with_capacity(boards.len() + usize::from(retired_review_in_use));
+    if let Some(index) = boards.iter().position(|board| board.key == WORK)
+        && let Some(board) = compile_board(boards.remove(index))
+    {
+        result.push(board);
+    }
+    if retired_review_in_use {
+        result.push(RegisteredBoard {
+            name: "Review".to_owned(),
+            arrival: ArrivalBoard {
+                id: REVIEW.to_owned(),
+                initial_phase: "intake".to_owned(),
+                phase_kinds: REVIEW_PHASES
+                    .into_iter()
+                    .filter_map(|(key, _, kind)| Some((key.to_owned(), phase_kind(kind)?)))
+                    .collect(),
+                build: None,
+                pull_request_review: Some(REVIEW.to_owned()),
+            },
+        });
+    }
+    result.extend(
+        boards
+            .into_iter()
+            .filter(|board| !board.untouched_review())
+            .filter_map(compile_board),
+    );
+    Ok(result)
+}
+
+fn phase_kind(kind: &str) -> Option<PhaseKind> {
+    match kind {
+        "resting" => Some(PhaseKind::Resting),
+        "working" => Some(PhaseKind::Working),
+        "terminal" => Some(PhaseKind::Terminal),
+        _ => None,
+    }
+}
+
+fn compile_board(board: StoredBoard) -> Option<RegisteredBoard> {
+    let compiled = compile(&board.definition)?;
+    Some(RegisteredBoard {
+        name: board.definition["name"].as_str()?.to_owned(),
+        arrival: ArrivalBoard {
+            id: board.key,
+            initial_phase: compiled.initial_phase,
+            phase_kinds: compiled
+                .phases
+                .into_iter()
+                .filter_map(|(key, kind)| Some((key, phase_kind(&kind)?)))
+                .collect(),
+            build: compiled.build_phase,
+            pull_request_review: compiled.pr_review_phase,
+        },
+    })
+}
+
+async fn prepare(
+    pool: &PgPool,
+    scope: Scope<'_>,
+    split: Split,
+    before: Option<Version>,
+) -> Result<(), RegistryError> {
+    if before.is_none() {
+        sqlx::query(
+            "INSERT INTO factory_board_definition_versions \
+            (id, org_id, factory_project_id, version, updated_at) \
+            VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, now()) \
+            ON CONFLICT (org_id, factory_project_id) DO NOTHING",
+        )
+        .bind(scope.org)
+        .bind(scope.project)
+        .execute(pool)
+        .await?;
+    }
+    if !before.as_ref().is_some_and(Version::work_known) {
+        retry_concurrent(|| seed_work(pool, scope)).await?;
+    }
+    if !before.as_ref().is_some_and(Version::complete) {
+        // Old rows without a marker get the Work rewrites; a previously kept marker that
+        // didn't include Work means there is no old seeded Work to rewrite.
+        let migrate_work = before
+            .as_ref()
+            .is_none_or(|marker| marker.seeded_boards.is_none() || marker.work_known());
+        retry_concurrent(|| apply_migrations(pool, scope, split, migrate_work)).await?;
+    }
+    Ok(())
+}
+
+async fn retry_concurrent<Fut: Future<Output = Result<(), RegistryError>>>(
+    mut write: impl FnMut() -> Fut,
+) -> Result<(), RegistryError> {
+    for _ in 0..2 {
+        match write().await {
+            Err(RegistryError::ConcurrentWrite) => continue,
+            result => return result,
+        }
+    }
+    write().await
+}
+
+async fn version_row(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+) -> Result<Option<Version>, sqlx::Error> {
+    sqlx::query_as("SELECT version, seeded_boards, applied_migrations \
+                    FROM factory_board_definition_versions WHERE org_id = $1 AND factory_project_id = $2")
+        .bind(scope.org).bind(scope.project).fetch_optional(connection).await
+}
+
+async fn seed_work(pool: &PgPool, scope: Scope<'_>) -> Result<(), RegistryError> {
+    let mut transaction = pool.begin().await?;
+    let marker = version_row(&mut transaction, scope)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    if !marker.work_known() {
+        let present: Vec<String> = sqlx::query_scalar(
+            "SELECT board_key FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2",
+        )
+        .bind(scope.org)
+        .bind(scope.project)
+        .fetch_all(&mut *transaction)
+        .await?;
+        if present.is_empty() {
+            let seed = work_seed();
+            let inserted = sqlx::query("INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, \
+                    description, position, revision, created_by, created_at, updated_by, updated_at) \
+                    VALUES (gen_random_uuid(), $1, $2, 'work', $3, $4, 0, 1, 'factory', now(), 'factory', now()) \
+                    ON CONFLICT (org_id, factory_project_id, board_key) DO NOTHING")
+                .bind(scope.org).bind(scope.project)
+                .bind(seed["name"].as_str()).bind(seed["description"].as_str())
+                .execute(&mut *transaction).await?;
+            if inserted.rows_affected() != 1 {
+                return Err(RegistryError::ConcurrentWrite);
+            }
+            insert_phases(&mut transaction, scope, WORK, &seed).await?;
+        }
+        let mut seeded = marker.seeded_boards.map_or(present, |keys| keys.0);
+        if !seeded.iter().any(|key| key == WORK) {
+            seeded.push(WORK.to_owned());
+        }
+        let updated = sqlx::query(
+            "UPDATE factory_board_definition_versions SET seeded_boards = $3, \
+                     version = gen_random_uuid()::text, updated_at = now() \
+                     WHERE org_id = $1 AND factory_project_id = $2 AND version = $4",
+        )
+        .bind(scope.org)
+        .bind(scope.project)
+        .bind(sqlx::types::Json(seeded))
+        .bind(&marker.version)
+        .execute(&mut *transaction)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(RegistryError::ConcurrentWrite);
+        }
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn apply_migrations(
+    pool: &PgPool,
+    scope: Scope<'_>,
+    split: Split,
+    migrate_work: bool,
+) -> Result<(), RegistryError> {
+    let mut tx = pool.begin().await?;
+    let marker = version_row(&mut tx, scope)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    if marker.complete() {
+        tx.commit().await?;
+        return Ok(());
+    }
+    let mut boards = load_boards(&mut tx, scope).await?;
+    let settings: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT COALESCE(self_review_enabled, false), COALESCE(auto_run_enabled, false) \
+         FROM factory_projects WHERE org_id = $1 AND id = $2::uuid",
+    )
+    .bind(scope.org)
+    .bind(scope.project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let occupied = if settings.is_some() && !boards.is_empty() {
+        let review = boards
+            .iter()
+            .any(|board| board.key == REVIEW && !board.untouched_review())
+            || split.review_in_use(&mut tx, scope).await?;
+        split.occupied_phases(&mut tx, scope, review).await?
+    } else {
+        None
+    };
+    let empty = HashSet::new();
+    let mut applied = marker
+        .applied_migrations
+        .map_or_else(Vec::new, |keys| keys.0);
+    let mut changed = false;
+    for (migration, work_only) in MIGRATIONS {
+        if applied.iter().any(|key| key == migration) {
+            continue;
+        }
+        for board in boards
+            .iter_mut()
+            .filter(|board| !work_only || (migrate_work && board.key == WORK))
+        {
+            let settings =
+                settings.map(|(self_review_enabled, auto_run_enabled)| RetiredSettings {
+                    self_review_enabled,
+                    auto_run_enabled,
+                    occupied_phases: occupied
+                        .as_ref()
+                        .map(|phases| phases.get(&board.key).unwrap_or(&empty)),
+                });
+            let rewritten =
+                migrate(migration, &mut board.definition, settings).map_err(|error| {
+                    RegistryError::Migration {
+                        key: migration,
+                        message: error.to_string(),
+                    }
+                })?;
+            if rewritten {
+                rewrite_board(&mut tx, scope, board).await?;
+                changed = true;
+            }
+        }
+        applied.push(migration.to_owned());
+    }
+    let updated = sqlx::query("UPDATE factory_board_definition_versions SET applied_migrations = $3, \
+                 version = CASE WHEN $4 THEN gen_random_uuid()::text ELSE version END, updated_at = now() \
+                 WHERE org_id = $1 AND factory_project_id = $2 AND version = $5")
+        .bind(scope.org).bind(scope.project).bind(sqlx::types::Json(applied)).bind(changed)
+        .bind(&marker.version).execute(&mut *tx).await?;
+    if updated.rows_affected() != 1 {
+        return Err(RegistryError::ConcurrentWrite);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn rewrite_board(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+    board: &mut StoredBoard,
+) -> Result<(), RegistryError> {
+    let revision: i32 = sqlx::query_scalar(
+        "UPDATE factory_boards SET revision = revision + 1, updated_by = 'factory', updated_at = now(), \
+             name = $3, description = $4 WHERE id = $1::uuid AND revision = $2 RETURNING revision",
+    ).bind(&board.id).bind(board.revision).bind(board.definition["name"].as_str())
+        .bind(board.definition["description"].as_str()).fetch_optional(&mut *connection).await?
+        .ok_or(RegistryError::ConcurrentWrite)?;
+    sqlx::query("DELETE FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3")
+        .bind(scope.org).bind(scope.project).bind(&board.key).execute(&mut *connection).await?;
+    insert_phases(connection, scope, &board.key, &board.definition).await?;
+    board.revision = revision;
+    board.updated_by = FACTORY.to_owned();
+    Ok(())
+}
+
+async fn insert_phases(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+    board: &str,
+    definition: &Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO factory_board_phases \
+         (id, org_id, factory_project_id, board_key, phase_key, position, name, description, kind, runner, \
+          next_phases, auto_start, auto_start_when, exit_tool, tools, outcomes) \
+         SELECT gen_random_uuid(), $1, $2, $3, phase->>'key', (pos - 1)::int, phase->>'name', \
+          phase->>'description', phase->>'kind', NULLIF(phase->'runner', 'null'), NULLIF(phase->'nextPhases', 'null'), \
+          COALESCE((phase->>'autoStart')::bool, false), NULLIF(phase->'autoStartWhen', 'null'), \
+          NULLIF(phase->'exitTool', 'null'), CASE WHEN phase->'tools' <> '[]' THEN NULLIF(phase->'tools', 'null') END, \
+          CASE WHEN phase->'outcomes' <> '[]' THEN NULLIF(phase->'outcomes', 'null') END \
+         FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS rows(phase, pos)")
+        .bind(scope.org).bind(scope.project).bind(board).bind(&definition["phases"])
+        .execute(connection).await?;
+    Ok(())
+}
+
+async fn load_boards(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+) -> Result<Vec<StoredBoard>, RegistryError> {
+    let rows = sqlx::query("SELECT b.id::text AS id, b.board_key, b.position, b.revision, b.created_by, b.updated_by, \
+         jsonb_build_object('key', b.board_key, 'name', b.name, 'description', b.description, 'phases', \
+             coalesce(p.phases, '[]')) AS definition \
+         FROM factory_boards b LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object( \
+            'key', phase_key, 'name', name, 'description', description, 'kind', kind, 'runner', runner, \
+            'nextPhases', next_phases, 'autoStart', auto_start, 'autoStartWhen', auto_start_when, \
+            'exitTool', exit_tool, 'tools', tools, 'outcomes', outcomes) ORDER BY position) AS phases \
+          FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = b.board_key) p ON true \
+         WHERE b.org_id = $1 AND b.factory_project_id = $2")
+        .bind(scope.org).bind(scope.project).fetch_all(connection).await?;
+    let mut boards = rows
+        .into_iter()
+        .map(|row| {
+            let mut definition: Value = row.try_get("definition")?;
+            let key: String = row.try_get("board_key")?;
+            let invalid_rule = |message| RegistryError::StoredBoard {
+                board: key.clone(),
+                message,
+            };
+            if let Some(phases) = definition["phases"].as_array_mut() {
+                for phase in phases {
+                    phase["autoStartWhen"] =
+                        current_rule_group(std::mem::take(&mut phase["autoStartWhen"]))
+                            .map_err(invalid_rule)?;
+                    phase["exitTool"] = current_exit_tool(std::mem::take(&mut phase["exitTool"]))
+                        .map_err(invalid_rule)?;
+                }
+            }
+            Ok(StoredBoard {
+                id: row.try_get("id")?,
+                key,
+                definition,
+                position: row.try_get("position")?,
+                revision: row.try_get("revision")?,
+                created_by: row.try_get("created_by")?,
+                updated_by: row.try_get("updated_by")?,
+            })
+        })
+        .collect::<Result<Vec<_>, RegistryError>>()?;
+    static COLLATOR: OnceLock<Option<CollatorBorrowed<'static>>> = OnceLock::new();
+    let collation = COLLATOR
+        .get_or_init(|| Collator::try_new(locale!("en-US").into(), Default::default()).ok())
+        .as_ref()
+        .ok_or(RegistryError::Collation)?;
+    boards.sort_by(|left, right| {
+        left.position
+            .cmp(&right.position)
+            .then_with(|| collation.compare(&left.key, &right.key))
+    });
+    Ok(boards)
+}

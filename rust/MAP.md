@@ -51,13 +51,13 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 3 | 4 |
-| Intake | 15 | 1 | 14 |
+| Intake | 15 | 2 | 13 |
 | Work items and sessions | 12 | 4 | 8 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 1 | 3 |
-| **Total** | **66** | **29** | **37** |
+| **Total** | **66** | **30** | **36** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -70,6 +70,8 @@ The [sandbox environment replay](parity/README.md#sandbox-environment-variables)
 The [attention read-all replay](parity/README.md#factory-attention-read-all) matched 16 native-only cases and compared each resulting PostgreSQL snapshot with the original. The [attention list replay](parity/README.md#factory-attention-list) matched 60 native-only requests without fallback. Both cover persisted decisions in a quiescent Factory; live parked agents remain separate.
 
 The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 native-only requests, including the app's folder skills and project overrides. Skill mutations and some frontmatter syntax still require the original.
+
+The [intake order replay](parity/README.md#factory-intake-order) matched 24 native-only GET requests with zero fallback and compared persisted board bootstrap and order reconciliation against PostgreSQL. Intake order writes and nonlocal authorization still require the original.
 
 For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/factory.js`: its `buildApiRoutes` adds auth, conditional MCP, telemetry, projects, sandbox environment, feed, audit, and connect routes as well as `assembleFactoryApiRoutes`. Follow the latter in `dist/routes/surface.js` for filesystem, config and credentials, OAuth, voice, skills, source-control sessions and settings, configured integrations and their disabled responses, intake, conditional knowledge, work items, boards, and automation runs. Trace controller and host-registered routes and server middleware separately. Record the method, path, and relevant registration/auth/readiness conditions; a handler present in Rust is not proof that every request variant avoids fallback.
 

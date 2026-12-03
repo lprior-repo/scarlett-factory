@@ -29,10 +29,18 @@ mod factory_filter_options;
 mod factory_health;
 mod factory_http_snapshot;
 mod factory_intake_bindings;
+mod factory_intake_board_compile;
+mod factory_intake_board_migrations;
+mod factory_intake_bootstrap;
 mod factory_intake_config;
 mod factory_intake_history;
 mod factory_intake_history_routes;
+mod factory_intake_order_compare;
+mod factory_intake_order_routes;
+mod factory_intake_order_store;
+mod factory_intake_registry;
 mod factory_intake_rules;
+mod factory_intake_sample;
 mod factory_js_text;
 mod factory_metrics;
 mod factory_metrics_route;
@@ -900,6 +908,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake-routes",
             any(intake_rules_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake-order",
+            any(factory_intake_order_routes::read),
         )
         .route(
             "/web/factory/projects/{id}/intake/not-routed",
