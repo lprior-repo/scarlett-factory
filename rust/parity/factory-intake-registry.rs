@@ -1,4 +1,4 @@
-//! PostgreSQL registry used by the native intake-order read.
+//! PostgreSQL board registry shared by catalog reads and arrival routing.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -22,7 +22,7 @@ const MIGRATIONS: [(&str, bool); 4] = [
     ("auto-run-switch-v1", false),
     ("work-phase-outcomes-v1", true),
 ];
-const REVIEW_PHASES: [(&str, &str, &str); 4] = [
+pub(super) const REVIEW_PHASES: [(&str, &str, &str); 4] = [
     ("intake", "Intake", "resting"),
     ("review", "Reviewing", "working"),
     ("done", "Done", "terminal"),
@@ -54,14 +54,14 @@ struct Scope<'a> {
     project: &'a str,
 }
 
-struct StoredBoard {
+pub(super) struct StoredBoard {
     id: String,
-    key: String,
+    pub(super) key: String,
     position: i32,
     revision: i32,
     created_by: String,
     updated_by: String,
-    definition: Value,
+    pub(super) definition: Value,
 }
 
 impl StoredBoard {
@@ -223,15 +223,23 @@ impl Split {
     }
 }
 
-pub(super) async fn registry(
+pub(super) struct RegistrySnapshot {
+    pub(super) work: Option<StoredBoard>,
+    pub(super) retired_review_in_use: bool,
+    pub(super) stored: Vec<StoredBoard>,
+    pub(super) prepared: bool,
+}
+
+pub(super) async fn registry_snapshot(
     pool: &PgPool,
     org: &str,
     project: &str,
-) -> Result<Vec<RegisteredBoard>, RegistryError> {
+) -> Result<RegistrySnapshot, RegistryError> {
     let scope = Scope { org, project };
     let mut connection = pool.acquire().await?;
     let split = Split::status(&mut connection).await?;
     let marker = version_row(&mut connection, scope).await?;
+    let mut prepared = true;
     if !marker
         .as_ref()
         .is_some_and(|current| current.work_known() && current.complete())
@@ -239,6 +247,7 @@ pub(super) async fn registry(
         drop(connection);
         // The original logs a failed seed/migration and compiles the rows still available.
         if let Err(error) = prepare(pool, scope, split, marker).await {
+            prepared = false;
             eprintln!("Could not prepare stored boards for project {project}: {error}");
         }
         connection = pool.acquire().await?;
@@ -248,14 +257,34 @@ pub(super) async fn registry(
         .iter()
         .any(|board| board.key == REVIEW && !board.untouched_review());
     let retired_review_in_use = !own_review && split.review_in_use(&mut connection, scope).await?;
-    // Work is the only code board Scarlett declares. Stored boards follow in sidebar order.
-    let mut result = Vec::with_capacity(boards.len() + usize::from(retired_review_in_use));
-    if let Some(index) = boards.iter().position(|board| board.key == WORK)
-        && let Some(board) = compile_board(boards.remove(index))
-    {
+    let work = boards
+        .iter()
+        .position(|board| board.key == WORK)
+        .map(|index| boards.remove(index));
+    boards.retain(|board| !board.untouched_review());
+    Ok(RegistrySnapshot {
+        work,
+        retired_review_in_use,
+        stored: boards,
+        prepared,
+    })
+}
+
+pub(super) async fn registry(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Vec<RegisteredBoard>, RegistryError> {
+    let snapshot = registry_snapshot(pool, org, project).await?;
+    let mut result = Vec::with_capacity(
+        snapshot.stored.len()
+            + usize::from(snapshot.work.is_some())
+            + usize::from(snapshot.retired_review_in_use),
+    );
+    if let Some(board) = snapshot.work.and_then(compile_board) {
         result.push(board);
     }
-    if retired_review_in_use {
+    if snapshot.retired_review_in_use {
         result.push(RegisteredBoard {
             name: "Review".to_owned(),
             arrival: ArrivalBoard {
@@ -270,12 +299,7 @@ pub(super) async fn registry(
             },
         });
     }
-    result.extend(
-        boards
-            .into_iter()
-            .filter(|board| !board.untouched_review())
-            .filter_map(compile_board),
-    );
+    result.extend(snapshot.stored.into_iter().filter_map(compile_board));
     Ok(result)
 }
 

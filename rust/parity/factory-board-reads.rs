@@ -1,24 +1,25 @@
-//! Native `GET /web/factory/projects/:id/boards` for a project whose only stored board is the
-//! seeded Work board. The body lists Work with its phases, flow and transitions, as the vendor's
-//! `board-catalog.js` route builds them. Every condition this slice cannot prove is delegated to
-//! Node before any write: a legacy split still pending, an unseeded Work row (the vendor writes it
-//! on this read), a `review` board in use, any other stored board, board problems (the vendor
-//! reports them at the top level of the body, which this slice does not model), or a stored row
-//! it cannot project the way the vendor does.
+//! Board catalog projection from the project registry, plus the settled Work definition read.
 
 use std::collections::BTreeSet;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_boards::{
-    BoardGet, BoardProjection, BoardReadError, BoardSource, PhaseProjection, SkillEnv,
-    WORK_BOARD_KEY, read_board, stored_next_phases,
+    BoardGet, BoardReadError, FACTORY_SKILL_NAMES, PhaseProjection, SkillEnv, WORK_BOARD_KEY,
+    read_board, skill_problems, stored_next_phases, work_code_problems,
+};
+use super::factory_intake_board_compile::{compile, phase_order_key};
+use super::factory_intake_registry::{
+    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot,
 };
 use super::factory_metrics_storage::{
     MetricsStorageError, require_seeded_work, split_migration_pending,
 };
 use super::factory_projects::is_uuid;
+use super::factory_sandbox_env_read::project_exists;
+use super::factory_skill_originals::resolve_local_root;
 
 /// Work's `sourceClosed` (boards/work.js): a completed source moves to `done`, a closed one to
 /// `canceled`.
@@ -36,7 +37,7 @@ const REVIEW_IN_USE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_item
      AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
      WHERE s.stage NOT IN ('done', 'canceled')))";
 
-/// Why this slice hands the request to Node. Every variant is decided before any effect.
+/// Why the front door gives this read to the reference server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegateReason {
     /// A legacy `work_items` row the vendor's `ensureReady` copies first.
@@ -47,8 +48,10 @@ pub enum DelegateReason {
     ReviewBoardInUse,
     /// The vendor may seed or migrate this definition, or load additional stored boards.
     WorkNotReady,
-    /// Work carries problems; the vendor reports them at the top level, which is not modelled.
+    /// The narrow Work definition read does not model these problems.
     BoardProblems,
+    /// The registry couldn't finish seeding or migrating the project.
+    RegistryNotReady,
     /// A stored row this slice cannot project the way the vendor does.
     UnsupportedRow(String),
 }
@@ -69,9 +72,11 @@ pub enum BoardCatalogError {
     Readiness(MetricsStorageError),
     #[error(transparent)]
     Board(#[from] BoardReadError),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
 }
 
-/// Reads a seeded Work catalog or its persisted definition. Other board keys use the original.
+/// Reads the project catalog or a settled Work definition. Other definitions use the original.
 pub(super) async fn get(
     pool: &PgPool,
     org_id: &str,
@@ -81,6 +86,9 @@ pub(super) async fn get(
     if is_uuid(project_id) && project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
         // Project lookup is UUID-typed; board storage uses the raw text scope.
         return Ok(delegate(unsupported("noncanonical project scope")));
+    }
+    if !definition {
+        return catalog(pool, org_id, project_id).await;
     }
     let skills = BTreeSet::new();
     let env = SkillEnv {
@@ -113,15 +121,9 @@ pub(super) async fn get(
     if !board.problems.is_empty() {
         return Ok(delegate(DelegateReason::BoardProblems));
     }
-    if definition {
-        return Ok(BoardRead::Native(
-            json!({"board": board.to_json(), "canEdit": true}),
-        ));
-    }
-    Ok(match work_entry(&board) {
-        Ok(entry) => BoardRead::Native(json!({ "boards": [entry] })),
-        Err(reason) => delegate(reason),
-    })
+    Ok(BoardRead::Native(
+        json!({"board": board.to_json(), "canEdit": true}),
+    ))
 }
 
 fn delegate(reason: DelegateReason) -> BoardRead {
@@ -145,15 +147,171 @@ pub(super) async fn review_board_in_use<'c>(
         .await
 }
 
-/// The vendor's `board` entry for Work (`routes/board-catalog.js`).
-fn work_entry(board: &BoardProjection) -> Result<Value, DelegateReason> {
+async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, BoardCatalogError> {
+    if !is_uuid(project) || !project_exists(pool, org, project).await? {
+        return Ok(BoardRead::ProjectNotFound);
+    }
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
+        || split_migration_pending(pool, org, project).await?
+    {
+        return Ok(delegate(DelegateReason::SplitMigrationPending));
+    }
+    let snapshot = registry_snapshot(pool, org, project).await?;
+    if !snapshot.prepared {
+        return Ok(delegate(DelegateReason::RegistryNotReady));
+    }
+    let work = match snapshot.work.map(CatalogBoard::from_stored).transpose() {
+        Ok(work) => work,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    let stored = match snapshot
+        .stored
+        .into_iter()
+        .map(CatalogBoard::from_stored)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(stored) => stored,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    let needs_skill_lookup = work
+        .iter()
+        .chain(&stored)
+        .flat_map(|board| &board.phases)
+        .filter_map(|phase| phase.runner.get("skill").and_then(Value::as_str))
+        .any(|skill| !FACTORY_SKILL_NAMES.contains(&skill));
+    let (skills, local_skills) = if needs_skill_lookup {
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT skill_name FROM factory_skill_overrides \
+             WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'created'",
+        )
+        .bind(org)
+        .bind(project)
+        .fetch_all(pool)
+        .await?;
+        (
+            names.into_iter().collect(),
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| resolve_local_root(&cwd)),
+        )
+    } else {
+        (BTreeSet::new(), None)
+    };
+    let skill_env = SkillEnv {
+        project_skills: &skills,
+        local_skill_exists: &|name| {
+            local_skills
+                .as_ref()
+                .is_some_and(|root| root.join(name).join("SKILL.md").exists())
+        },
+    };
+    let mut body = Map::new();
+    let mut problems = Vec::new();
+    let retired = snapshot
+        .retired_review_in_use
+        .then(CatalogBoard::retired_review);
+    let boards = work
+        .iter()
+        .map(|board| (board, CatalogSource::Work))
+        .chain(
+            retired
+                .iter()
+                .map(|board| (board, CatalogSource::RetiredReview)),
+        )
+        .chain(stored.iter().map(|board| (board, CatalogSource::Stored)))
+        .map(|(board, source)| catalog_entry(board, source, &skill_env, &mut problems))
+        .collect::<Result<Vec<_>, _>>();
+    let boards = match boards {
+        Ok(boards) => boards,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    body.insert("boards".to_owned(), Value::Array(boards));
+    if !problems.is_empty() {
+        body.insert("problems".to_owned(), json!(problems));
+    }
+    Ok(BoardRead::Native(Value::Object(body)))
+}
+
+#[derive(Deserialize)]
+struct CatalogBoard {
+    key: String,
+    name: String,
+    description: Option<String>,
+    phases: Vec<PhaseProjection>,
+}
+
+impl CatalogBoard {
+    fn from_stored(board: StoredBoard) -> Result<Self, DelegateReason> {
+        if compile(&board.definition).is_none() {
+            return Err(unsupported(format!(
+                "board `{}` requires compilation diagnostics",
+                board.key
+            )));
+        }
+        serde_json::from_value(board.definition)
+            .map_err(|error| unsupported(format!("board `{}`: {error}", board.key)))
+    }
+
+    fn retired_review() -> Self {
+        Self {
+            key: REVIEW_BOARD_KEY.to_owned(),
+            name: "Review".to_owned(),
+            description: None,
+            phases: REVIEW_PHASES
+                .into_iter()
+                .map(|(key, name, kind)| {
+                    let next: &[&str] = match key {
+                        "intake" => &["review", "done", "canceled"],
+                        "review" => &["intake", "done", "canceled"],
+                        _ => &["review"],
+                    };
+                    let (runner, tools) = if key == REVIEW_BOARD_KEY {
+                        (
+                            json!({"context": "review", "skill": "factory-review"}),
+                            json!([TOOL_RECORD_VERDICT, TOOL_REVIEW_SOURCE]),
+                        )
+                    } else {
+                        (Value::Null, Value::Null)
+                    };
+                    PhaseProjection {
+                        key: key.to_owned(),
+                        name: name.to_owned(),
+                        kind: kind.to_owned(),
+                        description: None,
+                        next_phases: Some(next.iter().copied().map(str::to_owned).collect()),
+                        runner,
+                        tools,
+                        auto_start: false,
+                        auto_start_when: Value::Null,
+                        exit_tool: Value::Null,
+                        outcomes: Value::Null,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CatalogSource {
+    Work,
+    RetiredReview,
+    Stored,
+}
+
+fn catalog_entry(
+    board: &CatalogBoard,
+    source: CatalogSource,
+    skills: &SkillEnv<'_>,
+    project_problems: &mut Vec<String>,
+) -> Result<Value, DelegateReason> {
     let initial = board
         .phases
         .first()
-        .ok_or_else(|| unsupported("the Work row has no phases"))?;
-    // Code locks required moves but the compiled board uses the stored declaration in its order.
-    let declared: Vec<Vec<&str>> = board
-        .phases
+        .ok_or_else(|| unsupported("the board has no phases"))?;
+    let mut ordered: Vec<_> = board.phases.iter().collect();
+    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
+    let declared: Vec<Vec<&str>> = ordered
         .iter()
         .map(|phase| {
             let mut phases = stored_next_phases(phase, &board.phases);
@@ -162,25 +320,20 @@ fn work_entry(board: &BoardProjection) -> Result<Value, DelegateReason> {
             phases
         })
         .collect();
-    if let Some(to) = declared
-        .iter()
-        .flatten()
-        .find(|to| !board.phases.iter().any(|phase| phase.key == **to))
-    {
-        return Err(unsupported(format!(
-            "nextPhases names unknown phase `{to}`"
-        )));
-    }
-    let flow_phases = board
-        .phases
+    let flow_phases = ordered
         .iter()
         .zip(&declared)
         .map(|(phase, next)| FlowPhase::new(phase, next.as_slice()))
         .collect::<Result<Vec<_>, _>>()?;
     let flow = board_flow(&flow_phases);
-    let flow_json = flow_json(&flow_phases, &flow)?;
-    let phase_entries = board
-        .phases
+    let closed = source == CatalogSource::Work
+        && [WORK_COMPLETED, WORK_CANCELED].iter().all(|key| {
+            ordered
+                .iter()
+                .any(|phase| phase.key == *key && phase.kind == "terminal")
+        });
+    let flow_json = flow_json(&ordered, &flow, closed);
+    let phase_entries = ordered
         .iter()
         .zip(&flow_phases)
         .map(|(phase, flow_phase)| phase_entry(phase, flow_phase, &board.phases))
@@ -190,12 +343,26 @@ fn work_entry(board: &BoardProjection) -> Result<Value, DelegateReason> {
     entry.insert("id".to_owned(), json!(board.key));
     entry.insert(
         "source".to_owned(),
-        json!(match board.source {
-            BoardSource::Builtin => "builtin",
-            BoardSource::Stored => "stored",
+        json!(if source == CatalogSource::Stored {
+            "stored"
+        } else {
+            "builtin"
         }),
     );
-    entry.insert("editable".to_owned(), json!(true));
+    entry.insert(
+        "editable".to_owned(),
+        json!(source != CatalogSource::RetiredReview),
+    );
+    let mut problems = if source == CatalogSource::Work {
+        work_code_problems(&board.key, &board.phases)
+    } else {
+        Vec::new()
+    };
+    project_problems.extend(problems.iter().cloned());
+    problems.extend(skill_problems(&board.key, ordered, skills));
+    if !problems.is_empty() {
+        entry.insert("problems".to_owned(), json!(problems));
+    }
     entry.insert("name".to_owned(), json!(board.name));
     entry.insert("title".to_owned(), json!(board.name));
     if let Some(description) = &board.description {
@@ -225,16 +392,11 @@ impl<'a> FlowPhase<'a> {
                 .runner
                 .get("context")
                 .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    unsupported(format!(
-                        "working phase `{}` has no runner context",
-                        phase.key
-                    ))
-                })?
+                .unwrap_or("work")
         } else {
             ""
         };
-        let tools = match &phase.tools {
+        let mut tools = match &phase.tools {
             Value::Null => Vec::new(),
             Value::Array(items) => items
                 .iter()
@@ -251,6 +413,8 @@ impl<'a> FlowPhase<'a> {
                 )));
             }
         };
+        let mut seen = BTreeSet::new();
+        tools.retain(|tool| seen.insert(*tool));
         Ok(Self {
             key: phase.key.as_str(),
             working,
@@ -313,8 +477,8 @@ fn board_flow(phases: &[FlowPhase<'_>]) -> Flow {
     }
 }
 
-/// The vendor's `catalogFlow`: role keys in its order, then Work's completed and canceled phases.
-fn flow_json(phases: &[FlowPhase<'_>], flow: &Flow) -> Result<Value, DelegateReason> {
+/// Factory's board flow, including the first two terminal phases when there is no source-close mapping.
+fn flow_json(phases: &[&PhaseProjection], flow: &Flow, closed: bool) -> Value {
     let mut out = Map::new();
     for (name, index) in [
         ("triage", flow.triage),
@@ -326,13 +490,27 @@ fn flow_json(phases: &[FlowPhase<'_>], flow: &Flow) -> Result<Value, DelegateRea
             out.insert(name.to_owned(), json!(phases[index].key));
         }
     }
-    for (name, key) in [("completed", WORK_COMPLETED), ("canceled", WORK_CANCELED)] {
-        if !phases.iter().any(|phase| phase.key == key) {
-            return Err(unsupported(format!("the Work row has no `{key}` phase")));
-        }
-        out.insert(name.to_owned(), json!(key));
+    let mut terminals = phases.iter().filter(|phase| phase.kind == "terminal");
+    let completed = if closed {
+        Some(WORK_COMPLETED)
+    } else {
+        terminals.next().map(|phase| phase.key.as_str())
+    };
+    let canceled = if closed {
+        Some(WORK_CANCELED)
+    } else {
+        terminals
+            .next()
+            .map(|phase| phase.key.as_str())
+            .or(completed)
+    };
+    if let Some(key) = completed {
+        out.insert("completed".to_owned(), json!(key));
     }
-    Ok(Value::Object(out))
+    if let Some(key) = canceled {
+        out.insert("canceled".to_owned(), json!(key));
+    }
+    Value::Object(out)
 }
 
 fn phase_entry(
@@ -424,11 +602,17 @@ fn working_fields(
         Value::Null => {}
         Value::Object(tool) => {
             let mut exit = Map::new();
-            for field in ["id", "autoApprove"] {
-                if let Some(value) = tool.get(field) {
-                    exit.insert(field.to_owned(), value.clone());
-                }
+            if let Some(id) = tool.get("id") {
+                exit.insert("id".to_owned(), id.clone());
             }
+            exit.insert(
+                "autoApprove".to_owned(),
+                json!(
+                    tool.get("autoApprove")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                ),
+            );
             if let Some(when) = tool.get("autoApproveWhen").filter(|value| !value.is_null()) {
                 exit.insert("autoApproveWhen".to_owned(), when.clone());
             }
@@ -441,24 +625,15 @@ fn working_fields(
             )));
         }
     }
-    match &phase.tools {
-        Value::Null => {}
-        Value::Array(_) => {
-            entry.insert("tools".to_owned(), phase.tools.clone());
-        }
-        _ => {
-            return Err(unsupported(format!(
-                "phase `{}` tools are not a list",
-                phase.key
-            )));
-        }
+    if !flow.tools.is_empty() {
+        entry.insert("tools".to_owned(), json!(flow.tools));
     }
     let outcomes = match &phase.outcomes {
-        Value::Array(items) => items
+        Value::Array(items) if !items.is_empty() => items
             .iter()
             .map(stored_outcome)
             .collect::<Result<Vec<_>, _>>()?,
-        Value::Null => flow
+        Value::Null | Value::Array(_) => flow
             .next
             .iter()
             .filter(|to| **to != flow.key)

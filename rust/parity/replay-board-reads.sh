@@ -81,6 +81,4 @@ report=$recording/replay.json
 }
 cat -- "$report"
 jq -e '.passed == 11 and .total == 11 and (.fallback.names | sort) == ([
-    "boards-list-uppercase-project-id", "boards-list-review-board-in-use-delegated",
-    "boards-list-stored-custom-board-delegated", "boards-list-missing-work-delegated",
-    "board-detail-custom-delegated"] | sort)' "$report"
+    "boards-list-uppercase-project-id", "board-detail-custom-delegated"] | sort)' "$report"

@@ -471,15 +471,13 @@ fn valid_condition(value: &Value) -> bool {
 
 fn js_object_order(phases: Vec<Phase>) -> Vec<Phase> {
     let mut phases = phases;
-    phases.sort_by(
-        |left, right| match (array_index(&left.key), array_index(&right.key)) {
-            (Some(left), Some(right)) => left.cmp(&right),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        },
-    );
+    phases.sort_by_key(|phase| phase_order_key(&phase.key));
     phases
+}
+
+/// JavaScript object enumeration puts array indices before other keys, which keep insertion order.
+pub(super) fn phase_order_key(key: &str) -> u32 {
+    array_index(key).unwrap_or(u32::MAX)
 }
 
 fn array_index(key: &str) -> Option<u32> {

@@ -1,0 +1,8 @@
+{"name":"catalog-work-and-custom-sidebar-order","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000001/boards"}
+{"name":"catalog-cold-work-seed","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000003/boards"}
+{"name":"catalog-custom-only","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000004/boards"}
+{"name":"catalog-retired-review-active","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000005/boards"}
+{"name":"catalog-retired-review-empty","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000006/boards"}
+{"name":"catalog-legacy-automation-switches","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000007/boards"}
+{"name":"catalog-foreign-project-hidden","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000008/boards"}
+{"name":"catalog-numeric-keys-and-runner-defaults","method":"GET","path":"/web/factory/projects/e3100000-0000-4000-8000-000000000009/boards"}

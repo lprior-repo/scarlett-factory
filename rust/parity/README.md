@@ -204,7 +204,7 @@ rust-anything app replay "$lab/health-replay" --build "$candidate" --json
 rust-anything app replay "$lab" --build "$candidate" --json
 ```
 
-The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules, metrics, the board catalog, and Work's definition are native for supported seeded, migrated Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
+The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. The board catalog supports stored custom boards and retired Review when it is still in use. Individual board definitions, project rules, and metrics have narrower native coverage. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
 ### Populated Factory read comparison
 
@@ -258,7 +258,15 @@ With a fresh disposable database warmed by the original and `project-storage-fix
 bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-Both servers matched all 11 responses. Six were native, including the populated Work catalog and definition and inaccessible-project errors. Five delegated: an uppercase project ID with text-scoped board storage, a legacy Review board still in use, a catalog with a custom board, a missing Work definition, and a custom definition. This does not port board seeding, migrations, or writes.
+All 11 responses matched. Nine were native, including the populated Work catalog and definition, inaccessible-project errors, stored custom boards, and a retired Review board still in use. The noncanonical project ID and individual custom board definition cases delegated.
+
+For a catalog-only replay with cold and warm board registries, run:
+
+```bash
+bash rust/parity/replay-factory-intake-order.sh "$lab" /path/to/native-rust-anything "$candidate" --catalog
+```
+
+Eight cold and eight warm cases matched without fallback. The cold replay also verified persisted boards, phases, and migration markers. Cases cover sidebar ordering, an empty project that seeds Work, a project with only a custom board, Review with active or only terminal cards, legacy automation switches, and custom phase flow and diagnostics. The native Chromium Routing checks exercised the catalog, intake order, and route list against the real PostgreSQL lab, without intercepting those requests. Board writes and some diagnostics for invalid stored definitions still require the original.
 
 `replay-board-delete.sh` checks read-only delete refusals on settled snapshots in the same lab. It
 sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board deletes delegate.

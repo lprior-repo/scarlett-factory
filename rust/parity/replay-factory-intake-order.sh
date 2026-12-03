@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run inside a warmed Factory lab's loopback-only namespace.
 set -euo pipefail
-if (($# != 3)); then
-    printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
+if (($# < 3 || $# > 4)) || [[ ${4:---intake} != --intake && ${4:---intake} != --catalog ]]; then
+    printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR [--intake|--catalog]\n' "${0##*/}" >&2
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
@@ -69,6 +69,61 @@ SELECT 'order', to_jsonb(b) - 'id' - 'locked_at' FROM factory_intake_route_locks
 SELECT 'route', to_jsonb(b) - 'id' - 'created_at' - 'updated_at' FROM factory_intake_routes b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, position, name;
 SQL
 }
+
+if [[ ${4:---intake} = --catalog ]]; then
+    reset_catalog() {
+        reset_held_out
+        psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+VALUES ('e3100000-0000-4000-8000-000000000009', 'local', 'local', 'Ordered phase catalog', '2026-01-01', '2026-01-01');
+INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
+VALUES (gen_random_uuid(), 'local', 'e3100000-0000-4000-8000-000000000009', 'custom', 'Phase catalog', 0, 1, 'local', '2026-01-01', 'local', '2026-01-01');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, exit_tool, tools, outcomes)
+SELECT gen_random_uuid(), 'local', 'e3100000-0000-4000-8000-000000000009', 'custom', k, p, n, kind,
+       runner::jsonb, moves::jsonb, false, exit_tool::jsonb, tools::jsonb, outcomes::jsonb
+FROM (VALUES
+    ('open', 0, 'Open', 'resting', NULL, '["doing"]', NULL, NULL, NULL),
+    ('10', 1, 'Accepted', 'terminal', NULL, '[]', NULL, NULL, NULL),
+    ('2', 2, 'Closed', 'terminal', NULL, '[]', NULL, NULL, NULL),
+    ('doing', 3, 'Doing', 'working', '{}', '["10","2","10"]', '{"id":"submit_plan"}', '[]', '[]'),
+    ('review', 4, 'Review', 'working', '{"skill":"factory-review","context":"work"}', '["2"]', NULL, NULL, NULL)
+) v(k,p,n,kind,runner,moves,exit_tool,tools,outcomes);
+COMMIT;
+SQL
+    }
+    snapshot_catalog() {
+        snapshot_local_state | awk -F '\t' '$1 ~ /^(board|phase|version)$/ && $2 ~ /e3100000-0000-4000-8000-00000000000[1345679]/'
+    }
+    inputs=$source_dir/factory-board-catalog-inputs.jsonl
+    recording=$proof/board-catalog-cold
+    reset_catalog
+    record
+    cases=$recording/rust/app-cases/http
+    jq -e '[.boards[].id] == ["work","alpha","zebra","new"] and .problems == .boards[0].problems' \
+        "$cases/catalog-work-and-custom-sidebar-order.body" >/dev/null
+    jq -e '[.boards[] | {id, editable}] == [{id:"work",editable:true},{id:"review",editable:false}]' \
+        "$cases/catalog-retired-review-active.body" >/dev/null
+    jq -e '.boards == []' "$cases/catalog-retired-review-empty.body" >/dev/null
+    jq -e '.boards[0] as $board | $board.initialPhase == "open"
+        and [$board.phases[].id] == ["2","10","open","doing","review"]
+        and $board.flow == {completed:"2",canceled:"10"}
+        and $board.phases[3].outcomes == [{key:"10",label:"Accepted",to:"10"},{key:"2",label:"Closed",to:"2"}]
+        and $board.phases[3].exitTool == {id:"submit_plan",autoApprove:false}
+        and $board.phases[3].context == "work"
+        and ($board.problems[0] | contains("review skills only load"))' \
+        "$cases/catalog-numeric-keys-and-runner-defaults.body" >/dev/null
+    snapshot_catalog > "$recording/original-state.tsv"
+    reset_catalog
+    replay
+    snapshot_catalog > "$recording/native-state.tsv"
+    diff -u -- "$recording/original-state.tsv" "$recording/native-state.tsv"
+    printf 'PASS persisted board catalog bootstrap from cold state\n'
+    recording=$proof/board-catalog-warm
+    record
+    replay
+    exit
+fi
 
 inputs=$source_dir/factory-intake-order-inputs.jsonl
 recording=$proof/baseline

@@ -2,9 +2,9 @@
 {"name":"boards-list-unknown-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/boards"}
 {"name":"boards-list-work-only-seeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards"}
 {"name":"boards-list-uppercase-project-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/boards"}
-{"name":"boards-list-review-board-in-use-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards"}
-{"name":"boards-list-stored-custom-board-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards"}
-{"name":"boards-list-missing-work-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/boards"}
+{"name":"boards-list-review-board-in-use","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards"}
+{"name":"boards-list-stored-custom-board","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards"}
+{"name":"boards-list-missing-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/boards"}
 {"name":"boards-list-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards"}
 {"name":"board-detail-work-seeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards/work"}
 {"name":"board-detail-work-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/work"}

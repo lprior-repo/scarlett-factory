@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
@@ -22,7 +23,7 @@ use sqlx::{PgPool, Row};
 pub const WORK_BOARD_KEY: &str = "work";
 
 /// Factory's own skills (workspace.js `FACTORY_SKILL_NAMES`). Scarlett passes no code skills.
-const FACTORY_SKILL_NAMES: &[&str] = &[
+pub(super) const FACTORY_SKILL_NAMES: &[&str] = &[
     "configure-factory-rules",
     "factory-build",
     "factory-gitlab-rereview",
@@ -95,7 +96,8 @@ pub struct SkillEnv<'a> {
     pub local_skill_exists: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct PhaseProjection {
     pub key: String,
     pub name: String,
@@ -463,7 +465,7 @@ pub(super) fn stored_next_phases<'a>(
 
 /// Vendor `mergeCodeBehaviour` problems for Work against its stored row (the merge itself is
 /// not needed for the projection: code behaviour is the declared list and skills read the row).
-fn work_code_problems(board: &str, phases: &[PhaseProjection]) -> Vec<String> {
+pub(super) fn work_code_problems(board: &str, phases: &[PhaseProjection]) -> Vec<String> {
     let mut problems = Vec::new();
     for code in WORK_CODE_PHASES {
         let Some(edited) = phases.iter().find(|phase| phase.key == code.key) else {
@@ -525,7 +527,11 @@ fn phase_list(keys: &[&str], singular: &str, plural: &str) -> String {
 }
 
 /// Vendor `findBoardSkillProblems` for one board's working phases, in phase order.
-fn skill_problems(board: &str, phases: &[PhaseProjection], env: &SkillEnv<'_>) -> Vec<String> {
+pub(super) fn skill_problems<'a>(
+    board: &str,
+    phases: impl IntoIterator<Item = &'a PhaseProjection>,
+    env: &SkillEnv<'_>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for phase in phases {
         if phase.kind != "working" {
