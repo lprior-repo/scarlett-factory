@@ -194,6 +194,8 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-work-item-delete.rs rust/app/src/units/factory_work_item_delete.rs
+cp rust/parity/factory-work-item-delete-store.rs rust/app/src/units/factory_work_item_delete_store.rs
 cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
 cp rust/parity/factory-work-item-patch-input.rs rust/app/src/units/factory_work_item_patch_input.rs
 cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_item_patch_route.rs
@@ -306,6 +308,16 @@ bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-a
 ```
 
 The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, title edits, description clearing, session merging, and metadata updates. Source cases cover GitHub and GitLab issues and pull requests, Jira, Linear, incident.io, Slack threads, and custom providers. They verify that edits preserve attached sources and unchanged source fields, and that a failed board write rolls back work and source updates. The replay also checks scoped parent links and cycle prevention, first assignment to Work and a custom board, stage history, and assignment conflicts. The feed checks compare live notifications and refreshed board validators, including silence for other projects, no-ops, and rollbacks. Nonlocal authorization, legacy placements, and feed delivery from other writers or processes are outside this replay.
+
+### Local work-item deletion
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-work-item-delete.sh "$lab" "$candidate"
+```
+
+The native-only candidate serves loopback `DELETE /web/factory/work-items/:id` for split cards. The replay compares refusals, rollback, child placement, source and rule-state cleanup, audit, and board feeds. A card still stored in the legacy table, or a deletion that would rewrite a legacy Review child's placement, needs the original.
 
 ### Factory run queue
 

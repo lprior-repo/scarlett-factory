@@ -4,7 +4,7 @@ use chrono::{SecondsFormat, SubsecRound, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 
-use super::factory_feed_events::Feed;
+use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 use super::factory_intake_registry::RegisteredBoard;
 use super::factory_intake_sample::{SampleError, UntouchedCard};
@@ -155,17 +155,7 @@ pub(super) async fn move_card(
     tx.commit().await?;
 
     // The original invalidates the board after committing placement, then retires decisions.
-    sqlx::query(
-        "INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
-                 date_trunc('milliseconds', clock_timestamp())) \
-         ON CONFLICT (org_id, factory_project_id) DO UPDATE \
-             SET version = excluded.version, updated_at = excluded.updated_at",
-    )
-    .bind(org)
-    .bind(project)
-    .execute(pool)
-    .await?;
+    bump_board_version(pool, org, project).await?;
     feed.touch(project);
     supersede(pool, org, project, &planned.id, feed).await?;
     Ok(true)

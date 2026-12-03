@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, Row, types::Json};
 use thiserror::Error;
 
+use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed};
@@ -300,19 +301,7 @@ pub(super) async fn patch(
     let item = card_wire(&board, &work, &sources)?;
     tx.commit().await?;
     if changed {
-        // The original bumps the opaque board version only after the card
-        // transaction commits, then signals its feed listeners.
-        sqlx::query(
-            "INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at) \
-             VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
-                     date_trunc('milliseconds', clock_timestamp())) \
-             ON CONFLICT (org_id, factory_project_id) DO UPDATE \
-                 SET version = excluded.version, updated_at = excluded.updated_at",
-        )
-        .bind(org)
-        .bind(&project)
-        .execute(pool)
-        .await?;
+        bump_board_version(pool, org, &project).await?;
     }
     Ok(Outcome::Updated {
         item,

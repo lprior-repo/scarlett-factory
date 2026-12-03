@@ -334,10 +334,6 @@ fn external_source_of(source: &Map<String, Value>) -> Result<Value, CardWireErro
     let external_id = column(source, "external_id")?
         .as_str()
         .ok_or(CardWireError::Shape("external_id"))?;
-    let prefix = match workspace {
-        Some(workspace) => format!("{source_type}:{workspace}:"),
-        None => format!("{source_type}:"),
-    };
 
     let mut out = Map::new();
     out.insert(
@@ -350,17 +346,30 @@ fn external_source_of(source: &Map<String, Value>) -> Result<Value, CardWireErro
     }
     out.insert(
         "externalId".into(),
-        Value::String(
-            external_id
-                .strip_prefix(prefix.as_str())
-                .unwrap_or(external_id)
-                .into(),
-        ),
+        Value::String(unprefixed_external_id(source_type, workspace, external_id).into()),
     );
     if let Some(url) = text_or_null(source, "url")?.filter(|text| !text.is_empty()) {
         out.insert("url".into(), Value::String(url.into()));
     }
     Ok(Value::Object(out))
+}
+
+pub(super) fn unprefixed_external_id<'a>(
+    source_type: &str,
+    workspace: Option<&str>,
+    external_id: &'a str,
+) -> &'a str {
+    let prefixed = external_id
+        .strip_prefix(source_type)
+        .and_then(|tail| tail.strip_prefix(':'));
+    prefixed
+        .and_then(|tail| match workspace.filter(|value| !value.is_empty()) {
+            Some(workspace) => tail
+                .strip_prefix(workspace)
+                .and_then(|tail| tail.strip_prefix(':')),
+            None => Some(tail),
+        })
+        .unwrap_or(external_id)
 }
 
 /// `toSource`: a source row as the work item lists it.

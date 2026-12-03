@@ -13,6 +13,7 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use serde_json::json;
+use sqlx::PgPool;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
@@ -56,6 +57,26 @@ impl Feed {
             let _ = topic.send(());
         }
     }
+}
+
+// Card writes invalidate cached board projections only after their transaction commits.
+pub(super) async fn bump_board_version(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
+                 date_trunc('milliseconds', clock_timestamp())) \
+         ON CONFLICT (org_id, factory_project_id) DO UPDATE \
+             SET version = excluded.version, updated_at = excluded.updated_at",
+    )
+    .bind(org)
+    .bind(project)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 struct Subscription {
