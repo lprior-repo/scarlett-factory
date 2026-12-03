@@ -391,7 +391,15 @@ To check rule creation in the same lab:
 bash rust/parity/replay-factory-intake-route-create.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares exact refusals and successful creates against the original. It checks cold bootstrap, moves-only rules and legacy flags, the per-board limit, storage and audit effects, and how rules are placed before catch-alls when every arrival kind is covered. Chromium creates a rule through the native route and finds it after reload. Rule deletion, rerouting, nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
+The replay compares exact refusals and successful creates against the original. It checks cold bootstrap, moves-only rules and legacy flags, the per-board limit, storage and audit effects, and how rules are placed before catch-alls when every arrival kind is covered. Chromium creates a rule through the native route and finds it after reload.
+
+To check rule deletion in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-route-delete.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay checks that deleting a rule leaves other positions and revisions alone, preserves saved board order, and rejects stale revisions even when a rule changes while the delete is waiting. A missing rule on a new project does not create default rules. Chromium uses **Delete rule** and verifies the rule stays gone after reload. Rerouting, nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
 
 ### Absent integration status
 

@@ -1,10 +1,10 @@
 //! Board intake routing: a board's intake rules in evaluation order, with
-//! enable/disable, edits, new rules and ordering controls.
+//! enable/disable, edits, creation, deletion and ordering controls.
 //!
 //! Contract: `node_modules/@mastra/factory/dist/routes/{contracts,intake-routes}.js`.
 
 use dioxus::prelude::*;
-use gloo_net::http::{Request, RequestBuilder};
+use gloo_net::http::{Request, RequestBuilder, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{
     Deserialize, Serialize,
@@ -274,14 +274,11 @@ struct Failure {
     error: Option<String>,
 }
 
-/// Sends a request and decodes the body. A failure body that is not the expected
-/// `{ message | error }` shape yields `ApiError::Http` with no message, never a panic.
-async fn send<T: DeserializeOwned>(
-    request: Result<Request, gloo_net::Error>,
-) -> Result<T, ApiError> {
+/// Sends a write, decoding a JSON error or returning the successful response as-is.
+async fn checked(request: Result<Request, gloo_net::Error>) -> Result<Response, ApiError> {
     let response = request?.send().await?;
     if response.ok() {
-        return Ok(response.json().await?);
+        return Ok(response);
     }
     let status = response.status();
     let message = response
@@ -290,6 +287,12 @@ async fn send<T: DeserializeOwned>(
         .ok()
         .and_then(|failure| failure.message.or(failure.error));
     Err(ApiError::Http { status, message })
+}
+
+async fn send<T: DeserializeOwned>(
+    request: Result<Request, gloo_net::Error>,
+) -> Result<T, ApiError> {
+    Ok(checked(request).await?.json().await?)
 }
 
 fn json_request(builder: RequestBuilder) -> RequestBuilder {
@@ -314,6 +317,13 @@ async fn create_route(project: &str, body: &NewRoute<'_>) -> Result<(), ApiError
 async fn update_route(project: &str, id: &str, patch: &RoutePatch<'_>) -> Result<(), ApiError> {
     let request = json_request(Request::patch(&route_url(project, id))).json(patch);
     send::<IgnoredAny>(request).await.map(drop)
+}
+
+async fn delete_route(project: &str, id: &str, revision: i64) -> Result<(), ApiError> {
+    let url = format!("{}?expectedRevision={revision}", route_url(project, id));
+    checked(json_request(Request::delete(&url)).build())
+        .await
+        .map(drop)
 }
 
 async fn reorder_routes(project: &str, board: &str, ids: &[String]) -> Result<(), ApiError> {
@@ -348,6 +358,7 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
     let mut selected = use_signal(|| board_id.clone());
     let mut drafting = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
+    let mut deleted = use_signal(|| None::<String>);
     let mut reordering = use_signal(|| false);
     let order_saved = use_signal(|| false);
     let mut boards = use_resource(use_reactive!(|project_id| load_boards(project_id)));
@@ -432,6 +443,7 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
                     notice, on_done: move |()| drafting.set(false) }
             }
             if let Some(message) = notice() { ErrorNotice { message } }
+            if let Some(name) = deleted() { p { role: "status", "Deleted “{name}”" } }
             if order_saved() { p { role: "status", "Intake order saved." } }
             if rules.is_empty() { p { class: "muted", "No intake rules route to this board." } }
             ol { class: "intake-routes", "data-testid": "intake-routes",
@@ -445,6 +457,7 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
                         moving: reordering(),
                         on_move,
                         notice,
+                        on_deleted: move |name| deleted.set(Some(name)),
                         refresh,
                     }
                 }
@@ -597,6 +610,7 @@ fn RouteRow(
     moving: bool,
     on_move: EventHandler<(&'static str, usize, usize)>,
     notice: Signal<Option<String>>,
+    on_deleted: EventHandler<String>,
     refresh: EventHandler<()>,
 ) -> Element {
     let mut busy = use_signal(|| false);
@@ -662,7 +676,8 @@ fn RouteRow(
                 }
             }
             if editing() {
-                RouteEditor { project_id: project_id.clone(), route: route.clone(), refresh,
+                RouteEditor { project_id: project_id.clone(), route: route.clone(), refresh, busy,
+                    notice, on_deleted,
                     on_done: move |()| editing.set(false) }
             }
         }
@@ -674,9 +689,11 @@ fn RouteEditor(
     project_id: String,
     route: IntakeRoute,
     refresh: EventHandler<()>,
+    mut busy: Signal<bool>,
+    mut notice: Signal<Option<String>>,
+    on_deleted: EventHandler<String>,
     on_done: EventHandler<()>,
 ) -> Element {
-    let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     // The legacy event is offered only when the rule already names it, so it stays editable as written.
     let events: Vec<&'static str> = STATUS_EVENTS
@@ -690,10 +707,44 @@ fn RouteEditor(
         )
         .collect();
     let (route_id, revision) = (route.id.clone(), route.revision);
+    let delete = {
+        let (project, id, name) = (project_id.clone(), route_id.clone(), route.name.clone());
+        move |_| {
+            if busy() {
+                return;
+            }
+            busy.set(true);
+            notice.set(None);
+            let (project, id, name) = (project.clone(), id.clone(), name.clone());
+            spawn(async move {
+                let outcome = delete_route(&project, &id, revision).await;
+                busy.set(false);
+                match outcome {
+                    Ok(()) => {
+                        on_deleted.call(name);
+                        on_done.call(());
+                        refresh.call(());
+                    }
+                    Err(ApiError::Http { status: 404, .. }) => {
+                        notice.set(Some("This rule no longer exists.".to_owned()));
+                        on_done.call(());
+                        refresh.call(());
+                    }
+                    Err(failure) => {
+                        notice.set(Some(failure.to_string()));
+                        refresh.call(());
+                    }
+                }
+            });
+        }
+    };
     rsx! {
         form { class: "intake-editor", "data-testid": "intake-route-editor",
             onsubmit: move |event: Event<FormData>| {
                 event.prevent_default();
+                if busy() {
+                    return;
+                }
                 let fields = RuleFields::read(&event, &events);
                 if let Some(problem) = fields.problem() {
                     error.set(Some(problem.into()));
@@ -737,6 +788,7 @@ fn RouteEditor(
                 }
             }
             button { r#type: "submit", disabled: busy(), "Save rule" }
+            button { r#type: "button", disabled: busy(), onclick: delete, "Delete rule" }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }

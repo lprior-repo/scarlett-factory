@@ -1,10 +1,10 @@
-//! Read, create, and conditionally update intake rules on a local Factory project.
+//! Read, create, and conditionally edit or delete intake rules on a local Factory project.
 
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -21,10 +21,12 @@ use super::factory_intake_rules::{
     DEFAULT_ROUTE_EVENTS, IntakeRoute, IntakeRouteError, RuleTarget, get_route, present_route,
     project_not_found_body, stored_routes, target_problem,
 };
+use super::factory_js_text::parse_expected_revision;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
+    Original, ProjectReads, add_cors, local_mutation_request, native_json, original,
+    plain_loopback_request,
 };
 
 const LOCAL: &str = "local";
@@ -36,11 +38,13 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    let patch = match *request.method() {
-        Method::GET if plain_loopback_request(&request) => false,
-        Method::PATCH if can_write(&original, &storage, &request) => true,
-        _ => return original::proxy(State(original), request).await,
-    };
+    let method = request.method();
+    if !(method == Method::GET && plain_loopback_request(&request)
+        || matches!(*method, Method::PATCH | Method::DELETE)
+            && can_write(&original, &storage, &request))
+    {
+        return original::proxy(State(original), request).await;
+    }
     let Ok(Path((project, id))) = path else {
         return original::proxy(State(original), request).await;
     };
@@ -64,9 +68,12 @@ pub(super) async fn handle(
         Ok(true) => return original::proxy(State(original), request).await,
         Err(error) => return internal(error, request.headers()),
     }
+    if request.method() == Method::DELETE {
+        return delete(pool, &project, &id, request).await;
+    }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    let result = if patch {
+    let result = if parts.method == Method::PATCH {
         let value = match read_body(body).await {
             Ok(value) => value,
             Err(refused) => return refused.response(headers),
@@ -341,6 +348,17 @@ async fn after_write(
     let route = get_route(pool, LOCAL, project, id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
+    audit(pool, project, &route, action, headers).await;
+    respond(pool, project, route).await.map(Ok)
+}
+
+async fn audit(
+    pool: &PgPool,
+    project: &str,
+    route: &IntakeRoute,
+    action: &'static str,
+    headers: &HeaderMap,
+) {
     let event = factory_audit_write::Event {
         org: LOCAL,
         actor: LOCAL,
@@ -352,15 +370,82 @@ async fn after_write(
     if let Err(error) = factory_audit_write::record(pool, event, headers).await {
         eprintln!("Native intake rule audit failed: {error}");
     }
-    respond(pool, project, route).await.map(Ok)
 }
 
-async fn save(
+async fn delete(pool: &PgPool, project: &str, id: &str, request: Request) -> Response {
+    let revision = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .find_map(|(key, value)| (key == "expectedRevision").then_some(value));
+    let headers = request.headers();
+    let expected_revision = match parse_expected_revision(revision.as_deref()) {
+        Ok(revision) => revision,
+        Err(message) => {
+            return Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_request", message)
+                .response(headers);
+        }
+    };
+    match remove(pool, project, id, expected_revision, headers).await {
+        Ok(Ok(())) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            add_cors(headers, response.headers_mut());
+            response
+        }
+        Ok(Err(refused)) => refused.response(headers),
+        Err(error) => internal(error, headers),
+    }
+}
+
+async fn remove(
+    pool: &PgPool,
+    project: &str,
+    id: &str,
+    expected_revision: i64,
+    headers: &HeaderMap,
+) -> ResultOrRefusal<()> {
+    // The route's preflight snapshot supplies the audit target, and a missing rule does not seed.
+    let Some(before) = get_route(pool, LOCAL, project, id).await? else {
+        return Ok(Err(Refusal::missing()));
+    };
+    ensure(pool, LOCAL, project).await?;
+    let mut tx = pool.begin().await?;
+    let revision = match locked_revision(&mut tx, project, id, expected_revision).await? {
+        Ok(route) => route.revision(),
+        Err(refused) => {
+            tx.rollback().await?;
+            return Ok(Err(refused));
+        }
+    };
+    let result = sqlx::query(
+        "DELETE FROM factory_intake_routes \
+         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid AND revision = $4",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(id)
+    .bind(revision)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() != 1 {
+        return Err(sqlx::Error::RowNotFound.into());
+    }
+    forget_derived_order(&mut tx, LOCAL, project).await?;
+    tx.commit().await?;
+    audit(
+        pool,
+        project,
+        &before,
+        "factory.intake_route.deleted",
+        headers,
+    )
+    .await;
+    Ok(Ok(()))
+}
+
+async fn locked_revision(
     tx: &mut Transaction<'_, Postgres>,
     project: &str,
     id: &str,
-    patch: &Patch<'_>,
-) -> ResultOrRefusal<()> {
+    expected_revision: i64,
+) -> ResultOrRefusal<IntakeRoute> {
     lock_order(tx, LOCAL, project).await?;
     let Some(route) = get_route(&mut **tx, LOCAL, project, id)
         .await?
@@ -372,7 +457,7 @@ async fn save(
             format!("Intake route \"{id}\" does not exist in this project."),
         )));
     };
-    if i64::from(route.revision()) != patch.expected_revision {
+    if i64::from(route.revision()) != expected_revision {
         return Ok(Err(Refusal::new(
             StatusCode::CONFLICT,
             "revision_mismatch",
@@ -380,10 +465,23 @@ async fn save(
                 "Intake route \"{}\" is at revision {}, not {}; reload it and try again.",
                 route.name(),
                 route.revision(),
-                patch.expected_revision
+                expected_revision
             ),
         )));
     }
+    Ok(Ok(route))
+}
+
+async fn save(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &str,
+    id: &str,
+    patch: &Patch<'_>,
+) -> ResultOrRefusal<()> {
+    let route = match locked_revision(tx, project, id, patch.expected_revision).await? {
+        Ok(route) => route,
+        Err(refused) => return Ok(Err(refused)),
+    };
     if let Some(target) = patch
         .target
         .filter(|target| target.board != route.target().board)
