@@ -169,14 +169,21 @@ fn normalize_legacy_rule_group(mut group: Value) -> Result<Value, sqlx::Error> {
 }
 
 fn route_arrivals(route: &Route) -> (bool, bool) {
-    let issue = route
-        .on
-        .iter()
-        .any(|event| event == "work_item.opened" || event == LEGACY_ARRIVAL);
-    let pull_request_opened = route.on.iter().any(|event| event == "pull_request.opened")
-        && route.opened_files_pull_requests == Some(true);
-    let pull_request = pull_request_opened || route.on.iter().any(|event| event == LEGACY_ARRIVAL);
-    (issue, pull_request)
+    arrival_kinds(&route.on, route.opened_files_pull_requests != Some(true))
+}
+
+pub(super) fn arrival_kinds(events: &[impl AsRef<str>], moves_only: bool) -> (bool, bool) {
+    let mut issues = false;
+    let mut pull_requests = false;
+    for event in events {
+        match event.as_ref() {
+            LEGACY_ARRIVAL => return (true, true),
+            "work_item.opened" => issues = true,
+            "pull_request.opened" if !moves_only => pull_requests = true,
+            _ => {}
+        }
+    }
+    (issues, pull_requests)
 }
 
 fn catches_both_kinds(routes: &[Route], key: &str) -> bool {
@@ -186,15 +193,17 @@ fn catches_both_kinds(routes: &[Route], key: &str) -> bool {
             route.board_key == key && route.enabled && route.join_closed_issue != Some(true)
         })
         .fold((false, false), |(issues, pull_requests), route| {
-            let (issue_arrival, pull_request_arrival) = route_arrivals(route);
-            let kinds = whole_kinds(route, issue_arrival, pull_request_arrival);
+            let kinds = kinds_taken_whole(route.when.as_ref(), route_arrivals(route));
             (issues || kinds.0, pull_requests || kinds.1)
         });
     issues && pull_requests
 }
 
-fn whole_kinds(route: &Route, issues: bool, pull_requests: bool) -> (bool, bool) {
-    let Some(when) = route.when.as_ref() else {
+pub(super) fn kinds_taken_whole(
+    when: Option<&Value>,
+    (issues, pull_requests): (bool, bool),
+) -> (bool, bool) {
+    let Some(when) = when.filter(|value| !value.is_null()) else {
         return (issues, pull_requests);
     };
     if when.get("operator").and_then(Value::as_str) != Some("AND") {
@@ -382,6 +391,23 @@ pub(super) async fn lock_order(
     .fetch_one(connection)
     .await?
     .try_into()
+}
+
+/// Rule mutations invalidate the computed order, not a saved board permutation.
+pub(super) async fn forget_derived_order(
+    connection: &mut sqlx::PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE factory_intake_route_locks SET intake_order = NULL \
+         WHERE org_id = $1 AND factory_project_id = $2 AND intake_order_origin IS NULL",
+    )
+    .bind(org)
+    .bind(project)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 /// Permanently switch from derived order to the caller's complete board permutation.

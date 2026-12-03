@@ -1,4 +1,4 @@
-//! Validate the shipped strict intake rule PATCH contract before starting a write.
+//! Validate the shipped strict intake rule POST and PATCH contracts before starting a write.
 
 use serde_json::{Map, Value};
 
@@ -68,6 +68,15 @@ const OPERATORS: &[&str] = &[
     "greater_than_or_equal",
     "less_than_or_equal",
 ];
+const CREATE_KEYS: &[&str] = &[
+    "name",
+    "enabled",
+    "when",
+    "target",
+    "on",
+    "pullRequestOpenedMovesOnly",
+    "outsiderPullRequestsGated",
+];
 const PATCH_KEYS: &[&str] = &[
     "name",
     "enabled",
@@ -79,6 +88,16 @@ const PATCH_KEYS: &[&str] = &[
 ];
 const TARGET_KEYS: &[&str] = &["boardKey", "phaseKey", "joinClosedIssue", "moveToBoardKey"];
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+pub(super) struct Create<'a> {
+    pub(super) name: &'a str,
+    pub(super) enabled: bool,
+    pub(super) when: Option<&'a Value>,
+    pub(super) target: RuleTarget<'a>,
+    pub(super) on: Option<Vec<&'a str>>,
+    pub(super) moves_only: bool,
+    pub(super) outsider_gated: bool,
+}
 
 pub(super) struct Patch<'a> {
     pub(super) name: Option<&'a str>,
@@ -129,53 +148,57 @@ impl Issues {
     }
 }
 
+pub(super) fn parse_create(value: &Value) -> Result<Create<'_>, String> {
+    let Some(object) = value.as_object() else {
+        return Err(type_error("object", value));
+    };
+    let mut issues = Issues::default();
+    let name = required_name(object.get("name"), &mut issues);
+    let enabled = optional_bool(object, "enabled", "enabled", &mut issues).unwrap_or(true);
+    let when = parse_when(object, &mut issues).filter(|value| !value.is_null());
+    let target = if let Some(target) = object.get("target") {
+        parse_target(target, &mut issues)
+    } else {
+        issues.expected("target", "object", None);
+        None
+    };
+    let on = object
+        .get("on")
+        .and_then(|value| parse_events(value, &mut issues));
+    let moves_only = literal_bool(object, "pullRequestOpenedMovesOnly", true, &mut issues);
+    let outsider_gated = literal_bool(object, "outsiderPullRequestsGated", true, &mut issues);
+    issues.strict(object, CREATE_KEYS, "");
+    match (name, target) {
+        (Some(name), Some(target)) if issues.messages.is_empty() => Ok(Create {
+            name,
+            enabled,
+            when,
+            target,
+            on,
+            moves_only,
+            outsider_gated,
+        }),
+        _ => Err(issues.messages.join("; ")),
+    }
+}
+
 pub(super) fn parse(value: &Value) -> Result<Patch<'_>, String> {
     let Some(object) = value.as_object() else {
         return Err(type_error("object", value));
     };
     let mut issues = Issues::default();
-    let name = object.get("name").and_then(|value| {
-        let Some(name) = value.as_str() else {
-            issues.expected("name", "string", Some(value));
-            return None;
-        };
-        let name = name.trim_matches(is_whitespace);
-        if name.is_empty() {
-            issues.add(
-                "name",
-                "Too small: expected string to have >=1 characters",
-                false,
-            );
-        } else {
-            string_limit(name, 120, "name", &mut issues);
-        }
-        Some(name)
-    });
+    let name = object
+        .get("name")
+        .and_then(|value| required_name(Some(value), &mut issues));
     let enabled = optional_bool(object, "enabled", "enabled", &mut issues);
-    let when = object.get("when");
-    if let Some(when) = when.filter(|value| !value.is_null()) {
-        group(when, 1, "when", &mut issues);
-    }
+    let when = parse_when(object, &mut issues);
     let target = object
         .get("target")
         .and_then(|value| parse_target(value, &mut issues));
     let on = object
         .get("on")
         .and_then(|value| parse_events(value, &mut issues));
-    let ungate = object
-        .get("outsiderPullRequestsGated")
-        .is_some_and(|value| {
-            if value.as_bool() == Some(false) {
-                true
-            } else {
-                issues.add(
-                    "outsiderPullRequestsGated",
-                    "Invalid input: expected false",
-                    true,
-                );
-                false
-            }
-        });
+    let ungate = literal_bool(object, "outsiderPullRequestsGated", false, &mut issues);
     let expected_revision = revision(object.get("expectedRevision"), &mut issues);
     issues.strict(object, PATCH_KEYS, "");
     if !issues.blocked && !PATCH_KEYS[..6].iter().any(|key| object.contains_key(*key)) {
@@ -194,6 +217,52 @@ pub(super) fn parse(value: &Value) -> Result<Patch<'_>, String> {
     } else {
         Err(issues.messages.join("; "))
     }
+}
+
+fn required_name<'a>(value: Option<&'a Value>, issues: &mut Issues) -> Option<&'a str> {
+    let Some(name) = value.and_then(Value::as_str) else {
+        issues.expected("name", "string", value);
+        return None;
+    };
+    let name = name.trim_matches(is_whitespace);
+    if name.is_empty() {
+        issues.add(
+            "name",
+            "Too small: expected string to have >=1 characters",
+            false,
+        );
+    } else {
+        string_limit(name, 120, "name", issues);
+    }
+    Some(name)
+}
+
+fn parse_when<'a>(object: &'a Map<String, Value>, issues: &mut Issues) -> Option<&'a Value> {
+    let when = object.get("when");
+    if let Some(when) = when.filter(|value| !value.is_null()) {
+        group(when, 1, "when", issues);
+    }
+    when
+}
+
+fn literal_bool(
+    object: &Map<String, Value>,
+    key: &str,
+    expected: bool,
+    issues: &mut Issues,
+) -> bool {
+    object.get(key).is_some_and(|value| {
+        if value.as_bool() == Some(expected) {
+            true
+        } else {
+            issues.add(
+                key,
+                format_args!("Invalid input: expected {expected}"),
+                true,
+            );
+            false
+        }
+    })
 }
 
 fn revision(value: Option<&Value>, issues: &mut Issues) -> Option<i64> {

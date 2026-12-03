@@ -383,7 +383,15 @@ To check opening and editing a single rule in the same lab:
 bash rust/parity/replay-factory-intake-route-edit.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate matched 56 stored-rule reads and edit refusals, including project scope, validation of nested conditions, revision conflicts, and the forced evaluator. Successful edits were compared against the original in PostgreSQL: they keep their place, preserve unedited fields, clear cached derived order, and record an audit entry. Chromium changed a rule's name, events, and enabled state and showed the saved values after reload. Rule creation, deletion, and rerouting still use the original, as do nonlocal authorization and comparison-mode edits.
+The native-only candidate matched 56 stored-rule reads and edit refusals, including project scope, validation of nested conditions, revision conflicts, and the forced evaluator. Successful edits were compared against the original in PostgreSQL: they keep their place, preserve unedited fields, clear cached derived order, and record an audit entry. Chromium changed a rule's name, events, and enabled state and showed the saved values after reload.
+
+To check rule creation in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-route-create.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay compares exact refusals and successful creates against the original. It checks cold bootstrap, moves-only rules and legacy flags, the per-board limit, storage and audit effects, and how rules are placed before catch-alls when every arrival kind is covered. Chromium creates a rule through the native route and finds it after reload. Rule deletion, rerouting, nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
 
 ### Absent integration status
 

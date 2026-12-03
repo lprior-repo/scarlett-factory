@@ -11,6 +11,7 @@ use sqlx::{PgPool, Row};
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
+use super::factory_intake_order_store::{arrival_kinds, kinds_taken_whole};
 use super::factory_intake_registry::{RegisteredBoard, RegistryError, registry};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
@@ -30,7 +31,7 @@ pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
     "linked-pull-request",
     "everything-else",
 ];
-const DEFAULT_ROUTE_EVENTS: &[&str] = &["work_item.created"];
+pub(super) const DEFAULT_ROUTE_EVENTS: &[&str] = &["work_item.created"];
 const PROJECT_NOT_FOUND_BODY: &str = "Project not found";
 
 #[derive(Debug, PartialEq)]
@@ -139,6 +140,20 @@ impl IntakeRoute {
         self.revision
     }
 
+    pub(super) fn position(&self) -> i32 {
+        self.position
+    }
+
+    pub(super) fn catch_all_kinds(&self) -> (bool, bool) {
+        if !self.enabled || self.join_closed_issue == Some(true) {
+            return (false, false);
+        }
+        kinds_taken_whole(
+            Some(self.when()),
+            arrival_kinds(self.events(), self.pull_request_opened_moves_only()),
+        )
+    }
+
     pub(super) fn when(&self) -> &Value {
         &self.when_condition
     }
@@ -234,10 +249,7 @@ pub(super) fn target_problem<'a>(
     };
     let move_key = target.move_to.filter(|key| !key.is_empty());
     let phase_key = target.phase.filter(|key| !key.is_empty());
-    let places = events.iter().any(|e| {
-        matches!(e.as_ref(), "work_item.opened" | "work_item.created")
-            || (e.as_ref() == "pull_request.opened" && !moves_only)
-    });
+    let places = arrival_kinds(events, moves_only) != (false, false);
     if move_key.is_some() && (target.join || places) {
         return Some(("move_on_arrival",
             "Only a route moving existing cards on later events can send them to another board: its `on` must not name an arrival event (`work_item.opened`, `pull_request.opened` or `work_item.created`).".to_owned(),
@@ -388,11 +400,20 @@ pub(super) async fn route_rows(
     board_key: Option<&str>,
 ) -> Result<Vec<IntakeRoute>, IntakeRouteError> {
     ensure(pool, org_id, project_id).await?;
+    stored_routes(pool, org_id, project_id, board_key).await
+}
 
+/// Caller has already ensured the project's default rules. Allows a write to read through its lock.
+pub(super) async fn stored_routes<'e>(
+    exec: impl Executor<'e, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+    board_key: Option<&str>,
+) -> Result<Vec<IntakeRoute>, IntakeRouteError> {
     let rows = sqlx::query(select_rules!("ORDER BY position"))
         .bind(org_id)
         .bind(project_id)
-        .fetch_all(pool)
+        .fetch_all(exec)
         .await?;
 
     rows.iter()

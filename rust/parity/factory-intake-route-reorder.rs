@@ -15,7 +15,7 @@ use super::factory_audit_write;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_input::{type_error, unrecognized_keys};
 use super::factory_intake_order_routes::split_pending;
-use super::factory_intake_order_store::lock_order;
+use super::factory_intake_order_store::{forget_derived_order, lock_order};
 use super::factory_intake_registry::registry;
 use super::factory_intake_rules::{
     IntakeRouteError, present_routes, project_not_found_body, route_rows,
@@ -222,17 +222,8 @@ async fn apply(
         transaction.rollback().await?;
         return Ok(None);
     };
-    if !moves.ids.is_empty() {
-        moves.persist(&mut transaction).await?;
-    }
-    sqlx::query(
-        "UPDATE factory_intake_route_locks SET intake_order = NULL \
-         WHERE org_id = $1 AND factory_project_id = $2 AND intake_order_origin IS NULL",
-    )
-    .bind(LOCAL)
-    .bind(project)
-    .execute(&mut *transaction)
-    .await?;
+    moves.persist(&mut transaction).await?;
+    forget_derived_order(&mut transaction, LOCAL, project).await?;
     transaction.commit().await?;
 
     let routes = route_rows(pool, LOCAL, project, input.board_key).await?;
@@ -262,7 +253,7 @@ struct Slot {
 }
 
 #[derive(Default)]
-struct Moves<'a> {
+pub(super) struct Moves<'a> {
     ids: Vec<&'a str>,
     revisions: Vec<i32>,
     positions: Vec<i32>,
@@ -282,17 +273,24 @@ fn permutation<'a>(slots: &[Slot], input: &Reorder<'a>) -> Option<Moves<'a>> {
         } else {
             i32::try_from(index).ok()?
         };
-        if prior.position != position {
-            moves.ids.push(id);
-            moves.revisions.push(prior.revision);
-            moves.positions.push(position);
-        }
+        moves.add(id, prior.revision, prior.position, position);
     }
     Some(moves)
 }
 
-impl Moves<'_> {
-    async fn persist(self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+impl<'a> Moves<'a> {
+    pub(super) fn add(&mut self, id: &'a str, revision: i32, before: i32, after: i32) {
+        if before != after {
+            self.ids.push(id);
+            self.revisions.push(revision);
+            self.positions.push(after);
+        }
+    }
+
+    pub(super) async fn persist(self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+        if self.ids.is_empty() {
+            return Ok(());
+        }
         // Park moved rows under negative slots before writing final positions so the project's
         // position index accepts swaps. Increment revision and set the actor only when parking.
         let parked = sqlx::query(
