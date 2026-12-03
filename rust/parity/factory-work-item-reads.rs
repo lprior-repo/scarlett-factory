@@ -1,14 +1,17 @@
-//! Native scoped Factory card reads. Whole-board and other filters remain with Factory.
+//! Native deterministic, scoped Factory card reads. The whole-board cursor stays with Factory.
 
 use std::borrow::Cow;
 
 use serde_json::Value;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
+use super::factory_card_search::CardSearch;
+use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_wire::{CardWireError, versioned_card};
+use super::factory_work_item_wire::{CardWireError, card_wire};
 
-const MAX_WORK_ITEM_IDS: usize = 100;
+const MAX_FILTER_VALUES: usize = 100;
+const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const LEGACY_TABLE_EXISTS: &str = "SELECT to_regclass('work_items') IS NOT NULL";
@@ -22,20 +25,32 @@ const NEEDS_ORACLE: &str = "SELECT EXISTS (\
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
         AND (w.id IS NULL OR b.board = 'review'))";
 
-const SELECT_BY_ID: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
+const CARD_COLUMNS: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
     (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
-        FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
-    FROM factory_board_items b \
+        FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources";
+const CARD_TABLES: &str = " FROM factory_board_items b \
     JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
-    ORDER BY b.created_at DESC, b.id DESC";
+        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id WHERE b.org_id = ";
+const SOURCE_FILTER: &str = " AND EXISTS (SELECT 1 FROM factory_work_item_sources s \
+    CROSS JOIN LATERAL (SELECT s.source_type || ':' || \
+        COALESCE(NULLIF(s.workspace_id, '') || ':', '') AS prefix) scope \
+    WHERE s.work_item_id = b.work_item_id \
+        AND (s.url = ANY(";
+const SOURCE_ID_FILTER: &str = ") OR (CASE WHEN starts_with(s.external_id, scope.prefix) \
+        THEN substring(s.external_id FROM char_length(scope.prefix) + 1) \
+        ELSE s.external_id END) = ANY(";
+const BAD_SESSIONS: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items \
+    WHERE org_id = $1 AND factory_project_id = $2 \
+        AND jsonb_typeof(sessions::jsonb) IS DISTINCT FROM 'object')";
 
 #[derive(Debug)]
 pub(super) enum WorkItemRead {
-    Part(Vec<Value>),
+    Part {
+        cards: Vec<Value>,
+        total: Option<usize>,
+    },
     ProjectNotFound,
-    InvalidWorkItemId,
+    InvalidQuery(&'static str),
     Delegate,
 }
 
@@ -49,25 +64,97 @@ pub(super) enum WorkItemReadError {
     Sources,
 }
 
+enum Filter<'a> {
+    Ids(Vec<&'a str>),
+    Sources(Vec<&'a str>),
+    Unstarted { query: &'a str, limit: usize },
+}
+
+fn parse_filter<'a>(
+    query: &'a [(Cow<'_, str>, Cow<'_, str>)],
+) -> Result<Option<Filter<'a>>, &'static str> {
+    let mut ids = Vec::new();
+    let mut sources = Vec::new();
+    let mut started = None;
+    let mut search = None;
+    let mut limit = None;
+    for (key, value) in query {
+        let value = value.as_ref();
+        match key.as_ref() {
+            "workItemId" if ids.len() <= MAX_FILTER_VALUES => ids.push(value),
+            "source" if sources.len() <= MAX_FILTER_VALUES => sources.push(value),
+            "started" => {
+                started.get_or_insert(value);
+            }
+            "q" => {
+                search.get_or_insert(value);
+            }
+            "limit" => {
+                limit.get_or_insert(value);
+            }
+            "sessionId" | "scope" => return Ok(None),
+            // The oracle ignores unrecognized keys and discards `since` on a scoped read.
+            _ => {}
+        }
+    }
+    if started.is_some_and(|value| value != "false") {
+        return Err("invalid_started");
+    }
+    if search.is_some_and(|value| value.encode_utf16().count() > 200) {
+        return Err("invalid_search");
+    }
+    if sources.len() > MAX_FILTER_VALUES
+        || sources
+            .iter()
+            .any(|value| !(1..=512).contains(&value.encode_utf16().count()))
+    {
+        return Err("invalid_source");
+    }
+    if ids.len() > MAX_FILTER_VALUES || !ids.iter().all(|id| is_uuid(id)) {
+        return Err("invalid_work_item_id");
+    }
+    if search.is_some() && started.is_none() {
+        return Err("invalid_search");
+    }
+    if !sources.is_empty() && started.is_some() {
+        return Err("invalid_source");
+    }
+    if !ids.is_empty() && (started.is_some() || !sources.is_empty()) {
+        return Err("invalid_work_item_id");
+    }
+    if started.is_some() {
+        return Ok(Some(Filter::Unstarted {
+            query: search.unwrap_or_default(),
+            limit: unstarted_limit(limit),
+        }));
+    }
+    if !sources.is_empty() {
+        return Ok(Some(Filter::Sources(sources)));
+    }
+    Ok((!ids.is_empty()).then_some(Filter::Ids(ids)))
+}
+
+fn unstarted_limit(value: Option<&str>) -> usize {
+    // The schema uses Number.parseInt(value, 10), clamps any finite value, and defaults on NaN
+    // or Infinity. Parse only the decimal prefix, including the optional sign.
+    let text = value.unwrap_or_default().trim_start_matches(is_whitespace);
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let width = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let prefix = &text[..text.len() - digits.len() + width];
+    match prefix.parse::<f64>() {
+        Ok(n) if n.is_finite() => n.clamp(1.0, 50.0) as usize,
+        _ => 20,
+    }
+}
+
 pub(super) async fn get(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
     query: &[(Cow<'_, str>, Cow<'_, str>)],
 ) -> Result<WorkItemRead, WorkItemReadError> {
-    let mut ids = Vec::new();
-    for (key, value) in query {
-        match key.as_ref() {
-            "workItemId" if ids.len() <= MAX_WORK_ITEM_IDS => ids.push(value.as_ref()),
-            "sessionId" | "scope" | "started" | "q" | "limit" | "source" => {
-                // Query error ordering and filters outside the ID shape are vendor behavior.
-                return Ok(WorkItemRead::Delegate);
-            }
-            // The oracle ignores unrecognized keys and discards `since` on a scoped read.
-            _ => {}
-        }
-    }
-    if ids.is_empty() {
+    let filter = parse_filter(query);
+    if matches!(filter, Ok(None)) {
         return Ok(WorkItemRead::Delegate);
     }
     if !is_uuid(project_id) {
@@ -89,9 +176,11 @@ pub(super) async fn get(
     if !exists {
         return Ok(WorkItemRead::ProjectNotFound);
     }
-    if ids.len() > MAX_WORK_ITEM_IDS || !ids.iter().all(|id| is_uuid(id)) {
-        return Ok(WorkItemRead::InvalidWorkItemId);
-    }
+    let filter = match filter {
+        Ok(Some(filter)) => filter,
+        Err(error) => return Ok(WorkItemRead::InvalidQuery(error)),
+        Ok(None) => return Ok(WorkItemRead::Delegate),
+    };
     let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
         .fetch_one(&mut *tx)
         .await?;
@@ -106,15 +195,66 @@ pub(super) async fn get(
     if needs_oracle {
         return Ok(WorkItemRead::Delegate);
     }
-    let rows = sqlx::query(SELECT_BY_ID)
-        .bind(org_id)
-        .bind(project_id)
-        .bind(&ids)
-        .fetch_all(&mut *tx)
-        .await?;
+    let (limit, search) = match &filter {
+        Filter::Unstarted { query, limit } => {
+            let bad_sessions: bool = sqlx::query_scalar(BAD_SESSIONS)
+                .bind(org_id)
+                .bind(project_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if bad_sessions {
+                return Ok(WorkItemRead::Delegate);
+            }
+            let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
+            (Some(*limit), search)
+        }
+        _ => (None, None),
+    };
+    let counted = limit.filter(|_| search.is_none());
+    let versioned = matches!(filter, Filter::Ids(_));
+    let mut sql = QueryBuilder::<Postgres>::new(CARD_COLUMNS);
+    if counted.is_some() {
+        sql.push(", count(*) OVER () AS total");
+    }
+    sql.push(CARD_TABLES)
+        .push_bind(org_id)
+        .push(" AND b.factory_project_id = ")
+        .push_bind(project_id);
+    match &filter {
+        Filter::Ids(ids) => {
+            sql.push(" AND b.id::text = ANY(").push_bind(ids).push(")");
+        }
+        Filter::Sources(sources) => {
+            sql.push(SOURCE_FILTER)
+                .push_bind(sources)
+                .push(SOURCE_ID_FILTER)
+                .push_bind(sources)
+                .push(")))");
+        }
+        Filter::Unstarted { .. } => {
+            sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
+        }
+    }
+    sql.push(" ORDER BY ");
+    if limit.is_some() {
+        // The oracle sorts by JS milliseconds, stably preserving board order for ties.
+        sql.push("date_trunc('milliseconds', b.updated_at) DESC, ");
+    }
+    sql.push(BOARD_ORDER);
+    if let Some(limit) = counted {
+        sql.push(" LIMIT ").push_bind(limit as i64);
+    }
+    let rows = sql.build().fetch_all(&mut *tx).await?;
     tx.commit().await?;
 
-    let mut cards = Vec::with_capacity(rows.len());
+    let mut total = 0;
+    if counted.is_some()
+        && let Some(row) = rows.first()
+    {
+        let count: i64 = row.try_get("total")?;
+        total = count as usize;
+    }
+    let mut cards = Vec::with_capacity(limit.map_or(rows.len(), |limit| rows.len().min(limit)));
     for row in rows {
         let board = row.try_get("board")?;
         let work = row.try_get("work")?;
@@ -126,7 +266,19 @@ pub(super) async fn get(
         }) {
             return Ok(WorkItemRead::Delegate);
         }
-        cards.push(versioned_card(&board, &work, sources)?);
+        let card = card_wire(&board, &work, sources, versioned)?;
+        if let Some(search) = &search {
+            if !search.matches(&card) {
+                continue;
+            }
+            total += 1;
+        }
+        if limit.is_none_or(|limit| cards.len() < limit) {
+            cards.push(card);
+        }
     }
-    Ok(WorkItemRead::Part(cards))
+    Ok(WorkItemRead::Part {
+        cards,
+        total: limit.map(|_| total),
+    })
 }

@@ -113,6 +113,7 @@ cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.r
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
+cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
@@ -125,6 +126,7 @@ cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
+cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
@@ -202,21 +204,18 @@ sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board de
 Successful deletes still delegate because the original owns immediate board-cache invalidation and
 the associated audit events.
 
-### Work-item reads by card ID
+### Work-item reads by card ID, source, and unstarted search
 
-With the disposable database populated by `project-storage-fixtures.sql`, keep both servers stopped and record the scoped reads using UTC:
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
 
 ```bash
-export TZ=UTC
-recording=$(mktemp -d "$lab/work-item-read-replay.XXXXXX")
-rust-anything app record "$recording" --name work-item-by-id --http --no-traps \
-  --inputs "$lab/rust/parity/work-item-read-inputs.jsonl" --ready 'GET /health' \
-  --ready-timeout 30 -- npm --prefix "$lab" run dev
-rust-anything app replay "$recording"
-rust-anything app replay "$recording" --build "$candidate" --json
+bash rust/parity/replay-work-item-scopes.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-All 17 matched: 14 native, three delegated (whole-board view, mixed scope, and uppercase project ID). Cases verify card identity versus work-item identity, source selection, stable card ordering, and repeated IDs. Direct requests matched the original's ETag, conditional `304`, and decoded gzip payload, and exercised the 100/101-ID boundary. An additional populated comparison matched nested metadata byte for byte, including key order, private bookkeeping omitted from the card, and timestamp precision. Legacy split storage, other card-list filters, and writes still use Node.
+This compares scoped responses from both servers, including card and work-item IDs, attached sources,
+search by links or words, session exclusion, millisecond ordering ties, and the full unstarted total
+alongside a limited page. It checks conditional `304`, decoded gzip, and query limits directly.
+Legacy split storage, whole-board cursors, session-scoped card lists, and card writes still use Node.
 
 ### Audit history and stored transcripts
 

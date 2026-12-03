@@ -7,6 +7,7 @@ mod factory_board_delete;
 mod factory_board_reads;
 mod factory_boards;
 mod factory_build_history;
+mod factory_card_search;
 mod factory_environment;
 mod factory_features;
 mod factory_health;
@@ -14,6 +15,7 @@ mod factory_http_snapshot;
 mod factory_intake_bindings;
 mod factory_intake_config;
 mod factory_intake_rules;
+mod factory_js_text;
 mod factory_metrics;
 mod factory_metrics_route;
 mod factory_metrics_storage;
@@ -389,8 +391,8 @@ async fn work_items_or_original(
         return original::proxy(State(original), request).await;
     };
     match factory_work_item_reads::get(&storage.pool, "local", &id, &query).await {
-        Ok(WorkItemRead::Part(cards)) => {
-            match factory_http_snapshot::work_items(cards, request.headers()) {
+        Ok(WorkItemRead::Part { cards, total }) => {
+            match factory_http_snapshot::work_items(cards, total, request.headers()) {
                 Ok(response) => return response,
                 Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
             }
@@ -402,10 +404,10 @@ async fn work_items_or_original(
                 request.headers(),
             );
         }
-        Ok(WorkItemRead::InvalidWorkItemId) => {
+        Ok(WorkItemRead::InvalidQuery(error)) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
-                json!({"error": "invalid_work_item_id"}),
+                json!({"error": error}),
                 request.headers(),
             );
         }

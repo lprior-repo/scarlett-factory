@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_body};
+use super::factory_js_text::is_whitespace;
 use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
 
@@ -192,7 +193,7 @@ fn js_number(raw: Option<&str>) -> f64 {
     let Some(raw) = raw else {
         return f64::NAN;
     };
-    let text = raw.trim_matches(is_js_whitespace);
+    let text = raw.trim_matches(is_whitespace);
     if text.is_empty() {
         return 0.0;
     }
@@ -209,21 +210,6 @@ fn js_number(raw: Option<&str>) -> f64 {
         }
     }
     decimal_value(text)
-}
-
-/// `StrWhiteSpaceChar`: ECMAScript WhiteSpace and LineTerminator. U+0085 is not among them.
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\u{9}' | '\u{a}' | '\u{b}' | '\u{c}' | '\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
 }
 
 fn radix_value(digits: &str, radix: u32) -> f64 {

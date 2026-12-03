@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Start with the project storage fixtures loaded in the disposable network namespace.
+set -euo pipefail
+
+if (($# != 3)); then
+    printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
+    exit 2
+fi
+expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
+    printf 'The scoped-card replay requires the isolated Scarlett parity database.\n' >&2
+    exit 2
+fi
+while IFS=: read -r interface _; do
+    [[ $interface != *'|'* ]] || continue
+    if [[ ${interface//[[:space:]]/} != lo ]]; then
+        printf 'Run the scoped-card replay in a network namespace with only loopback.\n' >&2
+        exit 2
+    fi
+done </proc/net/dev
+
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+lab=$(realpath -e -- "$1")
+recorder=$(realpath -e -- "$2")
+candidate=$(realpath -e -- "$3")
+recording=$(mktemp -d "$lab/work-item-scopes-replay.XXXXXX")
+printf 'Scoped card recording: %s\n' "$recording"
+export TZ=UTC
+path=/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items
+server=''
+base=''
+stop_server() {
+    if [[ -n $server ]]; then
+        kill -TERM -- "-$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+        server=''
+    fi
+}
+trap stop_server EXIT
+
+start_server() {
+    local label=$1 port=$2
+    shift 2
+    base=http://127.0.0.1:$port
+    PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
+        setsid "$@" >"$recording/$label.log" 2>&1 &
+    server=$!
+    for ((attempt=0; attempt<100; attempt++)); do
+        if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
+        kill -0 "$server" || break
+        sleep 0.2
+    done
+    cat -- "$recording/$label.log" >&2
+    return 1
+}
+
+verify_snapshot() {
+    local label=$1 prefix=$recording/$1 uri="$path?started=false&limit=2" tag status kind key ids
+    local source=source=scoped-origin-11 workid=workItemId=72000000-0000-4000-8000-000000000004
+    curl -fsS --max-time 10 -D "$prefix.headers" "$base$uri" >"$prefix.json"
+    jq -e '.total == 53 and [.workItems[].id] == [
+        "72100000-0000-4000-8000-000000000002", "72100000-0000-4000-8000-000000000001"
+    ] and all(.workItems[]; has("version") | not)' "$prefix.json"
+    tag=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.headers")
+    [[ $tag == 'W/"'*.*'"' ]]
+    printf '%s\n' "$tag" >"$prefix.etag"
+    : >"$prefix.cached"
+    status=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$prefix.cached" \
+        -H "If-None-Match: \"missing\", ${tag#W/}" "$base$uri")
+    [[ $status == 304 && ! -s $prefix.cached ]]
+    curl -fsS --compressed --max-time 10 -H 'Accept-Encoding: gzip' -D "$prefix.gzip" "$base$uri" | cmp -- "$prefix.json" -
+    grep -qi '^content-encoding: gzip' "$prefix.gzip"
+    if [[ $label == native ]]; then
+        cmp -- "$recording/original.json" "$prefix.json"
+        cmp -- "$recording/original.etag" "$prefix.etag"
+    fi
+    for kind in "$source" "$workid"; do
+        printf -v ids '%s&' "$kind" "$kind" "$kind" "$kind" "$kind" "$kind" "$kind" "$kind" "$kind" "$kind"
+        ids=$ids$ids$ids$ids$ids$ids$ids$ids$ids$ids
+        curl -fsS --max-time 10 "$base$path?${ids%&}" | jq -e '.workItems | length == 1'
+        key=invalid_source
+        [[ $kind != workItemId=* ]] || key=invalid_work_item_id
+        status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$path?$ids$kind")
+        [[ $status == 400 ]]
+        jq -e --arg error "$key" '. == {error:$error}' "$prefix.invalid"
+    done
+    printf -v key '%*s' 200 ''
+    key=${key// /x}
+    curl -fsS --max-time 10 "$base$path?started=false&q=$key" | jq -e '. == {workItems:[],total:0}'
+    status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$path?started=false&q=${key}x")
+    [[ $status == 400 ]]
+    jq -e '. == {error:"invalid_search"}' "$prefix.invalid"
+    printf -v key '%*s' 512 ''
+    key=${key// /x}
+    curl -fsS --max-time 10 "$base$path?source=$key" | jq -e '. == {workItems:[]}'
+    status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$path?source=${key}x")
+    [[ $status == 400 ]]
+    jq -e '. == {error:"invalid_source"}' "$prefix.invalid"
+}
+
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
+start_server original 4127 npm --prefix "$lab" run dev
+verify_snapshot original
+stop_server
+
+cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" >"$recording/inputs.jsonl"
+"$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
+    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+"$recorder" app replay "$recording"
+report=$recording/replay.json
+"$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {
+    cat -- "$report"
+    exit 1
+}
+jq -e '.passed == 39 and .total == 39 and (.fallback.names | sort) == ( [
+    "work-item-scope-mode-delegated", "work-item-whole-board-delegated",
+    "work-item-uppercase-project-delegated"] | sort)' "$report" || {
+    cat -- "$report"
+    exit 1
+}
+
+start_server native 4128 "$candidate"
+verify_snapshot native
+[[ ! -s $recording/native.journal ]]
+stop_server
+printf 'Scoped card responses, validators, and filter boundaries matched.\n'

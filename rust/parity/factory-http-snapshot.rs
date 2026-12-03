@@ -16,14 +16,29 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
-/// The oracle names the array and the remaining object (empty on an ID-scoped read) separately.
-pub(super) fn work_items(cards: Vec<Value>, headers: &HeaderMap) -> io::Result<Response> {
+/// The oracle separately names the card array and the remaining object.
+pub(super) fn work_items(
+    cards: Vec<Value>,
+    total: Option<usize>,
+    headers: &HeaderMap,
+) -> io::Result<Response> {
     let mut body = String::from("{\"workItems\":");
     let start = body.len();
     write_js_value(&Value::Array(cards), &mut body);
     let array_hash = digest(&body.as_bytes()[start..]);
-    let rest_hash = digest(b"{}");
-    body.push('}');
+    let rest_hash = if let Some(total) = total {
+        use std::fmt::Write as _;
+        body.push(',');
+        let rest_start = body.len();
+        write!(body, "\"total\":{total}}}").map_err(io::Error::other)?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"{");
+        hasher.update(&body.as_bytes()[rest_start..]);
+        URL_SAFE_NO_PAD.encode(hasher.finalize())
+    } else {
+        body.push('}');
+        digest(b"{}")
+    };
     respond(body, &format!("W/\"{array_hash}.{rest_hash}\""), headers)
 }
 

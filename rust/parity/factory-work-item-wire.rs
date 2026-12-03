@@ -1,6 +1,5 @@
-//! Native wire body of one stored nonlegacy Work card: the vendor's `joinCard` → `toWorkItem` →
-//! `toWireWorkItem` → `toVersionedWireWorkItem` chain (`storage/domains/work-items/cards.js`,
-//! `storage/domains/work-items/base.js`, `routes/card-wire.js`), as a pure function over the
+//! Native wire body of one stored nonlegacy card: the vendor's `joinCard` → `toWorkItem` →
+//! `toWireWorkItem` (and `toVersionedWireWorkItem` for ID reads), as a pure function over the
 //! `to_jsonb` rows of one board item, its work item and its source rows.
 //!
 //! Input contract:
@@ -65,12 +64,13 @@ pub(super) enum CardWireError {
     Timestamp(&'static str),
 }
 
-/// The versioned wire body of one nonlegacy Work card. `sources` may arrive in any order that
-/// already satisfies `created_at ASC, id ASC`; origin rows are grouped first here.
-pub(super) fn versioned_card(
+/// The wire body of one nonlegacy card. Sources are ordered by `created_at ASC, id ASC`
+/// and grouped with origin rows first.
+pub(super) fn card_wire(
     board: &Value,
     work: &Value,
     sources: &[Value],
+    versioned: bool,
 ) -> Result<Value, CardWireError> {
     let board = object(board, "board")?;
     if work.is_null() {
@@ -231,10 +231,12 @@ pub(super) fn versioned_card(
     card.insert("updatedAt".into(), timestamp(board, "updated_at")?);
     card.insert("changedAt".into(), timestamp(board, "changed_at")?);
 
-    // `wireVersion`: a digest of the body as sent, before `version` is added.
-    let mut body = String::new();
-    write_js_object(&card, &mut body);
-    card.insert("version".into(), Value::String(digest(body.as_bytes())));
+    if versioned {
+        // `wireVersion`: a digest of the body as sent, before `version` is added.
+        let mut body = String::new();
+        write_js_object(&card, &mut body);
+        card.insert("version".into(), Value::String(digest(body.as_bytes())));
+    }
     Ok(Value::Object(card))
 }
 
