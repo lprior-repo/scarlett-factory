@@ -640,6 +640,14 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
     let project = "a1000000-0000-4000-8000-000000000001";
     s.navigate(&format!("{base}/factories/{project}/settings/repositories"))?;
     let inventory = "//section[@aria-labelledby='settings-repository-inventory']";
+    let build_history = "//section[@aria-labelledby='settings-build-history']";
+    s.find(&format!("{build_history}/h2[.='Build history']"))?;
+    s.find(&format!(
+        "{build_history}/p[@role='status' and .='This factory keeps no build history.']"
+    ))?;
+    if s.count(&format!("{build_history}//button | {build_history}//pre"))? != 0 {
+        return Err("repository settings rendered build controls or logs without history".into());
+    }
     s.find(&format!("{inventory}//li[5][@data-membership='Active'][.//strong='acme/beta']//*[@role='alert' and .='Synthetic build failure']"))?;
     s.find(&format!(
         "{inventory}//li[1][@data-membership='Active'][.//strong='acme-gl/alpha'][.//dd='develop']"
@@ -671,7 +679,7 @@ fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
     }
     verify_factory_switcher(s, base, project)?;
     println!(
-        "PASS: ordered linked repository inventory, hidden metadata, membership and build state, narrow layout, and factory switching"
+        "PASS: ordered linked repositories, hidden metadata, membership, no-history state, narrow layout, and factory switching"
     );
     Ok(())
 }

@@ -181,3 +181,7 @@ button:disabled { opacity: .55; }
   .repository-inventory dt:first-child { margin-block-start: 0; }
   .session-updated { margin-inline-start: 0; }
 }
+
+.build-history-list li { margin-block: .5rem; overflow-wrap: anywhere; }
+.build-history-detail { min-width: 0; overflow-wrap: anywhere; }
+.build-history-logs { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; }

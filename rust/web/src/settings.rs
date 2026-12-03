@@ -8,8 +8,10 @@ use crate::{
     api::{self, ApiError},
 };
 
+mod environment_build_history;
 mod factory_details;
 mod repository_inventory;
+use environment_build_history::EnvironmentBuildHistory;
 use factory_details::FactoryDetails;
 use repository_inventory::{EnvironmentRepository, RepositoryInventory};
 
@@ -393,6 +395,7 @@ fn RepositorySettings(project_id: String) -> Element {
                     },
                 }
                 RepositoryInventory { repositories: loaded.repositories.clone() }
+                EnvironmentBuildHistory { project_id: project_id.clone() }
             }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
