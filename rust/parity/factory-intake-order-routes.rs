@@ -468,7 +468,7 @@ pub(super) async fn routes(
 ) -> Result<Vec<ArrivalRule>, OrderError> {
     let rows = sqlx::query(
         "SELECT id::text AS id, name, enabled, board_key, phase_key, join_closed_issue, \
-            on_events, opened_files_pull_requests, when_condition \
+            on_events, opened_files_pull_requests, when_condition, outsider_pull_requests_gated, move_to_board_key \
         FROM factory_intake_routes WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position",
     )
     .bind(org)
@@ -497,6 +497,9 @@ pub(super) async fn routes(
                 enabled: row.try_get("enabled")?,
                 pull_request_opened_moves_only: !opened_files
                     && on.iter().any(|e| e == "pull_request.opened"),
+                outsider_pull_requests_gated: row
+                    .try_get::<Option<bool>, _>("outsider_pull_requests_gated")?
+                    != Some(false),
                 on,
                 when,
                 target: ArrivalTarget {
@@ -504,6 +507,7 @@ pub(super) async fn routes(
                     phase_key: row.try_get("phase_key")?,
                     join_closed_issue: row.try_get::<Option<bool>, _>("join_closed_issue")?
                         == Some(true),
+                    move_to_board_key: row.try_get("move_to_board_key")?,
                 },
             })
         })

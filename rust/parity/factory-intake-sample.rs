@@ -37,6 +37,7 @@ macro_rules! shared_cards_sql {
 }
 
 const SAMPLE_SQL: &str = shared_cards_sql!("", "LIMIT 200");
+pub(super) const CARD_SQL: &str = shared_cards_sql!("AND b.id = $3::uuid", "LIMIT 1");
 const UNTOUCHED_SQL: &str = shared_cards_sql!(
     "AND jsonb_array_length(b.stages) = 1 AND b.sessions = '{}'::jsonb",
     ""
@@ -157,7 +158,7 @@ pub(super) async fn check_scope(
     }
 }
 
-fn boardless_pull_request(board: Option<&str>, sources: &[Value]) -> bool {
+pub(super) fn boardless_pull_request(board: Option<&str>, sources: &[Value]) -> bool {
     board.is_none()
         && sources
             .iter()

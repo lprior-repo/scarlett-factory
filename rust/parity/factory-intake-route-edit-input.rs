@@ -9,6 +9,10 @@ use super::factory_intake_rules::RuleTarget;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 
+#[path = "factory_intake_test_input.rs"]
+mod test_input;
+pub(super) use test_input::{ItemKey, Test, parse_test};
+
 const EVENTS: &[&str] = &[
     "work_item.opened",
     "work_item.reopened",
@@ -175,18 +179,24 @@ pub(super) fn parse_draft(value: &Value) -> Result<Draft<'_>, String> {
         return Err(type_error("object", value));
     };
     let mut issues = Issues::default();
-    let boards = object
-        .get("boards")
-        .and_then(|v| draft_boards(v, &mut issues));
-    let order = object
-        .get("order")
-        .and_then(|v| parse_keys("order", v, &mut issues.messages));
+    let draft = parse_draft_fields(object, &mut issues);
     issues.strict(object, &["boards", "order"], "");
     if issues.messages.is_empty() {
-        Ok(Draft { boards, order })
+        Ok(draft)
     } else {
         Err(issues.messages.join("; "))
     }
+}
+
+fn parse_draft_fields<'a>(object: &'a Map<String, Value>, issues: &mut Issues) -> Draft<'a> {
+    let boards = object.get("boards").and_then(|v| draft_boards(v, issues));
+    let order = object.get("order").and_then(|v| {
+        issues.blocked |= !v
+            .as_array()
+            .is_some_and(|keys| keys.iter().all(Value::is_string));
+        parse_keys("order", v, &mut issues.messages)
+    });
+    Draft { boards, order }
 }
 
 fn draft_boards<'a>(value: &'a Value, issues: &mut Issues) -> Option<Vec<DraftBoard<'a>>> {
@@ -254,7 +264,7 @@ fn draft_rule<'a>(
     let mut rule = Issues::default();
     let id = object
         .get("id")
-        .and_then(|value| draft_id(value, &mut rule));
+        .and_then(|value| uuid(value, "id", &mut rule));
     let name = required_name(object.get("name"), &mut rule);
     let enabled = optional_bool(object, "enabled", "enabled", &mut rule) != Some(false);
     let when = parse_when(object, &mut rule).filter(|value| !value.is_null());
@@ -318,13 +328,13 @@ fn draft_target<'a>(
     })
 }
 
-fn draft_id<'a>(value: &'a Value, issues: &mut Issues) -> Option<&'a str> {
+fn uuid<'a>(value: &'a Value, path: &str, issues: &mut Issues) -> Option<&'a str> {
     let Some(text) = value.as_str() else {
-        issues.expected("id", "string", Some(value));
+        issues.expected(path, "string", Some(value));
         return None;
     };
     if !is_uuid(text) {
-        issues.add("id", "Invalid string: must match pattern /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/", false);
+        issues.add(path, "Invalid string: must match pattern /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/", false);
     }
     Some(text)
 }

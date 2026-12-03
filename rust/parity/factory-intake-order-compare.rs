@@ -1,5 +1,5 @@
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, de::Error};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const SAMPLE_LIMIT: usize = 200;
@@ -24,12 +24,25 @@ pub enum RuleMember {
     Condition(RuleCondition),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct RuleCondition {
-    pub field: String,
-    pub operator: RuleOperator,
-    #[serde(default)]
-    pub value: Option<Value>,
+    // The original explanation spreads the condition, including key order, before adding actual.
+    raw: Map<String, Value>,
+    operator: RuleOperator,
+}
+
+impl<'de> Deserialize<'de> for RuleCondition {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Map::<String, Value>::deserialize(deserializer)?;
+        if !raw.get("field").is_some_and(Value::is_string) {
+            return Err(D::Error::custom("expected a condition field string"));
+        }
+        let operator = raw
+            .get("operator")
+            .ok_or_else(|| D::Error::missing_field("operator"))?;
+        let operator = RuleOperator::deserialize(operator).map_err(D::Error::custom)?;
+        Ok(Self { raw, operator })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -62,6 +75,8 @@ pub struct ArrivalRule {
     #[serde(default)]
     pub pull_request_opened_moves_only: bool,
     #[serde(default)]
+    pub outsider_pull_requests_gated: bool,
+    #[serde(default)]
     pub when: Option<RuleGroup>,
     pub target: ArrivalTarget,
 }
@@ -75,6 +90,8 @@ pub struct ArrivalTarget {
     pub phase_key: Option<String>,
     #[serde(default)]
     pub join_closed_issue: bool,
+    #[serde(default)]
+    pub move_to_board_key: Option<String>,
 }
 
 /// Ordered registry entry projected from board phase and pull-request-flow semantics.
@@ -294,10 +311,12 @@ fn route_kinds_taken_whole(route: &ArrivalRule) -> Vec<&'static str> {
     let [RuleMember::Condition(condition)] = group.conditions.as_slice() else {
         return Vec::new();
     };
-    if condition.field != "source.kind" || !matches!(condition.operator, RuleOperator::Equals) {
+    if condition.raw["field"] != "source.kind"
+        || !matches!(condition.operator, RuleOperator::Equals)
+    {
         return Vec::new();
     }
-    let Some(expected) = condition.value.as_ref().and_then(Value::as_str) else {
+    let Some(expected) = condition.raw.get("value").and_then(Value::as_str) else {
         return Vec::new();
     };
     arrival_kinds(route)
@@ -330,6 +349,16 @@ pub(super) fn places_new(route: &ArrivalRule) -> bool {
             && !route.pull_request_opened_moves_only)
 }
 
+pub(super) fn arrival_kind_failure(
+    route: &ArrivalRule,
+    facts: &Map<String, Value>,
+) -> Option<Value> {
+    let kind = arrival_kind(facts);
+    (!places_arrival(route, kind)).then(|| {
+        let operator = if kind == "pull_request" { "not_equals" } else { "equals" };
+        json!({"field":"source.kind","operator":operator,"value":"pull_request","actual":facts.get("source.kind")})
+    })
+}
 fn places_arrival(route: &ArrivalRule, kind: &str) -> bool {
     match kind {
         "issue" => route
@@ -390,6 +419,15 @@ pub(super) fn placement_takes(
     phase: &str,
     facts: &Map<String, Value>,
 ) -> bool {
+    placement_takes_for_card(board, phase, facts, false)
+}
+
+pub(super) fn placement_takes_for_card(
+    board: &ArrivalBoard,
+    phase: &str,
+    facts: &Map<String, Value>,
+    carries_pull_request: bool,
+) -> bool {
     let Some(review) = board.pull_request_review.as_deref() else {
         return true;
     };
@@ -398,7 +436,7 @@ pub(super) fn placement_takes(
     } else if board.build.is_none() {
         false
     } else {
-        phase != review
+        phase != review || carries_pull_request
     }
 }
 
@@ -418,6 +456,41 @@ fn matches_group(group: Option<&RuleGroup>, facts: &Map<String, Value>) -> bool 
     }
 }
 
+pub(super) fn tests_field(group: Option<&RuleGroup>, field: &str) -> bool {
+    group.is_some_and(|group| {
+        group.conditions.iter().any(|member| match member {
+            RuleMember::Group(group) => tests_field(Some(group), field),
+            RuleMember::Condition(condition) => condition.raw["field"] == field,
+        })
+    })
+}
+
+pub(super) fn failed_conditions(
+    group: Option<&RuleGroup>,
+    facts: &Map<String, Value>,
+) -> Option<Vec<Value>> {
+    let group = group.filter(|group| !matches_group(Some(group), facts))?;
+    let mut failed = Vec::new();
+    collect_failures(group, facts, &mut failed);
+    Some(failed)
+}
+
+fn collect_failures(group: &RuleGroup, facts: &Map<String, Value>, failed: &mut Vec<Value>) {
+    for member in &group.conditions {
+        match member {
+            RuleMember::Group(group) if !matches_group(Some(group), facts) => {
+                collect_failures(group, facts, failed);
+            }
+            RuleMember::Condition(condition) if !matches_condition(condition, facts) => {
+                let mut failure = condition.raw.clone();
+                failure.insert("actual".into(), json!(condition_fact(condition, facts)));
+                failed.push(Value::Object(failure));
+            }
+            _ => {}
+        }
+    }
+}
+
 fn matches_member(member: &RuleMember, facts: &Map<String, Value>) -> bool {
     match member {
         RuleMember::Group(group) => matches_group(Some(group), facts),
@@ -425,16 +498,23 @@ fn matches_member(member: &RuleMember, facts: &Map<String, Value>) -> bool {
     }
 }
 
-fn matches_condition(condition: &RuleCondition, facts: &Map<String, Value>) -> bool {
-    let field = condition.field.as_str();
-    let actual = facts.get(if field == "author.trusted" {
+fn condition_fact<'a>(
+    condition: &RuleCondition,
+    facts: &'a Map<String, Value>,
+) -> Option<&'a Value> {
+    let field = condition.raw["field"].as_str()?;
+    facts.get(if field == "author.trusted" {
         "item.trusted"
     } else {
         field
-    });
+    })
+}
+
+fn matches_condition(condition: &RuleCondition, facts: &Map<String, Value>) -> bool {
+    let actual = condition_fact(condition, facts);
     let present = actual
         .is_some_and(|value| !value.is_null() && !value.as_array().is_some_and(Vec::is_empty));
-    let expected = condition.value.as_ref();
+    let expected = condition.raw.get("value");
     match condition.operator {
         RuleOperator::Exists => present,
         RuleOperator::NotExists => !present,

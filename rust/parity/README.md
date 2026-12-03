@@ -179,6 +179,11 @@ cp rust/parity/factory-intake-board-migrations.rs rust/app/src/units/factory_int
 cp rust/parity/factory-intake-bootstrap.rs rust/app/src/units/factory_intake_bootstrap.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
 cp rust/parity/factory-intake-dry-run.rs rust/app/src/units/factory_intake_dry_run.rs
+cp rust/parity/factory-intake-test.rs rust/app/src/units/factory_intake_test.rs
+cp rust/parity/factory-intake-test-history.rs rust/app/src/units/factory_intake_test_history.rs
+cp rust/parity/factory-intake-test-input.rs rust/app/src/units/factory_intake_test_input.rs
+cp rust/parity/factory-intake-test-item.rs rust/app/src/units/factory_intake_test_item.rs
+cp rust/parity/factory-intake-test-move.rs rust/app/src/units/factory_intake_test_move.rs
 cp rust/parity/factory-intake-dry-sample.rs rust/app/src/units/factory_intake_dry_sample.rs
 cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
 cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
@@ -447,6 +452,16 @@ bash rust/parity/replay-factory-intake-dry-run.sh "$lab" /path/to/native-rust-an
 ```
 
 The replay compares saved and draft results against the original with Node off the candidate's `PATH`. It covers the 200-item limit, stable ties, duplicate source keys, the 30-day filing counts, draft refusals, and closed-issue facts scoped to the project. Dry runs don't save drafts, file cards, or log intake decisions or audits. On first use, the original seeds default rules and caches the derived board order; the cold-project replay compares those initialization effects separately.
+
+### Factory intake test
+
+In the disposable lab without configured source-control providers:
+
+```bash
+bash rust/parity/replay-factory-intake-dry-run.sh "$lab" /path/to/native-rust-anything "$candidate" test
+```
+
+The replay compares the full arrival trace for a saved card or intake decision, including URL matches through attached sources, draft rules, and current placement. It also compares the trial-event trace and recent card-event history, including update folding, receipts, and unread bursts beyond 200 decisions. It checks that the test does not save drafts, change cards, or write decisions or audits. Fresh URL lookups through configured providers still require the original; the native-only candidate does not fetch them.
 
 ### Absent integration status
 

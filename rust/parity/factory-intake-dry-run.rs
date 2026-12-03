@@ -117,11 +117,7 @@ async fn run(
         .or(order.project_evaluator.as_deref())
         .unwrap_or("route-list");
     let mut stored_keys = order.board_keys;
-    let registry: HashMap<_, _> = boards
-        .iter()
-        .map(|board| (board.id.as_str(), board))
-        .collect();
-    stored_keys.retain(|key| registry.contains_key(key.as_str()));
+    stored_keys.retain(|key| boards.iter().any(|board| &board.id == key));
     let is_draft = draft.boards.is_some() || draft.order.is_some();
     let baseline = Routing::new(&saved, &stored_keys, &boards, &names);
     if !is_draft {
@@ -129,29 +125,13 @@ async fn run(
             &baseline, None, &items, &filed, evaluator,
         )));
     }
-    let replacement = match draft
-        .boards
-        .filter(|changes| !changes.is_empty())
-        .map(|changes| overlay(&saved, changes, &registry))
-        .transpose()
-    {
-        Ok(replacement) => replacement,
+    let drafted = match apply_draft(&saved, &boards, draft) {
+        Ok(drafted) => drafted,
         Err(error) => return Ok(Err(error)),
     };
-    let drafted_keys = if let Some(keys) = draft.order {
-        if keys.len() != boards.len() || keys.iter().any(|key| !registry.contains_key(key)) {
-            return Ok(Err(refused(
-                "intake_order_set_mismatch",
-                "The intake order must list every board of the project exactly once; reload the boards and try again.",
-            )));
-        }
-        Some(keys.into_iter().map(str::to_owned).collect::<Vec<_>>())
-    } else {
-        None
-    };
     let active = Routing::new(
-        replacement.as_deref().unwrap_or(&saved),
-        drafted_keys.as_deref().unwrap_or(&stored_keys),
+        drafted.routes.as_deref().unwrap_or(&saved),
+        drafted.keys.as_deref().unwrap_or(&stored_keys),
         &boards,
         &names,
     );
@@ -164,12 +144,50 @@ async fn run(
     )))
 }
 
+pub(super) struct DraftedRouting {
+    pub(super) routes: Option<Vec<ArrivalRule>>,
+    pub(super) keys: Option<Vec<String>>,
+}
+
+pub(super) fn apply_draft(
+    saved: &[ArrivalRule],
+    boards: &[ArrivalBoard],
+    draft: Draft<'_>,
+) -> Result<DraftedRouting, Value> {
+    let registry: HashMap<_, _> = boards
+        .iter()
+        .map(|board| (board.id.as_str(), board))
+        .collect();
+    let routes = draft
+        .boards
+        .filter(|changes| !changes.is_empty())
+        .map(|changes| overlay(saved, changes, &registry))
+        .transpose()?;
+    let keys = if let Some(keys) = draft.order {
+        if keys.len() != boards.len() || keys.iter().any(|key| !registry.contains_key(key)) {
+            return Err(refused(
+                "intake_order_set_mismatch",
+                "The intake order must list every board of the project exactly once; reload the boards and try again.",
+            ));
+        }
+        Some(keys.into_iter().map(str::to_owned).collect())
+    } else {
+        None
+    };
+    Ok(DraftedRouting { routes, keys })
+}
+
 fn overlay(
     saved: &[ArrivalRule],
     changes: Vec<DraftBoard<'_>>,
     registry: &HashMap<&str, &ArrivalBoard>,
 ) -> Result<Vec<ArrivalRule>, Value> {
     let replaced: HashSet<_> = changes.iter().map(|board| board.key).collect();
+    let saved_gated: HashSet<_> = saved
+        .iter()
+        .filter(|rule| rule.outsider_pull_requests_gated)
+        .map(|rule| rule.id.as_str())
+        .collect();
     let mut routes: Vec<_> = saved
         .iter()
         .filter(|route| !replaced.contains(route.target.board_key.as_str()))
@@ -204,10 +222,12 @@ fn overlay(
                 when,
                 on: on.iter().map(|event| (*event).to_owned()).collect(),
                 pull_request_opened_moves_only: false,
+                outsider_pull_requests_gated: draft.id.is_some_and(|id| saved_gated.contains(id)),
                 target: ArrivalTarget {
                     board_key: board.key.to_owned(),
                     phase_key: draft.target.phase.map(str::to_owned),
                     join_closed_issue: draft.target.join,
+                    move_to_board_key: draft.target.move_to.map(str::to_owned),
                 },
             });
         }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Compare Factory's dry-run results and draft refusals against the patched original.
+# Compare Factory intake checks against the patched original.
 set -euo pipefail
-if (($# != 3)); then
-    printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
+surface=${4:-dry-run}
+if (( $# < 3 || $# > 4 )) || [[ $surface != dry-run && $surface != test ]]; then
+    printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE [dry-run|test]\n' "$0" >&2
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
@@ -21,8 +22,8 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-proof=$(mktemp -d "$lab/factory-intake-dry-run-replay.XXXXXX")
-printf 'Intake dry-run replay: %s\n' "$proof"
+proof=$(mktemp -d "$lab/factory-intake-$surface-replay.XXXXXX")
+printf 'Intake %s replay: %s\n' "$surface" "$proof"
 export TZ=UTC
 unset FACTORY_INTAKE_EVALUATOR SCARLETT_PARITY_NATIVE_ONLY
 native=$proof/run-without-node
@@ -31,7 +32,15 @@ chmod +x "$native"
 
 sql() { psql "$DATABASE_URL" -XAtq -F $'\t' -v ON_ERROR_STOP=1 "$@"; }
 source "$source_dir/factory-intake-dry-run-fixtures.bash"
+if [[ $surface == test ]]; then
+    source "$source_dir/factory-intake-test-fixtures.bash"
+fi
 reset() {
+    if [[ $surface == test ]]; then
+        sql -c "DELETE FROM factory_deferred_decisions WHERE id::text LIKE 'e3190001-%';
+                DELETE FROM factory_rule_evaluations WHERE id = 'e3190002-0000-4000-8000-000000000002';
+                DELETE FROM factory_rule_ingress WHERE id::text LIKE 'e3190002-%';"
+    fi
     sql -c "DELETE FROM factory_intake_decisions WHERE id::text LIKE 'e317000%';"
     sql -f "$source_dir/factory-intake-order-fixtures.sql"
 }
@@ -39,9 +48,13 @@ prepare() {
     reset
     sql -f "$source_dir/factory-intake-reroute-fixtures.sql"
     load_dry_run_fixtures
+    if [[ $surface == test ]]; then
+        load_test_fixtures
+    fi
 }
 trap reset EXIT
 
+if [[ $surface == dry-run ]]; then
 jq -cn '
     def request($name;$id;$body): {name:$name,method:"POST",path:("/web/factory/projects/"+$id+"/intake/dry-run"),body:$body};
     def project($n): "e3100000-0000-4000-8000-00000000000"+($n|tostring);
@@ -96,6 +109,7 @@ jq -cn '{
     path:"/web/factory/projects/e3100000-0000-4000-8000-000000000003/intake/dry-run",
     body:({boards:[{boardKey:"work",routes:[]}]} | tojson)
 }' > "$proof/cold.jsonl"
+fi
 
 state() {
     sql -v allow_bootstrap="${1:-false}" <<'SQL'
@@ -103,6 +117,8 @@ SELECT 'board_item', to_jsonb(b) FROM factory_board_items b WHERE factory_projec
 SELECT 'work_item', to_jsonb(w) FROM factory_work_items w WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'source', to_jsonb(s) FROM factory_work_item_sources s WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'decision', to_jsonb(d) FROM factory_intake_decisions d WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
+SELECT 'deferred', to_jsonb(d) FROM factory_deferred_decisions d WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
+SELECT 'ingress', to_jsonb(i) FROM factory_rule_ingress i WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'route', to_jsonb(r) FROM factory_intake_routes r WHERE factory_project_id LIKE 'e3100000-%'
     AND (NOT :'allow_bootstrap'::boolean OR factory_project_id <> 'e3100000-0000-4000-8000-000000000003') ORDER BY id;
 SELECT 'order', to_jsonb(l) - 'locked_at' FROM factory_intake_route_locks l WHERE factory_project_id LIKE 'e3100000-%'
@@ -131,7 +147,7 @@ run_replay() {
         cold_bootstrap_state > "$recording/original-bootstrap-before.tsv"
         [[ ! -s $recording/original-bootstrap-before.tsv ]]
     fi
-    FACTORY_INTAKE_EVALUATOR=$evaluator "$recorder" app record "$recording" --name factory-intake-dry-run \
+    FACTORY_INTAKE_EVALUATOR=$evaluator "$recorder" app record "$recording" --name "factory-intake-$surface" \
         --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
     state "$allow_bootstrap" > "$recording/original-after.tsv"
     diff -u -- "$recording/original-before.tsv" "$recording/original-after.tsv" > "$recording/original-state.diff"
@@ -159,9 +175,13 @@ run_replay() {
         diff -u -- "$recording/original-bootstrap.tsv" "$recording/native-bootstrap.tsv"
         printf 'PASS %s: matching bootstrap, with no draft, card, decision, or audit writes\n' "$label"
     else
-        printf 'PASS %s: %s native dry runs and refusals, no fallback or stored-state changes\n' "$label" "$count"
+        printf 'PASS %s: %s native intake %s cases, no fallback or stored-state changes\n' "$label" "$count" "$surface"
     fi
 }
+if [[ $surface == test ]]; then
+    run_test_cases
+    exit
+fi
 run_replay saved '' "$proof/inputs.jsonl"
 run_replay forced-route-list route-list "$proof/forced.jsonl"
 run_replay cold '' "$proof/cold.jsonl" true

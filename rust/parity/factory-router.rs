@@ -50,6 +50,10 @@ mod factory_intake_route_edit_input;
 mod factory_intake_route_reorder;
 mod factory_intake_rules;
 mod factory_intake_sample;
+mod factory_intake_test;
+mod factory_intake_test_history;
+mod factory_intake_test_item;
+mod factory_intake_test_move;
 mod factory_js_text;
 mod factory_metrics;
 mod factory_metrics_route;
@@ -952,6 +956,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake/dry-run",
             any(factory_intake_dry_run::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake/test",
+            any(factory_intake_test::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake/not-routed",

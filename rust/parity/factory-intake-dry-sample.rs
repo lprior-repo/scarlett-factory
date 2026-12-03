@@ -15,6 +15,10 @@ use super::factory_intake_sample::{
 
 const SAMPLE_LIMIT: usize = 200;
 
+pub(super) const RECENT_DECISIONS: &str = "SELECT id::text AS id, source_key, title, url, arrival, decided_at \
+    FROM factory_intake_decisions WHERE org_id = $1 AND factory_project_id = $2 \
+    AND outcome = 'not_routed' AND resolved_at IS NULL ORDER BY decided_at DESC, id DESC LIMIT 200";
+
 pub(super) struct Item {
     pub(super) key: String,
     pub(super) id: String,
@@ -65,7 +69,19 @@ pub(super) async fn sample(
     let mut seen = HashSet::with_capacity(cards.len());
     cards.retain(|candidate| seen.insert(candidate.item.key.clone()));
     cards.truncate(SAMPLE_LIMIT);
-    let closed = closed_issues(pool, org, project, &cards, boards, keeps_review).await?;
+    let ids: HashSet<&str> = cards
+        .iter()
+        .filter_map(|item| item.closes.as_deref())
+        .collect();
+    let closed = closed_issues(
+        pool,
+        org,
+        project,
+        ids.into_iter().collect(),
+        boards,
+        keeps_review,
+    )
+    .await?;
     Ok(cards
         .into_iter()
         .map(
@@ -73,21 +89,7 @@ pub(super) async fn sample(
                  mut item, closes, ..
              }| {
                 if let Some(id) = closes {
-                    item.facts.insert(
-                        "pullRequest.closesIssue".into(),
-                        Value::Bool(closed.contains_key(&id)),
-                    );
-                    if let Some(issue) = closed.get(&id) {
-                        item.facts.insert("item.hasIssue".into(), Value::Bool(true));
-                        if let Some(phase) = &issue.phase {
-                            item.facts
-                                .insert("closedIssue.phase".into(), Value::String(phase.clone()));
-                        }
-                        item.facts.insert(
-                            "closedIssue.hasPullRequest".into(),
-                            Value::Bool(issue.has_pull_request),
-                        );
-                    }
+                    apply_closed_issue(&mut item.facts, closed.get(&id));
                 }
                 item
             },
@@ -132,16 +134,11 @@ async fn cards(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candidate>
 }
 
 async fn decisions(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candidate>, SampleError> {
-    let rows = sqlx::query(
-        "SELECT id::text AS id, source_key, title, url, arrival, decided_at \
-         FROM factory_intake_decisions WHERE org_id = $1 AND factory_project_id = $2 \
-           AND outcome = 'not_routed' AND resolved_at IS NULL \
-         ORDER BY decided_at DESC, id DESC LIMIT 200",
-    )
-    .bind(org)
-    .bind(project)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(RECENT_DECISIONS)
+        .bind(org)
+        .bind(project)
+        .fetch_all(pool)
+        .await?;
     let mut decisions = Vec::with_capacity(rows.len());
     for row in rows {
         let key: Option<String> = row.try_get("source_key")?;
@@ -152,16 +149,7 @@ async fn decisions(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candid
         ) else {
             continue;
         };
-        let (integration, source_type) = provider(text(&arrival, "source")?);
-        let mut external = json!({"integrationId":integration,"type":source_type,"externalId":arrival["sourceKey"]});
-        if let Some(url) = arrival["url"].as_str().filter(|url| !url.is_empty()) {
-            external["url"] = json!(url);
-        }
-        let facts = card_rule_facts(&json!({
-            "title":text(&arrival, "title")?,
-            "metadata":arrival["metadata"],
-            "externalSource":external,
-        }))?;
+        let facts = arrival_facts(&arrival)?;
         decisions.push(Candidate {
             item: Item {
                 key,
@@ -172,12 +160,61 @@ async fn decisions(pool: &PgPool, org: &str, project: &str) -> Result<Vec<Candid
                 facts,
             },
             at: row.try_get("decided_at")?,
-            closes: arrival["closesIssue"]["workItemId"]
-                .as_str()
-                .map(str::to_owned),
+            closes: closed_issue_id(&arrival).map(str::to_owned),
         });
     }
     Ok(decisions)
+}
+
+fn arrival_facts(arrival: &Value) -> Result<Map<String, Value>, SampleError> {
+    let (integration, source_type) = provider(text(arrival, "source")?);
+    let mut external =
+        json!({"integrationId":integration,"type":source_type,"externalId":arrival["sourceKey"]});
+    if let Some(url) = arrival["url"].as_str().filter(|url| !url.is_empty()) {
+        external["url"] = json!(url);
+    }
+    card_rule_facts(&json!({
+        "title":text(arrival, "title")?,
+        "metadata":arrival["metadata"],
+        "externalSource":external,
+    }))
+}
+
+fn closed_issue_id(arrival: &Value) -> Option<&str> {
+    arrival["closesIssue"]["workItemId"].as_str()
+}
+
+pub(super) async fn decision_facts(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    arrival: &Value,
+    boards: &[ArrivalBoard],
+    keeps_review: bool,
+) -> Result<Map<String, Value>, SampleError> {
+    let mut facts = arrival_facts(arrival)?;
+    if let Some(id) = closed_issue_id(arrival) {
+        let closed = closed_issues(pool, org, project, vec![id], boards, keeps_review).await?;
+        apply_closed_issue(&mut facts, closed.get(id));
+    }
+    Ok(facts)
+}
+
+fn apply_closed_issue(facts: &mut Map<String, Value>, issue: Option<&OpenIssue>) {
+    facts.insert(
+        "pullRequest.closesIssue".into(),
+        Value::Bool(issue.is_some()),
+    );
+    if let Some(issue) = issue {
+        facts.insert("item.hasIssue".into(), Value::Bool(true));
+        if let Some(phase) = &issue.phase {
+            facts.insert("closedIssue.phase".into(), Value::String(phase.clone()));
+        }
+        facts.insert(
+            "closedIssue.hasPullRequest".into(),
+            Value::Bool(issue.has_pull_request),
+        );
+    }
 }
 
 struct OpenIssue {
@@ -189,14 +226,10 @@ async fn closed_issues(
     pool: &PgPool,
     org: &str,
     project: &str,
-    sample: &[Candidate],
+    ids: Vec<&str>,
     boards: &[ArrivalBoard],
     keeps_review: bool,
 ) -> Result<HashMap<String, OpenIssue>, SampleError> {
-    let ids: HashSet<&str> = sample
-        .iter()
-        .filter_map(|item| item.closes.as_deref())
-        .collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -211,7 +244,7 @@ async fn closed_issues(
     )
     .bind(org)
     .bind(project)
-    .bind(ids.into_iter().collect::<Vec<_>>())
+    .bind(ids)
     .fetch(pool);
     let mut issues = HashMap::new();
     while let Some(row) = rows.try_next().await? {
