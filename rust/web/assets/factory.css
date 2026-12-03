@@ -131,6 +131,12 @@ button:disabled { opacity: .55; }
 .intake-board, .intake-order-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .intake-board { padding-block: .25rem; }
 .intake-order-bar { margin-block: .5rem; }
+.intake-order-status {
+  display: grid; gap: .25rem; max-inline-size: 48rem;
+  padding: .65rem .85rem; border-inline-start: .2rem solid var(--accent);
+  background: var(--panel); border-radius: .25rem;
+}
+.intake-order-status p { margin: 0; }
 .intake-history { display: grid; gap: .75rem; max-inline-size: 48rem; margin-block-start: 1.5rem; }
 .intake-history details { padding: .75rem 1rem; border: 1px solid var(--rule); border-radius: .6rem; background: var(--panel); overflow-wrap: anywhere; }
 .intake-history summary { cursor: pointer; font-weight: 650; }

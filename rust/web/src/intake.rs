@@ -49,7 +49,18 @@ struct RouteList {
 #[serde(rename_all = "camelCase")]
 struct IntakeOrder {
     boards: Vec<BoardName>,
+    origin: String,
+    evaluator: String,
+    comparison: OrderComparison,
     can_edit: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct OrderComparison {
+    compared: u32,
+    differing: u32,
+    not_routed: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -361,8 +372,7 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
         }
         _ => return rsx! { p { role: "status", "Loading intake rules…" } },
     };
-    let names = order.boards.clone();
-    let board_known = names.iter().any(|board| board.board_key == current);
+    let board_known = order.boards.iter().any(|board| board.board_key == current);
     let rules = in_order(&list.intake_routes);
     let routes_in_order = list.intake_routes.clone();
     let on_move = {
@@ -407,7 +417,7 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
             label { r#for: "intake-board", "Board" }
             select { id: "intake-board", "data-testid": "intake-board-filter", value: "{current}",
                 onchange: move |event: Event<FormData>| selected.set(event.value()),
-                for board in &names {
+                for board in &order.boards {
                     option { key: "{board.board_key}", value: "{board.board_key}", "{board.name}" }
                 }
             }
@@ -415,8 +425,8 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
                 p { class: "warning", role: "alert",
                     "The selected board is not in this project's intake order." }
             }
-            BoardOrder { project_id: project_id.clone(), boards: names,
-                can_edit: order.can_edit, notice, saved: order_saved, refresh: refresh_boards }
+            BoardOrder { project_id: project_id.clone(), order, notice,
+                saved: order_saved, refresh: refresh_boards }
             if drafting() {
                 RuleForm { project_id: project_id.clone(), board_key: current.clone(), refresh,
                     notice, on_done: move |()| drafting.set(false) }
@@ -446,12 +456,18 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
 #[component]
 fn BoardOrder(
     project_id: String,
-    boards: Vec<BoardName>,
-    can_edit: bool,
+    order: IntakeOrder,
     mut notice: Signal<Option<String>>,
     mut saved: Signal<bool>,
     refresh: EventHandler<()>,
 ) -> Element {
+    let IntakeOrder {
+        boards,
+        can_edit,
+        origin,
+        evaluator,
+        comparison,
+    } = order;
     let mut draft = use_signal(|| boards.clone());
     use_effect(use_reactive!(|boards| draft.set(boards)));
     let mut saving = use_signal(|| false);
@@ -499,6 +515,12 @@ fn BoardOrder(
     rsx! {
         section { class: "intake-board-order", "data-testid": "intake-board-order",
             h2 { "Board order" }
+            OrderStatus {
+                derived: origin == "derived",
+                uses_route_list: evaluator == "route-list",
+                comparison,
+                changed,
+            }
             ol { class: "intake-boards", "data-testid": "intake-board-order-list",
                 for (index, board) in items.into_iter().enumerate() {
                     li { key: "{board.board_key}", class: "intake-board", "data-testid": "intake-board-row",
@@ -518,6 +540,49 @@ fn BoardOrder(
                     button { r#type: "button", disabled: saving(), onclick: move |_| save_order(), "Save order" }
                     button { r#type: "button", disabled: saving(), onclick: move |_| discard(), "Discard" }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn OrderStatus(
+    derived: bool,
+    uses_route_list: bool,
+    comparison: OrderComparison,
+    changed: bool,
+) -> Element {
+    let OrderComparison {
+        compared,
+        differing,
+        not_routed,
+    } = comparison;
+    if !derived && !uses_route_list && compared == 0 && !changed {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "intake-order-status", role: "status", aria_label: "Intake order status",
+            if derived {
+                p { "Worked out from the old route list until someone saves an order." }
+            }
+            if compared > 0 {
+                if differing == 0 {
+                    p { "The last {compared} cards land on the same boards as with the old route list." }
+                } else {
+                    p {
+                        "Of the last {compared} cards, {differing} would land on another board than with the old route list"
+                        if not_routed > 0 {
+                            ", {not_routed} of them Not routed"
+                        }
+                        "."
+                    }
+                }
+            }
+            if uses_route_list {
+                p { "Intake still files cards by the old route list." }
+            }
+            if changed {
+                p { "Not saved yet. The comparison is for the saved order." }
             }
         }
     }
