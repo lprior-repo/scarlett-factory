@@ -383,8 +383,8 @@ fn receipt_reply(target: Target<'_>, occurrence: i64, stored: Stored) -> Reply {
 mod tests {
     use super::*;
 
-    fn at(ms: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp_millis(ms).expect("test instant")
+    fn at(ms: u32) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + chrono::TimeDelta::milliseconds(i64::from(ms))
     }
 
     #[test]
