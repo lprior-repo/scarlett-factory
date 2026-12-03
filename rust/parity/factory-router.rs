@@ -71,6 +71,7 @@ mod factory_skill_yaml;
 mod factory_work_item_parent;
 mod factory_work_item_patch_input;
 mod factory_work_item_patch_route;
+mod factory_work_item_patch_source;
 mod factory_work_item_patch_store;
 mod factory_work_item_reads;
 mod factory_work_item_wire;

@@ -5,9 +5,9 @@ use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, Row, types::Json};
 use thiserror::Error;
 
-use super::factory_http_snapshot::write_js_object;
 use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_work_item_parent::{self, Relation};
+use super::factory_work_item_patch_source::{self, json_changed};
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 #[derive(Debug, Error)]
@@ -158,7 +158,7 @@ pub(super) async fn patch(
     else {
         return Ok(Outcome::Fallback);
     };
-    let Json(sources): Json<Vec<Value>> = sqlx::query_scalar(
+    let Json(mut sources): Json<Vec<Value>> = sqlx::query_scalar(
         "SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
          FROM factory_work_item_sources s \
          WHERE s.org_id = $1 AND s.factory_project_id = $2 AND s.work_item_id = $3",
@@ -170,11 +170,11 @@ pub(super) async fn patch(
     .await?;
     let primary = sources
         .iter()
-        .find(|source| source["role"] != "attached")
-        .or_else(|| sources.first());
+        .position(|source| source["role"] != "attached")
+        .or_else(|| (!sources.is_empty()).then_some(0));
     if legacy_placement(
         board_kind.as_deref(),
-        primary.and_then(|source| source["source_type"].as_str()),
+        primary.and_then(|index| sources[index]["source_type"].as_str()),
     ) {
         return Ok(Outcome::Fallback);
     }
@@ -192,9 +192,16 @@ pub(super) async fn patch(
             Relation::Invalid(message) => return Ok(Outcome::InvalidRelation(message)),
         }
     }
-    if patch.contains_key("metadata") && !sources.is_empty() {
-        return Ok(Outcome::Fallback);
-    }
+    let incoming_metadata = patch.get("metadata");
+    let mut source_patch = if let (Some(index), Some(metadata)) = (primary, incoming_metadata) {
+        let Some(plan) = factory_work_item_patch_source::plan(&board, &sources[index], metadata)
+        else {
+            return Ok(Outcome::Fallback);
+        };
+        Some((index, plan))
+    } else {
+        None
+    };
 
     let supplied_title = patch.get("title").and_then(Value::as_str);
     let supplied_description = patch.get("description");
@@ -202,12 +209,15 @@ pub(super) async fn patch(
     let description_changed =
         supplied_description.is_some_and(|value| value.as_str() != work["description"].as_str());
     let sessions = next_sessions(&board, patch.get("sessions"), user);
-    let metadata = next_metadata(&board, patch.get("metadata"));
+    let metadata = match source_patch.as_mut() {
+        Some((_, plan)) => Some(plan.board.take()),
+        None => next_metadata(&board, incoming_metadata),
+    };
     if patch.contains_key("sessions") && sessions.is_none() {
         return Ok(Outcome::Fallback);
     }
-    let sessions = sessions.filter(|value| changed(&board["sessions"], value));
-    let metadata = metadata.filter(|value| changed(&board["metadata"], value));
+    let sessions = sessions.filter(|value| json_changed(board.get("sessions"), Some(value)));
+    let metadata = metadata.filter(|value| json_changed(board.get("metadata"), Some(value)));
     let parent_changed = parent_patch.is_some() && parent != board["parent_board_item_id"].as_str();
     let stage_write = if let Some(assignment) = &assignment {
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -245,8 +255,13 @@ pub(super) async fn patch(
         .fetch_one(&mut *tx)
         .await?;
     }
+    let wrote_source = if let Some((index, plan)) = source_patch {
+        plan.update_source(&mut tx, &mut sources[index]).await?
+    } else {
+        false
+    };
     // A semantic no-op returns the current card; the route still audits the request.
-    let changed = board_changed || wrote_work;
+    let changed = board_changed || wrote_work || wrote_source;
     let board: Value = if changed {
         sqlx::query_scalar(
             "UPDATE factory_board_items b SET \
@@ -384,19 +399,4 @@ fn next_metadata(board: &Value, supplied: Option<&Value>) -> Option<Value> {
         }
         _ => None,
     }
-}
-
-fn changed(prior: &Value, next: &Value) -> bool {
-    if prior != next {
-        return true;
-    }
-    let (Some(prior), Some(next)) = (prior.as_object(), next.as_object()) else {
-        return false;
-    };
-    // Cards.updateAtomic compares JSON.stringify strings, including object insertion order.
-    let mut before = String::new();
-    let mut after = String::new();
-    write_js_object(prior, &mut before);
-    write_js_object(next, &mut after);
-    before != after
 }

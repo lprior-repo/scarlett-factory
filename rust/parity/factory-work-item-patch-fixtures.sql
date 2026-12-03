@@ -97,4 +97,48 @@ VALUES
   ('8b000000-0000-4000-8000-000000000022', 'local', 'a1000000-0000-4000-8000-000000000002',
    'assignment-custom', 'finished', 1, 'Finished', 'terminal', NULL, '[]', false)
 ON CONFLICT (id) DO NOTHING;
+
+-- Provider metadata fixtures: attached predates origin, and its row must not change.
+DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.work_item.updated'
+  AND (targets::jsonb -> 0 ->> 'id') ~ '^72000000-0000-4000-8000-00000000008[1-4]$';
+DELETE FROM factory_work_item_sources WHERE org_id = 'local'
+  AND id::text ~ '^73000000-0000-4000-8000-00000000008[1-5]$';
+DELETE FROM factory_board_items WHERE org_id = 'local'
+  AND id::text ~ '^72000000-0000-4000-8000-00000000008[1-4]$';
+DELETE FROM factory_work_items WHERE org_id = 'local'
+  AND id::text ~ '^71000000-0000-4000-8000-00000000008[1-4]$';
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, description, revision, created_at, updated_at)
+SELECT ('71000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
+  'a1000000-0000-4000-8000-000000000001', 'Metadata fixture ' || n, 'Before', 4, '2026-01-10', '2026-01-10'
+FROM generate_series(1, 4) AS n;
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+  stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
+SELECT ('72000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
+  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || n,
+  'work', '["planning"]', '[]', '{}',
+  CASE WHEN n = 1 THEN '{"keep":true,"opaque":"preserve","factoryPullRequestReconciliation":"open"}'::jsonb
+       ELSE '{"keep":true}'::jsonb END,
+  7, 'local', '2026-01-10', '2026-01-10', '2026-01-10'
+FROM generate_series(1, 4) AS n;
+INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider,
+  integration_id, source_type, external_id, source_key, url, key, state, author, labels, metadata, role, revision,
+  synced_at, created_at, updated_at)
+SELECT ('73000000-0000-4000-8000-00000000008' || n)::uuid, 'local',
+  'a1000000-0000-4000-8000-000000000001', '71000000-0000-4000-8000-00000000008' || work,
+  provider, provider, kind, kind || ':patch-' || n, provider || ':' || kind || ':patch-' || n,
+  url, key, state, author, '["old"]', metadata::jsonb, role, 3,
+  '2026-01-10', CASE WHEN role = 'attached' THEN '2026-01-09' ELSE '2026-01-10' END::timestamptz, '2026-01-10'
+FROM (VALUES
+  (1, 1, 'github', 'issue', 'https://github.com/acme/app/issues/8#comment', 'stored-key',
+    'raw-state', 'raw-author',
+    '{"labels":["old"],"githubIssueNumber":8,"state":"open","author":"octocat","opaque":"preserve","externalSourceMissingAt":"saved"}', 'origin'),
+  (2, 2, 'gitlab', 'issue', 'https://gitlab.example/group/sub/project/-/work_items/3', 'group/sub/project#3',
+    'opened', 'gitlab-user', '{"labels":["old"],"gitlabIssueIid":3,"state":"opened","author":"gitlab-user"}', 'origin'),
+  (3, 3, 'github', 'pull-request', NULL, '#2', NULL, NULL,
+    '{"githubPullRequestNumber":2,"labels":["old"]}', 'origin'),
+  (4, 4, 'gitlab', 'pull-request', 'https://gitlab.example/group/sub/project/-/merge_requests/7/diffs',
+    'stored-mr-key', 'opened', NULL, '{"gitlabMergeRequestIid":7,"state":"opened","labels":["old"]}', 'origin'),
+  (5, 1, 'gitlab', 'issue', NULL, 'attached-key', 'closed', 'attached-author',
+    '{"identifier":"attached-key","labels":["old"],"sentinel":"unchanged"}', 'attached')
+) AS fixture(n, work, provider, kind, url, key, state, author, metadata, role);
 COMMIT;

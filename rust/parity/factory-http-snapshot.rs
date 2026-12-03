@@ -262,7 +262,7 @@ fn array_index(key: &str) -> Option<u32> {
 }
 
 // Input nesting is bounded by the JSON deserializer; these projections add fixed envelopes.
-fn write_js_value(value: &Value, out: &mut String) {
+pub(super) fn write_js_value(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),

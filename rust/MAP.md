@@ -61,7 +61,7 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
-The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. Legacy Review placements and source-owned metadata still require the original.
+The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes metadata updates for manual cards and GitHub and GitLab issues and pull requests, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. Legacy Review placements and metadata writes for other providers still require the original.
 
 The same replay verifies the local feed stream and board-cache invalidation for native card edits. Move events, other writers, and cross-process delivery still require the original broker.
 

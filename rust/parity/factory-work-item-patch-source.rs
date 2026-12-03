@@ -1,0 +1,280 @@
+//! Split the joined metadata of a GitHub or GitLab card, writing only facts the PATCH changed.
+
+use serde_json::{Map, Value};
+use sqlx::PgConnection;
+
+use super::factory_http_snapshot::write_js_value;
+use super::factory_work_item_wire::owns_provider_key;
+
+#[derive(Default)]
+struct SourcePatch {
+    key: Option<Option<String>>,
+    state: Option<Option<String>>,
+    labels: Option<Vec<String>>,
+    author: Option<Option<String>>,
+    // An object adds or replaces provider keys on the raw row; null clears it.
+    metadata: Option<Value>,
+}
+
+pub(super) struct MetadataPatch {
+    pub(super) board: Value,
+    source: SourcePatch,
+}
+
+impl MetadataPatch {
+    pub(super) async fn update_source(
+        self,
+        conn: &mut PgConnection,
+        source: &mut Value,
+    ) -> Result<bool, sqlx::Error> {
+        let patch = self.source;
+        if patch.key.is_none()
+            && patch.state.is_none()
+            && patch.labels.is_none()
+            && patch.author.is_none()
+            && patch.metadata.is_none()
+        {
+            return Ok(false);
+        }
+        *source = sqlx::query_scalar(
+            "UPDATE factory_work_item_sources s SET \
+             key = CASE WHEN $2 THEN $3 ELSE key END, \
+             state = CASE WHEN $4 THEN $5 ELSE state END, \
+             labels = COALESCE($6, labels), \
+             author = CASE WHEN $7 THEN $8 ELSE author END, \
+             metadata = CASE WHEN NOT $9 THEN metadata WHEN $10::jsonb IS NULL THEN NULL \
+                 ELSE COALESCE(metadata, '{}'::jsonb) || $10::jsonb END, \
+             revision = revision + 1, \
+             updated_at = date_trunc('milliseconds', statement_timestamp()), \
+             synced_at = date_trunc('milliseconds', statement_timestamp()) \
+             WHERE s.id = $1::uuid RETURNING to_jsonb(s)",
+        )
+        .bind(source["id"].as_str())
+        .bind(patch.key.is_some())
+        .bind(patch.key.flatten())
+        .bind(patch.state.is_some())
+        .bind(patch.state.flatten())
+        .bind(patch.labels.map(sqlx::types::Json))
+        .bind(patch.author.is_some())
+        .bind(patch.author.flatten())
+        .bind(patch.metadata.is_some())
+        .bind(patch.metadata.filter(|value| !value.is_null()))
+        .fetch_one(conn)
+        .await?;
+        Ok(true)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Provider {
+    GitHub,
+    GitLab,
+}
+
+pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<MetadataPatch> {
+    let integration = source["integration_id"].as_str()?;
+    let kind = source["source_type"].as_str()?;
+    let provider = match (integration, kind) {
+        ("github", "issue" | "pull-request") => Provider::GitHub,
+        ("gitlab", "issue" | "pull-request") => Provider::GitLab,
+        _ => return None,
+    };
+    let url = source["url"].as_str();
+    let mut joined = board["metadata"].as_object().cloned().unwrap_or_default();
+    if let Some(raw) = source["metadata"].as_object() {
+        joined.extend(raw.iter().map(|(key, value)| (key.clone(), value.clone())));
+    }
+    let owns = |key: &str| owns_provider_key(integration, kind, key);
+    let mut patch = SourcePatch::default();
+    let next = if incoming.is_null() {
+        if joined.keys().any(|key| owns(key)) {
+            patch.metadata = Some(Value::Null);
+        }
+        None
+    } else {
+        let incoming = incoming.as_object()?;
+        let raw_changes: Map<_, _> = incoming
+            .iter()
+            .filter(|(key, value)| owns(key) && json_changed(joined.get(*key), Some(*value)))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !raw_changes.is_empty() {
+            patch.metadata = Some(Value::Object(raw_changes));
+        }
+        let mut next = joined.clone();
+        next.extend(
+            incoming
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        Some(next)
+    };
+    let empty = Map::new();
+    let after = next.as_ref().unwrap_or(&empty);
+    let before_key = provider.key(kind, url, &joined);
+    let after_key = provider.key(kind, url, after);
+    if before_key != after_key {
+        patch.key = Some(after_key);
+    }
+    let after_state = state(after);
+    if state(&joined) != after_state {
+        patch.state = Some(after_state.map(str::to_owned));
+    }
+    if !labels(&joined).eq(labels(after)) {
+        patch.labels = Some(labels(after).map(str::to_owned).collect());
+    }
+    let author = text(after.get("author"));
+    if text(joined.get("author")) != author {
+        patch.author = Some(author.map(str::to_owned));
+    }
+    let board = next.map_or(Value::Null, |mut metadata| {
+        // `splitCardMetadata` assigns into ordinary JS objects; __proto__ is not an own key.
+        metadata.retain(|key, _| key != "__proto__" && !owns(key));
+        Value::Object(metadata)
+    });
+    Some(MetadataPatch {
+        board,
+        source: patch,
+    })
+}
+
+fn state(metadata: &Map<String, Value>) -> Option<&str> {
+    if metadata.get("merged").and_then(Value::as_bool) == Some(true) {
+        Some("merged")
+    } else {
+        text(metadata.get("state"))
+    }
+}
+
+fn labels(metadata: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    metadata
+        .get("labels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.as_str()
+                .or_else(|| item.get("name").and_then(Value::as_str))
+        })
+}
+
+fn text(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+}
+
+impl Provider {
+    fn key(self, kind: &str, url: Option<&str>, metadata: &Map<String, Value>) -> Option<String> {
+        let pull = kind == "pull-request";
+        match self {
+            Self::GitHub => {
+                if let Some((project, number)) = url.and_then(github_reference) {
+                    return Some(format!("{project}#{number}"));
+                }
+                let field = if pull {
+                    "githubPullRequestNumber"
+                } else {
+                    "githubIssueNumber"
+                };
+                let number = metadata
+                    .get(field)
+                    .filter(|value| !value.is_null())
+                    .or_else(|| metadata.get("number"));
+                number_key('#', number)
+            }
+            Self::GitLab => {
+                if !pull && let Some(identifier) = text(metadata.get("identifier")) {
+                    return Some(identifier.to_owned());
+                }
+                let (separator, field) = if pull {
+                    ('!', "gitlabMergeRequestIid")
+                } else {
+                    ('#', "gitlabIssueIid")
+                };
+                if let Some((project, number)) = url.and_then(|url| gitlab_reference(url, pull)) {
+                    return Some(format!("{project}{separator}{number}"));
+                }
+                number_key(separator, metadata.get(field))
+            }
+        }
+    }
+}
+
+fn number_key(separator: char, number: Option<&Value>) -> Option<String> {
+    let number = number?.as_f64()?;
+    Some(format!(
+        "{separator}{}",
+        ryu_js::Buffer::new().format_finite(number)
+    ))
+}
+
+fn url_path(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let (host, path) = rest.split_once('/')?;
+    (!host.is_empty()).then_some(path)
+}
+
+fn digits(text: &str) -> Option<&str> {
+    let end = text.bytes().take_while(u8::is_ascii_digit).count();
+    (end > 0).then(|| &text[..end])
+}
+
+fn github_reference(url: &str) -> Option<(&str, &str)> {
+    let path = url_path(url)?;
+    let (owner, rest) = path.split_once('/')?;
+    let (repo, rest) = rest.split_once('/')?;
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    let number = rest
+        .strip_prefix("issues/")
+        .or_else(|| rest.strip_prefix("pull/"))?;
+    Some((&path[..owner.len() + 1 + repo.len()], digits(number)?))
+}
+
+fn gitlab_reference(url: &str, pull: bool) -> Option<(&str, &str)> {
+    let path = url_path(url)?;
+    for (end, _) in path.match_indices('/') {
+        let Some(rest) = path[end..].strip_prefix("/-/") else {
+            continue;
+        };
+        let project = &path[..end];
+        if project.is_empty() {
+            continue;
+        }
+        if project.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+            return None;
+        }
+        let number = if pull {
+            rest.strip_prefix("merge_requests/")
+        } else {
+            rest.strip_prefix("issues/")
+                .or_else(|| rest.strip_prefix("work_items/"))
+        };
+        if let Some(number) = number.and_then(digits) {
+            return Some((project, number));
+        }
+    }
+    None
+}
+
+pub(super) fn json_changed(prior: Option<&Value>, next: Option<&Value>) -> bool {
+    match (prior, next) {
+        (None, None) => false,
+        (Some(prior), Some(next)) => {
+            // JS numbers compare by string form and objects by order, including nested ones.
+            if !matches!(prior, Value::Object(_) | Value::Array(_)) && prior == next {
+                return false;
+            }
+            let mut before = String::new();
+            let mut after = String::new();
+            write_js_value(prior, &mut before);
+            write_js_value(next, &mut after);
+            before != after
+        }
+        _ => true,
+    }
+}

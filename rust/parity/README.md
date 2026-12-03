@@ -196,6 +196,7 @@ cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_sto
 cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
 cp rust/parity/factory-work-item-patch-input.rs rust/app/src/units/factory_work_item_patch_input.rs
 cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_item_patch_route.rs
+cp rust/parity/factory-work-item-patch-source.rs rust/app/src/units/factory_work_item_patch_source.rs
 cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
 cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
 cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
@@ -303,7 +304,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, title edits, description clearing, session merging, and manual-card metadata. It verifies scoped parent links and cycle prevention, first assignment to Work and a custom board, stage history, and conflicts when the board or revision changes before the write. It also opens `GET /web/factory/projects/:id/feed-events` on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy placements, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
+The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, title edits, description clearing, session merging, and metadata updates on manual, GitHub, and GitLab cards. It verifies that source updates preserve attached sources and unchanged source fields, and that a failed board write rolls back work and source updates. It also checks scoped parent links and cycle prevention, first assignment to Work and a custom board, stage history, and assignment conflicts. The feed checks compare live notifications and refreshed board validators, including silence for other projects, no-ops, and rollbacks. Nonlocal authorization, legacy placements, metadata writes for other providers, and feed delivery from other writers or processes are outside this replay.
 
 ### Factory run queue
 

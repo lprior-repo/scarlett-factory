@@ -111,7 +111,15 @@ pub(super) fn card_wire(
     // `splitCardMetadata`: keys a provider owns leave the board half.
     let board_part: Option<Map<String, Value>> = merged.map(|map| {
         map.into_iter()
-            .filter(|(key, _)| !owns_provider_key(&external, key))
+            .filter(|(key, _)| {
+                !primary.is_some_and(|source| {
+                    owns_provider_key(
+                        source["integration_id"].as_str().unwrap_or(""),
+                        source["source_type"].as_str().unwrap_or(""),
+                        key,
+                    )
+                })
+            })
             .collect()
     });
 
@@ -383,17 +391,8 @@ fn source_wire(source: &Map<String, Value>) -> Result<Value, CardWireError> {
     Ok(Value::Object(out))
 }
 
-/// `splitCardMetadata` ownership: provider keys of the card's adapter (`workItemProviderAdapter`).
-/// A card with no external source uses the Factory adapter, which owns no keys.
-fn owns_provider_key(external: &Value, key: &str) -> bool {
-    let Some(source) = external.as_object() else {
-        return false;
-    };
-    let integration = source
-        .get("integrationId")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let kind = source.get("type").and_then(Value::as_str).unwrap_or("");
+/// `splitCardMetadata` ownership for a card with an external source.
+pub(super) fn owns_provider_key(integration: &str, kind: &str, key: &str) -> bool {
     if SHARED_PROVIDER_KEYS.contains(&key) {
         return true;
     }

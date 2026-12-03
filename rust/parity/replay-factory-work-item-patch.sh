@@ -96,9 +96,9 @@ jq -e --argjson count "$(wc -l < "$refusals")" \
 sql <<'SQL'
 CREATE FUNCTION parity_reject_board_patch() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.id IN ('72000000-0000-4000-8000-000000000011', '72000000-0000-4000-8000-000000000025')
-        AND NEW.metadata::jsonb @> '{"reject":true}' THEN
-        RAISE EXCEPTION 'parity board write failed after the split work-row update';
+    IF NEW.id IN ('72000000-0000-4000-8000-000000000011', '72000000-0000-4000-8000-000000000025',
+                  '72000000-0000-4000-8000-000000000081') AND NEW.metadata::jsonb @> '{"reject":true}' THEN
+        RAISE EXCEPTION 'parity board write failed after split-row updates';
     END IF;
     RETURN NEW;
 END $$;
@@ -214,9 +214,12 @@ check_relations() {
       end)'
 }
 
-assignment_snapshot() {
+card_snapshot() {
     sql <<SQL
 SELECT jsonb_build_object('card', to_jsonb(b), 'work', to_jsonb(w),
+    'sources', (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.role = 'attached', s.created_at, s.id), '[]'::jsonb)
+        FROM factory_work_item_sources s WHERE s.org_id = b.org_id AND s.factory_project_id = b.factory_project_id
+        AND s.work_item_id = b.work_item_id),
     'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY to_jsonb(a)-'id'-'occurred_at'), '[]'::jsonb)
         FROM audit_events a WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
         AND a.action = 'factory.work_item.updated' AND a.targets::jsonb -> 0 ->> 'id' = '$1'))
@@ -230,7 +233,7 @@ SQL
 check_late_assignment() {
     local mode=$1 label=$2 card=$3 external_board=$4 error=$5 blocker request blocked=false i
     local prefix="$root/$mode.$label"
-    assignment_snapshot "$card" > "$prefix.before"
+    card_snapshot "$card" > "$prefix.before"
     mkfifo "$prefix.in"
     sql < "$prefix.in" > "$prefix.lock" 2>&1 & lock_pid=$!
     exec {lock_fd}> "$prefix.in"
@@ -258,7 +261,7 @@ check_late_assignment() {
     wait "$request"
     release_lock
     jq -e --arg error "$error" '. == {error:$error}' "$prefix.body"
-    assignment_snapshot "$card" > "$prefix.after"
+    card_snapshot "$card" > "$prefix.after"
     diff -u <(jq -S --arg board "$external_board" \
         '.card.board = (if $board == "" then null else $board end) | .card.revision += 1' "$prefix.before") \
         <(jq -S . "$prefix.after")
@@ -268,9 +271,9 @@ check_assignments() {
     local mode=$1 primary="${assignment_prefix}1" custom="${assignment_prefix}3"
     local race="${assignment_prefix}4" rollback="${assignment_prefix}5" left right a b
     local body='{"board":"work","stages":["planning"]}'
-    assignment_snapshot "$primary" > "$root/$mode.assign.before"
+    card_snapshot "$primary" > "$root/$mode.assign.before"
     patch "$mode" assign "$primary" "$body" 200
-    assignment_snapshot "$primary" > "$root/$mode.assign.after"
+    card_snapshot "$primary" > "$root/$mode.assign.after"
     jq -e --slurpfile before "$root/$mode.assign.before" --slurpfile wire "$root/$mode.assign.body" '
         $before[0] as $b | $wire[0].workItem as $w |
         ($w.stageHistory[-1].enteredAt) as $stamp |
@@ -285,11 +288,11 @@ check_assignments() {
     jq -e '.audit[0].metadata.fields == ["board","stages"]' "$root/$mode.assign.after"
     patch "$mode" assign-repeat "$primary" '{"board":"not-installed"}' 409
     jq -e '. == {error:"board_already_assigned"}' "$root/$mode.assign-repeat.body"
-    assignment_snapshot "$primary" | cmp "$root/$mode.assign.after" -
+    card_snapshot "$primary" | cmp "$root/$mode.assign.after" -
 
-    assignment_snapshot "$custom" > "$root/$mode.assign-custom.before"
+    card_snapshot "$custom" > "$root/$mode.assign-custom.before"
     patch "$mode" assign-custom "$custom" '{"board":"assignment-custom","stages":["landing"]}' 200
-    assignment_snapshot "$custom" > "$root/$mode.assign-custom.after"
+    card_snapshot "$custom" > "$root/$mode.assign-custom.after"
     jq -e --slurpfile before "$root/$mode.assign-custom.before" '
         .card.board == "assignment-custom" and .card.stages == ["landing"] and
         .card.stage_history == $before[0].card.stage_history and
@@ -310,15 +313,69 @@ check_assignments() {
         cp "$root/$mode.assign-race-right.body" "$root/$mode.assign-race.body"
         jq -e '. == {error:"board_already_assigned"}' "$root/$mode.assign-race-left.body"
     fi
-    assignment_snapshot "$race" | jq -e '
+    card_snapshot "$race" | jq -e '
         .card.board == "work" and .card.revision == 10 and (.card.stage_history | length) == 1 and (.audit | length) == 1'
 
-    assignment_snapshot "$rollback" > "$root/$mode.assign-rollback.before"
+    card_snapshot "$rollback" > "$root/$mode.assign-rollback.before"
     patch "$mode" assign-rollback "$rollback" \
         '{"board":"work","stages":["planning"],"title":"Must roll back","metadata":{"reject":true}}' 500
-    assignment_snapshot "$rollback" | cmp "$root/$mode.assign-rollback.before" -
+    card_snapshot "$rollback" | cmp "$root/$mode.assign-rollback.before" -
     check_late_assignment "$mode" assign-revision "${assignment_prefix}2" '' work_item_update_conflict
     check_late_assignment "$mode" assign-board-conflict "${assignment_prefix}6" work board_already_assigned
+}
+
+check_source_metadata() {
+    local mode=$1 prefix=72000000-0000-4000-8000-00000000008 labels merged
+    labels='{"metadata":{"labels":["fresh",{"name":""},17,{"name":"active"}],"externalSourceMissingAt":"ignored","factoryPullRequestReconciliation":null}}'
+    merged='{"metadata":{"keep":null,"identifier":"GL-NEW","state":"closed","author":"","labels":[{"name":"bug"},false,""]}}'
+
+    card_snapshot "${prefix}1" > "$root/$mode.github-before.json"
+    patch "$mode" github-source-only "${prefix}1" "$labels" 200
+    card_snapshot "${prefix}1" > "$root/$mode.github-source-only.json"
+    patch "$mode" github-repeat "${prefix}1" "$labels" 200
+    card_snapshot "${prefix}1" > "$root/$mode.github-repeat.json"
+    cmp "$root/$mode.github-source-only.body" "$root/$mode.github-repeat.body"
+    diff -u <(jq 'del(.audit)' "$root/$mode.github-source-only.json") <(jq 'del(.audit)' "$root/$mode.github-repeat.json")
+    patch "$mode" github-rollback "${prefix}1" \
+        '{"title":"Must roll back","metadata":{"labels":["must roll back"],"reject":true}}' 500
+    card_snapshot "${prefix}1" > "$root/$mode.github-rollback.json"
+    cmp "$root/$mode.github-repeat.json" "$root/$mode.github-rollback.json"
+    patch "$mode" github-clear "${prefix}1" '{"metadata":null}' 200
+    card_snapshot "${prefix}1" > "$root/$mode.github-clear.json"
+    jq -en --slurpfile i "$root/$mode.github-before.json" --slurpfile n "$root/$mode.github-source-only.json" \
+        --slurpfile r "$root/$mode.github-repeat.json" --slurpfile c "$root/$mode.github-clear.json" '
+        $i[0] as $i | $n[0] as $n | $r[0] as $r | $c[0] as $c |
+        $n.work == $i.work and $c.work == $i.work and
+        ($n.card | del(.changed_at)) == ($i.card | del(.changed_at)) and $n.card.changed_at > $i.card.changed_at and
+        $n.sources[1] == $i.sources[1] and $c.sources[1] == $i.sources[1] and
+        $n.sources[0].revision == $i.sources[0].revision + 1 and
+        $n.sources[0].synced_at > $i.sources[0].synced_at and $n.sources[0].updated_at > $i.sources[0].updated_at and
+        $n.sources[0].metadata == ($i.sources[0].metadata + {labels:["fresh",{name:""},17,{name:"active"}]}) and
+        $n.sources[0].labels == ["fresh","","active"] and
+        ([$n.sources[0].key, $n.sources[0].state, $n.sources[0].author] == ["stored-key","raw-state","raw-author"]) and
+        ($r.audit | map(select(.metadata.fields == ["metadata"])) | length) == 2 and
+        $c.card.metadata == null and $c.card.revision == $n.card.revision + 1 and
+        $c.sources[0].key == $n.sources[0].key and $c.sources[0].state == null and $c.sources[0].author == null and
+        $c.sources[0].labels == [] and $c.sources[0].metadata == null and
+        $c.sources[0].revision == $n.sources[0].revision + 1'
+
+    patch "$mode" gitlab-mixed "${prefix}2" "$merged" 200
+    card_snapshot "${prefix}2" > "$root/$mode.gitlab-mixed.json"
+    jq -e '.card.metadata == {keep:null} and .card.revision == 8 and .work.revision == 4 and
+        .sources[0].revision == 4 and .sources[0].key == "GL-NEW" and .sources[0].state == "closed" and
+        .sources[0].author == null and .sources[0].labels == ["bug",""]' "$root/$mode.gitlab-mixed.json"
+    patch "$mode" gitlab-url-fallback "${prefix}2" '{"metadata":{"identifier":null}}' 200
+    card_snapshot "${prefix}2" > "$root/$mode.gitlab-url-fallback.json"
+    jq -e '.sources[0].key == "group/sub/project#3" and .sources[0].revision == 5 and .card.revision == 8' \
+        "$root/$mode.gitlab-url-fallback.json"
+
+    patch "$mode" github-pull "${prefix}3" '{"metadata":{"githubPullRequestNumber":null,"number":2.5}}' 200
+    card_snapshot "${prefix}3" > "$root/$mode.github-pull.json"
+    jq -e '.sources[0].key == "#2.5" and .sources[0].revision == 4 and .card.revision == 7' "$root/$mode.github-pull.json"
+    patch "$mode" gitlab-pull "${prefix}4" '{"metadata":{"merged":true,"gitlabMergeRequestIid":9}}' 200
+    card_snapshot "${prefix}4" > "$root/$mode.gitlab-pull.json"
+    jq -e '.sources[0].key == "stored-mr-key" and .sources[0].state == "merged" and
+        .sources[0].revision == 4 and .card.revision == 7' "$root/$mode.gitlab-pull.json"
 }
 
 for mode in original native; do
@@ -356,6 +413,7 @@ for mode in original native; do
     python3 "$source_dir/factory-feed-checks.py" "$port"
     check_relations "$mode"
     check_assignments "$mode"
+    check_source_metadata "$mode"
     stop
     jq -e --slurpfile description "$root/$mode.race-description.body" \
         --slurpfile title "$root/$mode.race-title.body" '
@@ -403,4 +461,11 @@ for step in before title repeat clear source merge null rollback race; do
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
-printf 'Matched local PATCH responses, parent relations, first board assignments, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'
+for step in github-source-only github-repeat github-clear gitlab-mixed gitlab-url-fallback github-pull gitlab-pull; do
+    filter='.workItem |= (del(.updatedAt, .changedAt) | .workItem |=
+        (del(.syncedAt) | .sources |= map(del(.syncedAt, .updatedAt))))'
+    diff -u <(jq -S "$filter" "$root/original.$step.body") <(jq -S "$filter" "$root/native.$step.body")
+    filter='.card |= del(.updated_at, .changed_at) | .sources |= map(del(.synced_at, .updated_at))'
+    diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
+done
+printf 'Matched local PATCH responses, source metadata, parent relations, first board assignments, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'
