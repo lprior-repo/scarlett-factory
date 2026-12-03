@@ -1,0 +1,6 @@
+{"fn":"getReasoningIdentityKeys","args":[{"openai":{"itemId":"item-1","cacheControl":"ignore"},"azure":{"itemId":"item-1"}}]}
+{"fn":"getReasoningIdentityKeys","args":[{"anthropic":{"signature":"😀","redactedData":"secret-fixture","customDigest":"a","SpéciálDigest":"ignore"}}]}
+{"fn":"getReasoningIdentityKeys","args":[{"google":{"thoughtSignature":"a","itemId":""}},{"openai":{"encryptedContent":"a","usage":4}}]}
+{"fn":"getReasoningIdentityKeys","args":[{"meta":[{"signature":"ignore"}]},null,{"empty":{"signature":false,"itemId":""}}]}
+{"fn":"appendReasoningIdentityKeys","args":["key",{"azure":{"itemId":"id"},"openai":{"reasoningEncryptedContent":"🧪"}},{"google":{"thoughtSignature":"stamp","itemId":"id"}}]}
+{"fn":"appendReasoningIdentityKeys","args":["key",{"other":{"Digest":"digest","_Signature":"sig","foo-digest":"ignore","wordDigest":"digest"}}]}

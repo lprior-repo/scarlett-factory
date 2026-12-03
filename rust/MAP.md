@@ -33,6 +33,12 @@ Measured with Rust Anything 5.1.1. These are discovery counts, not validation or
 
 Run `rust-anything analyze <root> --lang ts --whole-app --json` and `rust-anything obligations <root> --lang ts --json` against the public snapshot and the disposable package probes. Run `rust-anything obligations . --check --json` in Scarlett. The workspace line count is the analyzer's measurement, not a conversion ratio or a Rust LOC estimate.
 
+### Native Mastra contracts
+
+[`mastra-contracts`](mastra-contracts) ports the CLI EU-region classifier, Factory feed topics and branch parsers, session status precedence and audit page validation, workspace setup markers, Core reasoning cache keys, and the MCP task key. The library has no JavaScript runtime or generated bindings. These are leaf contracts, not a replacement for the package runtimes that call them.
+
+`cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test original_replay` compares the crate with unchanged Rust Anything recordings of the original. It matched all 2,965 cases representable in the native API; 15 malformed dynamic inputs were explicitly checked as outside the Rust input types. The native test binary also passed in a network namespace with no Node executable.
+
 ### Scarlett's central Factory HTTP contracts
 
 Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contracts.js` against `parity/factory-router.rs`. A key is a unique method and path. A native branch can still delegate based on request, auth mode, or storage state.
