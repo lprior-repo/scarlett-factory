@@ -51,13 +51,13 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 3 | 4 |
-| Intake | 15 | 9 | 6 |
+| Intake | 15 | 10 | 5 |
 | Work items and sessions | 12 | 5 | 7 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **41** | **25** |
+| **Total** | **66** | **42** | **24** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -75,7 +75,7 @@ The [attention read-all replay](parity/README.md#factory-attention-read-all) mat
 
 The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 native-only requests, including folder skills and project overrides. The [skill mutation replay](parity/README.md#factory-skill-mutations) matched ten local HTTP refusals and compared successful create, edit, and revert effects against PostgreSQL, including concurrency and rollback. Some YAML syntax and diagnostics still require the original; runtime invocation is separate.
 
-The [intake replays](parity/README.md#factory-intake-order) cover native order reads and updates, rule lists, reordering, individual rule changes, and reroute preview. Direct comparisons check persisted settings, rule positions and revisions, and audit rows. Chromium exercises board order, rule order, and rule creation, editing, and deletion through native requests, with changes visible after reload. Applying a reroute and nonlocal authorization still require the original.
+The [intake replays](parity/README.md#factory-intake-order) cover native order reads and updates, rule lists, reordering, individual rule changes, and reroute preview and apply. PostgreSQL checks persisted rule state and audits, plus card placement, conflicts, and decision retirement on reroute. Chromium exercises board order, rule order, and rule creation, editing, and deletion through native requests, with changes visible after reload. Nonlocal authorization still requires the original.
 
 The [board catalog replay](parity/README.md#factory-board-catalog-and-work-definition) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. This does not cover board writes or all browser routes.
 

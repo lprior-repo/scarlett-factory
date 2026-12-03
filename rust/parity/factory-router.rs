@@ -41,6 +41,7 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 mod factory_intake_order_store;
 mod factory_intake_registry;
+mod factory_intake_reroute_store;
 mod factory_intake_route_edit;
 mod factory_intake_route_edit_input;
 mod factory_intake_route_reorder;

@@ -1,6 +1,7 @@
-//! Scarlett's local Factory intake order and reroute preview.
+//! Scarlett's local Factory intake order and reroute.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::to_bytes;
@@ -8,12 +9,13 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_audit_write;
 use super::factory_boards::current_rule_group;
+use super::factory_feed_events::Feed;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{
     ArrivalRule, ArrivalTarget, compare, match_order, match_route_list, order_for,
@@ -23,6 +25,7 @@ use super::factory_intake_order_store::{
     forced_evaluator, read_order, set_evaluator, set_order, uses_intake_order,
 };
 use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
+use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
@@ -73,26 +76,118 @@ pub(super) async fn handle(
     }
 }
 
+#[derive(Clone, Copy)]
+enum Reroute {
+    Preview,
+    Apply,
+}
+
+struct ReroutePlan {
+    total: usize,
+    groups: Vec<Value>,
+    moves: Vec<PlannedMove>,
+}
+
 pub(super) async fn reroute(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
+    let operation = match *request.method() {
+        Method::GET if plain_loopback_request(&request) => Reroute::Preview,
+        Method::POST
+            if matches!(original, Original::Disabled) && local_mutation_request(&request) =>
+        {
+            Reroute::Apply
+        }
+        _ => return original::proxy(State(original), request).await,
+    };
     let Ok(Path(project)) = path else {
         return original::proxy(State(original), request).await;
     };
-    match preview(&storage.pool, LOCAL, &project).await {
+    match reroute_inner(&storage.pool, &project, operation, &feed, request.headers()).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => original::proxy(State(original), request).await,
+        Err(error) if matches!(operation, Reroute::Apply) => {
+            write_error("reroute", error, request.headers())
+        }
         Err(error) => {
             eprintln!("Native intake reroute preview error: {error}");
             original::proxy(State(original), request).await
         }
     }
+}
+
+async fn reroute_inner(
+    pool: &PgPool,
+    project: &str,
+    operation: Reroute,
+    feed: &Feed,
+    headers: &HeaderMap,
+) -> Result<Option<Reply>, OrderError> {
+    if !project_exists(pool, LOCAL, project).await? {
+        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
+    }
+    if split_pending(pool, LOCAL, project).await? {
+        return Ok(None);
+    }
+    let plan = plan_reroute(pool, LOCAL, project, operation).await?;
+    let body = match operation {
+        Reroute::Preview => json!({"total":plan.total,"moves":plan.groups}),
+        Reroute::Apply => apply_reroute(pool, project, plan, feed, headers).await?,
+    };
+    Ok(Some((StatusCode::OK, body)))
+}
+
+async fn apply_reroute(
+    pool: &PgPool,
+    project: &str,
+    plan: ReroutePlan,
+    feed: &Feed,
+    headers: &HeaderMap,
+) -> Result<Value, OrderError> {
+    let snapshot = registry_snapshot(pool, LOCAL, project).await?;
+    let keeps_review = snapshot.keeps_review_placements();
+    let boards = snapshot.compile();
+    let mut moved = 0;
+    let mut route_ids = IndexSet::new();
+    for item in &plan.moves {
+        route_ids.insert(item.route.as_str());
+        if item.can_move(&boards)
+            && factory_intake_reroute_store::move_card(
+                pool,
+                LOCAL,
+                project,
+                LOCAL,
+                item,
+                keeps_review,
+                feed,
+            )
+            .await?
+        {
+            moved += 1;
+        }
+    }
+    let skipped = plan.total - moved;
+    let event = factory_audit_write::Event {
+        org: LOCAL,
+        actor: LOCAL,
+        project,
+        action: "factory.intake_route.rerouted",
+        targets: json!(
+            route_ids
+                .into_iter()
+                .map(|id| json!({"type":"intake_route","id":id}))
+                .collect::<Vec<_>>()
+        ),
+        metadata: json!({"moved":moved,"skipped":skipped,"moves":plan.groups}),
+    };
+    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
+        eprintln!("Native intake reroute audit failed: {error}");
+    }
+    Ok(json!({"moved":moved,"skipped":skipped}))
 }
 
 async fn update(
@@ -114,12 +209,12 @@ async fn update(
     match project_exists(pool, LOCAL, &project).await {
         Ok(true) => {}
         Ok(false) => return native_json(StatusCode::NOT_FOUND, not_found(), request.headers()),
-        Err(error) => return write_error(error, request.headers()),
+        Err(error) => return write_error("order update", error, request.headers()),
     }
     match split_pending(pool, LOCAL, &project).await {
         Ok(false) => {}
         Ok(true) => return original::proxy(State(original), request).await,
-        Err(error) => return write_error(error, request.headers()),
+        Err(error) => return write_error("order update", error, request.headers()),
     }
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
@@ -147,12 +242,12 @@ async fn update(
     };
     match apply(pool, &project, edit, &parts.headers).await {
         Ok((status, body)) => reply(status, body),
-        Err(error) => write_error(error, &parts.headers),
+        Err(error) => write_error("order update", error, &parts.headers),
     }
 }
 
-fn write_error(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
-    eprintln!("Native intake order update error: {error}");
+fn write_error(operation: &str, error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
+    eprintln!("Native intake {operation} error: {error}");
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -239,13 +334,12 @@ pub(super) async fn split_pending(
     )
 }
 
-async fn preview(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
-    if !project_exists(pool, org, project).await? {
-        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
-    }
-    if split_pending(pool, org, project).await? {
-        return Ok(None);
-    }
+async fn plan_reroute(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    operation: Reroute,
+) -> Result<ReroutePlan, OrderError> {
     let snapshot = registry_snapshot(pool, org, project).await?;
     let keeps_review = snapshot.keeps_review_placements();
     let boards: Vec<_> = snapshot
@@ -268,22 +362,31 @@ async fn preview(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply
     };
     let mut counts = IndexMap::<(&str, &str), usize>::new();
     let mut total = 0;
-    untouched_cards(pool, org, project, &boards, keeps_review, |from, facts| {
-        let destination = match order.as_deref() {
+    let mut moves = Vec::new();
+    untouched_cards(pool, org, project, &boards, keeps_review, |card, facts| {
+        let match_result = match order.as_deref() {
             Some(order) => match_order(&routes, order, &boards, &facts),
             None => match_route_list(&routes, &boards, &facts),
         };
-        if let Some(to) = destination.filter(|to| *to != from) {
-            *counts.entry((from, to)).or_default() += 1;
+        if let Some((route, target)) = match_result.filter(|(_, to)| to.id != card.current.id) {
+            *counts.entry((&card.current.id, &target.id)).or_default() += 1;
             total += 1;
+            if matches!(operation, Reroute::Apply) {
+                moves.push(PlannedMove::new(card, target, &route.id)?);
+            }
         }
+        Ok(())
     })
     .await?;
-    let moves = counts
+    let groups = counts
         .into_iter()
         .map(|((from, to), count)| json!({"fromBoard":from,"toBoard":to,"count":count}))
-        .collect::<Vec<_>>();
-    Ok(Some((StatusCode::OK, json!({"total":total,"moves":moves}))))
+        .collect();
+    Ok(ReroutePlan {
+        total,
+        groups,
+        moves,
+    })
 }
 
 async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
@@ -360,7 +463,7 @@ async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, O
 
 async fn routes(pool: &PgPool, org: &str, project: &str) -> Result<Vec<ArrivalRule>, OrderError> {
     let rows = sqlx::query(
-        "SELECT enabled, board_key, phase_key, join_closed_issue, \
+        "SELECT id::text AS id, enabled, board_key, phase_key, join_closed_issue, \
             on_events, opened_files_pull_requests, when_condition \
         FROM factory_intake_routes WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position",
     )
@@ -385,6 +488,7 @@ async fn routes(pool: &PgPool, org: &str, project: &str) -> Result<Vec<ArrivalRu
                 })
                 .transpose()?;
             Ok(ArrivalRule {
+                id: row.try_get("id")?,
                 enabled: row.try_get("enabled")?,
                 pull_request_opened_moves_only: !opened_files
                     && on.iter().any(|e| e == "pull_request.opened"),

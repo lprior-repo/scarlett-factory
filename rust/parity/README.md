@@ -184,6 +184,7 @@ cp rust/parity/factory-intake-order-input.rs rust/app/src/units/factory_intake_o
 cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
 cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
 cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
+cp rust/parity/factory-intake-reroute-store.rs rust/app/src/units/factory_intake_reroute_store.rs
 cp rust/parity/factory-intake-route-edit.rs rust/app/src/units/factory_intake_route_edit.rs
 cp rust/parity/factory-intake-route-edit-input.rs rust/app/src/units/factory_intake_route_edit_input.rs
 cp rust/parity/factory-intake-route-reorder.rs rust/app/src/units/factory_intake_route_reorder.rs
@@ -402,7 +403,7 @@ bash rust/parity/replay-factory-intake-route-delete.sh "$lab" /path/to/native-ru
 
 The replay checks that deleting a rule leaves other positions and revisions alone, preserves saved board order, and rejects stale revisions even when a rule changes while the delete is waiting. A missing rule on a new project does not create default rules. Chromium uses **Delete rule** and verifies the rule stays gone after reload. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
 
-### Factory intake reroute preview
+### Factory intake reroute
 
 In the same lab:
 
@@ -410,7 +411,7 @@ In the same lab:
 bash rust/parity/replay-factory-intake-reroute.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The preview counts cards that would move without moving them. The replay distinguishes the saved and forced evaluators, includes cards older than the 200-card order comparison sample, and checks that cards already worked or without a matching rule stay put. It compares the board groups and database state with the original. Applying a reroute still uses the original.
+The preview counts cards without moving them. It distinguishes saved and forced evaluators, includes cards older than the 200-card order sample, and leaves worked cards and cards without a matching rule alone. The apply replay checks placement at the destination's initial phase, a revision conflict after planning, unchanged source data, selective decision and receipt retirement, audit summaries, and a native feed notification. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
 
 ### Absent integration status
 

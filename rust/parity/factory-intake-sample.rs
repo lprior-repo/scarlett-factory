@@ -78,14 +78,20 @@ pub(super) async fn sample(
         .collect()
 }
 
+pub(super) struct UntouchedCard<'boards, 'row> {
+    pub(super) current: &'boards ArrivalBoard,
+    pub(super) stored: &'row Value,
+    pub(super) board: Option<&'row str>,
+}
+
 /// Visit cards still at the start of their current board, in shared-list order.
-pub(super) async fn untouched_cards<'a>(
+pub(super) async fn untouched_cards<'boards>(
     pool: &PgPool,
     org: &str,
     project: &str,
-    boards: &'a [ArrivalBoard],
+    boards: &'boards [ArrivalBoard],
     keeps_review: bool,
-    mut visit: impl FnMut(&'a str, Map<String, Value>),
+    mut visit: impl FnMut(UntouchedCard<'boards, '_>, Map<String, Value>) -> Result<(), SampleError>,
 ) -> Result<(), SampleError> {
     check_scope(pool, org, project).await?;
     let mut rows = sqlx::query(UNTOUCHED_SQL)
@@ -99,11 +105,12 @@ pub(super) async fn untouched_cards<'a>(
         let stored_board = board.get("board").and_then(Value::as_str);
         let aliases_review = (stored_board == Some("review") && !keeps_review)
             || boardless_pull_request(stored_board, sources);
-        let effective_board = if aliases_review {
-            "work"
+        let logical_board = if aliases_review {
+            Some("work")
         } else {
-            stored_board.unwrap_or("work")
+            stored_board
         };
+        let effective_board = logical_board.unwrap_or("work");
         let Some(current) = boards.iter().find(|board| board.id == effective_board) else {
             continue;
         };
@@ -116,7 +123,14 @@ pub(super) async fn untouched_cards<'a>(
         if phase == current.initial_phase {
             let work: Value = row.try_get("work")?;
             let card = card_wire_for_facts(&board, &work, sources)?;
-            visit(&current.id, card_rule_facts(&card)?);
+            visit(
+                UntouchedCard {
+                    current,
+                    stored: &board,
+                    board: logical_board,
+                },
+                card_rule_facts(&card)?,
+            )?;
         }
     }
     Ok(())

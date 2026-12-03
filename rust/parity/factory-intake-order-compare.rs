@@ -52,6 +52,8 @@ pub enum RuleOperator {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArrivalRule {
+    #[serde(default)]
+    pub id: String,
     pub enabled: bool,
     #[serde(default)]
     pub on: Vec<String>,
@@ -142,8 +144,8 @@ fn resolve_route_list<'a>(
     boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
 ) -> Placement<'a> {
-    if let Some(board) = match_route_list(routes, boards, facts) {
-        return Placement::Board(board);
+    if let Some((_, board)) = match_route_list(routes, boards, facts) {
+        return Placement::Board(&board.id);
     }
     boards
         .iter()
@@ -155,13 +157,18 @@ fn resolve_route_list<'a>(
 /// An explicit route-list match, without the default board used for new arrivals.
 pub(super) fn match_route_list<'a>(
     routes: &'a [ArrivalRule],
-    boards: &[ArrivalBoard],
+    boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
-) -> Option<&'a str> {
+) -> Option<(&'a ArrivalRule, &'a ArrivalBoard)> {
     routes
         .iter()
-        .find(|route| route_places(route, facts, boards))
-        .map(|route| route.target.board_key.as_str())
+        .filter(|route| allows_arrival(route, facts))
+        .find_map(|route| {
+            let board = boards
+                .iter()
+                .find(|board| board.id == route.target.board_key)?;
+            takes_arrival(board, route, facts).then_some((route, board))
+        })
 }
 
 fn resolve_order<'a>(
@@ -170,24 +177,28 @@ fn resolve_order<'a>(
     boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
 ) -> Placement<'a> {
-    match_order(routes, order, boards, facts).map_or(Placement::NotRouted, Placement::Board)
+    match_order(routes, order, boards, facts).map_or(Placement::NotRouted, |(_, board)| {
+        Placement::Board(&board.id)
+    })
 }
 
 pub(super) fn match_order<'a>(
-    routes: &[ArrivalRule],
+    routes: &'a [ArrivalRule],
     order: &[&str],
     boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
-) -> Option<&'a str> {
+) -> Option<(&'a ArrivalRule, &'a ArrivalBoard)> {
     order
         .iter()
         .filter_map(|key| boards.iter().find(|board| board.id.as_str() == *key))
-        .find(|board| {
-            routes.iter().any(|route| {
-                route.target.board_key == board.id && route_places(route, facts, boards)
-            })
+        .find_map(|board| {
+            let route = routes.iter().find(|route| {
+                route.target.board_key == board.id
+                    && allows_arrival(route, facts)
+                    && takes_arrival(board, route, facts)
+            })?;
+            Some((route, board))
         })
-        .map(|board| board.id.as_str())
 }
 
 pub(super) fn order_for<'a>(
@@ -293,21 +304,19 @@ fn route_kinds_taken_whole(route: &ArrivalRule) -> Vec<&'static str> {
         .collect()
 }
 
-fn route_places(route: &ArrivalRule, facts: &Map<String, Value>, boards: &[ArrivalBoard]) -> bool {
+fn allows_arrival(route: &ArrivalRule, facts: &Map<String, Value>) -> bool {
     route.enabled
         && !route.target.join_closed_issue
         && places_arrival(route, arrival_kind(facts))
         && matches_group(route.when.as_ref(), facts)
-        && boards
-            .iter()
-            .find(|board| board.id == route.target.board_key)
-            .is_some_and(|board| {
-                placement_takes(
-                    board,
-                    landing_phase(board, route.target.phase_key.as_deref()),
-                    facts,
-                )
-            })
+}
+
+fn takes_arrival(board: &ArrivalBoard, route: &ArrivalRule, facts: &Map<String, Value>) -> bool {
+    placement_takes(
+        board,
+        landing_phase(board, route.target.phase_key.as_deref()),
+        facts,
+    )
 }
 
 fn places_new(route: &ArrivalRule) -> bool {
