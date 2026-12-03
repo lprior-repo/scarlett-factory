@@ -3,7 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use serde::Deserialize;
 
-use crate::{FactoryShellData, board_route, dates};
+use crate::{FactoryShellData, api::BoardCatalog, board_route, dates};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +16,45 @@ pub(super) struct TestResponse {
     boards: Vec<TestBoard>,
     pub(super) current: Option<CurrentPlacement>,
     moves: Vec<TestMove>,
+}
+
+impl TestResponse {
+    pub(super) fn title(&self) -> &str {
+        &self.item.title
+    }
+
+    pub(super) fn placement_label(&self, catalog: Option<&BoardCatalog>) -> String {
+        self.placement.as_ref().map_or_else(
+            || "Not routed".to_owned(),
+            |placement| self.place(&placement.board_key, placement.phase.as_deref(), catalog),
+        )
+    }
+
+    fn board_name<'a>(&'a self, key: &'a str) -> &'a str {
+        self.boards
+            .iter()
+            .find(|board| board.board_key == key)
+            .map_or(key, |board| board.name.as_str())
+    }
+
+    fn place(
+        &self,
+        board_key: &str,
+        phase: Option<&str>,
+        catalog: Option<&BoardCatalog>,
+    ) -> String {
+        let board = self.board_name(board_key);
+        match phase {
+            Some(phase) => {
+                let name = catalog
+                    .and_then(|catalog| catalog.boards.iter().find(|board| board.id == board_key))
+                    .and_then(|board| board.phases.iter().find(|entry| entry.id == phase))
+                    .map_or(phase, |entry| entry.name.as_deref().unwrap_or(&entry.title));
+                format!("{board} › {name}")
+            }
+            None => board.to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -140,14 +179,6 @@ pub(super) fn TestResult(
         .as_ref()
         .and_then(|data| data.as_ref().ok())
         .map(|(_, catalog)| catalog);
-    let board_name = |key: &str| {
-        result
-            .boards
-            .iter()
-            .find(|board| board.board_key == key)
-            .map(|board| board.name.clone())
-            .unwrap_or_else(|| key.to_string())
-    };
     let rule_name = |board_key: &str, route_id: &str| {
         result
             .boards
@@ -166,18 +197,10 @@ pub(super) fn TestResult(
                         )
                     })
             })
-            .unwrap_or_else(|| board_name(board_key))
+            .unwrap_or_else(|| result.board_name(board_key).to_owned())
     };
-    let place = |board_key: &str, phase: Option<&str>| match phase {
-        Some(phase) => {
-            let name = catalog
-                .and_then(|catalog| catalog.boards.iter().find(|board| board.id == board_key))
-                .and_then(|board| board.phases.iter().find(|entry| entry.id == phase))
-                .map_or(phase, |entry| entry.name.as_deref().unwrap_or(&entry.title));
-            format!("{} › {name}", board_name(board_key))
-        }
-        None => board_name(board_key),
-    };
+    let board_name = |key: &str| result.board_name(key).to_owned();
+    let place = |board_key: &str, phase: Option<&str>| result.place(board_key, phase, catalog);
     let editable = |rule_id: &str| can_edit && !rule_id.starts_with("draft:");
     let kind = match result.item.kind.as_str() {
         "card" => "Card",
@@ -200,8 +223,8 @@ pub(super) fn TestResult(
                     h2 { "{result.item.title}" }
                 }
             }
-            if let Some(placement) = result.placement.as_ref() {
-                p { class: "intake-test-placement", "Goes to {place(&placement.board_key, placement.phase.as_deref())}" }
+            if result.placement.is_some() {
+                p { class: "intake-test-placement", "Goes to {result.placement_label(catalog)}" }
             } else {
                 p { class: "notice warning", "Not routed. {reason}" }
             }

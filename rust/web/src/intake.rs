@@ -3,6 +3,8 @@
 //!
 //! Contract: `node_modules/@mastra/factory/dist/routes/{contracts,intake-routes}.js`.
 
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 use gloo_net::http::{Request, RequestBuilder, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -16,6 +18,9 @@ use crate::{
     api::{self, ApiError},
     form_text, intake_focus, intake_history, intake_test,
 };
+
+#[path = "intake_retest.rs"]
+mod retest;
 
 const PROJECTS: &str = "/web/factory/projects";
 const NAME_MAX: usize = 120;
@@ -78,6 +83,7 @@ struct IntakeRoute {
     enabled: bool,
     position: i64,
     revision: i64,
+    when: Option<serde_json::Value>,
     target: Target,
     on: Vec<String>,
     problems: Vec<String>,
@@ -89,6 +95,8 @@ struct Target {
     board_key: String,
     phase_key: Option<String>,
     move_to_board_key: Option<String>,
+    #[serde(default)]
+    join_closed_issue: bool,
 }
 
 #[derive(Serialize)]
@@ -304,9 +312,9 @@ async fn load_boards(project: String) -> Result<IntakeOrder, ApiError> {
     api::get(&url).await
 }
 
-async fn load_routes(project: String, board: String) -> Result<RouteList, ApiError> {
+async fn load_routes(project: String, board: String) -> Result<Rc<RouteList>, ApiError> {
     let url = format!("{}?boardKey={}", routes_url(&project), encode(&board));
-    api::get(&url).await
+    api::get(&url).await.map(Rc::new)
 }
 
 async fn create_route(project: &str, body: &NewRoute<'_>) -> Result<(), ApiError> {
@@ -437,11 +445,11 @@ fn IntakeRules(
     };
     let board_known = order.boards.iter().any(|board| board.board_key == current);
     let rules = in_order(&list.intake_routes);
-    let routes_in_order = list.intake_routes.clone();
+    let routes_to_move = Rc::clone(&list);
     let on_move = {
         let (project, board) = (project_id.clone(), current.clone());
         EventHandler::new(move |(event, from, to): (&'static str, usize, usize)| {
-            let ordered_routes = in_order(&routes_in_order);
+            let ordered_routes = in_order(&routes_to_move.intake_routes);
             let ids = reorder_ids(&ordered_routes, event, from, to);
             reordering.set(true);
             let (project, board) = (project.clone(), board.clone());
@@ -468,6 +476,15 @@ fn IntakeRules(
             }
         })
         .collect();
+    let retest = rule.as_ref().and_then(|id| {
+        test.as_ref().map(|subject| retest::Subject {
+            rule_id: id.clone(),
+            board_key: current.clone(),
+            subject: subject.clone(),
+            saved: Rc::clone(&list),
+            on_back: navigate,
+        })
+    });
     rsx! {
         section { aria_label: "Intake rules",
             header { class: "intake-header",
@@ -483,10 +500,11 @@ fn IntakeRules(
                 on_close: move |()| navigate.call(None),
             }
             label { r#for: "intake-board", "Board" }
-            select { id: "intake-board", "data-testid": "intake-board-filter", value: "{current}",
+            select { id: "intake-board", "data-testid": "intake-board-filter",
                 onchange: move |event: Event<FormData>| selected.set(event.value()),
                 for board in &order.boards {
-                    option { key: "{board.board_key}", value: "{board.board_key}", "{board.name}" }
+                    option { key: "{board.board_key}", value: "{board.board_key}",
+                        selected: current == board.board_key, "{board.name}" }
                 }
             }
             if !board_known {
@@ -511,6 +529,7 @@ fn IntakeRules(
                         route: route.clone(),
                         can_edit: list.can_edit,
                         focused: rule.as_deref() == Some(route.id.as_str()),
+                        retest: retest.as_ref().filter(|test| test.rule_id == route.id).cloned(),
                         placements: places,
                         moving: reordering(),
                         on_move,
@@ -665,6 +684,7 @@ fn RouteRow(
     route: IntakeRoute,
     can_edit: bool,
     focused: bool,
+    retest: Option<retest::Subject>,
     placements: Vec<Placement>,
     moving: bool,
     on_move: EventHandler<(&'static str, usize, usize)>,
@@ -736,8 +756,7 @@ fn RouteRow(
             }
             if editing() {
                 RouteEditor { project_id: project_id.clone(), route: route.clone(), refresh, busy,
-                    notice, on_deleted,
-                    on_done: move |()| editing.set(false) }
+                    notice, on_deleted, retest, on_done: move |()| editing.set(false) }
             }
         }
     }
@@ -747,6 +766,7 @@ fn RouteRow(
 fn RouteEditor(
     project_id: String,
     route: IntakeRoute,
+    retest: Option<retest::Subject>,
     refresh: EventHandler<()>,
     mut busy: Signal<bool>,
     mut notice: Signal<Option<String>>,
@@ -765,6 +785,30 @@ fn RouteEditor(
                 .then_some(LEGACY_EVENT),
         )
         .collect();
+    let saved_events: Vec<_> = events
+        .iter()
+        .copied()
+        .filter(|ev| route.on.iter().any(|on| on == ev))
+        .collect();
+    let mut edited_name = use_signal(|| route.name.clone());
+    let mut edited_events = use_signal(|| saved_events.clone());
+    let name = edited_name();
+    let checked = edited_events();
+    let triggers_changed = checked != saved_events;
+    let changed = name != route.name || triggers_changed;
+    let preview = triggers_changed && rule_problem(name.trim(), &checked).is_none();
+    let back_to_test = retest
+        .as_ref()
+        .map(|test| (test.on_back, test.subject.clone()));
+    let save_project = project_id.clone();
+    let discard = {
+        let name = route.name.clone();
+        move |_| {
+            edited_name.set(name.clone());
+            edited_events.set(saved_events.clone());
+            error.set(None);
+        }
+    };
     let (route_id, revision) = (route.id.clone(), route.revision);
     let delete = {
         let (project, id, name) = (project_id.clone(), route_id.clone(), route.name.clone());
@@ -811,7 +855,7 @@ fn RouteEditor(
                 }
                 busy.set(true);
                 error.set(None);
-                let (project, id) = (project_id.clone(), route_id.clone());
+                let (project, id) = (save_project.clone(), route_id.clone());
                 spawn(async move {
                     let patch = RoutePatch {
                         name: Some(&fields.name),
@@ -834,19 +878,41 @@ fn RouteEditor(
                 });
             },
             label { r#for: "edit-name-{route.id}", "Name" }
-            input { id: "edit-name-{route.id}", name: "name", value: "{route.name}",
-                maxlength: NAME_MAX, required: true }
+            input { id: "edit-name-{route.id}", name: "name", value: "{name}",
+                maxlength: NAME_MAX, required: true,
+                oninput: move |event| edited_name.set(event.value()) }
             fieldset {
                 legend { "Events" }
                 for event in events.iter().copied() {
                     label {
                         input { r#type: "checkbox", name: "{event}",
-                            checked: route.on.iter().any(|on| on == event) }
+                            checked: checked.contains(&event),
+                            onchange: move |change| {
+                                edited_events.with_mut(|events| {
+                                    events.retain(|current| *current != event);
+                                    if change.checked() {
+                                        events.push(event);
+                                        events.sort_unstable_by_key(|ev| STATUS_EVENTS.iter().position(|known| known == ev).unwrap_or(STATUS_EVENTS.len()));
+                                    }
+                                });
+                            }
+                        }
                         "{event}"
                     }
                 }
             }
+            if let Some((on_back, subject)) = back_to_test {
+                button { r#type: "button", onclick: move |_| on_back.call(Some(subject.clone())), "Back to test" }
+            }
+            if preview {
+                if let Some(test) = retest {
+                    retest::Comparison { project_id, subject: test, on: checked }
+                }
+            }
             button { r#type: "submit", disabled: busy(), "Save rule" }
+            if changed {
+                button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+            }
             button { r#type: "button", disabled: busy(), onclick: delete, "Delete rule" }
             if let Some(message) = error() { ErrorNotice { message } }
         }

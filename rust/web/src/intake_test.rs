@@ -22,6 +22,40 @@ struct TestBody<'a> {
     url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<&'a Trial>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boards: Option<&'a [DraftBoard<'a>]>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DraftBoard<'a> {
+    pub(super) board_key: &'a str,
+    pub(super) routes: Vec<DraftRule<'a>>,
+}
+
+#[derive(Serialize)]
+pub(super) struct DraftRule<'a> {
+    pub(super) id: &'a str,
+    pub(super) name: &'a str,
+    pub(super) enabled: bool,
+    pub(super) when: Option<&'a serde_json::Value>,
+    pub(super) target: DraftTarget<'a>,
+    pub(super) on: DraftEvents<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum DraftEvents<'a> {
+    Saved(&'a [String]),
+    Edited(&'a [&'a str]),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DraftTarget<'a> {
+    pub(super) phase_key: Option<&'a str>,
+    pub(super) move_to_board_key: Option<&'a str>,
+    pub(super) join_closed_issue: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -67,10 +101,19 @@ impl Change {
     }
 }
 
+pub(super) async fn compare_rules(
+    project: &str,
+    subject: &str,
+    boards: Option<&[DraftBoard<'_>]>,
+) -> Result<Rc<TestResponse>, ApiError> {
+    run(project, subject, None, boards).await
+}
+
 async fn run(
     project: &str,
     subject: &str,
     event: Option<&Trial>,
+    boards: Option<&[DraftBoard<'_>]>,
 ) -> Result<Rc<TestResponse>, ApiError> {
     let subject = subject.trim();
     let is_url = subject.contains("://");
@@ -78,6 +121,7 @@ async fn run(
         item_id: (!is_url).then_some(subject),
         url: is_url.then_some(subject),
         event,
+        boards,
     };
     api::post(
         &format!("{}/intake/test", api::project_path(project)),
@@ -138,7 +182,7 @@ fn TestRun(
     let lookup_project = project_id.clone();
     let result = use_resource(use_reactive!(|(lookup_project, subject)| {
         let trial = trial();
-        async move { run(&lookup_project, &subject, trial.as_ref()).await }
+        async move { run(&lookup_project, &subject, trial.as_ref(), None).await }
     }));
     let loading = matches!(*result.state().read(), UseResourceState::Pending);
     rsx! {
