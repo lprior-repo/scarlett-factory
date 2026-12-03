@@ -4,6 +4,9 @@
 
 mod factory_attention_bulk;
 mod factory_attention_cursor;
+mod factory_attention_list;
+mod factory_attention_page;
+mod factory_attention_query;
 mod factory_attention_receipts;
 mod factory_audit_read;
 mod factory_board_cursors;
@@ -13,6 +16,8 @@ mod factory_boards;
 mod factory_build_history;
 mod factory_card_activity_read;
 mod factory_card_search;
+mod factory_decision_attention;
+mod factory_decision_attention_sql;
 mod factory_decision_list;
 mod factory_decision_query;
 mod factory_disabled_integrations;
@@ -860,6 +865,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/decisions",
             any(decisions_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/attention",
+            any(factory_attention_list::handle),
         )
         .route(
             "/web/factory/projects/{id}/attention/read-all",

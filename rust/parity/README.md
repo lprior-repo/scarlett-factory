@@ -114,6 +114,10 @@ cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
 cp rust/parity/factory-attention-bulk.rs rust/app/src/units/factory_attention_bulk.rs
 cp rust/parity/factory-attention-cursor.rs rust/app/src/units/factory_attention_cursor.rs
+cp rust/parity/factory-attention-list.rs rust/app/src/units/factory_attention_list.rs
+cp rust/parity/factory-attention-page.rs rust/app/src/units/factory_attention_page.rs
+cp rust/parity/factory-attention-query.rs rust/app/src/units/factory_attention_query.rs
+cp rust/parity/attention-page-inputs.jsonl rust/app/src/units/
 cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
@@ -123,6 +127,8 @@ cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
+cp rust/parity/factory-decision-attention.rs rust/app/src/units/factory_decision_attention.rs
+cp rust/parity/factory-decision-attention-sql.rs rust/app/src/units/factory_decision_attention_sql.rs
 cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
 cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
 cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
@@ -314,6 +320,18 @@ bash rust/parity/replay-factory-attention-bulk.sh "$lab" /path/to/native-rust-an
 ```
 
 All 16 requests matched in native-only Rust Anything replay with zero fallback. The ordered replay also compares PostgreSQL snapshots after each call, including the two-request drain over 260 failed decisions, receipt preservation, completed-at versus updated-at pagination, and project and user isolation. It covers persisted decisions, not live parked agents. In comparison mode a request that includes the live parked-agent provider still uses Node.
+
+### Factory attention list
+
+With the original schema initialized and no server running, use a dedicated disposable lab database:
+
+```bash
+bash rust/parity/replay-factory-attention-list.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+Rust Anything matched all 60 requests with zero fallback. The replay covers mixed decision kinds, cursor walks, open/unread/archived receipts, validation, and linked-card title searches, including a query cut at a UTF-16 surrogate boundary. It also exercises rows whose display timestamp differs from their storage sort timestamp.
+
+This route is native only for local requests in the quiescent native-only profile. It reads persisted decisions and receipts; its parked-agent summary is empty. Live parked sessions, nonlocal auth, and legacy storage migration are not verified.
 
 ### Audit history and stored transcripts
 
