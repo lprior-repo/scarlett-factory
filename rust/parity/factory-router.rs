@@ -46,6 +46,10 @@ mod factory_sandbox_env_store;
 mod factory_session_cards;
 mod factory_session_reads;
 mod factory_session_rows;
+mod factory_skill_catalog;
+mod factory_skill_originals;
+mod factory_skill_overrides_read;
+mod factory_skill_yaml;
 mod factory_work_item_reads;
 mod factory_work_item_wire;
 
@@ -830,6 +834,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(intake_or_original))
         .route("/web/intake/config", any(intake_or_original))
+        .route("/web/factory/skills", any(factory_skill_catalog::handle))
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
         .route("/web/factory/projects/{id}/audit", any(audit_or_original))

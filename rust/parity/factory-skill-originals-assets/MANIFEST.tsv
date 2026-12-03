@@ -1,0 +1,13 @@
+# Original Factory SKILL.md texts, vendored byte-for-byte.
+# Source: @mastra/factory 0.32.0-alpha.12, factory-skills/<name>/SKILL.md, byte-identical to the same entries in vendor/mastra-factory-0.32.0-alpha.12-single-board.tgz (and the installed node_modules copy).
+# License: Apache-2.0 (@mastra/factory package.json). The ee/ carve-out in its LICENSE.md does not cover these files.
+# Columns: name, sha256, bytes
+configure-factory-rules	cb96cd8310a997091021016e59a0b6a9c2f5ff000320223a50437ede113c78d6	15497
+factory-build	e450b65dcfddaee90426519fa2dc8b50bb554d5c5fab52d4506452449a6d6ae2	11472
+factory-gitlab-rereview	6df62752c8bedfe6a739cc823a762347091dd9102ab0cdfed7a767f80d9a3342	15142
+factory-gitlab-review	97fbbc992f00fa852cd9e11b58220a7b0df12acefc5faa96fc4fedafccb0c8b8	19648
+factory-plan	f55d470522a9c1633c6ea92a311d68b5d9a3c050a0b4bc3fab7d62effe94905c	9226
+factory-rereview	e8f0944ebfdee9b91e2bb48b7319c39a14e35e66907ce8cc5a46aaa4aa2dc41e	62013
+factory-review	727cf97c45e4b4d36dfbf52b899872e6b2cf03670f99af43ae7909bccb07367c	56637
+factory-self-review	bf0b7ac2e75a4f03df70153176916f51fda92da0b32902da018d9a5d34f51b2e	10055
+factory-triage	8d3024f15cd2255fa644c5694d7bfecac7aa40e66caaed5757fc2cbb1d2d87af	27875

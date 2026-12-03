@@ -106,6 +106,7 @@ Board snapshot refreshes use Tokio's `sync` feature.
 Filter options use `icu_collator = "=2.4.0"`, `icu_locale = "=2.4.0"`, and `indexmap = "2"`.
 Encrypted sandbox environment writes use `aes-gcm = "0.10.3"`.
 Bulk attention receipts use `futures-util = { version = "0.3", default-features = false, features = ["std"] }`.
+Native skill frontmatter reads use `saphyr = "=0.0.6"` and `saphyr-parser = "=0.0.6"`.
 
 ```sh
 lab=$PWD
@@ -146,6 +147,11 @@ cp rust/parity/factory-sandbox-env-store.rs rust/app/src/units/factory_sandbox_e
 cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
+cp rust/parity/factory-skill-catalog.rs rust/app/src/units/factory_skill_catalog.rs
+cp rust/parity/factory-skill-originals.rs rust/app/src/units/factory_skill_originals.rs
+cp rust/parity/factory-skill-overrides-read.rs rust/app/src/units/factory_skill_overrides_read.rs
+cp rust/parity/factory-skill-yaml.rs rust/app/src/units/factory_skill_yaml.rs
+cp -r rust/parity/factory-skill-originals-assets rust/app/src/units/
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
@@ -332,6 +338,18 @@ bash rust/parity/replay-factory-attention-list.sh "$lab" /path/to/native-rust-an
 Rust Anything matched all 60 requests with zero fallback. The replay covers mixed decision kinds, cursor walks, open/unread/archived receipts, validation, and linked-card title searches, including a query cut at a UTF-16 surrogate boundary. It also exercises rows whose display timestamp differs from their storage sort timestamp.
 
 This route is native only for local requests in the quiescent native-only profile. It reads persisted decisions and receipts; its parked-agent summary is empty. Live parked sessions, nonlocal auth, and legacy storage migration are not verified.
+
+### Factory skill catalog
+
+With the original schema and project storage fixtures loaded, run in the disposable namespace with no other server running:
+
+```bash
+bash rust/parity/replay-factory-skill-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+All 18 local catalog requests matched with zero fallback in native-only mode. They cover Scarlett's 97 folder skills and nine bundled skills, built-in edits, project-created skills, shadowed and orphaned entries, and project and organization isolation.
+
+The native route reads the skill mount and existing overrides. It does not create, edit, revert, or invoke skills. Nonlocal auth and parser-specific cases such as malformed YAML, aliases, and explicit tags still use the original in comparison mode.
 
 ### Audit history and stored transcripts
 

@@ -1,0 +1,120 @@
+---
+name: configure-factory-rules
+description: Configure board-owned lifecycle, policy, phase-semantics, and tool-result rules, plus integration event rules
+---
+
+# Configure Factory Rules
+
+Help the user change Factory policy in the typed deployment configuration. Factory rules are trusted server code. Never place deployment policy in this skill, repository instructions, browser code, or a parallel actions system.
+
+## Find the configuration
+
+1. Search for `new MastraFactory`, its `boards` option, `factory.upsertBoard` calls, `defineBoard`, `configVersion`, and the installed `GithubIntegration`, `PlatformGithubIntegration`, `LinearIntegration`, or `PlatformLinearIntegration` constructors and their `rules` options.
+2. Read the existing rule configuration and its tests before editing.
+3. Import rule helpers and types from the same local Factory module used by the deployment.
+4. For custom-board handlers or phase semantics (`kind`, `role`), edit the installed `defineBoard()` definition. For tool-result rules, add `tools: { <toolName>: { onResult } }` to the installed `defineBoard()` definition of the board whose seat produces the result. For GitHub or Linear rules, configure the installed integration constructor directly.
+
+Do not guess a file path. Factory deployments can assemble `MastraFactory` from different entry points.
+
+## Preserve the public shape
+
+A phase starts its work only through its stored `runner` (`skill`, `context`, `instructions`, `goal`); `onEnter`, `onExit` and an `outcomes` map in `defineBoard()` are ignored with a warning (a list of outcomes, `[{ key, label, to }]`, is what a working phase's session reports). Work installs automatically with preferred defaults. Custom boards are installed through `boards` or written into projects with `factory.upsertBoard()`. `includeDefaultBoards` is deprecated and ignored: Factory adds Work only to a project with no boards.
+
+Remove former global `rules.work` and `rules.review` configuration. There is no board override API. To customize Work, write a board under the `work` key with `factory.upsertBoard(board, { projects: 'all' })` at every startup, preferably starting from the exported `workBoard` phases; projects created later get it instead of Factory's Work. The Review board is retired: its pull requests live in Work's Review phase (`pr-review`), and `review` can't be used as a board ID. Keep the built-in phase names and roles unless the changed runtime and UI behavior is intentional. There is no global rules tree; `new MastraFactory({ rules })` throws. Set `configVersion` on `MastraFactory` for the audit label. Tool-result rules resolve only from the item's installed board: Work declares none, and custom boards inherit nothing.
+
+By default, every integration arrival stays in its routed board's initial phase (Intake for Work) without starting or suggesting a run. This applies to GitHub, GitLab, Linear, Jira, and incident.io; explicit trusted GitHub review requests without an existing card go directly to Review (`pr-review`). Do not restore default arrival automation on the built-in boards.
+
+`authorTrusted` and `autoStartCandidate` remain available as metadata for custom rules. To triage arrivals automatically, file them into a working triage phase with an intake route and let that phase's `runner` start on its own through `autoStart: true`, optionally narrowed with `autoStartWhen` (for example `item.trusted equals true` to limit it to trusted authors). Do not use a phase `onEnter` handler; it is ignored.
+
+Configure GitHub on the installed `GithubIntegration` or `PlatformGithubIntegration` constructor, and Linear on `LinearIntegration` or `PlatformLinearIntegration`, instead:
+
+```typescript
+new PlatformGithubIntegration({ rules: { issueCommentCreated: null } });
+new PlatformLinearIntegration({ rules: { issueClosed: null } });
+```
+
+When Platform credentials are present the factory installs `PlatformGithubIntegration` itself, so forward the same options with `new MastraFactory({ platform: { github: { rules, slug } } })` rather than constructing the integration; an explicit `integrations` entry with id `github` still takes precedence and makes that key a no-op, and the factory warns instead of ignoring it silently.
+
+GitHub and Linear integrations exclusively own their event handlers; configure them through constructor `rules[event]`, not the global Factory rules tree. Move former `rules.linear[event].onEvent` values to the Linear constructor's `rules[event]`. Every built-in handler is enabled automatically; never import or spread defaults just to install an integration. A function replaces the default, `null` disables that event's handler, and omitted or `undefined` values retain defaults. Constructors validate names and handler values, then copy and freeze the effective map per instance. Disabling a handler does not disable authentication, ingestion, or reconciliation bookkeeping. Linear fetch, platform polling, and reconciliation all use the owning instance's handlers.
+
+Do not create an `actions` config or execute authoritative policy in React. Each handler returns one typed `FactoryRuleDecision` or `undefined`.
+
+A pull request's own card and the Work card that authored it move independently, whether the pull request card sits on Work or on the legacy Review board. Never mirror their stages or mark Work Done only because a pull request merged.
+
+## Restrict where cards move
+
+Topology (`nextPhases`) declares the moves that exist, for everyone: people dragging cards, agents and board rules (lifecycle, tool-result and integration handlers). To keep a move from happening, leave it out of the source phase's `nextPhases`. Do not add restrictions to the generic transition service or global rules.
+
+```typescript
+backlog: {
+  name: 'Backlog',
+  kind: 'resting',
+  // Cards are built before they ship; nobody closes a card straight from the backlog.
+  nextPhases: ['build', 'canceled'],
+},
+```
+
+Read `src/boards/work.ts` for Work's topology (no skipping Planning, Building only through an approved plan, Building opens the change request and moves the card to Review, keyed `pr-review`). Work has no self-review phase: a board that wants one adds a working phase in the `review` context granting only `factory_record_review_verdict`, which returns the card to its build phase or parks it in its first phase; a project stored before this change keeps the `review` self-review phase its Work row holds only if the project had self-review on, cards sit in that phase, or its build phase can't move straight to `pr-review`. Read the project's stored Work board before treating self-review as available. Whether work is finished is the agent's instructions, not the board's: say when to move a card to Done in the phase's skill or `runner.instructions`.
+
+A working phase with an `exitTool` holds the card until that tool succeeds (for `submit_plan`, with an approved plan) in the session working the card there: until then anyone but a person asking to move the card on to another working phase is rejected with `approval_required`. Once it succeeded, its success is the phase's outcome (the phase's `advance` outcome, else its only outcome into a working phase) and Factory moves the card when the run ends; a board tool rule for the tool can move it instead. Board sessions never move cards: they report an outcome with `factory_report_outcome`, from the phase's `outcomes` (`[{ key, label, to }]`, each `to` one of `nextPhases`; one per next phase when unset). `autoApprove`/`autoApproveWhen` only decide whether the tool approves itself or waits for a person. Work's Planning uses `submit_plan` with `autoApprove: false`, so every plan waits for a person. To approve plans without a person on your own board, set `exitTool.autoApprove` (optionally with `autoApproveWhen`); there is no project setting.
+
+`transitionPolicy` is deprecated: it still runs for boards that set it and logs one warning per board. Do not add new policies; express the flow with `nextPhases` and `exitTool`. Factory no longer records triage classification or acceptance: Work's triage agent sends open non-bugs back to Intake, and a person moving the card on is the approval. Custom boards inherit none of Work's rules through phase or role names.
+
+## Configure board phase semantics
+
+Every phase in `defineBoard()` requires `kind: 'resting' | 'working' | 'terminal'`; working phases also require `role`. Read `src/boards/define-board.ts` for validation and the derived helpers (`phaseKind`, `isWorking`, `isTerminal`, `roleForPhase`, `phaseForRole`) and `src/boards/semantics.ts` for how runtime resolves an item's board and phase. Work's declaration, including its Review phase (`pr-review`), lives in `src/boards/work.ts`.
+
+Runtime reads the installed board's declarations for consent arming, the external-author guard, kickoff seating, run-start lanes, terminal cleanup, and sweeps; nothing name-matches phases, and custom boards inherit nothing from Work. `initialPhase` must be resting. Unknown board or phase fails closed: consent is requested, nothing is cleaned up, no seat is started or revoked.
+
+To make a custom phase terminal or seat an agent in it, change its `kind`/`role` in the definition. Do not add phase-name checks to the transition service, dispatcher, or sweeps. Bound transition tools accept custom phase identifiers and validate live membership and topology on the item's installed board.
+
+## Execute a custom board
+
+Use the custom-board execution example in the Factory README as the configuration pattern. Board and phase identifiers are case-sensitive, 1–128 letters, digits, underscores, or hyphens, beginning with a letter or digit, without surrounding whitespace. Lifecycle, tool-result, and integration decisions may target installed custom phases. Validate membership on the target board, never against a union of installed phase names.
+
+A `transition` decision stays on the item's assigned board. An `upsertLinkedWorkItem` decision may target another installed board; materialization enters that board's declared initial phase before the requested destination. Neither decision can reassign an existing card. Targets are checked before acceptance and before uncommitted deferred effects execute. Committed replay returns its recorded result even if the installed configuration changes.
+
+Working roles identify bindings on the shared Code Agent, not separately configured agents. There is no per-role agent registration option. Declare `invokeSkill` decisions with the working role and a board-owned prompt (or an available skill); do not invent an `agents` configuration. For automatic session preparation, verify the deployment's GitHub integration, project connection and linked repository, sandbox, organization model credentials, and that the phase starts on its own (`autoStart`, optionally `autoStartWhen`); there is no project setting. Enter a working phase through the public transition route as an authorized human when approval is required.
+
+Verify the actual journey: initial entry, lifecycle kickoff, the declared role's phase signal and binding, a bound transition tool, role handoff, completed tool-result ingestion, deferred transition, and terminal cleanup. Polling and persisted-message ingestion resolve the single current phase through the installed board. Live binding, reassignment, revision, topology, approval, and external-author checks still apply. Custom roles named `triage` inherit nothing from Work. A tool-result handler receives normalized `result.status` and `result.value`; it does not receive raw tool arguments. Check the result payload the board's rules need rather than treating every completed tool call as business success.
+
+Any board runs the pull request loop by what its phases declare, never by their keys: a working phase in the `review` context granting `factory_review_source` reviews pull requests (verdicts, attach, re-review on push or review request); one in the `review` context granting only `factory_record_review_verdict` self-reviews the builder's branch; the last other working phase that can move into that review builds. A board with no `factory_review_source` phase has no pull request loop: pull requests are filed as their own cards elsewhere. Completion metrics count entries into the board's `sourceClosed.completed` phase (else its first terminal phase).
+
+Keep the remaining limits explicit: `factory-ui` still uses built-in stages and roles. Existing integration defaults do not automatically route events to a custom board.
+
+## Change a built-in handler
+
+Integration overrides (`rules[event]` on the GitHub/Linear constructor) replace one event handler; they do not compose with the built-in handler, and siblings remain unchanged. To replace Work's board-owned behavior, write your own board under the `work` key with `factory.upsertBoard(board, { projects: 'all' })` at every startup (see [Preserve the public shape](#preserve-the-public-shape)). A stored board is data: it can't declare handlers, so it can't add tool-result (`tools.<tool>.onResult`) or event rules. It keeps Work's `sourceClosed` moves only while its `done` and `canceled` phases stay terminal; behavior that no longer fits is dropped and listed in the board's `problems`.
+
+Before changing a built-in handler:
+
+1. Find and read it: GitHub handlers live in `src/integrations/github/default-rules.ts`, Linear handlers in `src/integrations/linear/default-rules.ts`, and Work's declaration (phases and `sourceClosed`) in `src/boards/work.ts`. Custom handlers live in their installed definitions.
+2. Decide whether the replacement must preserve part of that behavior explicitly.
+3. Use only fields exposed by the typed context. Do not reach into Factory storage or raw webhook payloads.
+4. Return `undefined` to allow the ingress with no decision, or return a typed rejection or bounded structured decision.
+5. Give every effect decision a stable `idempotencyKey` derived from immutable ingress identity.
+
+## Version changes
+
+Set an explicit, deployment-owned `configVersion` on `MastraFactory`. Change it whenever rule behavior changes. It is recorded in transition audit event metadata and the session kickoff header; it must not be used as event identity or added to ingress deduplication keys.
+
+## Safety rules
+
+- Keep handler work within the five-second evaluation budget.
+- Treat rule callbacks as trusted deployment code, not repository-provided code.
+- Keep rejection reasons short and safe to persist and display.
+- Never expose credentials, storage handles, worktree paths, or raw webhook payloads to handlers.
+- Trust GitHub actors only after server-side permission resolution. Only `write` and `admin` are trusted; failures are untrusted.
+- Request follow-up transitions through `FactoryRuleDecision`. Never mutate stage storage directly.
+- Defer skill, message, notification, and linked-item effects. Never execute them inside evaluation.
+- Keep causal transitions bounded and include a stable idempotency key.
+
+## Verify the change
+
+1. Add or update focused tests for the replaced leaf and its unaffected siblings.
+2. Test `undefined`, accepted, and rejected paths when they apply.
+3. Run the narrow Factory rule tests and package typecheck.
+4. Run the Web build to confirm the skill and deployment output are packaged.
+5. Summarize the leaf replaced, behavior retained or removed, version change, and commands run.
+
+Do not weaken tests or bypass the transition service to make a policy work.
