@@ -184,6 +184,8 @@ cp rust/parity/factory-intake-order-input.rs rust/app/src/units/factory_intake_o
 cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
 cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
 cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
+cp rust/parity/factory-intake-route-edit.rs rust/app/src/units/factory_intake_route_edit.rs
+cp rust/parity/factory-intake-route-edit-input.rs rust/app/src/units/factory_intake_route_edit_input.rs
 cp rust/parity/factory-intake-route-reorder.rs rust/app/src/units/factory_intake_route_reorder.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
 cp rust/parity/factory-intake-sample.rs rust/app/src/units/factory_intake_sample.rs
@@ -374,6 +376,14 @@ bash rust/parity/replay-factory-intake-route-reorder.sh "$lab" /path/to/native-r
 ```
 
 The native-only candidate matched 19 recorded responses. A separate comparison with PostgreSQL checked that board-scoped reorders keep the original slots and leave other boards alone, while project-wide reorders fill consecutive positions. Unchanged rules keep their revision and timestamp; cached derived board order is cleared, explicit order stays, and a stale rule set is refused without a write or audit. Chromium used **Check earlier** on a rule and showed its new position after reload. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
+
+To check opening and editing a single rule in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-route-edit.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only candidate matched 56 stored-rule reads and edit refusals, including project scope, validation of nested conditions, revision conflicts, and the forced evaluator. Successful edits were compared against the original in PostgreSQL: they keep their place, preserve unedited fields, clear cached derived order, and record an audit entry. Chromium changed a rule's name, events, and enabled state and showed the saved values after reload. Rule creation, deletion, and rerouting still use the original, as do nonlocal authorization and comparison-mode edits.
 
 ### Absent integration status
 

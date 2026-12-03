@@ -41,6 +41,8 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 mod factory_intake_order_store;
 mod factory_intake_registry;
+mod factory_intake_route_edit;
+mod factory_intake_route_edit_input;
 mod factory_intake_route_reorder;
 mod factory_intake_rules;
 mod factory_intake_sample;
@@ -938,6 +940,15 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake-routes/reorder",
             any(factory_intake_route_reorder::handle),
+        )
+        // The reroute preview is not a single-rule read; keep its existing delegation.
+        .route(
+            "/web/factory/projects/{id}/intake-routes/reroute",
+            any(original::proxy),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake-routes/{route_id}",
+            any(factory_intake_route_edit::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-order",

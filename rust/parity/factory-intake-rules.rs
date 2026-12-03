@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
+use sqlx::{Executor, Postgres};
 use sqlx::{PgPool, Row};
 
 use super::factory_boards::current_rule_group;
@@ -113,9 +114,46 @@ pub(super) struct IntakeRoute {
     updated_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct RuleTarget<'a> {
+    pub(super) board: &'a str,
+    pub(super) phase: Option<&'a str>,
+    pub(super) join: bool,
+    pub(super) move_to: Option<&'a str>,
+}
+
 impl IntakeRoute {
     pub(super) fn audit_target(&self) -> Value {
         json!({"type":"intake_route","id":self.id,"name":self.name})
+    }
+
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(super) fn revision(&self) -> i32 {
+        self.revision
+    }
+
+    pub(super) fn when(&self) -> &Value {
+        &self.when_condition
+    }
+
+    pub(super) fn events(&self) -> &[String] {
+        &self.on_events
+    }
+
+    pub(super) fn target(&self) -> RuleTarget<'_> {
+        RuleTarget {
+            board: &self.board_key,
+            phase: self.phase_key.as_deref(),
+            join: self.join_closed_issue == Some(true),
+            move_to: self.move_to_board_key.as_deref(),
+        }
     }
 
     fn from_row(row: &PgRow) -> Result<Self, IntakeRouteError> {
@@ -150,18 +188,9 @@ impl IntakeRoute {
         })
     }
     /// Vendor `routeArrivals().pullRequestOpenedMovesOnly`.
-    fn pull_request_opened_moves_only(&self) -> bool {
+    pub(super) fn pull_request_opened_moves_only(&self) -> bool {
         self.opened_files_pull_requests != Some(true)
             && self.on_events.iter().any(|e| e == "pull_request.opened")
-    }
-
-    /// Vendor `arrivalKinds(route).size > 0` (`placesNewCards`).
-    fn places_new_cards(&self) -> bool {
-        self.on_events
-            .iter()
-            .any(|e| e == "work_item.opened" || e == "work_item.created")
-            || (self.on_events.iter().any(|e| e == "pull_request.opened")
-                && !self.pull_request_opened_moves_only())
     }
 }
 
@@ -188,59 +217,71 @@ fn route_events(id: &str, stored: Option<Value>) -> Result<Vec<String>, IntakeRo
 }
 
 /// Why a route cannot place or move a card to its destination in this project's registry.
-fn target_problem(registry: &HashMap<&str, &ArrivalBoard>, route: &IntakeRoute) -> Option<String> {
-    let missing_board = |key| Some(format!("Board \"{key}\" is not installed in this project."));
-    let Some(owner) = registry.get(route.board_key.as_str()).copied() else {
-        return missing_board(route.board_key.as_str());
+pub(super) fn target_problem<'a>(
+    find_board: impl Fn(&str) -> Option<&'a ArrivalBoard>,
+    target: RuleTarget<'_>,
+    events: &[impl AsRef<str>],
+    moves_only: bool,
+) -> Option<(&'static str, String)> {
+    let missing_board = |key| {
+        Some((
+            "unknown_board",
+            format!("Board \"{key}\" is not installed in this project."),
+        ))
     };
-    let move_key = route
-        .move_to_board_key
-        .as_deref()
-        .filter(|key| !key.is_empty());
-    let phase_key = route.phase_key.as_deref().filter(|key| !key.is_empty());
-    let places = route.places_new_cards();
-    let joins = route.join_closed_issue == Some(true);
-    if move_key.is_some() && (joins || places) {
-        return Some(
+    let Some(owner) = find_board(target.board) else {
+        return missing_board(target.board);
+    };
+    let move_key = target.move_to.filter(|key| !key.is_empty());
+    let phase_key = target.phase.filter(|key| !key.is_empty());
+    let places = events.iter().any(|e| {
+        matches!(e.as_ref(), "work_item.opened" | "work_item.created")
+            || (e.as_ref() == "pull_request.opened" && !moves_only)
+    });
+    if move_key.is_some() && (target.join || places) {
+        return Some(("move_on_arrival",
             "Only a route moving existing cards on later events can send them to another board: its `on` must not name an arrival event (`work_item.opened`, `pull_request.opened` or `work_item.created`).".to_owned(),
-        );
+        ));
     }
     let board = if let Some(key) = move_key {
-        let Some(destination) = registry.get(key).copied() else {
+        let Some(destination) = find_board(key) else {
             return missing_board(key);
         };
         destination
     } else {
         owner
     };
-    if joins
-        && route
-            .on_events
+    if target.join
+        && events
             .iter()
-            .any(|e| e != "pull_request.opened" && e != "work_item.created")
+            .any(|e| !matches!(e.as_ref(), "pull_request.opened" | "work_item.created"))
     {
-        return Some(
+        return Some(("join_on_event",
             "A route that joins a pull request to the card of the issue it closes handles only pull requests arriving: its `on` must be `pull_request.opened` alone.".to_owned(),
-        );
+        ));
     }
     let phase = phase_key?;
     let board_id = &board.id;
     let Some(kind) = board.phase_kinds.get(phase) else {
-        return Some(format!("Board \"{board_id}\" has no phase \"{phase}\"."));
+        return Some((
+            "unknown_phase",
+            format!("Board \"{board_id}\" has no phase \"{phase}\"."),
+        ));
     };
     if *kind != PhaseKind::Terminal {
         return None;
     }
-    if joins {
-        return Some(format!(
-            "Phase \"{phase}\" on board \"{board_id}\" is terminal; a card a pull request joins can't move there."
-        ));
-    }
-    places.then(|| {
-        format!(
-            "Phase \"{phase}\" on board \"{board_id}\" is terminal; new cards can't land there."
-        )
-    })
+    let restriction = if target.join {
+        "a card a pull request joins can't move there."
+    } else if places {
+        "new cards can't land there."
+    } else {
+        return None;
+    };
+    Some((
+        "terminal_phase",
+        format!("Phase \"{phase}\" on board \"{board_id}\" is terminal; {restriction}"),
+    ))
 }
 
 /// Lists a project's intake routes in position order, optionally only those targeting `board_key`.
@@ -290,14 +331,54 @@ pub(super) async fn list_intake_routes(
 }
 
 pub(super) fn present_routes(boards: &[RegisteredBoard], routes: Vec<IntakeRoute>) -> Vec<Value> {
-    let boards = boards
+    let boards: HashMap<_, _> = boards
         .iter()
         .map(|board| (board.arrival.id.as_str(), &board.arrival))
         .collect();
     routes
         .into_iter()
-        .map(|route| present(&boards, route))
+        .map(|route| present(|id| boards.get(id).copied(), route))
         .collect()
+}
+
+pub(super) fn present_route(boards: &[RegisteredBoard], route: IntakeRoute) -> Value {
+    present(
+        |id| {
+            boards
+                .iter()
+                .find(|board| board.arrival.id == id)
+                .map(|board| &board.arrival)
+        },
+        route,
+    )
+}
+
+macro_rules! select_rules {
+    ($suffix:literal) => {
+        concat!(
+            "SELECT id::text AS id, name, enabled, position, when_condition, board_key, phase_key, on_events, \
+                    join_closed_issue, opened_files_pull_requests, outsider_pull_requests_gated, move_to_board_key, \
+                    revision, created_by, created_at, updated_by, updated_at \
+             FROM factory_intake_routes WHERE org_id = $1 AND factory_project_id = $2 ",
+            $suffix
+        )
+    };
+}
+
+/// Unlike a list or create, the single-rule read must not seed intake rules.
+pub(super) async fn get_route<'e>(
+    exec: impl Executor<'e, Database = Postgres>,
+    org_id: &str,
+    project_id: &str,
+    id: &str,
+) -> Result<Option<IntakeRoute>, IntakeRouteError> {
+    let row = sqlx::query(select_rules!("AND id = $3::uuid"))
+        .bind(org_id)
+        .bind(project_id)
+        .bind(id)
+        .fetch_optional(exec)
+        .await?;
+    row.as_ref().map(IntakeRoute::from_row).transpose()
 }
 
 pub(super) async fn route_rows(
@@ -308,17 +389,11 @@ pub(super) async fn route_rows(
 ) -> Result<Vec<IntakeRoute>, IntakeRouteError> {
     ensure(pool, org_id, project_id).await?;
 
-    let rows = sqlx::query(
-        "SELECT id::text AS id, name, enabled, position, when_condition, board_key, phase_key, on_events, \
-                join_closed_issue, opened_files_pull_requests, outsider_pull_requests_gated, move_to_board_key, \
-                revision, created_by, created_at, updated_by, updated_at \
-         FROM factory_intake_routes \
-         WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position",
-    )
-    .bind(org_id)
-    .bind(project_id)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(select_rules!("ORDER BY position"))
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_all(pool)
+        .await?;
 
     rows.iter()
         .filter_map(|row| match row.try_get::<&str, _>("board_key") {
@@ -332,8 +407,14 @@ pub(super) async fn route_rows(
 }
 
 /// Vendor `toIntakeRouteRecord` followed by `present()`: org and project ids dropped, `problems` added.
-fn present(boards: &HashMap<&str, &ArrivalBoard>, route: IntakeRoute) -> Value {
-    let problem = target_problem(boards, &route);
+fn present<'a>(find_board: impl Fn(&str) -> Option<&'a ArrivalBoard>, route: IntakeRoute) -> Value {
+    let problem = target_problem(
+        find_board,
+        route.target(),
+        route.events(),
+        route.pull_request_opened_moves_only(),
+    )
+    .map(|(_, message)| message);
     let moves_only = route.pull_request_opened_moves_only();
     let mut out = Map::new();
     out.insert("id".to_owned(), json!(route.id));
