@@ -132,6 +132,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         integrations,
         native_features,
         cold_session_integrations,
+        cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
+            == Ok("yes"),
     })
     .with_state(original.clone());
     let app = match ui_dist {

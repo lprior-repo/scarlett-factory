@@ -109,6 +109,7 @@ mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
+cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
@@ -195,6 +196,11 @@ bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$ca
 ```
 
 Both servers matched all 11 responses. Six were native, including the populated Work catalog and definition and inaccessible-project errors. Five delegated: an uppercase project ID with text-scoped board storage, a legacy Review board still in use, a catalog with a custom board, a missing Work definition, and a custom definition. This does not port board seeding, migrations, or writes.
+
+`replay-board-delete.sh` checks read-only delete refusals on settled snapshots in the same lab. It
+sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board deletes delegate.
+Successful deletes still delegate because the original owns immediate board-cache invalidation and
+the associated audit events.
 
 ### Work-item reads by card ID
 

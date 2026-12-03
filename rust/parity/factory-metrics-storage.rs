@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use sqlx::{Executor, PgPool, Postgres, Row};
+use sqlx::{Executor, PgConnection, PgPool, Postgres, Row};
 
 use super::factory_metrics::{
     CardInput, FactoryMetrics, MetricsError, PhaseOutcome, StageEntry, Window,
@@ -261,14 +261,26 @@ pub(super) async fn split_migration_pending(
     org_id: &str,
     project_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL).fetch_one(pool).await?;
+    let mut connection = pool.acquire().await?;
+    split_migration_pending_on(&mut connection, org_id, project_id).await
+}
+
+pub(super) async fn split_migration_pending_on(
+    connection: &mut PgConnection,
+    org_id: &str,
+    project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    // A transaction caller needs both probes in the same snapshot.
+    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
     if !legacy_exists {
         return Ok(false);
     }
     sqlx::query_scalar(LEGACY_PENDING_SQL)
         .bind(org_id)
         .bind(project_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *connection)
         .await
 }
 

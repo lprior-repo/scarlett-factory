@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod factory_audit_read;
+mod factory_board_delete;
 mod factory_board_reads;
 mod factory_boards;
 mod factory_build_history;
@@ -54,6 +55,7 @@ pub struct ProjectReads {
     pub integrations: &'static [&'static str],
     pub native_features: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
+    pub cold_board_deletes: bool,
 }
 
 fn local_auth_host(request: &Request) -> bool {
@@ -77,7 +79,7 @@ fn plain_loopback_request(request: &Request) -> bool {
     !request.headers().contains_key(header::ORIGIN) && local_auth_host(request)
 }
 
-fn local_patch_request(request: &Request) -> bool {
+fn local_mutation_request(request: &Request) -> bool {
     if !local_auth_host(request) {
         return false;
     }
@@ -129,7 +131,7 @@ async fn project_or_original(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() == Method::PATCH && local_patch_request(&request) {
+    if request.method() == Method::PATCH && local_mutation_request(&request) {
         let Ok(Path(id)) = path else {
             return original::proxy(State(original), request).await;
         };
@@ -312,6 +314,19 @@ async fn boards_or_original(
 ) -> Response {
     use factory_board_reads::BoardRead;
 
+    if storage.cold_board_deletes
+        && request.method() == Method::DELETE
+        && local_mutation_request(&request)
+    {
+        let Ok(Path(BoardPath {
+            id,
+            board_key: Some(key),
+        })) = path
+        else {
+            return original::proxy(State(original), request).await;
+        };
+        return delete_board(&storage.pool, &id, &key, original, request).await;
+    }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
@@ -336,6 +351,27 @@ async fn boards_or_original(
             original::proxy(State(original), request).await
         }
     }
+}
+
+async fn delete_board(
+    pool: &PgPool,
+    id: &str,
+    key: &str,
+    original: Original,
+    request: Request,
+) -> Response {
+    let Some(query) = query_pairs(&request) else {
+        return original::proxy(State(original), request).await;
+    };
+    let revision = query
+        .iter()
+        .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
+    match factory_board_delete::refusal(pool, "local", id, key, revision).await {
+        Ok(Some(refusal)) => return native_json(refusal.status, refusal.body, request.headers()),
+        Ok(None) => {}
+        Err(error) => eprintln!("Native board delete refusal fallback: {error}"),
+    }
+    original::proxy(State(original), request).await
 }
 
 async fn work_items_or_original(

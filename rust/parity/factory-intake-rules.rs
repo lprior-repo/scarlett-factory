@@ -13,7 +13,7 @@ use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 
 const ORIGINAL_DEFAULT_KEYS: &[&str] = &["outside-authors"];
-const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
+pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
     "outside-authors",
     "outside-author-pull-requests",
     "pull-requests",
