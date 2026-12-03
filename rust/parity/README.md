@@ -43,7 +43,7 @@ bash rust/parity/run-worker.sh merge /path/to/node /path/to/rust-anything \
 
 The runner copies the reference sources and uses Bubblewrap with no external network and no real home directory. Each case that touches a repository starts with a fresh local bare Git remote and exercises real Git and JJ. Local fixtures stand in for Factory HTTP, the GitHub CLI, and `moon ci`. Rust Anything records and replays the exit status, stdout, stderr, and fixture observations: the remote main commit and tree, the GitHub and gate calls, and the saved refusal or deferral JSON. It normalizes timestamps; the other observations are compared as recorded. The runner prints where it stored the cases and report.
 
-Both workers matched all 20 cases. The named cases cover stale and terminal approvals, one merge per pass, closed and moved PRs, conflicts, green and red main, retry after main advances, the 60-line gate failure report, and bad CLI usage. This is a CLI replay result, not a Rust Anything unit gate or a live cutover. Real GitHub access, gate cancellation, and the five-minute service loop were not exercised.
+Both implementations matched all 20 one-shot cases. The cases cover stale and terminal approvals, one merge per pass, closed and moved PRs, conflicts, green and red main, retry after main advances, the 60-line gate failure report, and bad CLI usage. This is a CLI replay result, not a Rust Anything unit gate or a live cutover. It does not cover real GitHub access or gate cancellation.
 
 ## Factory feeder
 
@@ -63,7 +63,19 @@ Both runners use Node only in the original's namespace. Native replay checks tha
 
 Both binaries matched 15/15 cases: five named scenarios and ten CLI traps. Named cases cover idempotent board and repository updates, review policy, both intake-route gates, priority and model assignment, legacy deduplication, owner-held claims, settlement, failed Dolt push recovery, and resumption of a stranded intake card. Decision cases cover paging, stale-stage rejection, retry after `429`, parking after `422`, and comment deduplication. After a card-create `503`, both binaries released the claim, pushed, exited `1`, and dispatched the bead next pass. The fixture records both exit statuses and bead states, omitting only V8 stack frames.
 
-This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. The service loop, live Factory/Dolt, and all JavaScript date and text-boundary cases are not covered. TypeScript remains authoritative.
+This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. Live Factory/Dolt and all JavaScript date and text-boundary cases are not covered. TypeScript remains authoritative.
+
+## Bounded worker service loops
+
+Build the unmodified Rust workers as shown above and pass their binaries and the real Node executable:
+
+```sh
+bash rust/parity/run-worker-service.sh /path/to/node \
+  rust/velvet-merge-rs/target/debug/velvet-merge \
+  rust/velvet-feeder-rs/target/debug/velvet-feeder
+```
+
+This checks immediate execution and idle SIGTERM/reaping with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. The two-second observation checks for immediate repeated passes, not the full two- or five-minute cadence, active child cancellation, or live provider behavior.
 
 ## HTTP baseline
 
