@@ -167,6 +167,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         pool,
         integrations,
         native_features,
+        absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
+            .as_deref()
+            == Ok("yes"),
         cold_session_integrations,
         cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
             == Ok("yes"),

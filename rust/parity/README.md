@@ -120,6 +120,7 @@ cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_act
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
 cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
 cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
+cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
@@ -250,6 +251,16 @@ bash rust/parity/replay-factory-decision-list.sh "$lab" /path/to/native-rust-any
 ```
 
 The shipped Factory and Rust matched all 16 cases without normalization. The candidate served them in native-only mode with zero fallback. The replay covers status filters, default and capped pages, equal timestamps, cursor validation and millisecond rounding, failed decision summaries, and refusal for foreign and malformed project IDs. It exercises a migrated, seeded Work board under loopback auth, not legacy Review projections or approval, cancellation, and retry mutations.
+
+### Absent integration status
+
+Inside the disposable lab without Linear, Jira, or Slack registered, run:
+
+```bash
+bash rust/parity/replay-disabled-integrations.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The runner compares six loopback GETs in native-only mode, checks that five excluded requests reach the original in comparison mode, and uses direct HTTP for the two non-loopback `Host` cases. The candidate enables these native routes only with `SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes`; a configured integration is not covered by this profile.
 
 ### Audit history and stored transcripts
 

@@ -1,0 +1,13 @@
+{"name":"linear-status-absent-loopback","method":"GET","path":"/web/linear/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"jira-status-absent-loopback","method":"GET","path":"/web/jira/status","headers":{"Host":"localhost:4111","Accept":"application/json"}}
+{"name":"channel-accounts-absent-loopback","method":"GET","path":"/web/channel-accounts","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"linear-status-html-accept-loopback-stays-json","method":"GET","path":"/web/linear/status","headers":{"Host":"127.0.0.1:4111","Accept":"text/html,application/xhtml+xml"}}
+{"name":"jira-status-foreign-org-header-without-token-ignored","method":"GET","path":"/web/jira/status","headers":{"Host":"127.0.0.1:4111","X-Mastra-Organization-Id":"other-org"}}
+{"name":"channel-accounts-query-string-ignored","method":"GET","path":"/web/channel-accounts?probe=1","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
+{"name":"linear-status-bearer-foreign-org-delegated","method":"GET","path":"/web/linear/status","headers":{"Host":"127.0.0.1:4111","Authorization":"Bearer parity-synthetic","X-Mastra-Organization-Id":"other-org"}}
+{"name":"channel-accounts-bearer-delegated","method":"GET","path":"/web/channel-accounts","headers":{"Host":"127.0.0.1:4111","Authorization":"Bearer parity-synthetic"}}
+{"name":"jira-status-origin-loopback-delegated","method":"GET","path":"/web/jira/status","headers":{"Host":"127.0.0.1:4111","Origin":"http://localhost:3000"}}
+{"name":"linear-status-nonloopback-host-delegated","method":"GET","path":"/web/linear/status","headers":{"Host":"scarlett.example","Accept":"application/json"}}
+{"name":"linear-status-nonloopback-html-redirect-delegated","method":"GET","path":"/web/linear/status","headers":{"Host":"scarlett.example","Accept":"text/html"}}
+{"name":"jira-status-post-delegated","method":"POST","path":"/web/jira/status","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{}"}
+{"name":"channel-accounts-trailing-slash-delegated","method":"GET","path":"/web/channel-accounts/","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}

@@ -12,6 +12,7 @@ mod factory_card_activity_read;
 mod factory_card_search;
 mod factory_decision_list;
 mod factory_decision_query;
+mod factory_disabled_integrations;
 mod factory_environment;
 mod factory_features;
 mod factory_filter_options;
@@ -64,6 +65,7 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub integrations: &'static [&'static str],
     pub native_features: bool,
+    pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_board_deletes: bool,
     pub cold_run_queue: bool,
@@ -130,7 +132,12 @@ fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response
     response
 }
 
-fn native_raw_json(status: StatusCode, body: String, headers: &HeaderMap) -> Response {
+fn native_raw_json(
+    status: StatusCode,
+    body: impl Into<axum::body::Body>,
+    headers: &HeaderMap,
+) -> Response {
+    let body = body.into();
     let mut response = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
     factory_health::add_cors(headers, response.headers_mut());
     response
@@ -781,11 +788,29 @@ async fn features_or_original(
     }
 }
 
+async fn integration_status_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    if storage.absent_integration_status
+        && request.method() == Method::GET
+        && plain_loopback_request(&request)
+        && let Some(body) = factory_disabled_integrations::body(request.uri().path())
+    {
+        return native_raw_json(StatusCode::OK, body, request.headers());
+    }
+    original::proxy(State(original), request).await
+}
+
 pub fn router(projects: ProjectReads) -> Router<Original> {
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     Router::new()
         .route("/health", any(health_or_original))
         .route("/web/config/features", any(features_or_original))
+        .route("/web/linear/status", any(integration_status_or_original))
+        .route("/web/jira/status", any(integration_status_or_original))
+        .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(intake_or_original))
         .route("/web/intake/config", any(intake_or_original))
         .route("/web/factory/projects", any(projects_or_original))
