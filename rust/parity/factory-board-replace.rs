@@ -1,10 +1,10 @@
-//! Local replacement of an ordinary stored board definition.
+//! Local edits of ordinary stored boards and resets to the shipped Work definition.
 
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -18,7 +18,10 @@ use super::factory_boards::{
     stored_next_phases, valid_board_key,
 };
 use super::factory_intake_board_compile::{compile, phase_order_key, valid_create_input};
-use super::factory_intake_registry::{RegistryError, lock_board_definition, replace_locked_board};
+use super::factory_intake_board_migrations::work_seed;
+use super::factory_intake_registry::{
+    RegistryError, lock_board_definition, registry_snapshot, replace_locked_board,
+};
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_js_text::{json_type, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
@@ -57,8 +60,10 @@ pub(super) async fn handle(
         Ok(false) => return native_json(StatusCode::NOT_FOUND, project_not_found_body(), headers),
         Err(error) => return internal(&error, headers),
     }
+    let reset = request.method() == Method::POST;
     if project.bytes().any(|byte| byte.is_ascii_uppercase())
-        || matches!(key.as_str(), WORK_BOARD_KEY | "review")
+        || key == "review"
+        || (!reset && key == WORK_BOARD_KEY)
     {
         return original::proxy(State(original), request).await;
     }
@@ -97,15 +102,35 @@ pub(super) async fn handle(
         // The native JSON parser cannot represent every JS value (e.g. lone UTF-16 surrogates).
         Err(_) => return fallback(parts, bytes).await,
     };
-    let (board, expected) = match parse(input, &key) {
-        PatchInput::Valid(board, expected) => (board, expected),
-        PatchInput::Unsupported => return fallback(parts, bytes).await,
-        PatchInput::Issues(message) => {
-            return native_json(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error":"invalid_board","message":message}),
-                headers,
-            );
+    let edit = if reset {
+        let expected = match &input {
+            Value::Object(fields) => parse_json_expected_revision(fields.get("expectedRevision")),
+            value => Err(format!(
+                "Invalid input: expected object, received {}",
+                json_type(Some(value))
+            )),
+        };
+        match expected {
+            Ok(expected) => Edit::Reset(expected),
+            Err(message) => {
+                return native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"invalid_request","message":message}),
+                    headers,
+                );
+            }
+        }
+    } else {
+        match parse(input, &key) {
+            PatchInput::Valid(board, expected) => Edit::Replace(board, expected),
+            PatchInput::Unsupported => return fallback(parts, bytes).await,
+            PatchInput::Issues(message) => {
+                return native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"invalid_board","message":message}),
+                    headers,
+                );
+            }
         }
     };
     match split_requires_original(pool, LOCAL, &project).await {
@@ -113,17 +138,21 @@ pub(super) async fn handle(
         Ok(true) => return fallback(parts, bytes).await,
         Err(error) => return internal(&error, headers),
     }
-    match replace(pool, &project, &board, expected).await {
+    match replace(pool, &project, &key, edit).await {
         Ok(Replacement::Delegate) => return fallback(parts, bytes).await,
         Ok(Replacement::Refuse(status, body)) => return native_json(status, body, headers),
         Ok(Replacement::Unchanged) => {}
-        Ok(Replacement::Written) => {
+        Ok(Replacement::Written(name)) => {
             let event = Event {
                 org: LOCAL,
                 actor: LOCAL,
                 project: &project,
-                action: "factory.board.updated",
-                targets: json!([{"type":"board","id":board.key,"name":board.name}]),
+                action: if reset {
+                    "factory.board.reset"
+                } else {
+                    "factory.board.updated"
+                },
+                targets: json!([{"type":"board","id":key,"name":name}]),
                 metadata: json!({}),
             };
             if let Err(error) = factory_audit_write::record(pool, event, headers).await {
@@ -227,9 +256,14 @@ fn parse(input: Value, key: &str) -> PatchInput {
     PatchInput::Valid(board, expected)
 }
 
+enum Edit {
+    Replace(BoardDefinition, i64),
+    Reset(i64),
+}
+
 enum Replacement {
     Unchanged,
-    Written,
+    Written(String),
     Refuse(StatusCode, Value),
     Delegate,
 }
@@ -237,38 +271,73 @@ enum Replacement {
 async fn replace(
     pool: &PgPool,
     project: &str,
-    board: &BoardDefinition,
-    expected: i64,
+    key: &str,
+    edit: Edit,
 ) -> Result<Replacement, RegistryError> {
+    if matches!(edit, Edit::Reset(_)) && key == WORK_BOARD_KEY {
+        let snapshot = registry_snapshot(pool, LOCAL, project).await?;
+        if !snapshot.prepared || snapshot.retired_review_in_use {
+            return Ok(Replacement::Delegate);
+        }
+    }
     let mut tx = pool.begin().await?;
-    let Some(stored) = lock_board_definition(&mut tx, LOCAL, project, &board.key).await? else {
+    let Some(stored) = lock_board_definition(&mut tx, LOCAL, project, key).await? else {
         return Ok(Replacement::Refuse(
             StatusCode::NOT_FOUND,
-            json!({"error":"board_not_found","message":format!("Board \"{}\" does not exist.", board.key)}),
+            json!({"error":"board_not_found","message":format!("Board \"{key}\" does not exist.")}),
         ));
     };
-    let unknown = stored_skill_problems(&mut *tx, LOCAL, project, board)
-        .await?
-        .into_iter()
-        .filter(|problem| problem.contains("but no such skill exists"))
-        .collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        return Ok(Replacement::Refuse(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"error":"unknown_skill","message":unknown.join(" ")}),
-        ));
+    let (mut board, expected, reset) = match edit {
+        Edit::Replace(board, expected) => {
+            let unknown = stored_skill_problems(&mut *tx, LOCAL, project, &board)
+                .await?
+                .into_iter()
+                .filter(|problem| problem.contains("but no such skill exists"))
+                .collect::<Vec<_>>();
+            if !unknown.is_empty() {
+                return Ok(Replacement::Refuse(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"unknown_skill","message":unknown.join(" ")}),
+                ));
+            }
+            (board, expected, false)
+        }
+        Edit::Reset(expected) if key == WORK_BOARD_KEY => {
+            let board =
+                serde_json::from_value::<BoardDefinition>(work_seed()).map_err(|error| {
+                    RegistryError::StoredBoard {
+                        board: key.to_owned(),
+                        message: error.to_string(),
+                    }
+                })?;
+            (board, expected, true)
+        }
+        Edit::Reset(_) => {
+            return Ok(Replacement::Refuse(
+                StatusCode::CONFLICT,
+                json!({"error":"not_code_board","message":format!("Board \"{key}\" was created in this project and has no default to reset to.")}),
+            ));
+        }
+    };
+    if reset && stored.created_by == "factory:new-project" {
+        board.phases.retain_mut(|phase| {
+            if let Some(next) = &mut phase.next_phases {
+                next.retain(|key| key != "triage");
+            }
+            phase.key != "triage"
+        });
     }
     let revision = i64::from(stored.revision);
-    if revision == expected && compile(&stored.definition).is_none() {
+    if !reset && revision == expected && compile(&stored.definition).is_none() {
         return Ok(Replacement::Delegate);
     }
     let Ok(current) = serde_json::from_value::<BoardDefinition>(stored.definition) else {
         return Ok(Replacement::Delegate);
     };
-    if revision == expected && same_definition(&current, board) {
+    if !reset && revision == expected && same_definition(&current, &board) {
         return Ok(Replacement::Unchanged);
     }
-    if let Some(refusal) = phases_in_use(&mut tx, project, &current, board).await? {
+    if let Some(refusal) = phases_in_use(&mut tx, project, &current, &board).await? {
         return Ok(refusal);
     }
     if revision != expected {
@@ -277,9 +346,13 @@ async fn replace(
             json!({"error":"revision_mismatch","message":format!("Board \"{}\" is at revision {revision}, not {expected}; reload it and try again.", board.key)}),
         ));
     }
-    replace_locked_board(&mut tx, LOCAL, project, LOCAL, board).await?;
+    replace_locked_board(&mut tx, LOCAL, project, LOCAL, &board).await?;
     tx.commit().await?;
-    Ok(Replacement::Written)
+    Ok(Replacement::Written(if reset {
+        current.name
+    } else {
+        board.name
+    }))
 }
 
 async fn phases_in_use(
@@ -305,6 +378,7 @@ async fn phases_in_use(
     let unusable: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM factory_board_items b \
          LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
+             AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 \
            AND (w.id IS NULL OR jsonb_typeof(b.stages) IS DISTINCT FROM 'array'))",
     )
@@ -318,7 +392,8 @@ async fn phases_in_use(
     let occupied: Vec<(String, i64)> = sqlx::query_as(
         "SELECT stage, count(DISTINCT b.id) FROM factory_board_items b \
          CROSS JOIN LATERAL jsonb_array_elements_text(b.stages) AS phases(stage) \
-         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = $3 AND stage = ANY($4) \
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 \
+           AND (b.board = $3 OR ($3 = 'work' AND b.board IS NULL)) AND stage = ANY($4) \
          GROUP BY stage",
     )
     .bind(LOCAL)

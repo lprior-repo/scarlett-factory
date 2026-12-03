@@ -13,11 +13,9 @@ use super::factory_boards::{
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
-    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot,
+    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot, work_definition_ready,
 };
-use super::factory_metrics_storage::{
-    MetricsStorageError, require_seeded_work, split_migration_pending,
-};
+use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_skill_originals::resolve_local_root;
@@ -45,9 +43,7 @@ pub enum DelegateReason {
     SplitMigrationPending,
     /// The project has no Work row; the vendor's `describe()` writes it on this read.
     WorkNotSeeded,
-    /// A card still sits on the legacy `review` board.
-    ReviewBoardInUse,
-    /// The vendor may seed or migrate this definition, or load additional stored boards.
+    /// The Work registry has not yet finished seeding and migrating.
     WorkNotReady,
     /// The narrow Work definition read does not model these problems.
     BoardProblems,
@@ -71,8 +67,6 @@ pub(super) enum BoardRead {
 pub enum BoardCatalogError {
     #[error("storage: {0}")]
     Storage(#[from] sqlx::Error),
-    #[error("board readiness: {0}")]
-    Readiness(MetricsStorageError),
     #[error(transparent)]
     Board(#[from] BoardReadError),
     #[error(transparent)]
@@ -120,15 +114,8 @@ async fn work_detail(
     if split_migration_pending(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
-    match require_seeded_work(pool, org_id, project_id).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::UnsupportedBoard) => {
-            return Ok(delegate(DelegateReason::WorkNotReady));
-        }
-        Err(error) => return Err(BoardCatalogError::Readiness(error)),
-    }
-    if review_board_in_use(pool, org_id, project_id).await? {
-        return Ok(delegate(DelegateReason::ReviewBoardInUse));
+    if !work_definition_ready(pool, org_id, project_id).await? {
+        return Ok(delegate(DelegateReason::WorkNotReady));
     }
     if !board.problems.is_empty() {
         return Ok(delegate(DelegateReason::BoardProblems));

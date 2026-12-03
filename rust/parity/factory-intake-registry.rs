@@ -60,7 +60,7 @@ pub(super) struct StoredBoard {
     pub(super) key: String,
     position: i32,
     pub(super) revision: i32,
-    created_by: String,
+    pub(super) created_by: String,
     updated_by: String,
     pub(super) definition: Value,
 }
@@ -513,6 +513,19 @@ async fn version_row(
     sqlx::query_as("SELECT version, seeded_boards, applied_migrations \
                     FROM factory_board_definition_versions WHERE org_id = $1 AND factory_project_id = $2")
         .bind(scope.org).bind(scope.project).fetch_optional(connection).await
+}
+
+/// Unlike metrics, reading a Work definition does not require an unedited board
+/// or a project with no custom boards. It does require the stored migrations.
+pub(super) async fn work_definition_ready(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    Ok(version_row(&mut connection, Scope { org, project })
+        .await?
+        .is_some_and(|marker| marker.work_known() && marker.complete()))
 }
 
 async fn seed_work(pool: &PgPool, scope: Scope<'_>) -> Result<(), RegistryError> {

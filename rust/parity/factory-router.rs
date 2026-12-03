@@ -887,6 +887,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             any(boards_or_original).patch(factory_board_replace::handle),
         )
         .route(
+            "/web/factory/projects/{id}/boards/{board_key}/reset",
+            any(original::proxy).post(factory_board_replace::handle),
+        )
+        .route(
             "/web/factory/projects/{id}/work-items",
             any(work_items_or_original),
         )

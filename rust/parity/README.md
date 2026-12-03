@@ -307,6 +307,12 @@ revision validation, unchanged definitions with equivalent defaults, occupied ph
 the updated board and catalog, concurrency, audits, and rollback. Work edits, Review
 takeover, and some definition diagnostics still require the original.
 
+`replay-board-reset.sh` compares Work's reset on the original and Rust-only servers. It
+checks first-use seeding with Triage, the current Work default without Triage for new
+projects, and revision and audit changes even when the definition is identical. It
+also checks occupied phases, including cards implicitly on Work, and verifies that a
+late storage failure preserves the board, phases, version, and audit history.
+
 ### Whole-board and scoped work-item reads
 
 With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
