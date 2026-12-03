@@ -199,13 +199,13 @@ async fn custom_detail(
     )))
 }
 
-pub(super) async fn stored_skill_problems(
-    pool: &PgPool,
+pub(super) async fn stored_skill_problems<'c>(
+    connection: impl sqlx::Executor<'c, Database = sqlx::Postgres>,
     org: &str,
     project: &str,
     board: &BoardDefinition,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let skills = BoardSkills::load(pool, org, project, &board.phases).await?;
+    let skills = BoardSkills::load(connection, org, project, &board.phases).await?;
     let exists = |name: &str| skills.local_skill_exists(name);
     let mut ordered: Vec<_> = board.phases.iter().collect();
     ordered.sort_by_key(|phase| phase_order_key(&phase.key));
@@ -230,8 +230,8 @@ struct BoardSkills {
 }
 
 impl BoardSkills {
-    async fn load<'a>(
-        pool: &PgPool,
+    async fn load<'a, 'c>(
+        connection: impl sqlx::Executor<'c, Database = sqlx::Postgres>,
         org: &str,
         project: &str,
         phases: impl IntoIterator<Item = &'a PhaseProjection>,
@@ -250,7 +250,7 @@ impl BoardSkills {
         )
         .bind(org)
         .bind(project)
-        .fetch_all(pool)
+        .fetch_all(connection)
         .await?;
         Ok(Self {
             names: names.into_iter().collect(),

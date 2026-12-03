@@ -22,7 +22,39 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 ///
 /// Each issue is `expectedRevision: <message>`, joined by `"; "` as the vendor's `issueMessage` does.
 pub(super) fn parse_expected_revision(raw: Option<&str>) -> Result<i64, String> {
-    let number = js_number(raw);
+    expected_revision_number(js_number(raw))
+}
+
+/// `z.number().int().min(1)` over a JSON body, without query-string coercion.
+pub(super) fn parse_json_expected_revision(raw: Option<&serde_json::Value>) -> Result<i64, String> {
+    use serde_json::Value;
+
+    match raw {
+        Some(Value::Number(number)) => {
+            expected_revision_number(number.as_f64().unwrap_or(f64::NAN))
+        }
+        value => Err(format!(
+            "expectedRevision: Invalid input: expected number, received {}",
+            json_type(value)
+        )),
+    }
+}
+
+pub(super) fn json_type(raw: Option<&serde_json::Value>) -> &'static str {
+    use serde_json::Value;
+
+    match raw {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+fn expected_revision_number(number: f64) -> Result<i64, String> {
     let issue = |message: &str| format!("expectedRevision: {message}");
     if number.is_nan() {
         return Err(issue("Invalid input: expected number, received NaN"));

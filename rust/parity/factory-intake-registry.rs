@@ -288,7 +288,7 @@ pub(super) async fn registry_snapshot(
         }
         connection = pool.acquire().await?;
     }
-    let mut boards = load_boards(&mut connection, scope).await?;
+    let mut boards = load_boards(&mut connection, scope, None).await?;
     let own_review = boards
         .iter()
         .any(|board| board.key == REVIEW && !board.untouched_review());
@@ -340,6 +340,71 @@ pub(super) async fn create_custom_board(
     }
     tx.commit().await?;
     Ok(created)
+}
+
+/// Acquires the scoped board row before loading its phase definition. All native board
+/// definition writers take the same row lock before replacing or deleting these phases.
+pub(super) async fn lock_board_definition(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    key: &str,
+) -> Result<Option<StoredBoard>, RegistryError> {
+    let found = sqlx::query_scalar::<_, bool>(
+        "SELECT true FROM factory_boards \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3 FOR UPDATE",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(key)
+    .fetch_optional(&mut *connection)
+    .await?;
+    if found.is_none() {
+        return Ok(None);
+    }
+    Ok(load_boards(connection, Scope { org, project }, Some(key))
+        .await?
+        .pop())
+}
+
+/// Replaces a locked board in place and invalidates its project's definition cache.
+pub(super) async fn replace_locked_board(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    actor: &str,
+    board: &BoardDefinition,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE factory_boards SET name = $4, description = $5, updated_by = $6, \
+         revision = revision + 1, updated_at = date_trunc('milliseconds', statement_timestamp()) \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(&board.key)
+    .bind(&board.name)
+    .bind(&board.description)
+    .bind(actor)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(
+        "DELETE FROM factory_board_phases \
+         WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(&board.key)
+    .execute(&mut *connection)
+    .await?;
+    insert_phases(
+        connection,
+        Scope { org, project },
+        &board.key,
+        &board.phases,
+    )
+    .await?;
+    bump_definition_version(connection, org, project).await
 }
 
 pub(super) async fn bump_definition_version(
@@ -514,7 +579,7 @@ async fn apply_migrations(
         tx.commit().await?;
         return Ok(());
     }
-    let mut boards = load_boards(&mut tx, scope).await?;
+    let mut boards = load_boards(&mut tx, scope, None).await?;
     let settings: Option<(bool, bool)> = sqlx::query_as(
         "SELECT COALESCE(self_review_enabled, false), COALESCE(auto_run_enabled, false) \
          FROM factory_projects WHERE org_id = $1 AND id = $2::uuid",
@@ -621,6 +686,7 @@ async fn insert_phases(
 async fn load_boards(
     connection: &mut PgConnection,
     scope: Scope<'_>,
+    key: Option<&str>,
 ) -> Result<Vec<StoredBoard>, RegistryError> {
     let rows = sqlx::query("SELECT b.id::text AS id, b.board_key, b.position, b.revision, b.created_by, b.updated_by, \
          jsonb_build_object('key', b.board_key, 'name', b.name, 'description', b.description, 'phases', \
@@ -630,8 +696,8 @@ async fn load_boards(
             'nextPhases', next_phases, 'autoStart', auto_start, 'autoStartWhen', auto_start_when, \
             'exitTool', exit_tool, 'tools', tools, 'outcomes', outcomes) ORDER BY position) AS phases \
           FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = b.board_key) p ON true \
-         WHERE b.org_id = $1 AND b.factory_project_id = $2")
-        .bind(scope.org).bind(scope.project).fetch_all(connection).await?;
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND ($3::text IS NULL OR b.board_key = $3)")
+        .bind(scope.org).bind(scope.project).bind(key).fetch_all(connection).await?;
     let mut boards = rows
         .into_iter()
         .map(|row| {

@@ -138,6 +138,7 @@ cp rust/parity/factory-board-create.rs rust/app/src/units/factory_board_create.r
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
+cp rust/parity/factory-board-replace.rs rust/app/src/units/factory_board_replace.rs
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
@@ -300,6 +301,11 @@ rollback on a late version write. Rust-only mode owns supported deletions; compa
 every successful delete with the original. Review still requires the original.
 `SCARLETT_PARITY_COLD_BOARD_DELETES=yes` opts comparison mode into native read-only refusals.
 Without it, all comparison-mode board deletes use the original.
+
+`replay-board-replace.sh` compares local custom board edits with the original. It checks
+revision validation, unchanged definitions with equivalent defaults, occupied phases,
+the updated board and catalog, concurrency, audits, and rollback. Work edits, Review
+takeover, and some definition diagnostics still require the original.
 
 ### Whole-board and scoped work-item reads
 

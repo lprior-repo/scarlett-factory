@@ -14,6 +14,7 @@ mod factory_board_create;
 mod factory_board_cursors;
 mod factory_board_delete;
 mod factory_board_reads;
+mod factory_board_replace;
 mod factory_boards;
 mod factory_build_history;
 mod factory_card_activity_read;
@@ -883,7 +884,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/boards/{board_key}",
-            any(boards_or_original),
+            any(boards_or_original).patch(factory_board_replace::handle),
         )
         .route(
             "/web/factory/projects/{id}/work-items",
