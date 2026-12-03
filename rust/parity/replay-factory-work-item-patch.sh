@@ -109,6 +109,7 @@ SQL
 patch() {
     local mode=$1 label=$2 card=$3 body=$4 expected=$5 actual
     actual=$(curl -sS --max-time 10 -X PATCH -H "Origin: http://127.0.0.1:$port" \
+        --user-agent "scarlett-patch-replay/$label" \
         -H 'Accept: application/json' -H 'Content-Type: application/json' \
         --data-binary "$body" -o "$root/$mode.$label.body" -w '%{http_code}' \
         "http://127.0.0.1:$port/web/factory/work-items/$card")
@@ -127,7 +128,7 @@ SELECT jsonb_build_object(
         WHERE w.id IN ('71000000-0000-4000-8000-000000000011', '71000000-0000-4000-8000-000000000012')),
     'sources', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM factory_work_item_sources s
         WHERE s.id = '73000000-0000-4000-8000-000000000011'),
-    'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY a.ctid), '[]'::jsonb)
+    'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY to_jsonb(a)-'id'-'occurred_at'), '[]'::jsonb)
         FROM audit_events a WHERE a.org_id = 'local' AND a.factory_project_id = '$project'
             AND a.action = 'factory.work_item.updated'
             AND (a.targets::jsonb -> 0 ->> 'id') IN ('$manual', '$sourced'))
@@ -197,11 +198,13 @@ check_relations() {
         --slurpfile before "$root/$mode.parent-before.json" --slurpfile set "$root/$mode.parent-set.json" \
         --slurpfile same "$root/$mode.parent-repeat.json" --slurpfile clear "$root/$mode.parent-clear-repeat.json" \
         --slurpfile race "$root/$mode.parent-race.json" '
+      def audit($label): .audit[] | select(.context.userAgent == ("scarlett-patch-replay/" + $label));
       $before[0] as $i | $set[0] as $s | $same[0] as $n | $clear[0] as $c | $race[0] as $r |
       $s.cards[0].revision == $i.cards[0].revision + 1 and $s.cards[0].parent_board_item_id == $sourced and
       $s.cards[0].changed_at > $i.cards[0].changed_at and $s.cards[1] == $i.cards[1] and
-      $s.audit[-1].metadata.fields == ["parentWorkItemId"] and
-      ($n.audit | length) == ($s.audit | length) + 1 and $n.audit[-1] == $s.audit[-1] and
+      ($s | audit("parent-set") | .metadata.fields) == ["parentWorkItemId"] and
+      ($n.audit | length) == ($s.audit | length) + 1 and
+      ($n | audit("parent-repeat") | del(.context.userAgent)) == ($s | audit("parent-set") | del(.context.userAgent)) and
       $c.cards[0].revision == $s.cards[0].revision + 1 and $c.cards[0].parent_board_item_id == null and
       $r.work == $i.work and $r.sources == $i.sources and ($r.audit | length) == ($c.audit | length) + 1 and
       (if $left == "200" then
@@ -214,7 +217,7 @@ check_relations() {
 assignment_snapshot() {
     sql <<SQL
 SELECT jsonb_build_object('card', to_jsonb(b), 'work', to_jsonb(w),
-    'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY a.ctid), '[]'::jsonb)
+    'audit', (SELECT coalesce(jsonb_agg(to_jsonb(a)-'id'-'occurred_at' ORDER BY to_jsonb(a)-'id'-'occurred_at'), '[]'::jsonb)
         FROM audit_events a WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
         AND a.action = 'factory.work_item.updated' AND a.targets::jsonb -> 0 ->> 'id' = '$1'))
 FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id
@@ -329,7 +332,10 @@ for mode in original native; do
     cmp "$root/$mode.title.body" "$root/$mode.repeat.body"
     diff -u <(jq -c 'del(.audit)' "$root/$mode.title.json") <(jq -c 'del(.audit)' "$root/$mode.repeat.json")
     jq -e --slurpfile title "$root/$mode.title.json" \
-        '(.audit | length) == ($title[0].audit | length) + 1 and .audit[-1] == $title[0].audit[-1]' \
+        'def audit($label):
+            .audit[] | select(.context.userAgent == ("scarlett-patch-replay/" + $label)) | del(.context.userAgent);
+         (.audit | length) == ($title[0].audit | length) + 1 and
+         audit("repeat") == ($title[0] | audit("title"))' \
         "$root/$mode.repeat.json"
     patch "$mode" clear "$manual" '{"description":" \t "}' 200
     snapshot > "$root/$mode.clear.json"
@@ -355,7 +361,8 @@ for mode in original native; do
         --slurpfile title "$root/$mode.race-title.body" '
       $title[0].workItem.title == "Concurrent title" and
       $description[0].workItem.description == "Concurrent text" and
-      (.audit[-2:] | sort_by(.metadata.fields) | map([.metadata.fields[0], .targets[0].name])) ==
+      (.audit | map(select((.context.userAgent // "") | startswith("scarlett-patch-replay/race-"))) |
+       sort_by(.metadata.fields) | map([.metadata.fields[0], .targets[0].name])) ==
         [["description", $description[0].workItem.title], ["title", $title[0].workItem.title]]
     ' "$root/$mode.race.json"
     jq -en --slurpfile initial "$root/$mode.before.json" --slurpfile title "$root/$mode.title.json" \
@@ -372,7 +379,8 @@ for mode in original native; do
       $s.sources == $i.sources and $m.cards[0].sessions.planning == $i.cards[0].sessions.planning and
       $m.cards[0].sessions.execute == {sessionId:"new-session", branch:"feature", threadId:"new-thread", startedBy:"local"} and
       $m.cards[0].metadata == {keep:null, added:true, untouched:true, factoryPullRequestReconciliation:"open"} and
-      $m.audit[-1].metadata.fields == ["sessions", "metadata"] and $n.cards[0].metadata == null and
+      ($m.audit[] | select(.context.userAgent == "scarlett-patch-replay/merge") | .metadata.fields) ==
+        ["sessions", "metadata"] and $n.cards[0].metadata == null and
       $r.cards[0].revision == $n.cards[0].revision + 2 and $r.work[0].revision == $n.work[0].revision + 2 and
       $r.work[0].title == "Concurrent title" and $r.work[0].description == "Concurrent text"'
 done
@@ -391,7 +399,7 @@ for step in before title repeat clear source merge null rollback race; do
     # Either writer can go first. The per-mode audit target was checked against
     # the card seen by that request, including its title at the time.
     if [[ $step == race ]]; then
-        filter+=' | .audit |= (.[:-2] + (.[-2:] | sort_by(.metadata.fields) | .[0].targets[0] |= del(.name)))'
+        filter+=' | (.audit[] | select(.context.userAgent == "scarlett-patch-replay/race-description").targets[0]) |= del(.name) | .audit |= sort'
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
