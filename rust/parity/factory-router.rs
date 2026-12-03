@@ -950,10 +950,9 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             "/web/factory/projects/{id}/intake-routes/reorder",
             any(factory_intake_route_reorder::handle),
         )
-        // The reroute preview is not a single-rule read; keep its existing delegation.
         .route(
             "/web/factory/projects/{id}/intake-routes/reroute",
-            any(original::proxy),
+            any(factory_intake_order_routes::reroute),
         )
         .route(
             "/web/factory/projects/{id}/intake-routes/{route_id}",

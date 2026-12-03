@@ -13,7 +13,9 @@ use super::factory_audit_write;
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_routes::split_pending;
-use super::factory_intake_order_store::{arrival_kinds, forget_derived_order, lock_order};
+use super::factory_intake_order_store::{
+    arrival_kinds, forget_derived_order, lock_order, uses_intake_order,
+};
 use super::factory_intake_registry::registry;
 use super::factory_intake_route_edit_input::{Create, Patch, events_problem, parse, parse_create};
 use super::factory_intake_route_reorder::Moves;
@@ -244,19 +246,6 @@ async fn respond(
     Ok(json!({"intakeRoute":present_route(&boards, route)}))
 }
 
-async fn uses_intake_order(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
-    match std::env::var("FACTORY_INTAKE_EVALUATOR").as_deref() {
-        Ok("intake-order") => Ok(true),
-        Ok("route-list") => Ok(false),
-        _ => {
-            let evaluator: Option<Option<String>> = sqlx::query_scalar(
-                "SELECT intake_evaluator FROM factory_intake_route_locks WHERE org_id = $1 AND factory_project_id = $2",
-            ).bind(LOCAL).bind(project).fetch_optional(pool).await?;
-            Ok(evaluator.flatten().as_deref() == Some("intake-order"))
-        }
-    }
-}
-
 async fn check_target(
     pool: &PgPool,
     project: &str,
@@ -274,7 +263,7 @@ async fn check_target(
     if target.join && !old_target.join {
         return Ok(Err(Refusal::join_retired()));
     }
-    if uses_intake_order(pool, project).await? && target.board != old_target.board {
+    if uses_intake_order(pool, LOCAL, project).await? && target.board != old_target.board {
         return Ok(Err(Refusal::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "intake_route_board_fixed",

@@ -399,7 +399,17 @@ To check rule deletion in the same lab:
 bash rust/parity/replay-factory-intake-route-delete.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay checks that deleting a rule leaves other positions and revisions alone, preserves saved board order, and rejects stale revisions even when a rule changes while the delete is waiting. A missing rule on a new project does not create default rules. Chromium uses **Delete rule** and verifies the rule stays gone after reload. Rerouting, nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
+The replay checks that deleting a rule leaves other positions and revisions alone, preserves saved board order, and rejects stale revisions even when a rule changes while the delete is waiting. A missing rule on a new project does not create default rules. Chromium uses **Delete rule** and verifies the rule stays gone after reload. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
+
+### Factory intake reroute preview
+
+In the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-reroute.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The preview counts cards that would move without moving them. The replay distinguishes the saved and forced evaluators, includes cards older than the 200-card order comparison sample, and checks that cards already worked or without a matching rule stay put. It compares the board groups and database state with the original. Applying a reroute still uses the original.
 
 ### Absent integration status
 

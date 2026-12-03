@@ -1,4 +1,4 @@
-//! Scarlett's local Factory intake order read and edit.
+//! Scarlett's local Factory intake order and reroute preview.
 
 use std::collections::HashMap;
 
@@ -8,17 +8,22 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
 use super::factory_audit_write;
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
-use super::factory_intake_order_compare::{ArrivalRule, ArrivalTarget, compare};
+use super::factory_intake_order_compare::{
+    ArrivalRule, ArrivalTarget, compare, match_order, match_route_list, order_for,
+};
 use super::factory_intake_order_input::{OrderEdit, parse};
-use super::factory_intake_order_store::{read_order, set_evaluator, set_order};
-use super::factory_intake_registry::{RegisteredBoard, registry};
-use super::factory_intake_sample::{SampleError, sample};
+use super::factory_intake_order_store::{
+    forced_evaluator, read_order, set_evaluator, set_order, uses_intake_order,
+};
+use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
+use super::factory_intake_sample::{SampleError, sample, untouched_cards};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
 use super::{
@@ -63,6 +68,28 @@ pub(super) async fn handle(
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native intake order read error: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+pub(super) async fn reroute(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(project)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    match preview(&storage.pool, LOCAL, &project).await {
+        Ok(Some((status, body))) => native_json(status, body, request.headers()),
+        Ok(None) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native intake reroute preview error: {error}");
             original::proxy(State(original), request).await
         }
     }
@@ -212,6 +239,53 @@ pub(super) async fn split_pending(
     )
 }
 
+async fn preview(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
+    if !project_exists(pool, org, project).await? {
+        return Ok(Some((StatusCode::NOT_FOUND, not_found())));
+    }
+    if split_pending(pool, org, project).await? {
+        return Ok(None);
+    }
+    let snapshot = registry_snapshot(pool, org, project).await?;
+    let keeps_review = snapshot.keeps_review_placements();
+    let boards: Vec<_> = snapshot
+        .compile()
+        .into_iter()
+        .map(|board| board.arrival)
+        .collect();
+    ensure(pool, org, project).await?;
+    let routes = routes(pool, org, project).await?;
+    let order = if uses_intake_order(pool, org, project).await? {
+        let keys = boards
+            .iter()
+            .map(|board| board.id.clone())
+            .collect::<Vec<_>>();
+        let mut stored = read_order(pool, org, project, &keys).await?.board_keys;
+        stored.retain(|key| keys.contains(key));
+        Some(order_for(&routes, &stored, &boards))
+    } else {
+        None
+    };
+    let mut counts = IndexMap::<(&str, &str), usize>::new();
+    let mut total = 0;
+    untouched_cards(pool, org, project, &boards, keeps_review, |from, facts| {
+        let destination = match order.as_deref() {
+            Some(order) => match_order(&routes, order, &boards, &facts),
+            None => match_route_list(&routes, &boards, &facts),
+        };
+        if let Some(to) = destination.filter(|to| *to != from) {
+            *counts.entry((from, to)).or_default() += 1;
+            total += 1;
+        }
+    })
+    .await?;
+    let moves = counts
+        .into_iter()
+        .map(|((from, to), count)| json!({"fromBoard":from,"toBoard":to,"count":count}))
+        .collect::<Vec<_>>();
+    Ok(Some((StatusCode::OK, json!({"total":total,"moves":moves}))))
+}
+
 async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
     if !project_exists(pool, org, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
@@ -256,12 +330,7 @@ async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, O
                 .map(|name| json!({"boardKey":key,"name":name}))
         })
         .collect();
-    let forced = match std::env::var("FACTORY_INTAKE_EVALUATOR").as_deref() {
-        Ok("route-list") => Some("route-list"),
-        Ok("intake-order") => Some("intake-order"),
-        _ => None,
-    };
-    let (evaluator, source) = if let Some(forced) = forced {
+    let (evaluator, source) = if let Some(forced) = forced_evaluator() {
         (forced, "env")
     } else if let Some(project_evaluator) = stored.project_evaluator.as_deref() {
         (

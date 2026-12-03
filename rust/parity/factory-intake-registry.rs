@@ -230,6 +230,41 @@ pub(super) struct RegistrySnapshot {
     pub(super) prepared: bool,
 }
 
+impl RegistrySnapshot {
+    /// A project can own the Review key even if its definition fails compilation.
+    pub(super) fn keeps_review_placements(&self) -> bool {
+        self.retired_review_in_use || self.stored.iter().any(|board| board.key == REVIEW)
+    }
+
+    pub(super) fn compile(self) -> Vec<RegisteredBoard> {
+        let mut result = Vec::with_capacity(
+            self.stored.len()
+                + usize::from(self.work.is_some())
+                + usize::from(self.retired_review_in_use),
+        );
+        if let Some(board) = self.work.and_then(compile_board) {
+            result.push(board);
+        }
+        if self.retired_review_in_use {
+            result.push(RegisteredBoard {
+                name: "Review".to_owned(),
+                arrival: ArrivalBoard {
+                    id: REVIEW.to_owned(),
+                    initial_phase: "intake".to_owned(),
+                    phase_kinds: REVIEW_PHASES
+                        .into_iter()
+                        .filter_map(|(key, _, kind)| Some((key.to_owned(), phase_kind(kind)?)))
+                        .collect(),
+                    build: None,
+                    pull_request_review: Some(REVIEW.to_owned()),
+                },
+            });
+        }
+        result.extend(self.stored.into_iter().filter_map(compile_board));
+        result
+    }
+}
+
 pub(super) async fn registry_snapshot(
     pool: &PgPool,
     org: &str,
@@ -275,32 +310,7 @@ pub(super) async fn registry(
     org: &str,
     project: &str,
 ) -> Result<Vec<RegisteredBoard>, RegistryError> {
-    let snapshot = registry_snapshot(pool, org, project).await?;
-    let mut result = Vec::with_capacity(
-        snapshot.stored.len()
-            + usize::from(snapshot.work.is_some())
-            + usize::from(snapshot.retired_review_in_use),
-    );
-    if let Some(board) = snapshot.work.and_then(compile_board) {
-        result.push(board);
-    }
-    if snapshot.retired_review_in_use {
-        result.push(RegisteredBoard {
-            name: "Review".to_owned(),
-            arrival: ArrivalBoard {
-                id: REVIEW.to_owned(),
-                initial_phase: "intake".to_owned(),
-                phase_kinds: REVIEW_PHASES
-                    .into_iter()
-                    .filter_map(|(key, _, kind)| Some((key.to_owned(), phase_kind(kind)?)))
-                    .collect(),
-                build: None,
-                pull_request_review: Some(REVIEW.to_owned()),
-            },
-        });
-    }
-    result.extend(snapshot.stored.into_iter().filter_map(compile_board));
-    Ok(result)
+    Ok(registry_snapshot(pool, org, project).await?.compile())
 }
 
 fn phase_kind(kind: &str) -> Option<PhaseKind> {

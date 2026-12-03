@@ -21,6 +21,32 @@ pub(super) struct StoredOrder {
     pub(super) project_evaluator: Option<String>,
 }
 
+pub(super) fn forced_evaluator() -> Option<&'static str> {
+    match std::env::var("FACTORY_INTAKE_EVALUATOR").as_deref() {
+        Ok("route-list") => Some("route-list"),
+        Ok("intake-order") => Some("intake-order"),
+        _ => None,
+    }
+}
+
+pub(super) async fn uses_intake_order(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
+    if let Some(evaluator) = forced_evaluator() {
+        return Ok(evaluator == "intake-order");
+    }
+    let evaluator: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT intake_evaluator FROM factory_intake_route_locks WHERE org_id = $1 AND factory_project_id = $2",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_optional(pool)
+    .await?;
+    Ok(evaluator.flatten().as_deref() == Some("intake-order"))
+}
+
 pub(super) struct LockRow {
     intake_order: Option<Value>,
     origin: Option<String>,

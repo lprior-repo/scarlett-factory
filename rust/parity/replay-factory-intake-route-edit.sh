@@ -222,11 +222,11 @@ curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/original-rerout
 exercise "$proof/original"
 stop_server
 prepare
-serve "$proof/comparison.log" "$candidate"
-curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/comparison-reroute.json"
+serve "$proof/preview.log" "$native"
+curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/native-reroute.json"
 stop_server
-diff -u -- "$proof/original-reroute.json" "$proof/comparison-reroute.json"
-printf 'PASS reroute preview still reaches the original in comparison mode\n'
+diff -u -- "$proof/original-reroute.json" "$proof/native-reroute.json"
+printf 'PASS reroute preview matched in native-only mode\n'
 prepare
 serve "$proof/native.log" "$native"
 exercise "$proof/native"

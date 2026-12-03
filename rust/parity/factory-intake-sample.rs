@@ -1,17 +1,17 @@
-//! Bounded native sample for `compareIntakeOrder`: the first 200 `listShared` cards,
-//! normalized through Scarlett's existing `card_wire` adapter, then projected through
-//! `boards/card-facts.js`. Call only after the caller's migration/readiness gate.
+//! Shared card facts for intake order comparison and reroute preview.
+//! Call only after the caller's migration/readiness gate.
 //!
 //! Oracle trace: `listShared` -> `#listCached` -> `#listWithOps` reads every board item in
 //! `(org_id, factory_project_id)` ordered `created_at DESC, id DESC`; it has no status,
-//! board, source, or group filter. `compareIntakeOrder` takes `.slice(0, 200)` before facts.
-//! The query below is equivalent for healthy split storage and deliberately materializes
-//! only that prefix. Missing cross-table rows are refused instead of becoming valid facts.
+//! board, source, or group filter. Order comparison takes the first 200 cards; preview
+//! streams every untouched card in that order. Both reject missing split work-item rows.
 
+use futures_util::TryStreamExt;
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
 use thiserror::Error;
 
+use super::factory_intake_order_compare::ArrivalBoard;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 const INCOMPLETE_SCOPE_SQL: &str = "SELECT EXISTS (\
@@ -19,14 +19,29 @@ const INCOMPLETE_SCOPE_SQL: &str = "SELECT EXISTS (\
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL)";
-const SAMPLE_SQL: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
-    (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
-        FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
-    FROM factory_board_items b \
-    JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-    ORDER BY b.created_at DESC, b.id DESC LIMIT 200";
+macro_rules! shared_cards_sql {
+    ($filter:literal, $limit:literal) => {
+        concat!(
+            "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
+             (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
+              FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources \
+             FROM factory_board_items b \
+             JOIN factory_work_items w ON w.id::text = b.work_item_id \
+                 AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
+             WHERE b.org_id = $1 AND b.factory_project_id = $2 ",
+            $filter,
+            " ORDER BY b.created_at DESC, b.id DESC ",
+            $limit
+        )
+    };
+}
+
+const SAMPLE_SQL: &str = shared_cards_sql!("", "LIMIT 200");
+const UNTOUCHED_SQL: &str = shared_cards_sql!(
+    "AND jsonb_array_length(b.stages) = 1 AND b.sessions = '{}'::jsonb",
+    ""
+);
+
 #[derive(Debug, Error)]
 pub(super) enum SampleError {
     #[error(transparent)]
@@ -45,14 +60,7 @@ pub(super) async fn sample(
     org: &str,
     project: &str,
 ) -> Result<Vec<Map<String, Value>>, SampleError> {
-    let incomplete: bool = sqlx::query_scalar(INCOMPLETE_SCOPE_SQL)
-        .bind(org)
-        .bind(project)
-        .fetch_one(pool)
-        .await?;
-    if incomplete {
-        return Err(SampleError::IncompleteScope);
-    }
+    check_scope(pool, org, project).await?;
     let rows = sqlx::query(SAMPLE_SQL)
         .bind(org)
         .bind(project)
@@ -69,6 +77,75 @@ pub(super) async fn sample(
         })
         .collect()
 }
+
+/// Visit cards still at the start of their current board, in shared-list order.
+pub(super) async fn untouched_cards<'a>(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    boards: &'a [ArrivalBoard],
+    keeps_review: bool,
+    mut visit: impl FnMut(&'a str, Map<String, Value>),
+) -> Result<(), SampleError> {
+    check_scope(pool, org, project).await?;
+    let mut rows = sqlx::query(UNTOUCHED_SQL)
+        .bind(org)
+        .bind(project)
+        .fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        let board: Value = row.try_get("board")?;
+        let sources: Value = row.try_get("sources")?;
+        let sources = sources.as_array().ok_or(SampleError::Shape)?;
+        let stored_board = board.get("board").and_then(Value::as_str);
+        let aliases_review = (stored_board == Some("review") && !keeps_review)
+            || boardless_pull_request(stored_board, sources);
+        let effective_board = if aliases_review {
+            "work"
+        } else {
+            stored_board.unwrap_or("work")
+        };
+        let Some(current) = boards.iter().find(|board| board.id == effective_board) else {
+            continue;
+        };
+        let phase = board["stages"][0].as_str().ok_or(SampleError::Shape)?;
+        let phase = if aliases_review && phase == "review" {
+            "pr-review"
+        } else {
+            phase
+        };
+        if phase == current.initial_phase {
+            let work: Value = row.try_get("work")?;
+            let card = card_wire_for_facts(&board, &work, sources)?;
+            visit(&current.id, card_rule_facts(&card)?);
+        }
+    }
+    Ok(())
+}
+
+async fn check_scope(pool: &PgPool, org: &str, project: &str) -> Result<(), SampleError> {
+    let incomplete: bool = sqlx::query_scalar(INCOMPLETE_SCOPE_SQL)
+        .bind(org)
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+    if incomplete {
+        Err(SampleError::IncompleteScope)
+    } else {
+        Ok(())
+    }
+}
+
+fn boardless_pull_request(board: Option<&str>, sources: &[Value]) -> bool {
+    board.is_none()
+        && sources
+            .iter()
+            .find(|source| source.get("role").and_then(Value::as_str) != Some("attached"))
+            .or_else(|| sources.first())
+            .and_then(|source| source.get("source_type"))
+            .and_then(Value::as_str)
+            == Some("pull-request")
+}
+
 /// Board is not an intake fact. Let the shared adapter normalize legacy review and
 /// boardless pull-request rows while neutralizing only its unrelated placement guard.
 fn card_wire_for_facts(
@@ -77,16 +154,7 @@ fn card_wire_for_facts(
     sources: &[Value],
 ) -> Result<Value, CardWireError> {
     let board_kind = board.get("board").and_then(Value::as_str);
-    let primary = sources
-        .iter()
-        .find(|source| source.get("role").and_then(Value::as_str) != Some("attached"))
-        .or_else(|| sources.first());
-    let boardless_pull_request = board_kind.is_none()
-        && primary
-            .and_then(|source| source.get("source_type"))
-            .and_then(Value::as_str)
-            == Some("pull-request");
-    if board_kind != Some("review") && !boardless_pull_request {
+    if board_kind != Some("review") && !boardless_pull_request(board_kind, sources) {
         return card_wire(board, work, sources);
     }
 

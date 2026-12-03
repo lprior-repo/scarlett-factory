@@ -142,11 +142,8 @@ fn resolve_route_list<'a>(
     boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
 ) -> Placement<'a> {
-    if let Some(route) = routes
-        .iter()
-        .find(|route| route_places(route, facts, boards))
-    {
-        return Placement::Board(&route.target.board_key);
+    if let Some(board) = match_route_list(routes, boards, facts) {
+        return Placement::Board(board);
     }
     boards
         .iter()
@@ -155,30 +152,45 @@ fn resolve_route_list<'a>(
         .map_or(Placement::NotRouted, |board| Placement::Board(&board.id))
 }
 
+/// An explicit route-list match, without the default board used for new arrivals.
+pub(super) fn match_route_list<'a>(
+    routes: &'a [ArrivalRule],
+    boards: &[ArrivalBoard],
+    facts: &Map<String, Value>,
+) -> Option<&'a str> {
+    routes
+        .iter()
+        .find(|route| route_places(route, facts, boards))
+        .map(|route| route.target.board_key.as_str())
+}
+
 fn resolve_order<'a>(
     routes: &'a [ArrivalRule],
     order: &[&str],
     boards: &'a [ArrivalBoard],
     facts: &Map<String, Value>,
 ) -> Placement<'a> {
-    let ordered = order
-        .iter()
-        .filter_map(|key| boards.iter().find(|board| board.id.as_str() == *key))
-        .find_map(|board| {
-            routes
-                .iter()
-                .find(|route| {
-                    route.target.board_key == board.id && route_places(route, facts, boards)
-                })
-                .map(|_| Placement::Board(&board.id))
-        });
-    match ordered {
-        Some(placement) => placement,
-        None => Placement::NotRouted,
-    }
+    match_order(routes, order, boards, facts).map_or(Placement::NotRouted, Placement::Board)
 }
 
-fn order_for<'a>(
+pub(super) fn match_order<'a>(
+    routes: &[ArrivalRule],
+    order: &[&str],
+    boards: &'a [ArrivalBoard],
+    facts: &Map<String, Value>,
+) -> Option<&'a str> {
+    order
+        .iter()
+        .filter_map(|key| boards.iter().find(|board| board.id.as_str() == *key))
+        .find(|board| {
+            routes.iter().any(|route| {
+                route.target.board_key == board.id && route_places(route, facts, boards)
+            })
+        })
+        .map(|board| board.id.as_str())
+}
+
+pub(super) fn order_for<'a>(
     routes: &'a [ArrivalRule],
     order: &[String],
     boards: &'a [ArrivalBoard],
