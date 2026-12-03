@@ -147,6 +147,7 @@ for mode in original native; do
     wait "$race_title"
     wait "$race_description"
     snapshot > "$root/$mode.race.json"
+    python3 "$source_dir/factory-feed-checks.py" "$port"
     stop
     jq -e --slurpfile description "$root/$mode.race-description.body" \
         --slurpfile title "$root/$mode.race-title.body" '
@@ -187,4 +188,4 @@ for step in before title repeat clear source merge null rollback race; do
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
-printf 'Matched ordered local PATCH responses, split-row and audit changes, concurrency, and rollback.\n'
+printf 'Matched local PATCH responses, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'

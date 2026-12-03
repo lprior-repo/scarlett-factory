@@ -63,6 +63,8 @@ The 66-key total excludes separately registered routes, including auth, OAuth, p
 
 The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches nine refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It does not cover changes to parents, board assignments, or source-owned metadata.
 
+The same replay verifies the local feed stream and board-cache invalidation for native card edits. Move events, other writers, and cross-process delivery still require the original broker.
+
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.
 
 The [decision list replay](parity/README.md#factory-decision-list) matched 16 cases with zero fallback in native-only mode. The [dismissal replay](parity/README.md#factory-decision-dismissal) matched six refusal cases and compared successful dismissals, audit and receipt effects, and atomic rollback against the original. Both cover migrated Work projects, not legacy Review projections or a live dispatcher.

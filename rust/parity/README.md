@@ -169,6 +169,7 @@ cp rust/parity/factory-skill-write-routes.rs rust/app/src/units/factory_skill_wr
 cp rust/parity/factory-skill-write-validation.rs rust/app/src/units/factory_skill_write_validation.rs
 cp rust/parity/factory-skill-yaml.rs rust/app/src/units/factory_skill_yaml.rs
 cp -r rust/parity/factory-skill-originals-assets rust/app/src/units/
+cp rust/parity/factory-feed-events.rs rust/app/src/units/factory_feed_events.rs
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
@@ -298,7 +299,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay covers refusal precedence, card versus work-row identity, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It compares PostgreSQL effects and audits, including an unchanged card on a repeated request, concurrent updates, and a forced rollback between the split rows. Nonlocal authorization, legacy projections, parent changes, board assignment, source-owned metadata writes, and live feed delivery are outside this replay.
+The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay covers refusal precedence, card versus work-row identity, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It compares PostgreSQL effects and audits, including an unchanged card on a repeated request, concurrent updates, and a forced rollback between the split rows. It also opens the same project's `GET /web/factory/projects/:id/feed-events` stream on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy projections, parent changes, board assignment, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
 
 ### Factory run queue
 

@@ -25,6 +25,7 @@ mod factory_decision_query;
 mod factory_disabled_integrations;
 mod factory_environment;
 mod factory_features;
+mod factory_feed_events;
 mod factory_filter_options;
 mod factory_health;
 mod factory_http_snapshot;
@@ -854,6 +855,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/factory/skills", any(factory_skill_catalog::handle))
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
+        .route(
+            "/web/factory/projects/{id}/feed-events",
+            any(factory_feed_events::handle),
+        )
         .route("/web/factory/projects/{id}/audit", any(audit_or_original))
         .route(
             "/web/factory/projects/{id}/skills",
@@ -961,6 +966,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             any(metrics_or_original),
         )
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
+        .layer(Extension(Arc::new(factory_feed_events::Feed::default())))
         .layer(Extension(projects))
         .fallback(original::proxy)
 }

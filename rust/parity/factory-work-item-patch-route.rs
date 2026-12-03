@@ -1,5 +1,7 @@
 //! Local non-stage work-item edits in the native-only Factory profile.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
@@ -11,6 +13,7 @@ use sqlx::PgPool;
 use crate::original::{self, Original};
 
 use super::factory_audit_write;
+use super::factory_feed_events::Feed;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_patch_input::{FIELDS, parse};
 use super::factory_work_item_patch_store::{Outcome, patch};
@@ -22,6 +25,7 @@ const BODY_LIMIT: usize = 4_718_592;
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -59,7 +63,14 @@ pub(super) async fn handle(
         return reply(StatusCode::BAD_REQUEST, "invalid_work_item_patch");
     };
     match patch(&storage.pool, LOCAL, LOCAL, &id, &input).await {
-        Ok(Outcome::Updated { item, project }) => {
+        Ok(Outcome::Updated {
+            item,
+            project,
+            changed,
+        }) => {
+            if changed {
+                feed.touch(&project);
+            }
             audit(&storage.pool, &project, &item, &input, &parts.headers).await;
             native_json(StatusCode::OK, json!({"workItem":item}), &parts.headers)
         }

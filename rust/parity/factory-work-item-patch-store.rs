@@ -16,7 +16,11 @@ pub(super) enum Error {
 }
 
 pub(super) enum Outcome {
-    Updated { item: Value, project: String },
+    Updated {
+        item: Value,
+        project: String,
+        changed: bool,
+    },
     NotFound,
     GovernedTransition,
     BoardAlreadyAssigned,
@@ -157,7 +161,8 @@ pub(super) async fn patch(
         .await?;
     }
     // A semantic no-op returns the current card; the route still audits the request.
-    let board: Value = if board_changed || wrote_work {
+    let changed = board_changed || wrote_work;
+    let board: Value = if changed {
         sqlx::query_scalar(
             "UPDATE factory_board_items b SET \
          sessions = COALESCE($3, sessions), \
@@ -183,7 +188,26 @@ pub(super) async fn patch(
 
     let item = card_wire(&board, &work, &sources)?;
     tx.commit().await?;
-    Ok(Outcome::Updated { item, project })
+    if changed {
+        // The original bumps the opaque board version only after the card
+        // transaction commits, then signals its feed listeners.
+        sqlx::query(
+            "INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at) \
+             VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
+                     date_trunc('milliseconds', clock_timestamp())) \
+             ON CONFLICT (org_id, factory_project_id) DO UPDATE \
+                 SET version = excluded.version, updated_at = excluded.updated_at",
+        )
+        .bind(org)
+        .bind(&project)
+        .execute(pool)
+        .await?;
+    }
+    Ok(Outcome::Updated {
+        item,
+        project,
+        changed,
+    })
 }
 
 fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<Value> {
