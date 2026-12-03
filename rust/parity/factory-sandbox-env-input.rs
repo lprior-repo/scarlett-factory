@@ -61,7 +61,7 @@ impl AppliesTo {
 }
 
 pub(super) fn name_error(name: &str) -> Option<&'static str> {
-    if name.encode_utf16().take(MAX_NAME + 1).count() > MAX_NAME {
+    if name.chars().take(MAX_NAME + 1).count() > MAX_NAME {
         return Some("Use at most 128 characters.");
     }
     let mut bytes = name.bytes();
@@ -129,7 +129,7 @@ pub(super) fn parse(value: &Value, set: bool) -> Result<(Option<&str>, AppliesTo
                 json_kind(value)
             ));
         };
-        if text.encode_utf16().take(MAX_VALUE + 1).count() > MAX_VALUE {
+        if text.chars().take(MAX_VALUE + 1).count() > MAX_VALUE {
             return Err("Too big: expected string to have <=32768 characters".to_owned());
         }
         if text.contains('\0') {
@@ -228,13 +228,17 @@ mod tests {
             name_error(&"Z".repeat(129)),
             Some("Use at most 128 characters.")
         );
+        assert_eq!(
+            name_error(&format!("{}🦀", "Z".repeat(MAX_NAME - 1))),
+            Some("Use letters, digits and underscores, not starting with a digit.")
+        );
     }
 
     #[test]
-    fn set_checks_utf16_and_reports_the_first_issue() {
-        let allowed = json!({"value":"😀".repeat(16_384),"appliesTo":"build"});
+    fn set_counts_code_points_and_reports_the_first_issue() {
+        let allowed = json!({"value":"😀".repeat(MAX_VALUE),"appliesTo":"build"});
         assert_eq!(parse(&allowed, true).map(|(_, a)| a), Ok(AppliesTo::Build));
-        let long = json!({"value":"😀".repeat(16_385),"appliesTo":"wrong"});
+        let long = json!({"value":"😀".repeat(MAX_VALUE + 1),"appliesTo":"wrong"});
         assert_eq!(
             parse(&long, true),
             Err("Too big: expected string to have <=32768 characters".to_owned())

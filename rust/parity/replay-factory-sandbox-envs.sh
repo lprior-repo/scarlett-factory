@@ -147,6 +147,27 @@ check_secret() {
 patch_applies() {
     http 200 PATCH "/$name" -H 'Content-Type: application/json' -d "{\"appliesTo\":\"$1\",\"value\":\"not a replacement\"}"
 }
+unicode_boundary() {
+    local request="$recording/unicode.json" previous invalid_name
+    jq -cn '{value: ("🦀" * 32768), appliesTo:"runtime"}' > "$request"
+    http 200 PUT "/$name" -H 'Content-Type: application/json' --data-binary "@$request"
+    metadata "$mode" runtime
+    revision runtime
+    previous=$(stored)
+    [[ $previous == mastra:factory-secret:v1:* ]]
+
+    jq -cn '{value: ("🦀" * 32769), appliesTo:"runtime"}' > "$request"
+    http 400 PUT "/$name" -H 'Content-Type: application/json' --data-binary "@$request"
+    jq -e '. == {error:"invalid_sandbox_env", message:"Too big: expected string to have <=32768 characters"}' "$request_body" >/dev/null
+    [[ $(stored) == "$previous" ]]
+    revision unchanged
+    rm -- "$request"
+
+    printf -v invalid_name 'Z%.0s' {1..127}
+    http 400 PUT "/${invalid_name}%F0%9F%A6%80" -H 'Content-Type: application/json' -d '{}'
+    jq -e --arg name "${invalid_name}🦀" '. == {error:"invalid_name",
+        message: ($name + ": Use letters, digits and underscores, not starting with a digit.")}' "$request_body" >/dev/null
+}
 exercise() {
     local mode=$1 revision_id= build_id= initial sealed second
     local secret='synthetic "quoted" value 🔒' replacement='another synthetic value'
@@ -197,6 +218,7 @@ exercise() {
         and .context == {location:"127.0.0.1",userAgent:"scarlett-sandbox-parity"})
         and [.[].action] == (["set","set","set","updated","updated","updated","updated","deleted"] | map("factory.sandbox_env." + .))
         and [.[].metadata.appliesTo] == ["runtime","runtime","both","build","build","runtime","both",null]' "$recording/$mode.audit.jsonl" >/dev/null
+    unicode_boundary
     stop
 }
 trap 'stop; cleanup_lifecycle' EXIT
@@ -237,4 +259,4 @@ jq -e '.error == "invalid_name"' "$request_body" >/dev/null
 http 404 DELETE "/$name"
 jq -e '.error == "Variable not found"' "$request_body" >/dev/null
 stop
-printf '21 original/native HTTP cases matched; encrypted CRUD, revisions, audit, rollback, and no-key refusals passed.\n'
+printf '21 original/native HTTP cases matched; encrypted CRUD, Unicode limits, revisions, audit, rollback, and no-key refusals passed.\n'
