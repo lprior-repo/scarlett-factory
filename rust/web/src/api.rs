@@ -84,7 +84,10 @@ pub(super) async fn features() -> Result<Features, ApiError> {
     get("/web/config/features").await
 }
 
-async fn post<T: DeserializeOwned>(url: &str, data: &impl Serialize) -> Result<T, ApiError> {
+pub(super) async fn post<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+) -> Result<T, ApiError> {
     decode(
         Request::post(url)
             .header("accept", "application/json")

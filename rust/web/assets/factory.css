@@ -137,6 +137,27 @@ button:disabled { opacity: .55; }
   background: var(--panel); border-radius: .25rem;
 }
 .intake-order-status p { margin: 0; }
+.intake-tester {
+  max-inline-size: 48rem;
+  margin-block: .75rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: .6rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.intake-tester summary { cursor: pointer; font-weight: 650; }
+.intake-test-subject { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
+.intake-test-subject input { flex: 1 1 15rem; min-inline-size: 0; }
+.intake-test-result h2, .intake-test-result h3, .intake-test-result h4 { margin: .75rem 0 .25rem; }
+.intake-test-result p { margin: .25rem 0; }
+.intake-test-placement { font-weight: 650; color: var(--accent); }
+.intake-test-board, .intake-test-card { border-block-start: 1px solid var(--rule); margin-block-start: .5rem; }
+.intake-test-rule { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; padding-block: .25rem; }
+.intake-test-trial { border-block-start: 1px solid var(--rule); margin-block-start: .75rem; padding-block-start: .75rem; }
+.intake-test-trial form { margin-block-start: .5rem; }
+.intake-test-changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
+.intake-test-changes label { display: grid; gap: .25rem; }
 .intake-history { display: grid; gap: .75rem; max-inline-size: 48rem; margin-block-start: 1.5rem; }
 .intake-history details { padding: .75rem 1rem; border: 1px solid var(--rule); border-radius: .6rem; background: var(--panel); overflow-wrap: anywhere; }
 .intake-history summary { cursor: pointer; font-weight: 650; }

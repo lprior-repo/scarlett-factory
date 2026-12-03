@@ -11,6 +11,8 @@ mod factory_switcher;
 mod feed;
 mod intake;
 mod intake_history;
+mod intake_test;
+mod intake_test_result;
 mod knowledge;
 mod models;
 mod overview;
@@ -41,15 +43,19 @@ enum Route {
         board_id: String,
         item: Option<String>,
     },
-    #[route("/factories/:project_id/work/intake#:fragment")]
+    #[route("/factories/:project_id/work/intake?:test&:rule#:fragment")]
     WorkIntake {
         project_id: String,
+        test: Option<String>,
+        rule: Option<String>,
         fragment: String,
     },
-    #[route("/factories/:project_id/boards/:board_id/intake#:fragment")]
+    #[route("/factories/:project_id/boards/:board_id/intake?:test&:rule#:fragment")]
     CustomIntake {
         project_id: String,
         board_id: String,
+        test: Option<String>,
+        rule: Option<String>,
         fragment: String,
     },
     #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
@@ -228,17 +234,28 @@ fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
 }
 
 #[component]
-fn WorkIntake(project_id: String, fragment: String) -> Element {
-    rsx! { CustomIntake { project_id, board_id: "work".to_string(), fragment } }
+fn WorkIntake(
+    project_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Element {
+    rsx! { CustomIntake { project_id, board_id: "work".to_string(), test, rule, fragment } }
 }
 
 #[component]
-fn CustomIntake(project_id: String, board_id: String, fragment: String) -> Element {
+fn CustomIntake(
+    project_id: String,
+    board_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Element {
     let child = rsx! {
         intake::IntakePage {
             project_id: project_id.clone(),
             board_id: board_id.clone(),
-            show_not_routed: fragment == intake_history::NOT_ROUTED_ANCHOR,
+            test, rule, fragment,
         }
     };
     rsx! { FactoryShell { project_id, active: board_id, child } }
@@ -303,16 +320,30 @@ fn UserSession(project_id: String, thread_id: String) -> Element {
 }
 
 fn intake_route(project_id: &str, board_id: &str) -> Route {
+    intake_focus(project_id, board_id, None, None, String::new())
+}
+
+fn intake_focus(
+    project_id: &str,
+    board_id: &str,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Route {
     if board_id == "work" {
         Route::WorkIntake {
             project_id: project_id.to_owned(),
-            fragment: String::new(),
+            test,
+            rule,
+            fragment,
         }
     } else {
         Route::CustomIntake {
             project_id: project_id.to_owned(),
             board_id: board_id.to_owned(),
-            fragment: String::new(),
+            test,
+            rule,
+            fragment,
         }
     }
 }

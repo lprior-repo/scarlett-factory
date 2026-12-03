@@ -1,4 +1,4 @@
-//! Read-only intake history shown at the end of a project's routing order.
+//! Intake history and links to test items that were not routed.
 
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -40,17 +40,21 @@ struct Skipped {
 }
 
 #[component]
-pub(super) fn IntakeHistory(project_id: String, show_not_routed: bool) -> Element {
+pub(super) fn IntakeHistory(
+    project_id: String,
+    show_not_routed: bool,
+    on_test: EventHandler<String>,
+) -> Element {
     rsx! {
         section { class: "intake-history", aria_label: "Intake history",
-            NotRoutedList { project_id: project_id.clone(), expanded: show_not_routed }
+            NotRoutedList { project_id: project_id.clone(), expanded: show_not_routed, on_test }
             SkippedList { project_id }
         }
     }
 }
 
 #[component]
-fn NotRoutedList(project_id: String, expanded: bool) -> Element {
+fn NotRoutedList(project_id: String, expanded: bool, on_test: EventHandler<String>) -> Element {
     let path = format!("{}/intake/not-routed", api::project_path(&project_id));
     let first = use_resource({
         let path = path.clone();
@@ -79,7 +83,16 @@ fn NotRoutedList(project_id: String, expanded: bool) -> Element {
                         } else {
                             ul { class: "intake-history-list", aria_label: "Items not routed",
                                 for item in std::iter::once(initial).chain(more.iter()).flat_map(|page| &page.not_routed) {
-                                    li { key: "{item.id}", {decision(item, false)} }
+                                    li { key: "{item.id}",
+                                        {decision(item, false)}
+                                        button { r#type: "button",
+                                            onclick: {
+                                                let id = item.id.clone();
+                                                move |_| on_test.call(id.clone())
+                                            },
+                                            "Why?"
+                                        }
+                                    }
                                 }
                             }
                         }

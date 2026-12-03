@@ -63,13 +63,13 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 5 | 2 |
-| Intake | 15 | 12 | 3 |
+| Intake | 15 | 14 | 1 |
 | Work items and sessions | 12 | 6 | 6 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **47** | **19** |
+| **Total** | **66** | **49** | **17** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -90,6 +90,8 @@ The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 na
 The [intake replays](parity/README.md#factory-intake-order) cover native order reads and updates, rule lists, reordering, individual rule changes, and reroute preview and apply. PostgreSQL checks persisted rule state and audits, plus card placement, conflicts, and decision retirement on reroute. Chromium exercises board order, rule order, and rule creation, editing, and deletion through native requests, with changes visible after reload. Nonlocal authorization still requires the original.
 
 The [intake dry-run replay](parity/README.md#factory-intake-dry-run) covers saved rules and unsaved drafts, the newest 200 outside items, recent filing counts, and why matching rules lost to an earlier board. The [single-item tester](parity/README.md#factory-intake-test) also replays stored card events and evaluates a trial event without saving it. Both compare initialization for a cold project without filing cards or writing decisions or audits. Fresh provider lookup and **Route again** are separate.
+
+The [intake history replay](parity/README.md#factory-intake-history) covers the two exception-list reads: oldest-first unresolved items and the 30-day skipped-rule summaries. **Route again** is the remaining central intake key without a native branch.
 
 The [board catalog replay](parity/README.md#factory-board-catalog-and-stored-definitions) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. Separate replays compare ordinary custom board creation, revision-checked edits, and removal with the original, including persisted phases, revisions, rollback and audits. Work edits, Review takeover, reset, and the board-phase endpoint still require the original.
 

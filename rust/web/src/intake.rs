@@ -14,7 +14,7 @@ use serde::{
 use crate::{
     ErrorNotice,
     api::{self, ApiError},
-    form_text,
+    form_text, intake_focus, intake_history, intake_test,
 };
 
 const PROJECTS: &str = "/web/factory/projects";
@@ -22,7 +22,7 @@ const NAME_MAX: usize = 120;
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 const LEGACY_EVENT: &str = "work_item.created";
 /// `STATUS_EVENTS`: the events a new rule may name.
-const STATUS_EVENTS: [&str; 11] = [
+pub(super) const STATUS_EVENTS: [&str; 11] = [
     "work_item.opened",
     "work_item.reopened",
     "work_item.updated",
@@ -344,17 +344,63 @@ async fn save_board_order(project: &str, board_keys: &[String]) -> Result<(), Ap
 // ---- Components ----
 
 #[component]
-pub(super) fn IntakePage(project_id: String, board_id: String, show_not_routed: bool) -> Element {
+pub(super) fn IntakePage(
+    project_id: String,
+    board_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    fragment: String,
+) -> Element {
+    let navigator = use_navigator();
+    let show_not_routed = fragment == intake_history::NOT_ROUTED_ANCHOR;
+    let navigate = {
+        let (project, board, fragment) = (project_id.clone(), board_id.clone(), fragment.clone());
+        EventHandler::new(move |input: Option<String>| {
+            navigator.push(intake_focus(
+                &project,
+                &board,
+                input,
+                None,
+                fragment.clone(),
+            ));
+        })
+    };
+    let on_edit = {
+        let project = project_id.clone();
+        let test = test.clone();
+        EventHandler::new(move |(board, rule): (String, String)| {
+            navigator.push(intake_focus(
+                &project,
+                &board,
+                test.clone(),
+                Some(rule),
+                fragment.clone(),
+            ));
+        })
+    };
     rsx! {
         main { class: "intake", "data-testid": "intake-page",
-            IntakeRules { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id }
-            crate::intake_history::IntakeHistory { key: "{project_id}", project_id, show_not_routed }
+            IntakeRules {
+                key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id,
+                test, rule, navigate, on_edit,
+            }
+            intake_history::IntakeHistory {
+                key: "{project_id}", project_id, show_not_routed,
+                on_test: move |id| navigate.call(Some(id)),
+            }
         }
     }
 }
 
 #[component]
-fn IntakeRules(project_id: String, board_id: String) -> Element {
+fn IntakeRules(
+    project_id: String,
+    board_id: String,
+    test: Option<String>,
+    rule: Option<String>,
+    navigate: EventHandler<Option<String>>,
+    on_edit: EventHandler<(String, String)>,
+) -> Element {
     let mut selected = use_signal(|| board_id.clone());
     let mut drafting = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
@@ -362,6 +408,12 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
     let mut reordering = use_signal(|| false);
     let order_saved = use_signal(|| false);
     let mut boards = use_resource(use_reactive!(|project_id| load_boards(project_id)));
+    let focus_open = rule.is_some();
+    use_effect(use_reactive!(|(board_id, focus_open)| {
+        if focus_open && *selected.peek() != board_id {
+            selected.set(board_id);
+        }
+    }));
     let mut routes = use_resource(use_reactive!(|project_id| {
         let board = selected();
         async move {
@@ -425,6 +477,11 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
                         onclick: move |_| drafting.toggle(), "New rule" }
                 }
             }
+            intake_test::Tester {
+                project_id: project_id.clone(), subject: test, can_edit: list.can_edit,
+                on_test: move |value| navigate.call(Some(value)), on_edit,
+                on_close: move |()| navigate.call(None),
+            }
             label { r#for: "intake-board", "Board" }
             select { id: "intake-board", "data-testid": "intake-board-filter", value: "{current}",
                 onchange: move |event: Event<FormData>| selected.set(event.value()),
@@ -449,10 +506,11 @@ fn IntakeRules(project_id: String, board_id: String) -> Element {
             ol { class: "intake-routes", "data-testid": "intake-routes",
                 for (route, places) in rules.into_iter().zip(placed) {
                     RouteRow {
-                        key: "{route.id}-{route.revision}",
+                        key: "{route.id}-{route.revision}-{rule:?}",
                         project_id: project_id.clone(),
                         route: route.clone(),
                         can_edit: list.can_edit,
+                        focused: rule.as_deref() == Some(route.id.as_str()),
                         placements: places,
                         moving: reordering(),
                         on_move,
@@ -606,6 +664,7 @@ fn RouteRow(
     project_id: String,
     route: IntakeRoute,
     can_edit: bool,
+    focused: bool,
     placements: Vec<Placement>,
     moving: bool,
     on_move: EventHandler<(&'static str, usize, usize)>,
@@ -614,7 +673,7 @@ fn RouteRow(
     refresh: EventHandler<()>,
 ) -> Element {
     let mut busy = use_signal(|| false);
-    let mut editing = use_signal(|| false);
+    let mut editing = use_signal(|| focused);
     let state = if route.enabled { "Enabled" } else { "Disabled" };
     let order = route.position + 1;
     let target = target_label(&route.target);
