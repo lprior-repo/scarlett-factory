@@ -70,7 +70,7 @@ impl<'a> DecisionQuery<'a> {
     }
 }
 
-fn bounded_limit(value: &str) -> u32 {
+pub(super) fn bounded_limit(value: &str) -> u32 {
     let text = value.trim_start_matches(is_whitespace);
     let digits = text.trim_start_matches(['+', '-']);
     if text.len() - digits.len() > 1 {
@@ -88,6 +88,17 @@ fn bounded_limit(value: &str) -> u32 {
 }
 
 fn decode_cursor(value: &str) -> Option<Cursor> {
+    let decoded = decode_base64url(value)?;
+    let (date, id): (String, String) =
+        serde_json::from_str(&String::from_utf8_lossy(&decoded)).ok()?;
+    is_uuid(&id).then_some(())?;
+    Some(Cursor {
+        millis: date_millis(&date)?,
+        id,
+    })
+}
+
+pub(super) fn decode_base64url(value: &str) -> Option<Vec<u8>> {
     // Buffer accepts both alphabets, ignores non-alphabet bytes, and stops at the first pad.
     let mut encoded: Vec<_> = value
         .bytes()
@@ -102,14 +113,7 @@ fn decode_cursor(value: &str) -> Option<Cursor> {
     if encoded.len() % 4 == 1 {
         encoded.pop();
     }
-    let decoded = BASE64.decode(encoded).ok()?;
-    let (date, id): (String, String) =
-        serde_json::from_str(&String::from_utf8_lossy(&decoded)).ok()?;
-    is_uuid(&id).then_some(())?;
-    Some(Cursor {
-        millis: date_millis(&date)?,
-        id,
-    })
+    BASE64.decode(encoded).ok()
 }
 
 pub(super) fn encode_cursor(time: &str, id: &str) -> Result<String, serde_json::Error> {

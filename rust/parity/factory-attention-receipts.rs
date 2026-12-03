@@ -207,7 +207,7 @@ fn parse_occurrence(raw: &str) -> Option<i64> {
 }
 
 /// `Date`s hold milliseconds; PostgreSQL would otherwise keep microseconds.
-fn now_ms() -> Result<DateTime<Utc>, sqlx::Error> {
+pub(super) fn now_ms() -> Result<DateTime<Utc>, sqlx::Error> {
     DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
         .ok_or_else(|| sqlx::Error::Protocol("clock outside the representable range".into()))
 }
@@ -252,12 +252,7 @@ async fn receipt(
         return Ok(None);
     }
     let mut tx = pool.begin().await?;
-    let exists: bool = sqlx::query_scalar(PROJECT_EXISTS)
-        .bind(target.org_id)
-        .bind(target.project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !exists {
+    if !project_exists(&mut tx, target.org_id, target.project_id).await? {
         return Ok(Some(not_found()));
     }
     let Some(occurrence) = parse_occurrence(target.occurrence) else {
@@ -271,7 +266,9 @@ async fn receipt(
     {
         return Ok(Some(invalid_item()));
     }
-    if target.kind == AGENT_WAITING || !storage_ready(&mut tx, target).await? {
+    if target.kind == AGENT_WAITING
+        || !storage_ready(&mut tx, target.org_id, target.project_id).await?
+    {
         return Ok(None);
     }
     if !source_is_current(&mut tx, target, occurrence).await? {
@@ -282,11 +279,27 @@ async fn receipt(
     Ok(Some(receipt_reply(target, occurrence, stored)))
 }
 
-async fn storage_ready(conn: &mut PgConnection, target: Target<'_>) -> Result<bool, sqlx::Error> {
+pub(super) async fn project_exists(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(PROJECT_EXISTS)
+        .bind(org)
+        .bind(project)
+        .fetch_one(conn)
+        .await
+}
+
+pub(super) async fn storage_ready(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
     let table_exists: bool = sqlx::query_scalar(RECEIPT_TABLE)
         .fetch_one(&mut *conn)
         .await?;
-    Ok(table_exists && !split_migration_pending_on(conn, target.org_id, target.project_id).await?)
+    Ok(table_exists && !split_migration_pending_on(conn, org, project).await?)
 }
 
 async fn source_is_current(

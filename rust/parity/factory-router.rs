@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+mod factory_attention_bulk;
+mod factory_attention_cursor;
 mod factory_attention_receipts;
 mod factory_audit_read;
 mod factory_board_cursors;
@@ -858,6 +860,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/decisions",
             any(decisions_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/attention/read-all",
+            any(factory_attention_bulk::handle),
         )
         .route(
             "/web/factory/projects/{id}/attention/{kind}/{source_id}/{occurrence}/{action}",

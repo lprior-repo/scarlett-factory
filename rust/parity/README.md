@@ -105,12 +105,15 @@ Only in the isolated lab, generate the front door and replace its entry point wi
 Board snapshot refreshes use Tokio's `sync` feature.
 Filter options use `icu_collator = "=2.4.0"`, `icu_locale = "=2.4.0"`, and `indexmap = "2"`.
 Encrypted sandbox environment writes use `aes-gcm = "0.10.3"`.
+Bulk attention receipts use `futures-util = { version = "0.3", default-features = false, features = ["std"] }`.
 
 ```sh
 lab=$PWD
 mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
+cp rust/parity/factory-attention-bulk.rs rust/app/src/units/factory_attention_bulk.rs
+cp rust/parity/factory-attention-cursor.rs rust/app/src/units/factory_attention_cursor.rs
 cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
@@ -300,7 +303,17 @@ With the project fixture loaded and no other server running, run in the isolated
 bash rust/parity/replay-attention-receipts.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-Rust Anything matched nine stable cases with zero fallback in native-only mode. A separate ordered run checks 18 requests and PostgreSQL snapshots per runtime, including preserved read and archive timestamps, stale-decision refusals, and isolation between users and organizations. The two delegated cases (parked agent and uppercase project ID) remain outside the native slice. Bulk read is not covered.
+Rust Anything matched nine stable cases with zero fallback in native-only mode. A separate ordered run checks 18 requests and PostgreSQL snapshots per runtime, including preserved read and archive timestamps, stale-decision refusals, and isolation between users and organizations. The two delegated cases (parked agent and uppercase project ID) remain outside the native slice.
+
+### Factory attention read-all
+
+With the project fixture and original schema already loaded, stop the original and run inside the same disposable namespace:
+
+```bash
+bash rust/parity/replay-factory-attention-bulk.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+All 16 requests matched in native-only Rust Anything replay with zero fallback. The ordered replay also compares PostgreSQL snapshots after each call, including the two-request drain over 260 failed decisions, receipt preservation, completed-at versus updated-at pagination, and project and user isolation. It covers persisted decisions, not live parked agents. In comparison mode a request that includes the live parked-agent provider still uses Node.
 
 ### Audit history and stored transcripts
 
