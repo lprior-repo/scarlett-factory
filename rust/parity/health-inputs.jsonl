@@ -1,0 +1,8 @@
+{"name":"native-get-health","method":"GET","path":"/health"}
+{"name":"native-get-health-with-origin","method":"GET","path":"/health","headers":{"Origin":"https://example.test"}}
+{"name":"native-get-health-with-null-origin","method":"GET","path":"/health","headers":{"Origin":"null"}}
+{"name":"native-health-preflight","method":"OPTIONS","path":"/health","headers":{"Origin":"https://example.test","Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization,x-test"}}
+{"name":"native-health-bare-options","method":"OPTIONS","path":"/health"}
+{"name":"fallback-head-health","method":"HEAD","path":"/health","headers":{"Origin":"https://example.test"}}
+{"name":"fallback-post-health-remains-unauthorized","method":"POST","path":"/health","headers":{"Origin":"https://example.test"}}
+{"name":"fallback-post-health-without-origin","method":"POST","path":"/health"}

@@ -1,0 +1,15 @@
+[request]
+method = "GET"
+path = "/web/factory/projects/00000000-0000-4000-8000-000000000001/boards/%C4%B0stanbul"
+
+[request.headers]
+accept = "application/json"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "application/json"
+vary = "Origin"

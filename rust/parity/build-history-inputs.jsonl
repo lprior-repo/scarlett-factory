@@ -1,0 +1,10 @@
+{"name":"builds-populated-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/environment/builds"}
+{"name":"builds-absent-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/environment/builds"}
+{"name":"builds-uppercase-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/environment/builds"}
+{"name":"builds-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/environment/builds"}
+{"name":"builds-unknown-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/environment/builds"}
+{"name":"builds-malformed-id","method":"GET","path":"/web/factory/projects/not-a-uuid/environment/builds"}
+{"name":"build-detail-populated-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/environment/builds/build-input-1"}
+{"name":"build-detail-absent-project-unknown-build","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/environment/builds/no-such-build"}
+{"name":"build-detail-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/environment/builds/build-input-1"}
+{"name":"build-detail-malformed-id","method":"GET","path":"/web/factory/projects/not-a-uuid/environment/builds/build-input-1"}

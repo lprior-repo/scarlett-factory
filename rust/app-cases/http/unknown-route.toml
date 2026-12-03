@@ -1,0 +1,15 @@
+[request]
+method = "GET"
+path = "/parity-not-a-real-route"
+
+[request.headers]
+accept = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "text/html"
+vary = "Origin"

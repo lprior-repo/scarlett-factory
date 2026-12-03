@@ -1,0 +1,13 @@
+[request]
+method = "GET"
+path = "/"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+cache-control = "no-cache"
+content-type = "text/html; charset=utf-8"
+vary = "Origin"

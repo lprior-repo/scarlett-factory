@@ -1,0 +1,142 @@
+//! Executable entry point for the disposable Rust Anything experiment only.
+
+mod factory_spa;
+mod original;
+mod units;
+
+use std::error::Error;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use axum::serve::ListenerExt;
+use axum::{
+    extract::{Request, State},
+    http::{StatusCode, header, uri::Authority},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
+use factory_spa::UiDist;
+use original::shutdown_signal;
+use sqlx::postgres::PgPoolOptions;
+
+const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+
+fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
+    match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
+        Ok("github,gitlab") => Ok(&["github", "gitlab"]),
+        Ok("github") => Ok(&["github"]),
+        Ok("gitlab") => Ok(&["gitlab"]),
+        Err(std::env::VarError::NotPresent) => Ok(&[]),
+        _ => Err("unknown disposable source-control fixture configuration".into()),
+    }
+}
+
+fn loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .rsplit_once('.')
+            .is_some_and(|(_, suffix)| suffix.eq_ignore_ascii_case("localhost"))
+        || host == "[::1]"
+        || host
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+fn local_ui_request(request: &Request) -> bool {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Ok(host) = Authority::try_from(host) else {
+        return false;
+    };
+    if request.uri().authority().is_some() || hosts.next().is_some() || !loopback(host.host()) {
+        return false;
+    }
+    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    origins.next().is_none_or(|origin| {
+        origins.next().is_none()
+            && origin
+                .to_str()
+                .ok()
+                .and_then(|origin| reqwest::Url::parse(origin).ok())
+                .is_some_and(|origin| origin.host_str().is_some_and(loopback))
+    })
+}
+
+async fn serve_ui(State(dist): State<UiDist>, request: Request, next: Next) -> Response {
+    match dist
+        .serve(request.method(), request.uri(), request.headers())
+        .await
+    {
+        Ok(Some(mut response)) => {
+            if !local_ui_request(&request) {
+                response = (
+                    StatusCode::UNAUTHORIZED,
+                    axum::Json(serde_json::json!({"error": "unauthorized"})),
+                )
+                    .into_response();
+            }
+            units::add_cors(request.headers(), response.headers_mut());
+            response
+        }
+        Ok(None) => next.run(request).await,
+        Err(error) => {
+            eprintln!("Could not serve UI asset: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes")
+        || std::env::var("DATABASE_URL").as_deref() != Ok(LAB_DATABASE)
+    {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
+    let port = match std::env::var("PORT") {
+        Ok(port) => port.parse()?,
+        Err(std::env::VarError::NotPresent) => 8080,
+        Err(error) => return Err(error.into()),
+    };
+    let integrations = lab_integrations()?;
+    let ui_dist = match std::env::var_os("MASTRACODE_UI_DIST") {
+        Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
+        _ => None,
+    };
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_lazy(LAB_DATABASE)?;
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+        .await?
+        .tap_io(|connection| {
+            if let Err(error) = connection.set_nodelay(true) {
+                eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
+            }
+        });
+    original::report_fallbacks();
+    let original = original::Original::start().await;
+    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let app = units::router(units::ProjectReads {
+        pool,
+        integrations,
+        native_features,
+    })
+    .with_state(original.clone());
+    let app = match ui_dist {
+        Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
+        None => app,
+    };
+    let serving = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    let result = tokio::select! {
+        served = std::future::IntoFuture::into_future(serving) => served,
+        () = async {
+            shutdown_signal().await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        } => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain")),
+    };
+    original.stop();
+    result?;
+    Ok(())
+}

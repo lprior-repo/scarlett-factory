@@ -1,0 +1,1020 @@
+//! Disposable browser acceptance for the Dioxus board lifecycle.
+//!
+//! Drives headless Chromium through a loopback ChromeDriver W3C session.
+//! Mutations use browser controls except for fixtures created via HTTP and SQL.
+//!
+//! Usage: `browser-parity <port> [screenshot.png]` or `browser-parity <port> --repositories-fixture`.
+//! Requires `SCARLETT_PARITY_DISPOSABLE_DB=yes` and the exact parity `DATABASE_URL`.
+
+use base64::Engine as _;
+use reqwest::blocking::Client;
+use reqwest::header::CONTENT_TYPE;
+use reqwest::Method;
+use serde_json::{json, Value};
+use std::error::Error;
+use std::net::TcpListener;
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+type Res<T> = Result<T, Box<dyn Error>>;
+
+const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+const TRANSCRIPTS: &str = include_str!("../../parity/transcript-fixtures.sql");
+const CHROMEDRIVER: &str = "/usr/bin/chromedriver";
+const CHROMIUM: &str = "/usr/bin/chromium";
+const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
+const WAIT: Duration = Duration::from_secs(10);
+const POLL: Duration = Duration::from_millis(100);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn guard() -> Res<(u16, Option<String>)> {
+    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")
+        .ok()
+        .as_deref()
+        != Some("yes")
+    {
+        return Err("requires SCARLETT_PARITY_DISPOSABLE_DB=yes (isolated parity lab)".into());
+    }
+    if std::env::var("DATABASE_URL").ok().as_deref() != Some(DATABASE) {
+        return Err("requires the disposable parity DATABASE_URL".into());
+    }
+    let mut args = std::env::args().skip(1);
+    let port: u16 = args
+        .next()
+        .ok_or("supply the isolated HTTP port")?
+        .parse()
+        .map_err(|e| format!("invalid port: {e}"))?;
+    if port < 1024 {
+        return Err("port must be >= 1024".into());
+    }
+    Ok((port, args.next()))
+}
+
+/// One owned ChromeDriver process on an ephemeral loopback port; killed on drop.
+struct ChromeDriver {
+    child: Child,
+    url: String,
+}
+
+impl Drop for ChromeDriver {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start_chromedriver(http: &Client) -> Res<ChromeDriver> {
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    let child = Command::new(CHROMEDRIVER)
+        .arg(format!("--port={port}"))
+        .arg("--allowed-ips=127.0.0.1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let driver = ChromeDriver {
+        child,
+        url: format!("http://127.0.0.1:{port}"),
+    };
+    until("chromedriver status", || {
+        let ok = http
+            .get(format!("{}/status", driver.url))
+            .send()
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
+        Ok(ok.then_some(()))
+    })?;
+    Ok(driver)
+}
+
+/// Retry `probe` until it yields `Some`, an `Err` persists, or the deadline passes.
+fn until<T>(what: &str, mut probe: impl FnMut() -> Res<Option<T>>) -> Res<T> {
+    let deadline = Instant::now() + WAIT;
+    let mut last = String::new();
+    loop {
+        match probe() {
+            Ok(Some(v)) => return Ok(v),
+            Ok(None) => {}
+            Err(e) => last = e.to_string(),
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("timed out waiting for {what}: {last}").into());
+        }
+        sleep(POLL);
+    }
+}
+
+fn raw(http: &Client, method: Method, url: &str, body: Option<Value>) -> Res<Value> {
+    let mut req = http.request(method.clone(), url);
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let resp = req.send()?;
+    let status = resp.status();
+    let payload: Value = resp.json()?;
+    if !status.is_success() {
+        return Err(format!(
+            "{method} {url} failed with {status}: {}",
+            payload["value"]["message"]
+        )
+        .into());
+    }
+    Ok(payload["value"].clone())
+}
+
+struct Session<'a> {
+    http: &'a Client,
+    driver: &'a str,
+    id: String,
+}
+
+/// XPath string literal. Callers pass fixed UI labels, which never contain quotes.
+fn lit(s: &str) -> String {
+    assert!(!s.contains('\''), "label must not contain a quote");
+    format!("'{s}'")
+}
+
+fn field(label: &str) -> String {
+    let q = lit(label);
+    format!(
+        "//*[self::input or self::textarea or self::select][@aria-label={q} or @id=//label[normalize-space(.)={q}]/@for or ancestor::label[normalize-space(.)={q}]]"
+    )
+}
+
+fn button(name: &str) -> String {
+    let q = lit(name);
+    format!("//button[normalize-space(.)={q} or @aria-label={q}]")
+}
+
+fn link(scope: &str, name: &str) -> String {
+    format!("{scope}//a[normalize-space(.)={}]", lit(name))
+}
+
+fn exact_text(text: &str) -> String {
+    let q = lit(text);
+    format!("//*[normalize-space(.)={q} and not(*[normalize-space(.)={q}])]")
+}
+
+const INTAKE: &str = "//*[@data-phase='intake']";
+
+impl Session<'_> {
+    fn cmd(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        let url = format!("{}/session/{}{}", self.driver, self.id, path);
+        raw(self.http, method, &url, body)
+    }
+
+    fn navigate(&self, url: &str) -> Res<()> {
+        self.cmd(Method::POST, "/url", Some(json!({ "url": url })))?;
+        Ok(())
+    }
+
+    fn current_url(&self) -> Res<String> {
+        Ok(self
+            .cmd(Method::GET, "/url", None)?
+            .as_str()
+            .ok_or("current URL missing")?
+            .to_owned())
+    }
+
+    fn exec(&self, script: &str) -> Res<Value> {
+        self.cmd(
+            Method::POST,
+            "/execute/sync",
+            Some(json!({ "script": script, "args": [] })),
+        )
+    }
+
+    fn find(&self, xpath: &str) -> Res<String> {
+        until(xpath, || {
+            let v = self.cmd(
+                Method::POST,
+                "/element",
+                Some(json!({ "using": "xpath", "value": xpath })),
+            )?;
+            Ok(Some(
+                v[ELEMENT_KEY]
+                    .as_str()
+                    .ok_or_else(|| format!("element id missing in {v}"))?
+                    .to_owned(),
+            ))
+        })
+    }
+
+    fn count(&self, xpath: &str) -> Res<usize> {
+        let v = self.cmd(
+            Method::POST,
+            "/elements",
+            Some(json!({ "using": "xpath", "value": xpath })),
+        )?;
+        Ok(v.as_array().map_or(0, Vec::len))
+    }
+
+    fn wait_text(&self, text: &str) -> Res<()> {
+        let xpath = exact_text(text);
+        until(text, || Ok((self.count(&xpath)? > 0).then_some(())))
+    }
+
+    fn click(&self, xpath: &str) -> Res<()> {
+        let id = self.find(xpath)?;
+        self.cmd(
+            Method::POST,
+            &format!("/element/{id}/click"),
+            Some(json!({})),
+        )?;
+        Ok(())
+    }
+
+    fn fill(&self, xpath: &str, text: &str) -> Res<()> {
+        let id = self.find(xpath)?;
+        self.cmd(
+            Method::POST,
+            &format!("/element/{id}/click"),
+            Some(json!({})),
+        )?;
+        self.cmd(
+            Method::POST,
+            &format!("/element/{id}/clear"),
+            Some(json!({})),
+        )?;
+        self.cmd(
+            Method::POST,
+            &format!("/element/{id}/value"),
+            Some(json!({ "text": text })),
+        )?;
+        Ok(())
+    }
+
+    fn browser_errors(&self) -> Res<Vec<String>> {
+        let entries = self.cmd(Method::POST, "/log", Some(json!({ "type": "browser" })))?;
+        Ok(entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["message"].as_str())
+            .filter(|m| m.contains("Uncaught"))
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+/// Project id from `<base>/factories/<id>/work`, ignoring query and fragment.
+fn work_project(url: &str, base: &str) -> Option<String> {
+    let rest = url.strip_prefix(base)?;
+    let path = rest.split(['?', '#']).next()?.trim_end_matches('/');
+    let segs: Vec<&str> = path.split('/').collect();
+    match segs.as_slice() {
+        ["", "factories", id, "work"] if !id.is_empty() => Some((*id).to_owned()),
+        _ => None,
+    }
+}
+
+fn is_wasm(url: &str) -> bool {
+    url.split(['?', '#'])
+        .next()
+        .is_some_and(|p| p.ends_with(".wasm"))
+}
+
+fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> Res<()> {
+    s.cmd(
+        Method::POST,
+        "/timeouts",
+        Some(json!({ "pageLoad": 15000, "script": 10000 })),
+    )?;
+    s.navigate(base)?;
+
+    // WASM asset: URL from the real performance entries, content type over HTTP.
+    let wasm_url = until("WASM resource entry", || {
+        let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
+        Ok(names
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|n| n.starts_with(&format!("{base}/")) && is_wasm(n))
+            .map(str::to_owned))
+    })?;
+    let resp = http.get(&wasm_url).send()?;
+    let content_type = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    if !resp.status().is_success() || content_type != Some("application/wasm") {
+        return Err(format!(
+            "WASM {wasm_url}: status {} content-type {content_type:?}",
+            resp.status()
+        )
+        .into());
+    }
+
+    // Given a fresh Factory, the WASM client creates it and opens the Work board.
+    s.fill(&field("Factory name"), "Browser parity factory")?;
+    s.click(&button("Create factory"))?;
+    let project = until("Work board route", || {
+        Ok(work_project(&s.current_url()?, base))
+    })?;
+    s.wait_text("Browser parity factory")?;
+    s.wait_text("Live")?;
+    let cards = format!("{base}/web/factory/projects/{project}/work-items");
+
+    // When a second client adds a card, the open board receives it over SSE.
+    let external = http
+        .post(&cards)
+        .json(&json!({ "title": "External feed card", "board": "work" }))
+        .send()?;
+    if external.status().as_u16() != 200 {
+        return Err(format!("external create returned {}", external.status()).into());
+    }
+    let intake = INTAKE;
+    s.find(&link(intake, "External feed card"))?;
+
+    // When a human files and searches work, the board shows only matches.
+    s.click(&button("New work item"))?;
+    s.fill(&field("Title"), "Governed browser move")?;
+    s.fill(&field("Description"), "Created by the WASM client.")?;
+    s.click(&button("Create work item"))?;
+    s.find(&link(intake, "Governed browser move"))?;
+    s.fill(&field("Search work items"), "Governed browser")?;
+    s.click(&button("Search"))?;
+    s.wait_text("1 of 2 work items")?;
+    if s.count(&link(intake, "External feed card"))? != 0 {
+        return Err("search left the non-matching card visible".into());
+    }
+    s.click(&link(intake, "Governed browser move"))?;
+    s.wait_text("Created by the WASM client.")?;
+    let history = "//*[@data-testid='card-timeline']/ol";
+    s.find(&format!(
+        "{history}/li[1][@data-stage='intake'][@data-state='current']"
+    ))?;
+
+    // Editing keeps the card focused and updates the saved fields used by the board.
+    s.fill(&field("Title"), "Governed browser edit")?;
+    s.fill(&field("Description"), "Updated by the WASM client.")?;
+    s.wait_text("Unsaved changes")?;
+    s.click(&button("Save"))?;
+    s.wait_text("Saved")?;
+    s.wait_text("Updated by the WASM client.")?;
+    if let Some(path) = shot {
+        let png = s.cmd(Method::GET, "/screenshot", None)?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(png.as_str().ok_or("screenshot missing")?)?;
+        std::fs::write(path, bytes)?;
+    }
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.wait_text("Governed browser edit")?;
+    s.wait_text("Updated by the WASM client.")?;
+
+    // Then a governed move updates the saved stage; the deep link survives reload.
+    s.click(&format!("{}//option[@value='canceled']", field("Move to")))?;
+    s.click(&button("Move work item"))?;
+    s.wait_text("Stage: canceled")?;
+    let verify_history = || -> Res<()> {
+        s.find(&format!("{history}/li[1][@data-stage='intake'][@data-state='exited']//p[@data-testid='card-timeline-exited']/time[@datetime]"))?;
+        s.find(&format!("{history}/li[2][@data-stage='canceled'][@data-state='current']//*[@data-testid='card-timeline-current']"))?;
+        Ok(())
+    };
+    verify_history()?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    s.wait_text("Stage: canceled")?;
+    verify_history()?;
+
+    verify_project_controls(http, s, base, &project)?;
+    verify_board_removal(http, s, base, &project)?;
+    verify_transcript(s, base, &project)?;
+
+    let errors = s.browser_errors()?;
+    if !errors.is_empty() {
+        return Err(format!("page errors: {errors:?}").into());
+    }
+    println!("PASS: WASM onboarding, live board and card lifecycle with persisted history, board creation and settings, revision-checked board deletion, intake editing and ordering, overview, session filters and transcript pagination, attention, knowledge, theme, models, and factory details");
+    Ok(())
+}
+
+fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let sidebar = "//aside";
+    let refresh = || s.cmd(Method::POST, "/refresh", Some(json!({})));
+
+    // An empty session list is still loaded from the project's real API.
+    s.wait_text("No sessions yet.")?;
+    verify_session_filters(s)?;
+
+    s.click(&link(sidebar, "Routing"))?;
+    s.wait_text("Intake routing")?;
+    create_intake_rule(s, "Browser parity intake", "work_item.opened")?;
+    create_intake_rule(s, "Different event", "work_item.closed")?;
+    create_intake_rule(s, "Second opened rule", "work_item.opened")?;
+    let rules = "//*[@data-testid='intake-routes']/li";
+    let mut expected = intake_rule_names(s)?;
+    let index = |name| {
+        expected
+            .iter()
+            .position(|rule| rule == name)
+            .ok_or_else(|| format!("missing rule {name}"))
+    };
+    let (from, to) = (
+        index("Browser parity intake")?,
+        index("Second opened rule")?,
+    );
+    let (from, to) = (from.min(to), from.max(to));
+    let first = format!("{rules}[strong={}]", lit(&expected[from]));
+    expected.swap(from, to);
+    let wait_order = || {
+        until("intake rule order", || {
+            let observed = intake_rule_names(s)?;
+            if observed == expected {
+                Ok(Some(()))
+            } else {
+                Err(format!("expected {expected:?}, got {observed:?}").into())
+            }
+        })
+    };
+    s.click(&format!(
+        "{first}//button[normalize-space(.)='Check later']"
+    ))?;
+    wait_order()?;
+    refresh()?;
+    wait_order()?;
+    let old_rule = format!("{rules}[strong='Browser parity intake']");
+    s.click(&format!("{old_rule}/button[normalize-space(.)='Edit']"))?;
+    let editor = "//*[@data-testid='intake-route-editor']";
+    s.fill(
+        &format!("{editor}//input[@name='name']"),
+        "Renamed browser intake",
+    )?;
+    s.click(&button("Save rule"))?;
+    let renamed = format!("{rules}[strong='Renamed browser intake']");
+    s.find(&renamed)?;
+    if s.count(&old_rule)? != 0 {
+        return Err("saved rule left the old name visible".into());
+    }
+    s.click(&format!(
+        "{renamed}//input[@data-testid='intake-route-enabled']"
+    ))?;
+    s.find(&format!("{renamed}[@data-enabled='false']"))?;
+    refresh()?;
+    s.find(&format!("{renamed}[@data-enabled='false']"))?;
+    s.click(&format!(
+        "{renamed}//input[@data-testid='intake-route-enabled']"
+    ))?;
+    s.find(&format!("{renamed}[@data-enabled='true']"))?;
+
+    verify_create_board(s, base, project)?;
+    s.click(&link(sidebar, "Work"))?;
+    s.click(&link(sidebar, "Routing"))?;
+    let boards = "//*[@data-testid='intake-board-order-list']";
+    let second = s.find(&format!("{boards}/li[2]/strong"))?;
+    let name = s.cmd(Method::GET, &format!("/element/{second}/text"), None)?;
+    let name = lit(name.as_str().ok_or("missing second board name")?);
+    let first_board = format!("{boards}/li[1]/strong[normalize-space(.)={name}]");
+    let earlier = format!("{boards}/li[2][strong={name}]//button[normalize-space(.)='Check earlier' and not(@disabled)]");
+    s.click(&earlier)?;
+    s.find(&first_board)?;
+    s.click(&button("Discard"))?;
+    s.find(&earlier)?;
+    if s.count(&first_board)? != 0 || s.count(&button("Save order"))? != 0 {
+        return Err("discard changed stored intake board order".into());
+    }
+    s.click(&earlier)?;
+    s.click(&button("Save order"))?;
+    s.wait_text("Intake order saved.")?;
+    refresh()?;
+    s.find(&first_board)?;
+
+    s.click(&link(sidebar, "Board settings"))?;
+    s.find("//*[@data-testid='board-phases']//*[@data-phase='intake']")?;
+
+    verify_overview(s)?;
+
+    s.click(&link(sidebar, "Attention"))?;
+    s.wait_text("Live")?;
+    s.click(&format!("{}//option[@value='archived']", field("View")))?;
+    s.find("//*[@data-testid='factory-attention']")?;
+
+    if s.count(&link(sidebar, "Knowledge"))? != 0 {
+        return Err("knowledge link appeared despite the feature being disabled".into());
+    }
+    s.navigate(&format!("{base}/factories/{project}/knowledge"))?;
+    s.wait_text("Knowledge is not enabled for this deployment.")?;
+
+    s.click(&link(sidebar, "Settings"))?;
+    s.wait_text("Preferences")?;
+    s.click(&format!("{}//option[@value='dark']", field("Theme")))?;
+    refresh()?;
+    until("saved dark theme", || {
+        let dark = s.exec("return document.documentElement.classList.contains('dark');")?;
+        Ok((dark.as_bool() == Some(true)).then_some(()))
+    })?;
+    s.click(&link("//nav[@aria-label='Settings sections']", "Models"))?;
+    verify_model_packs(http, s, base, project)?;
+    s.click(&link(
+        "//nav[@aria-label='Settings sections']",
+        "Repositories",
+    ))?;
+    s.find("//input[@id='settings-workdir']")?;
+    s.find("//input[@id='settings-setup-command']")?;
+    s.wait_text("No repositories are linked to this factory.")?;
+    verify_factory_details(http, s, base, project)?;
+    Ok(())
+}
+
+fn read_model_settings(http: &Client, base: &str, project: &str) -> Res<Value> {
+    let response: Value = http
+        .get(format!("{base}/web/factory/projects/{project}"))
+        .send()?
+        .error_for_status()?
+        .json()?;
+    response
+        .get("project")
+        .cloned()
+        .ok_or_else(|| "missing project".into())
+}
+
+fn verify_model_packs(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    s.find("//h1[@id='settings-models']")?;
+    s.click(&button("New pack"))?;
+    s.fill(&field("Pack name"), "  Fixture first  ")?;
+    s.fill(&field("Model ID 1"), "parity/first")?;
+    s.click(&button("Add model"))?;
+    s.fill(&field("Model ID 2"), "parity/first")?;
+    s.wait_text("A pack cannot list the same model twice")?;
+    s.find(&format!("{}[@disabled]", button("Save pack")))?;
+    s.fill(&field("Model ID 2"), "parity/second")?;
+    s.click(&format!(
+        "{}//option[@value='high']",
+        field("Thinking level 2")
+    ))?;
+    s.click("//button[@aria-label='Move model 2 earlier']")?;
+    s.click(&button("Save pack"))?;
+    s.find("//button[@aria-label='Edit Fixture first']")?;
+    let saved = read_model_settings(http, base, project)?;
+    let first = saved["modelPacks"]
+        .as_array()
+        .and_then(|packs| packs.iter().find(|pack| pack["name"] == "Fixture first"))
+        .ok_or("new model pack not persisted")?;
+    if first["models"]
+        != json!([
+            {"modelId":"parity/second","thinkingLevel":"high"},
+            {"modelId":"parity/first","thinkingLevel":"medium"},
+        ])
+    {
+        return Err(format!("pack model order or thinking level not saved: {first}").into());
+    }
+    verify_model_pack_removal(http, s, base, project, &saved)
+}
+
+fn verify_model_pack_removal(
+    http: &Client,
+    s: &Session<'_>,
+    base: &str,
+    project: &str,
+    before: &Value,
+) -> Res<()> {
+    s.click(&button("New pack"))?;
+    s.fill(&field("Pack name"), "fixture FIRST")?;
+    s.wait_text("Another pack already has this name")?;
+    s.fill(&field("Pack name"), "Fixture second")?;
+    s.fill(&field("Model ID 1"), "parity/third")?;
+    s.click(&button("Save pack"))?;
+    s.click("//button[@aria-label='Edit Fixture second']")?;
+    s.fill(&field("Pack name"), "Renamed pack")?;
+    s.click(&button("Save pack"))?;
+    s.find("//button[@aria-label='Remove Renamed pack']")?;
+    s.click("//label[strong[normalize-space(.)='Renamed pack']]")?;
+    s.click(&button("Save default pack"))?;
+    s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
+    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
+    s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
+    s.click("//button[@aria-label='Remove Renamed pack']")?;
+    s.click("//section[@aria-label='Confirm removing Renamed pack']//button[normalize-space(.)='Cancel']")?;
+    s.find("//button[@aria-label='Remove Renamed pack']")?;
+    s.click("//button[@aria-label='Remove Renamed pack']")?;
+    s.click(&button("Remove pack"))?;
+    until("default pack after deletion", || {
+        let saved = read_model_settings(http, base, project)?;
+        Ok((saved["modelPacks"] == before["modelPacks"]
+            && saved["defaultModelPackId"] == saved["modelPacks"][0]["id"])
+            .then_some(()))
+    })?;
+
+    let scope = if before["modelScope"] == "hybrid" {
+        "factory"
+    } else {
+        "hybrid"
+    };
+    let scope_field = field("Scope");
+    s.click(&format!(
+        "{scope_field}[not(@disabled)]//option[@value='{scope}']"
+    ))?;
+    s.click(&format!("{}[not(@disabled)]", button("Save model scope")))?;
+    until("model scope save", || {
+        let saved = read_model_settings(http, base, project)?;
+        Ok((saved["modelScope"] == scope).then_some(()))
+    })?;
+    Ok(())
+}
+
+fn verify_session_filters(s: &Session<'_>) -> Res<()> {
+    let reset = "//button[@data-testid='session-filter-reset']";
+    s.find(&format!("{reset}[@disabled]"))?;
+    for (control, value) in [
+        ("sort", "created"),
+        ("group", "status"),
+        ("owner", "mine"),
+        ("status", "waiting"),
+    ] {
+        s.click(&format!(
+            "//select[@data-testid='session-filter-{control}']/option[@value='{value}']"
+        ))?;
+    }
+    s.wait_text("No sessions match these filters.")?;
+    until("real filtered sessions read", || {
+        let received = s.exec("return performance.getEntriesByType('resource').some(({name}) => { const u = new URL(name); return u.pathname.endsWith('/session-rows') && u.searchParams.get('sort') === 'created' && u.searchParams.get('groupBy') === 'status' && u.searchParams.get('owner') === 'mine' && u.searchParams.get('status') === 'waiting'; });")?;
+        Ok((received.as_bool() == Some(true)).then_some(()))
+    })?;
+    s.click(reset)?;
+    s.wait_text("No sessions yet.")?;
+    s.find(&format!("{reset}[@disabled]"))?;
+    Ok(())
+}
+
+fn verify_repository_inventory(s: &Session<'_>, base: &str) -> Res<()> {
+    let project = "a1000000-0000-4000-8000-000000000001";
+    s.navigate(&format!("{base}/factories/{project}/settings/repositories"))?;
+    let inventory = "//section[@aria-labelledby='settings-repository-inventory']";
+    s.find(&format!("{inventory}//li[5][@data-membership='Active'][.//strong='acme/beta']//*[@role='alert' and .='Synthetic build failure']"))?;
+    s.find(&format!(
+        "{inventory}//li[1][@data-membership='Active'][.//strong='acme-gl/alpha'][.//dd='develop']"
+    ))?;
+    s.find(&format!(
+        "{inventory}//li[3][.//strong='acme/alpha'][.//dd='Configured']"
+    ))?;
+    s.find(&format!("{inventory}//li[4][@data-membership='Excluded'][.//strong='Repository details unavailable']"))?;
+    if s.count(&format!("{inventory}//li"))? != 6
+        || s.count("//*[contains(text(), 'other/secret')]")? != 0
+    {
+        return Err("repository inventory rendered unexpected items or out-of-org metadata".into());
+    }
+    let layout = s.exec("const list = document.querySelector('.repository-inventory'); return { columns: getComputedStyle(list.querySelector('dl')).gridTemplateColumns.split(' ').length, excluded: getComputedStyle(list.querySelector('[data-membership=Excluded]')).borderTopStyle };")?;
+    if layout != json!({"columns": 2, "excluded": "dashed"}) {
+        return Err(format!("unexpected desktop inventory layout: {layout}").into());
+    }
+    s.cmd(
+        Method::POST,
+        "/goog/cdp/execute",
+        Some(json!({
+            "cmd": "Emulation.setDeviceMetricsOverride",
+            "params": {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false}
+        })),
+    )?;
+    let width = s.exec("const root = document.documentElement; const info = document.querySelector('.repository-inventory dl'); return {viewport: window.innerWidth, overflow: root.scrollWidth > root.clientWidth, columns: getComputedStyle(info).gridTemplateColumns.split(' ').length};")?;
+    if width != json!({"viewport": 390, "overflow": false, "columns": 1}) {
+        return Err(format!("unexpected narrow inventory layout: {width}").into());
+    }
+    verify_factory_switcher(s, base, project)?;
+    println!(
+        "PASS: ordered linked repository inventory, hidden metadata, membership and build state, narrow layout, and factory switching"
+    );
+    Ok(())
+}
+
+fn verify_factory_switcher(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    s.navigate(&format!("{base}/factories/{project}/work"))?;
+    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Legacy default']")?;
+    let toggle = "//button[@data-testid='factory-switcher-toggle']";
+    let item =
+        |id: &str| format!("//button[@data-testid='factory-option'][@data-project-id='{id}']");
+    let original = s.current_url()?;
+    s.click(toggle)?;
+    s.find(&format!("{}[@aria-current='true']", item(project)))?;
+    s.click(&item(project))?;
+    s.find(&format!("{toggle}[@aria-expanded='false']"))?;
+    if s.current_url()? != original {
+        return Err("choosing the active factory changed the route".into());
+    }
+    let other = "a1000000-0000-4000-8000-000000000002";
+    s.click(toggle)?;
+    s.click(&item(other))?;
+    let expected = format!("{base}/factories/{other}/");
+    until("other factory board", || {
+        Ok(s.current_url()?.starts_with(&expected).then_some(()))
+    })?;
+    s.find("//aside[contains(@class, 'sidebar')]/h2[.='Model packs']")?;
+    Ok(())
+}
+
+fn verify_create_board(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let new_board = link("//nav[@aria-label='Boards']", "New board");
+    let fill_first_phase = |name| {
+        s.fill(&field("Key"), "parity-order")?;
+        s.fill(&field("Board name"), name)?;
+        s.fill(&field("Phase key"), "inbox")?;
+        s.fill(&field("Phase name"), "Parity Inbox")
+    };
+    s.click(&new_board)?;
+    fill_first_phase("Browser order board")?;
+    s.click(&button("Add phase"))?;
+    let row = "//*[@data-testid='create-board-phases']/li[2]";
+    s.fill(&format!("{row}//input[contains(@name,'-key')]"), "finished")?;
+    s.fill(
+        &format!("{row}//input[contains(@name,'-name')]"),
+        "Parity Done",
+    )?;
+    s.click(&format!("{row}//option[@value='terminal']"))?;
+    s.click(&button("Create board"))?;
+    let route = format!("{base}/factories/{project}/boards/parity-order");
+    until("new custom board route", || {
+        Ok((s.current_url()?.trim_end_matches('?') == route).then_some(()))
+    })?;
+    let inbox = "//details[@data-phase='inbox']/summary[contains(., 'Parity Inbox')]";
+    let done = "//details[@data-phase='finished']/summary[contains(., 'Parity Done')]";
+    s.find(inbox)?;
+    s.find(done)?;
+
+    // The already-used key is refused by Factory and leaves the saved board intact.
+    s.click(&new_board)?;
+    fill_first_phase("Duplicate board")?;
+    s.click(&button("Create board"))?;
+    s.find("//*[@role='alert'][starts-with(normalize-space(.), 'The board was not created.')]")?;
+    s.navigate(&route)?;
+    s.find(done)?;
+    s.find(&link("//nav[@aria-label='Boards']", "Browser order board"))?;
+    Ok(())
+}
+
+fn verify_board_removal(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let work = format!("{base}/factories/{project}/boards/work/settings");
+    let settings = format!("{base}/factories/{project}/boards/parity-order/settings");
+    let board = format!("{base}/web/factory/projects/{project}/boards/parity-order");
+    let delete = "//*[@data-testid='board-delete']";
+    let confirmation = "//*[@data-testid='board-delete-confirm']";
+    let submit = "//*[@data-testid='board-delete-submit']";
+
+    // Code-defined Work cannot be removed by this editor.
+    s.navigate(&work)?;
+    s.find("//*[@data-testid='board-settings-page']")?;
+    if s.count(delete)? != 0 {
+        return Err("built-in Work offered a delete control".into());
+    }
+    s.navigate(&settings)?;
+    s.click(delete)?;
+    s.find(confirmation)?;
+    s.click("//*[@data-testid='board-delete-cancel']")?;
+    until("canceled deletion confirmation", || {
+        Ok((s.count(confirmation)? == 0).then_some(()))
+    })?;
+
+    // A separate editor saves after the page loaded. A stale delete must not remove it.
+    let loaded: Value = http.get(&board).send()?.error_for_status()?.json()?;
+    let saved = &loaded["board"];
+    http.patch(&board)
+        .json(&json!({
+            "name": "Updated outside the editor",
+            "description": saved["description"],
+            "phases": saved["phases"],
+            "expectedRevision": saved["revision"]
+        }))
+        .send()?
+        .error_for_status()?;
+    s.click(delete)?;
+    s.click(submit)?;
+    let stale = "//*[@data-testid='board-stale']";
+    s.find(stale)?;
+    s.click(&format!("{stale}//button"))?;
+    s.find("//h1[normalize-space(.)='Updated outside the editor']")?;
+
+    // Once reviewed at the current revision, deletion removes the board and returns to Work.
+    s.click(delete)?;
+    s.click(submit)?;
+    until("return to a remaining board", || {
+        Ok((work_project(&s.current_url()?, base).as_deref() == Some(project)).then_some(()))
+    })?;
+    s.find(&link("//nav[@aria-label='Boards']", "Work"))?;
+    if http.get(&board).send()?.status().as_u16() != 404
+        || s.count(&link(
+            "//nav[@aria-label='Boards']",
+            "Updated outside the editor",
+        ))? != 0
+    {
+        return Err("deleted board remained available from storage or navigation".into());
+    }
+    Ok(())
+}
+
+fn verify_overview(s: &Session<'_>) -> Res<()> {
+    s.click(&link("//nav[@aria-label='Factory']", "Overview"))?;
+    s.find("//*[@data-testid='factory-overview']//h1[normalize-space(.)='Overview']")?;
+    s.wait_text("No completions in this window.")?;
+    s.find("//tr[th='Median']/td[normalize-space(.)='No data']")?;
+    s.find("//tr[th='Threshold 1']/td[normalize-space(.)='14400']")?;
+
+    let throughput = "//section[@aria-labelledby='overview-throughput-title']//tbody";
+    let set_date = |label, digits, expected: &str| -> Res<()> {
+        let element = s.find(&field(label))?;
+        s.cmd(
+            Method::POST,
+            &format!("/element/{element}/clear"),
+            Some(json!({})),
+        )?;
+        s.cmd(
+            Method::POST,
+            &format!("/element/{element}/value"),
+            Some(json!({"text": digits})),
+        )?;
+        let value = s.cmd(
+            Method::GET,
+            &format!("/element/{element}/property/value"),
+            None,
+        )?;
+        if value != expected {
+            return Err(format!("date control {label}: wanted {expected}, got {value}").into());
+        }
+        Ok(())
+    };
+    set_date("From", "01032026", "2026-01-03")?;
+    set_date("To", "01012026", "2026-01-01")?;
+    s.wait_text("From must be on or before To.")?;
+    s.find(&format!("{}[@disabled]", button("Apply range")))?;
+    set_date("From", "01012026", "2026-01-01")?;
+    set_date("To", "01032026", "2026-01-03")?;
+    s.click(&button("Apply range"))?;
+    s.find(&format!("{throughput}/tr[1][th='2026-01-01'][td='0']"))?;
+    s.find(&format!("{throughput}/tr[3][th='2026-01-03'][td='0']"))?;
+    if s.count(&format!("{throughput}/tr"))? != 3 {
+        return Err("custom overview range must cover exactly three UTC days".into());
+    }
+    s.click(&button("Clear range"))?;
+    s.find(&format!("{throughput}/tr[30]"))?;
+    Ok(())
+}
+
+fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let settings = "//nav[@aria-label='Settings sections']";
+    let name = field("Factory name");
+    let description = field("Description");
+    let save = button("Save factory details");
+    let persisted = || -> Res<Value> {
+        let response: Value = http
+            .get(format!("{base}/web/factory/projects/{project}"))
+            .send()?
+            .error_for_status()?
+            .json()?;
+        Ok(response["project"].clone())
+    };
+    s.click(&link(settings, "Factory details"))?;
+    s.fill(&name, " ")?;
+    s.wait_text("Enter a factory name.")?;
+    s.find(&format!("{save}[@disabled]"))?;
+    s.fill(&name, &"f".repeat(201))?;
+    s.wait_text("Factory names can be at most 200 characters.")?;
+    s.find(&format!("{save}[@disabled]"))?;
+    s.click(&button("Cancel changes"))?;
+    if persisted()?["name"] != "Browser parity factory" {
+        return Err("cancel changed the factory name on the server".into());
+    }
+    s.fill(&name, "  Renamed parity factory  ")?;
+    s.fill(&description, " Description persisted from browser ")?;
+    s.click(&save)?;
+    s.wait_text("Factory details saved.")?;
+    let record = persisted()?;
+    if record["name"] != "Renamed parity factory"
+        || record["description"] != "Description persisted from browser"
+    {
+        return Err(format!("factory details did not persist after Save: {record}").into());
+    }
+    s.navigate(&format!(
+        "{base}/factories/{project}/settings/factory-details"
+    ))?;
+    let loaded = s.find(&description)?;
+    if s.cmd(
+        Method::GET,
+        &format!("/element/{loaded}/property/value"),
+        None,
+    )? != "Description persisted from browser"
+    {
+        return Err("reloaded editor did not show the saved description".into());
+    }
+    s.fill(&description, " ")?;
+    s.click(&save)?;
+    s.wait_text("Factory details saved.")?;
+    let record = persisted()?;
+    if record["name"] != "Renamed parity factory" || !record["description"].is_null() {
+        return Err(format!("clearing the description did not preserve the name: {record}").into());
+    }
+    Ok(())
+}
+
+fn create_intake_rule(s: &Session<'_>, name: &str, event: &str) -> Res<()> {
+    s.click(&button("New rule"))?;
+    s.fill(&field("Name"), name)?;
+    s.click(&field(event))?;
+    s.click(&button("Create rule"))?;
+    s.wait_text(name)?;
+    Ok(())
+}
+
+fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
+    let names = s.exec("return Array.from(document.querySelectorAll('[data-testid=\"intake-route\"] > strong'), el => el.textContent.trim());")?;
+    Ok(serde_json::from_value(names)?)
+}
+
+fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let status = Command::new("psql")
+        .args([
+            DATABASE,
+            "-X",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            TRANSCRIPTS,
+        ])
+        .env("PGCONNECT_TIMEOUT", "3")
+        .env("PGOPTIONS", "-c statement_timeout=5000")
+        .status()?;
+    if !status.success() {
+        return Err(format!("loading transcript fixtures failed: {status}").into());
+    }
+    let wait_page = |first: u32| {
+        let expected: Vec<_> = (first..=102)
+            .map(|n| format!("Transcript fixture {n:03}"))
+            .collect();
+        until("ordered transcript page", || {
+            let observed = s.exec("return Array.from(document.querySelectorAll('.transcript .message-text'), node => node.textContent);")?;
+            Ok((observed == json!(expected)).then_some(()))
+        })
+    };
+    let route = format!("{base}/factories/{project}/user/threads");
+    s.navigate(&format!("{route}/scarlett-parity-transcript"))?;
+    wait_page(3)?;
+    s.click(&button("Load older messages"))?;
+    s.wait_text("No older messages.")?;
+    wait_page(1)?;
+    s.navigate(&format!("{route}/scarlett-parity-empty-thread"))?;
+    s.wait_text("No messages in this thread yet.")?;
+    if s.count("//section[@class='transcript']/article")? != 0 {
+        return Err("a different thread displayed the previous transcript".into());
+    }
+    Ok(())
+}
+
+fn main() -> Res<()> {
+    let (port, shot) = guard()?;
+    let base = format!("http://127.0.0.1:{port}");
+    let http = Client::builder().no_proxy().timeout(HTTP_TIMEOUT).build()?;
+
+    let driver = start_chromedriver(&http)?;
+    let caps = json!({
+        "capabilities": {
+            "alwaysMatch": {
+                "browserName": "chrome",
+                "goog:chromeOptions": {
+                    "binary": CHROMIUM,
+                    "args": [
+                        "--headless=new",
+                        "--no-sandbox",
+                        "--disable-gpu",
+                        "--disable-dev-shm-usage",
+                        "--no-proxy-server",
+                        "--window-size=1200,900"
+                    ]
+                },
+                "goog:loggingPrefs": { "browser": "SEVERE" }
+            }
+        }
+    });
+    let created = raw(
+        &http,
+        Method::POST,
+        &format!("{}/session", driver.url),
+        Some(caps),
+    )?;
+    let id = created["sessionId"]
+        .as_str()
+        .ok_or("session id missing")?
+        .to_owned();
+    let session = Session {
+        http: &http,
+        driver: &driver.url,
+        id,
+    };
+
+    let result = if shot.as_deref() == Some("--repositories-fixture") {
+        verify_repository_inventory(&session, &base)
+    } else {
+        scenario(&http, &session, &base, shot.as_deref())
+    };
+    if result.is_err() {
+        eprintln!("Page URL: {:?}", session.current_url());
+        eprintln!(
+            "Page view: {:?}",
+            session.exec("return {title: document.title, text: document.body.innerText.slice(0, 800), fields: Array.from(document.querySelectorAll('label'), label => label.innerText)};")
+        );
+        eprintln!("Browser errors: {:?}", session.browser_errors());
+    }
+    let _ = raw(
+        &http,
+        Method::DELETE,
+        &format!("{}/session/{}", driver.url, session.id),
+        None,
+    );
+    result
+}

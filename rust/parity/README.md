@@ -1,0 +1,228 @@
+# Rust Anything parity runs
+
+Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
+
+## Install and discover
+
+```sh
+npm i -g rust-anything
+rust-anything setup
+rust-anything doctor
+rust-anything analyze . --whole-app --json
+```
+
+The verified tool version was 5.1.1. Use Node 22.19 or newer to run Scarlett. On OMP, expose the setup-installed skill directory through `~/.agents/skills/rust-anything`; link the **directory**, not just `SKILL.md`, so the bundled whole-app and TypeScript guides resolve.
+
+`rust-anything go -- npm run build` was tried on the copy. The build's generated dependency installation failed with `ERESOLVE` between `@mastra/mcp` and `@mastra/core`. A smaller `go` run profiled `merge --once` against 1,024 synthetic terminal cards instead. That found no hot approval predicate; the first port was selected as a small parity unit, not as a speed optimization.
+
+## Approval unit
+
+From the scratch repository root, this is already bridged with `--end-state scaffold`. Run `record` only to intentionally refresh the baseline; `diff` and `gate` use the checked-in recording.
+
+```sh
+rust-anything record rust/review-approval-rs --inputs rust/parity/approval-inputs.jsonl --sandbox
+rust-anything build rust/review-approval-rs
+rust-anything diff rust/review-approval-rs
+rust-anything bench rust/review-approval-rs
+rust-anything gate rust/review-approval-rs --json-events
+```
+
+Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs matched, and every gate check passed. The measured per-call costs were about 10 ns in TypeScript and 396 ns in Rust **through N-API**. The TypeScript merge worker still uses the TypeScript predicate. The Rust predicate forbids unsafe code; the generated N-API adapter contains the five documented unsafe uses checked by the gate. JS strings with lone surrogates cannot travel through this adapter, so the scaffold is not a drop-in for arbitrary JavaScript values.
+
+## Merge worker
+
+Build the worker and replay driver, then point the runner at the real Node executable, the native Rust Anything executable from the npm package, and both binaries:
+
+```sh
+cargo build --locked --manifest-path rust/velvet-merge-rs/Cargo.toml
+cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin merge-worker-replay
+bash rust/parity/run-worker.sh merge /path/to/node /path/to/rust-anything \
+  rust/browser-parity/target/debug/merge-worker-replay \
+  rust/velvet-merge-rs/target/debug/velvet-merge
+```
+
+The runner copies the reference sources and uses Bubblewrap with no external network and no real home directory. Each case that touches a repository starts with a fresh local bare Git remote and exercises real Git and JJ. Local fixtures stand in for Factory HTTP, the GitHub CLI, and `moon ci`. Rust Anything records and replays the exit status, stdout, stderr, and fixture observations: the remote main commit and tree, the GitHub and gate calls, and the saved refusal or deferral JSON. It normalizes timestamps; the other observations are compared as recorded. The runner prints where it stored the cases and report.
+
+Both workers matched all 20 cases. The named cases cover stale and terminal approvals, one merge per pass, closed and moved PRs, conflicts, green and red main, retry after main advances, the 60-line gate failure report, and bad CLI usage. This is a CLI replay result, not a Rust Anything unit gate or a live cutover. Real GitHub access, gate cancellation, and the five-minute service loop were not exercised.
+
+## Factory feeder
+
+Build the candidate, then use the isolated runner to record the original and replay both binaries:
+
+```sh
+cargo build --locked --manifest-path rust/velvet-feeder-rs/Cargo.toml
+cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin feeder-worker-replay
+bash rust/parity/run-worker.sh feeder /path/to/node /path/to/rust-anything \
+  rust/browser-parity/target/debug/feeder-worker-replay \
+  rust/velvet-feeder-rs/target/debug/velvet-feeder
+```
+
+Omit the final argument to replay only the original. The lab uses disposable loopback Factory endpoints, a fixture `bd`, and a fresh home. No real bead tracker, Dolt remote, or Factory project is accessed. The transcript records HTTP methods, paths, bodies and response statuses, the ordered bead commands, the resulting beads and the feeder's saved state. Transition IDs are compared as unique UUID v4 values rather than literal random strings; Rust Anything normalizes timestamps.
+
+Both runners use Node only in the original's namespace. Native replay checks that the Node executable is inaccessible.
+
+Both binaries matched 15/15 cases: five named scenarios and ten CLI traps. Named cases cover idempotent board and repository updates, review policy, both intake-route gates, priority and model assignment, legacy deduplication, owner-held claims, settlement, failed Dolt push recovery, and resumption of a stranded intake card. Decision cases cover paging, stale-stage rejection, retry after `429`, parking after `422`, and comment deduplication. After a card-create `503`, both binaries released the claim, pushed, exited `1`, and dispatched the bead next pass. The fixture records both exit statuses and bead states, omitting only V8 stack frames.
+
+This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. The service loop, live Factory/Dolt, and all JavaScript date and text-boundary cases are not covered. TypeScript remains authoritative.
+
+## HTTP baseline
+
+Inside the isolated namespace, initialize a fresh PostgreSQL cluster and have it listen on `127.0.0.1:54339`, with a test-only `factory` role allowed to create databases. Set the following **synthetic** configuration there, not in your shell profile or Scarlett's production config:
+
+```sh
+export PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+export DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+export FACTORY_STATE_SECRET=scarlett-isolated-recording
+export SCARLETT_PARITY_DISPOSABLE_DB=yes
+```
+
+The reset drops and recreates only `scarlett_rust_parity` and refuses to run without the exact opt-in and test URL above. The saved `rust/app-cases/rust-anything.json` invokes it on replay. Leave replay's `PORT` available for the tool to set.
+
+```sh
+reset='test "$SCARLETT_PARITY_DISPOSABLE_DB" = yes && test "$DATABASE_URL" = postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity'
+# Re-record only when deliberately refreshing the baseline.
+rust-anything app record . --name scarlett --http --inputs rust/parity/http-inputs.jsonl \
+  --ready-timeout 30 --db-reset "$reset" -- npm run dev
+rust-anything app replay .
+```
+
+To reproduce the disposable Rust proxy experiment, generate a front door **only** in the scratch copy. Do not expose the generated listener to other interfaces outside the isolated namespace: it binds to `0.0.0.0`, and upgraded connections and authenticated traffic were not verified.
+
+```sh
+rust-anything app front-door . --no-check --json
+cargo build --manifest-path rust/app/Cargo.toml
+rust-anything app replay . --build rust/app/target/debug/dev
+rust-anything obligations . --check
+rust-anything app lift . --json
+```
+
+Both original and proxy passed 128/128 cases (seven named requests and 121 generated cases); the proxy served none without Node. These are startup, read, and rejection cases against an empty database. They do not prove state changes, outbound effects, authenticated sessions, or streaming. The generated proxy is not shipped. `app lift` refused the experiment: no unit was wired. `obligations --check` also reported 68 uncovered items and six unattested inventory families.
+
+## Native HTTP experiment
+
+Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `chrono = "0.4"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `preserve_order` and `raw_value`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
+
+```sh
+lab=$PWD
+mkdir -p "$lab/health-replay"
+cp rust/parity/factory-front-door.rs rust/app/src/main.rs
+cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
+cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
+cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
+cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
+cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
+cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
+cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
+cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
+cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
+cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
+cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
+cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
+cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
+cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
+cargo build --manifest-path rust/app/Cargo.toml
+candidate=${CARGO_TARGET_DIR:-$lab/rust/app/target}/debug/dev
+rust-anything app record "$lab/health-replay" --name health --http --no-traps \
+  --inputs "$lab/rust/parity/health-inputs.jsonl" --ready-timeout 30 \
+  --db-reset "$reset" -- npm --prefix "$lab" run dev
+rust-anything app replay "$lab/health-replay"
+rust-anything app replay "$lab/health-replay" --build "$candidate" --json
+rust-anything app replay "$lab" --build "$candidate" --json
+```
+
+The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules and metrics are native for previously seeded, migrated Factory Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
+
+### Populated Factory read comparison
+
+Reset the disposable database, then start the original server with synthetic GitHub and GitLab token settings in the network-isolated lab. Set `SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab` for the candidate. Build the Rust parity runner and record while the original is running:
+
+```sh
+cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin project-storage-parity
+runner=rust/browser-parity/target/debug/project-storage-parity
+"$runner" record 4127 project-snapshot.json
+```
+
+Stop the original before starting the candidate on port 4128. Keep the same database; do not run a reset between these commands:
+
+```sh
+RUST_ANYTHING_FALLBACK_LOG="$PWD/project-fallback.log" PORT=4128 "$candidate"
+# In another shell in the same isolated namespace:
+"$runner" diff 4128 project-snapshot.json project-fallback.log
+```
+
+All 43 populated responses matched byte for byte with no Node fallback. Cases cover organization-scoped projects and Local sandbox environments, repository order and build status, feature flags, queue thresholds and number formatting, Overview, intake configuration and bindings, and project intake-rule filters and validation. Overview cases include completed, reopened, canceled, and unrun cards, source attribution, WIP, dates, and the 366-day cap. Intake includes repeated parameters, the 128/129 Unicode character boundary, and rejection of inaccessible projects. These are read cases; a separate stale-environment-settings scenario matched through Node, including the storage update.
+
+With the populated database still in place and both servers stopped, replay the six environment cases using Rust Anything itself. Keep the same synthetic integration settings:
+
+```sh
+mkdir -p "$lab/environment-replay"
+rust-anything app record "$lab/environment-replay" --name environment --http --no-traps \
+  --inputs "$lab/rust/parity/environment-inputs.jsonl" --ready-timeout 30 \
+  -- npm --prefix "$lab" run dev
+rust-anything app replay "$lab/environment-replay"
+rust-anything app replay "$lab/environment-replay" --build "$candidate" --json
+```
+
+Both servers matched all six cases; the candidate recorded zero fallbacks. This supplemental replay is not a registered Rust Anything unit or an app-lift pass.
+
+Use the same commands with `build-history-inputs.jsonl` and a separate recording directory to compare both build-history endpoints. All ten cases matched with zero fallback, including populated, empty, unknown, malformed, and cross-organization project IDs. Scarlett's local sandbox provider does not expose build history.
+
+With the same populated database and both servers stopped, record the intake and static UI cases:
+
+```bash
+bash rust/parity/replay-native-http.sh "$lab" /path/to/native-rust-anything \
+  "$candidate" /path/to/release/web/public
+```
+
+Rust Anything recorded and replayed all 16 cases against both servers with no candidate fallback. Cases include local and non-local origins, a deep SPA link, the current hashed loader, and API and health paths requested as HTML. A separate request compared the active Wasm asset byte for byte and verified MIME, immutable caching, and `Content-Length` on `HEAD`.
+
+### Project settings writes
+
+On the warmed disposable database with both servers stopped, run Rust Anything with the reset and dump hooks. They compare stored settings, preserve unrelated fields, and check the number and freshness of writes as well as the HTTP response.
+
+```bash
+mkdir -p "$lab/project-patch-replay"
+hooks="$lab/rust/parity/project-patch-effects.sh"
+rust-anything app record "$lab/project-patch-replay" --name project-patch --http --no-traps \
+  --inputs "$lab/rust/parity/project-patch-inputs.jsonl" --ready-timeout 30 \
+  --db-reset "bash '$hooks' reset" --db-dump "bash '$hooks' dump" \
+  -- npm --prefix "$lab" run dev
+rust-anything app replay "$lab/project-patch-replay"
+rust-anything app replay "$lab/project-patch-replay" --build "$candidate" --json
+```
+
+All 22 cases matched with zero fallback. They cover validation and persistence of model scope, pack contents and defaults, legacy fields, and name and description. A separate authorization replay verifies that a requested foreign organization cannot read or modify local project settings.
+
+## Stateful Factory lifecycle
+
+The stateful scenario is separate from the one-request-at-a-time HTTP recording. It follows the project's and card's server-assigned IDs and advances the revision rather than comparing generated UUIDs. On a fresh reset in the same isolated lab, start the selected server on a free local port:
+
+```sh
+sh -ec "$reset"
+PORT=4127 npm run dev
+```
+
+Once `/health` answers, run the scenario from a second shell **in that same namespace**, with the same disposable database settings:
+
+```sh
+node rust/parity/work-item-lifecycle.mjs 4127
+```
+
+To check the experimental front door, stop the original, reset again, and start `PORT=4127 rust/app/target/debug/dev` in its place. The scenario passed against both builds: it found the newly created project in the collection response and compared every field, read the seeded Work board, created an intake card, saw an initial SSE ping, canceled the card, and confirmed stale and illegal moves returned `409` and `422` without changing the saved stage or revision. This does not cover long-lived feed updates or make those routes native.
+
+## Dioxus browser acceptance
+
+Build the client and the Rust ChromeDriver runner outside the network-isolated namespace. The runner expects Chromium and ChromeDriver at `/usr/bin/chromium` and `/usr/bin/chromedriver`.
+
+```sh
+(cd rust/web && dx build --platform web --release --locked)
+cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
+```
+
+Keep the Dioxus `release/web/public` build output outside the original source copy so Rust Anything does not count generated Wasm loader JavaScript as an original export. In the isolated namespace, set `MASTRACODE_UI_DIST` to that build output's absolute path, reset the database and start the guarded front door with `PORT=4127`. The front door still starts Node for APIs not yet ported. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above.
+
+The browser scenario exercises the real Wasm asset, onboarding, live board updates over SSE, card filtering and editing, stage history after a move and reload, board creation and settings, intake rule editing and rule/board order persistence, overview range filtering, session filtering and transcript pagination. The transcript fixture supplies 102 timestamped messages and a separate empty thread. For linked repository inventory and switching between existing factories, run `browser-parity 4128 --repositories-fixture` on the populated database after the [Factory read comparison](#populated-factory-read-comparison), with the same synthetic integration settings and `MASTRACODE_UI_DIST`. That scenario also checks the inventory's narrow layout in Chromium. Neither scenario exercises live provider calls or agent runs.
+
+Chromium also verified revision-checked board deletion, duplicate pack and model validation, model reorder and thinking levels, pack rename and default persistence, removal of the current default, and model-scope changes. Model settings writes use native project settings; board deletion still uses the original backend.

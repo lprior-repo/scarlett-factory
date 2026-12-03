@@ -1,0 +1,15 @@
+[request]
+method = "GET"
+path = "/web/%C4%B1l%C4%B1k%20%C4%B1rmak/projects/00000000-0000-4000-8000-000000000001/boards/work"
+
+[request.headers]
+accept = "application/json"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+access-control-expose-headers = "Content-Length,X-Requested-With,WWW-Authenticate"
+content-type = "text/plain; charset=UTF-8"
+vary = "Origin"

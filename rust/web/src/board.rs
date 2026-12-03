@@ -1,0 +1,371 @@
+use std::collections::{HashMap, VecDeque};
+
+use dioxus::prelude::*;
+
+use crate::{ErrorNotice, api, board_route, card_metadata::CardMetadataEditor, feed, form_text};
+
+const PAGE: usize = 50;
+const MAX_WINDOW: usize = 999_999;
+
+#[derive(Clone, Debug, PartialEq)]
+struct Options {
+    query: String,
+    sort: String,
+    windows: Vec<(String, usize)>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            sort: "recent".into(),
+            windows: Vec::new(),
+        }
+    }
+}
+
+impl Options {
+    fn show_more(&mut self, phase: &str) {
+        if let Some((_, count)) = self.windows.iter_mut().find(|(key, _)| key == phase) {
+            *count = count.saturating_add(PAGE).min(MAX_WINDOW);
+        } else {
+            self.windows.push((phase.into(), PAGE * 2));
+        }
+    }
+}
+
+#[component]
+pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<String>) -> Element {
+    let mut options = use_signal(Options::default);
+    let mut create_open = use_signal(|| false);
+    let card_refresh = use_signal(|| 0_u64);
+    let definition = use_resource(use_reactive!(|project_id, board_id| async move {
+        api::board(&project_id, &board_id).await
+    }));
+    let mut view = use_resource(use_reactive!(|project_id, board_id, item| {
+        let options = options();
+        async move {
+            api::board_view(
+                &project_id,
+                &board_id,
+                &options.query,
+                &options.sort,
+                item.as_deref(),
+                &options.windows,
+            )
+            .await
+        }
+    }));
+    let (connected, settlements) = feed::use_project_feed(&project_id, move || {
+        let mut view = view;
+        let mut card_refresh = card_refresh;
+        view.restart();
+        *card_refresh.write() += 1;
+    });
+    let refresh = move |_| view.restart();
+    let definition = definition.read();
+    let board = match &*definition {
+        Some(Ok(board)) => board,
+        Some(Err(error)) => return rsx! { ErrorNotice { message: error.to_string() } },
+        None => return rsx! { p { role: "status", "Loading board…" } },
+    };
+    rsx! {
+        main { class: "board", "data-testid": "factory-board",
+            header { class: "board-header",
+                h1 { "{board.name}" }
+                span { class: "connection", if connected() { "Live" } else { "Connecting…" } }
+                button { onclick: move |_| create_open.toggle(), "New work item" }
+            }
+            if let Some(description) = &board.description { p { class: "muted", "{description}" } }
+            for problem in &board.problems { p { class: "warning", "{problem}" } }
+            if create_open() {
+                CreateCardForm { project_id: project_id.clone(), board_id: board_id.clone(),
+                    on_done: move |_| { create_open.set(false); view.restart(); } }
+            }
+            BoardToolbar { options }
+            match &*view.read() {
+                Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(),
+                    ViewActions {
+                        show_more: EventHandler::new(move |phase: String| options.write().show_more(&phase)),
+                        settlements,
+                        card_refresh,
+                        refresh: EventHandler::new(refresh),
+                    }),
+                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                None => rsx! { p { role: "status", "Loading work items…" } },
+            }
+        }
+    }
+}
+
+#[component]
+fn BoardToolbar(mut options: Signal<Options>) -> Element {
+    let sort = options.read().sort.clone();
+    rsx! {
+        form { class: "board-toolbar",
+            onsubmit: move |event| {
+                event.prevent_default();
+                let query = form_text(&event, "query").unwrap_or_default();
+                let mut state = options.write();
+                state.query = query.trim().to_string();
+                state.windows.clear();
+            },
+            label { r#for: "board-search", "Search work items" }
+            input { id: "board-search", name: "query", r#type: "search", maxlength: 200 }
+            button { r#type: "submit", "Search" }
+            label { r#for: "board-sort", "Sort by" }
+            select { id: "board-sort", value: "{sort}", onchange: move |event| {
+                let mut state = options.write();
+                state.sort = event.value();
+                state.windows.clear();
+            },
+                option { value: "recent", "Recent moves" }
+                option { value: "recent-mine", "Your recent moves" }
+                option { value: "created-newest", "Newest created" }
+                option { value: "created-oldest", "Oldest created" }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ViewActions {
+    show_more: EventHandler<String>,
+    settlements: Signal<VecDeque<feed::Settlement>>,
+    card_refresh: Signal<u64>,
+    refresh: EventHandler<()>,
+}
+
+fn render_view(
+    board: &api::Board,
+    data: &api::BoardView,
+    project: &str,
+    board_id: &str,
+    item: Option<&str>,
+    actions: ViewActions,
+) -> Element {
+    let cards: HashMap<_, _> = data
+        .work_items
+        .iter()
+        .map(|card| (card.id.as_str(), card))
+        .collect();
+    match item.and_then(|id| cards.get(id)) {
+        Some(card) => {
+            let targets = move_targets(&board.phases, &card.stages);
+            rsx! { CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
+            card: (**card).clone(), targets, settlements: actions.settlements,
+            card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
+        }
+        None => rsx! {
+            if item.is_some() {
+                ErrorNotice { message: "This card is not on the board.".to_string() }
+                Link { to: board_route(project, board_id, None), "Back to board" }
+            }
+            p { class: "muted", "{data.matching_total} of {data.board_total} work items" }
+            div { class: "phase-list",
+                for view in &data.phases {
+                    if let Some(phase) = board.phases.iter().find(|phase| phase.key == view.phase) {
+                        { render_phase(phase, view, &cards, project, board_id, actions.show_more) }
+                    }
+                }
+            }
+        },
+    }
+}
+
+fn render_phase(
+    phase: &api::Phase,
+    view: &api::PhaseView,
+    cards: &HashMap<&str, &api::Card>,
+    project: &str,
+    board_id: &str,
+    show_more: EventHandler<String>,
+) -> Element {
+    let phase_id = phase.key.clone();
+    rsx! {
+        details { key: "{phase.key}", class: "phase", open: true,
+            "data-phase": "{phase.key}",
+            summary { "{phase.name}" span { class: "count", "{view.total}" } }
+            ul { class: "cards",
+                for stamp in &view.cards {
+                    if let Some(card) = cards.get(stamp.id.as_str()) {
+                        li { key: "{card.id}", Link { to: board_route(project, board_id, Some(card.id.clone())), "{card.title}" } }
+                    }
+                }
+            }
+            if view.cards.is_empty() { p { class: "muted", "No work items" } }
+            if view.cards.len() < view.total && view.cards.len() < MAX_WINDOW {
+                button { onclick: move |_| show_more.call(phase_id.clone()), "Show more" }
+            }
+        }
+    }
+}
+
+fn move_targets(phases: &[api::Phase], stages: &[String]) -> Vec<api::Phase> {
+    phases
+        .iter()
+        .filter(|target| {
+            !stages.contains(&target.key)
+                && stages.iter().any(|stage| {
+                    phases
+                        .iter()
+                        .find(|phase| phase.key == *stage)
+                        .is_some_and(|from| {
+                            from.next_phases
+                                .as_ref()
+                                .map_or(from.kind != api::PhaseKind::Terminal, |next| {
+                                    next.contains(&target.key)
+                                })
+                        })
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+#[component]
+fn CreateCardForm(project_id: String, board_id: String, on_done: EventHandler<()>) -> Element {
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    rsx! {
+        form { class: "card-editor",
+            onsubmit: move |event| {
+                event.prevent_default();
+                let project_id = project_id.clone();
+                let board_id = board_id.clone();
+                async move {
+                    if busy() { return; }
+                    let title = form_text(&event, "title").unwrap_or_default();
+                    if title.trim().is_empty() { error.set(Some("Enter a title.".into())); return; }
+                    let description = form_text(&event, "description").unwrap_or_default();
+                    busy.set(true);
+                    error.set(None);
+                    let result = api::create_card(&project_id, &board_id, title.trim(), &description).await;
+                    busy.set(false);
+                    match result {
+                        Ok(_) => on_done.call(()),
+                        Err(failure) => error.set(Some(failure.to_string())),
+                    }
+                }
+            },
+            label { r#for: "card-title", "Title" }
+            input { id: "card-title", name: "title", required: true, maxlength: 500 }
+            label { r#for: "card-description", "Description" }
+            textarea { id: "card-description", name: "description", maxlength: 8000 }
+            button { r#type: "submit", disabled: busy(), "Create work item" }
+            if let Some(message) = error() { ErrorNotice { message } }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum MoveStatus {
+    Ready,
+    Sending,
+    Waiting(String),
+    Moved,
+    Failed(String),
+}
+
+fn move_status(result: &api::MoveResult) -> MoveStatus {
+    if result.status == "accepted" {
+        MoveStatus::Moved
+    } else {
+        MoveStatus::Failed(
+            result
+                .reason
+                .as_ref()
+                .or(result.code.as_ref())
+                .cloned()
+                .unwrap_or_else(|| "The move was rejected".into()),
+        )
+    }
+}
+
+#[component]
+fn CardDetails(
+    project_id: String,
+    board_id: String,
+    card: ReadSignal<api::Card>,
+    targets: ReadSignal<Vec<api::Phase>>,
+    settlements: Signal<VecDeque<feed::Settlement>>,
+    card_refresh: u64,
+    on_refresh: EventHandler<()>,
+) -> Element {
+    let mut status = use_signal(|| MoveStatus::Ready);
+    use_effect(move || {
+        if let MoveStatus::Waiting(id) = status() {
+            let next = settlements
+                .read()
+                .iter()
+                .find(|event| event.input_id == id)
+                .map(|event| move_status(&event.result));
+            if let Some(next) = next {
+                status.set(next);
+            }
+        }
+    });
+    let submitting = matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_));
+    rsx! {
+        article { class: "card-detail", "data-testid": "card-detail",
+            Link { to: board_route(&project_id, &board_id, None), "Back to board" }
+            h2 { "{card.read().title}" }
+            p { class: "muted", "Stage: {card.read().stages.join(\", \")}" }
+            if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
+            CardMetadataEditor {
+                project_id: project_id.clone(), work_item_id: card.read().id.clone(),
+                refresh: card_refresh, on_saved: move |_| on_refresh.call(())
+            }
+            if !targets.read().is_empty() {
+                MoveForm { project_id, board_id, card, targets, status, on_refresh, submitting }
+            }
+            match status() {
+                MoveStatus::Failed(message) => rsx! { ErrorNotice { message } },
+                MoveStatus::Sending => rsx! { p { role: "status", "Sending move…" } },
+                MoveStatus::Waiting(_) => rsx! { p { role: "status", "Waiting for Factory to settle the move…" } },
+                MoveStatus::Moved => rsx! { p { role: "status", "Work item moved" } },
+                MoveStatus::Ready => rsx! {},
+            }
+        }
+    }
+}
+
+#[component]
+fn MoveForm(
+    project_id: String,
+    board_id: String,
+    card: ReadSignal<api::Card>,
+    targets: ReadSignal<Vec<api::Phase>>,
+    mut status: Signal<MoveStatus>,
+    on_refresh: EventHandler<()>,
+    submitting: bool,
+) -> Element {
+    rsx! {
+        form { class: "move-form",
+            onsubmit: move |event| {
+                event.prevent_default();
+                let project_id = project_id.clone();
+                let board_id = board_id.clone();
+                async move {
+                    if matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_)) { return; }
+                    let Some(stage) = form_text(&event, "phase").filter(|value| !value.is_empty()) else { return; };
+                    status.set(MoveStatus::Sending);
+                    let result = api::move_card(&project_id, &board_id, &card(), &stage).await;
+                    let settled = match result {
+                        Ok(api::MoveResponse::Settled { result }) => move_status(&result),
+                        Ok(api::MoveResponse::Pending { input_id }) => MoveStatus::Waiting(input_id),
+                        Err(error) => MoveStatus::Failed(error.to_string()),
+                    };
+                    status.set(settled);
+                    on_refresh.call(());
+                }
+            },
+            label { r#for: "move-phase", "Move to" }
+            select { id: "move-phase", name: "phase", required: true, disabled: submitting,
+                option { value: "", selected: true, disabled: true, "Select a stage" }
+                for target in targets.read().iter() { option { key: "{target.key}", value: "{target.key}", "{target.name}" } }
+            }
+            button { r#type: "submit", disabled: submitting, "Move work item" }
+        }
+    }
+}

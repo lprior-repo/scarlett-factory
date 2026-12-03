@@ -1,0 +1,92 @@
+use dioxus::prelude::*;
+
+use crate::{Route, api};
+
+/// Disclosure that lists every available factory and navigates to the chosen one.
+///
+/// Selecting the factory that is already open is a no-op, so the current board
+/// is kept. Loading, empty and error states stay inside the disclosure and never
+/// block the rest of the sidebar.
+#[component]
+pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {
+    let mut open = use_signal(|| false);
+    let mut requested = use_signal(|| false);
+    let mut projects = use_resource(move || async move {
+        if requested() {
+            Some(api::projects().await)
+        } else {
+            None
+        }
+    });
+    let navigator = use_navigator();
+    let panel_id = format!("factory-switcher-{project_id}");
+    let expanded = if open() { "true" } else { "false" };
+
+    rsx! {
+        div { class: "factory-switcher", "data-testid": "factory-switcher",
+            button {
+                r#type: "button",
+                class: "factory-switcher-toggle",
+                "data-testid": "factory-switcher-toggle",
+                aria_expanded: expanded,
+                aria_controls: "{panel_id}",
+                aria_label: "Switch factory: {project_name}",
+                onclick: move |_| {
+                    requested.set(true);
+                    open.toggle();
+                },
+                "Switch factory"
+            }
+            div { id: "{panel_id}", class: "factory-switcher-panel", hidden: !open(),
+                if open() {
+                    match projects.read().as_ref().and_then(Option::as_ref) {
+                        Some(Ok(list)) if list.is_empty() => rsx! {
+                            p { role: "status", "No factories yet." }
+                        },
+                        Some(Ok(list)) => rsx! {
+                            ul { aria_label: "Factories", class: "factory-switcher-list",
+                                for project in list.iter() {
+                                    li { key: "{project.id}",
+                                        button {
+                                            r#type: "button",
+                                            class: "factory-option",
+                                            "data-testid": "factory-option",
+                                            "data-project-id": "{project.id}",
+                                            aria_current: if project.id == project_id { "true" } else { "false" },
+                                            onclick: {
+                                                let target = project.id.clone();
+                                                let current = project_id.clone();
+                                                move |_| {
+                                                    open.set(false);
+                                                    if target == current {
+                                                        return;
+                                                    }
+                                                    let route = Route::FactoryHome { project_id: target.clone() };
+                                                    if let Some(external) = navigator.push(route) {
+                                                        tracing::warn!(?external, "Expected local route");
+                                                    }
+                                                }
+                                            },
+                                            "{project.name}"
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        Some(Err(error)) => rsx! {
+                            p { class: "error", role: "alert", "Could not load factories: {error}" }
+                            button {
+                                r#type: "button",
+                                onclick: move |_| projects.restart(),
+                                "Retry"
+                            }
+                        },
+                        None => rsx! {
+                            p { role: "status", "Loading factories…" }
+                        },
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,503 @@
+use dioxus::prelude::*;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Deserialize;
+
+use crate::{ErrorNotice, api, form_text};
+
+const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
+const TREE_LIMIT: &str = "100";
+const NOTE_LIMIT: &str = "50";
+const SEARCH_LIMIT: &str = "20";
+const ACTIVITY_LIMIT: &str = "25";
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Page {
+    id: String,
+    #[serde(default)]
+    is_scope: bool,
+    address: Option<String>,
+    display_label: Option<String>,
+    name: String,
+    description: Option<String>,
+    body: Option<String>,
+    child_count: Option<usize>,
+    child_count_capped: Option<bool>,
+}
+
+impl Page {
+    fn title(&self) -> &str {
+        self.display_label.as_deref().unwrap_or(&self.name)
+    }
+
+    /// `None` when the store reported zero children; `Some` for a count or an unknown count.
+    fn children_label(&self) -> Option<String> {
+        match (self.child_count, self.child_count_capped) {
+            (Some(0), _) => None,
+            (Some(count), Some(true)) => Some(format!("{count}+ children")),
+            (Some(count), _) => Some(format!("{count} children")),
+            (None, _) => Some("children".into()),
+        }
+    }
+
+    fn can_browse(&self) -> bool {
+        self.child_count != Some(0)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Provenance {
+    author: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Note {
+    id: String,
+    text: String,
+    provenance: Provenance,
+    updated_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Pin {
+    kind: String,
+    depth: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct PageView {
+    page: Page,
+    ancestors: Vec<Page>,
+    notes: Vec<Note>,
+    notes_next_cursor: Option<String>,
+    pin: Option<Pin>,
+    related: Vec<Page>,
+    mentioned_by: Vec<Note>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct TreeLevel {
+    pages: Vec<Page>,
+    next_cursor: Option<String>,
+    truncated: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Hit {
+    Page { page: Page },
+    Note { note: Note, page: Page },
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    results: Vec<Hit>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct ActivityEvent {
+    id: String,
+    action: String,
+    page_id: String,
+    provenance: Provenance,
+    created_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct ActivityResponse {
+    events: Vec<ActivityEvent>,
+    next_cursor: Option<String>,
+}
+
+fn encode(value: &str) -> impl std::fmt::Display + '_ {
+    utf8_percent_encode(value, URI_COMPONENT)
+}
+
+fn endpoint(project_id: &str, rest: &str, params: &[(&str, &str)]) -> String {
+    let mut url = format!(
+        "/web/factory/projects/{}/knowledge{rest}",
+        encode(project_id)
+    );
+    for (index, (key, value)) in params.iter().enumerate() {
+        url.push(if index == 0 { '?' } else { '&' });
+        url.push_str(&format!("{key}={}", encode(value)));
+    }
+    url
+}
+
+async fn load_tree(
+    project_id: &str,
+    parent: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<TreeLevel, api::ApiError> {
+    let mut params = vec![("limit", TREE_LIMIT)];
+    if let Some(parent) = parent {
+        params.push(("parentId", parent));
+    }
+    if let Some(cursor) = cursor {
+        params.push(("cursor", cursor));
+    }
+    api::get(&endpoint(project_id, "/tree", &params)).await
+}
+
+async fn load_page(project_id: &str, page_id: &str) -> Result<PageView, api::ApiError> {
+    api::get(&endpoint(
+        project_id,
+        &format!("/pages/{}", encode(page_id)),
+        &[("noteLimit", NOTE_LIMIT)],
+    ))
+    .await
+}
+
+async fn load_search(project_id: &str, query: &str) -> Result<Vec<Hit>, api::ApiError> {
+    Ok(api::get::<SearchResponse>(&endpoint(
+        project_id,
+        "/search",
+        &[("q", query), ("limit", SEARCH_LIMIT)],
+    ))
+    .await?
+    .results)
+}
+
+async fn load_activity(project_id: &str) -> Result<ActivityResponse, api::ApiError> {
+    api::get(&endpoint(
+        project_id,
+        "/activity",
+        &[("limit", ACTIVITY_LIMIT)],
+    ))
+    .await
+}
+
+#[component]
+pub(crate) fn KnowledgePage(project_id: String) -> Element {
+    let selected = use_signal(|| None::<String>);
+    rsx! {
+        main { class: "knowledge", "data-testid": "factory-knowledge",
+            header { class: "knowledge-header",
+                h1 { "Knowledge" }
+            }
+            SearchPane { project_id: project_id.clone(), selected }
+            div { class: "knowledge-layout",
+                TreePane { project_id: project_id.clone(), selected }
+                PagePane { project_id: project_id.clone(), selected }
+            }
+            ActivityPane { project_id, selected }
+        }
+    }
+}
+
+#[component]
+fn SearchPane(project_id: String, mut selected: Signal<Option<String>>) -> Element {
+    let mut submitted = use_signal(String::new);
+    let results = use_resource(use_reactive!(|project_id| {
+        let query = submitted();
+        async move {
+            if query.is_empty() {
+                Ok(Vec::new())
+            } else {
+                load_search(&project_id, &query).await
+            }
+        }
+    }));
+    rsx! {
+        section { class: "knowledge-search",
+            form {
+                onsubmit: move |event: FormEvent| {
+                    event.prevent_default();
+                    let query = form_text(&event, "query").unwrap_or_default();
+                    submitted.set(query.trim().to_string());
+                },
+                label { r#for: "knowledge-search", "Search knowledge" }
+                input { id: "knowledge-search", name: "query", r#type: "search", maxlength: 128 }
+                button { r#type: "submit", "Search" }
+            }
+            match &*results.read() {
+                None => rsx! { p { role: "status", "Searching…" } },
+                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Ok(hits)) if hits.is_empty() && submitted().is_empty() => rsx! {},
+                Some(Ok(hits)) if hits.is_empty() => rsx! { p { class: "muted", "No matches." } },
+                Some(Ok(hits)) => rsx! {
+                    ul { class: "knowledge-hits",
+                        for hit in hits.iter() {
+                            li { key: "{hit_key(hit)}",
+                                match hit {
+                                    Hit::Page { page } => {
+                                        let id = page.id.clone();
+                                        rsx! {
+                                            span { "{page.title()}" }
+                                            button { r#type: "button", onclick: move |_| selected.set(Some(id.clone())), "Open" }
+                                        }
+                                    }
+                                    Hit::Note { note, page } => {
+                                        let id = page.id.clone();
+                                        rsx! {
+                                            span { class: "muted", "Note on {page.title()}: " }
+                                            span { "{note.text}" }
+                                            button { r#type: "button", onclick: move |_| selected.set(Some(id.clone())), "Open" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+fn hit_key(hit: &Hit) -> String {
+    match hit {
+        Hit::Page { page } => format!("page:{}", page.id),
+        Hit::Note { note, .. } => format!("note:{}", note.id),
+    }
+}
+
+fn parent_id(path: &[Page]) -> Option<String> {
+    path.last().map(|page| page.id.clone())
+}
+
+#[component]
+fn TreePane(project_id: String, mut selected: Signal<Option<String>>) -> Element {
+    let mut path = use_signal(Vec::<Page>::new);
+    let mut refresh = use_signal(|| 0u64);
+    let mut more = use_signal(TreeMore::default);
+    let level = use_resource(use_reactive!(|project_id| {
+        let parent = parent_id(&path.read());
+        let _ = refresh();
+        async move { load_tree(&project_id, parent.as_deref(), None).await }
+    }));
+
+    let depth = path.read().len();
+    let extra = more.read().clone();
+    let trail = path.read().clone();
+    let body = match &*level.read() {
+        None => rsx! { p { role: "status", "Loading knowledge tree…" } },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        Some(Ok(first)) => {
+            let next = extra.cursor.clone().or_else(|| first.next_cursor.clone());
+            let project_id = project_id.clone();
+            rsx! {
+                if first.pages.is_empty() && extra.pages.is_empty() { p { class: "muted", "No pages at this level." } }
+                if first.truncated { p { class: "warning", "Some child scopes could not be fully counted." } }
+                ul { class: "knowledge-tree",
+                    for page in first.pages.iter().chain(extra.pages.iter()) {
+                        TreeRow { key: "{page.id}", page: page.clone(), path, selected }
+                    }
+                }
+                if let Some(error) = &extra.error { ErrorNotice { message: error.clone() } }
+                if let Some(cursor) = next {
+                    button { r#type: "button",
+                        onclick: move |_| {
+                            let project_id = project_id.clone();
+                            let parent = parent_id(&path.read());
+                            let cursor = cursor.clone();
+                            spawn(async move {
+                                let result = load_tree(&project_id, parent.as_deref(), Some(&cursor)).await;
+                                // Discard the page if the user moved to another level meanwhile.
+                                if parent_id(&path.read()) != parent { return; }
+                                match result {
+                                    Ok(level) => more.write().extend(level),
+                                    Err(error) => more.write().error = Some(error.to_string()),
+                                }
+                            });
+                        },
+                        "Load more"
+                    }
+                }
+            }
+        }
+    };
+
+    rsx! {
+        nav { class: "knowledge-browse", aria_label: "Knowledge pages",
+            div { class: "knowledge-breadcrumb",
+                button { r#type: "button", disabled: depth == 0,
+                    aria_current: if depth == 0 { "location" } else { "false" },
+                    onclick: move |_| { path.write().clear(); more.set(TreeMore::default()); },
+                    "Root"
+                }
+                for (index, page) in trail.iter().enumerate() {
+                    button { key: "{page.id}", r#type: "button", disabled: index + 1 == depth,
+                        aria_current: if index + 1 == depth { "location" } else { "false" },
+                        onclick: move |_| { path.write().truncate(index + 1); more.set(TreeMore::default()); },
+                        "{page.title()}"
+                    }
+                }
+                if depth > 0 {
+                    button { r#type: "button",
+                        onclick: move |_| { path.write().pop(); more.set(TreeMore::default()); },
+                        "Up"
+                    }
+                }
+                button { r#type: "button", onclick: move |_| refresh += 1, "Refresh" }
+            }
+            {body}
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TreeMore {
+    pages: Vec<Page>,
+    cursor: Option<String>,
+    error: Option<String>,
+}
+
+impl TreeMore {
+    fn extend(&mut self, level: TreeLevel) {
+        self.pages.extend(level.pages);
+        self.cursor = level.next_cursor;
+        self.error = None;
+    }
+}
+
+#[component]
+fn TreeRow(
+    page: Page,
+    mut path: Signal<Vec<Page>>,
+    mut selected: Signal<Option<String>>,
+) -> Element {
+    let open_id = page.id.clone();
+    let browse = page.clone();
+    let kind = if page.is_scope { "Scope" } else { "Page" };
+    rsx! {
+        li { class: "knowledge-row",
+            span { class: "knowledge-kind", "{kind}" }
+            span { class: "knowledge-title", "{page.title()}" }
+            if let Some(children) = page.children_label() {
+                span { class: "muted", "{children}" }
+            }
+            button { r#type: "button", onclick: move |_| selected.set(Some(open_id.clone())), "Open" }
+            if page.can_browse() {
+                button { r#type: "button", onclick: move |_| { path.write().push(browse.clone()); }, "Browse" }
+            }
+        }
+    }
+}
+
+#[component]
+fn PagePane(project_id: String, selected: Signal<Option<String>>) -> Element {
+    let view = use_resource(use_reactive!(|project_id| {
+        let id = selected();
+        async move {
+            match id {
+                Some(id) => load_page(&project_id, &id).await.map(Some),
+                None => Ok(None),
+            }
+        }
+    }));
+    let guard = view.read();
+    rsx! {
+        section { class: "knowledge-page",
+            match &*guard {
+                None => rsx! { p { role: "status", "Loading page…" } },
+                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Ok(None)) => rsx! { p { class: "muted", "Select a page to read it." } },
+                Some(Ok(Some(view))) => rsx! { PageDetail { view: view.clone(), selected } },
+            }
+        }
+    }
+}
+
+#[component]
+fn PageDetail(view: PageView, mut selected: Signal<Option<String>>) -> Element {
+    let page = &view.page;
+    rsx! {
+        article {
+            nav { class: "knowledge-ancestors", aria_label: "Ancestors",
+                for ancestor in view.ancestors.iter() {
+                    button { key: "{ancestor.id}", r#type: "button",
+                        onclick: { let id = ancestor.id.clone(); move |_| selected.set(Some(id.clone())) },
+                        "{ancestor.title()}"
+                    }
+                }
+            }
+            h2 { "{page.title()}" }
+            if let Some(address) = &page.address { p { class: "muted", code { "{address}" } } }
+            if let Some(description) = &page.description { p { class: "knowledge-description", "{description}" } }
+            if let Some(pin) = &view.pin {
+                p { class: "muted",
+                    "Pinned as {pin.kind}"
+                    if let Some(depth) = pin.depth { " (depth {depth})" }
+                }
+            }
+            if let Some(body) = &page.body {
+                pre { class: "knowledge-body", "{body}" }
+            }
+            section { class: "knowledge-notes",
+                h3 { "Notes" }
+                if view.notes.is_empty() { p { class: "muted", "No notes." } }
+                for note in view.notes.iter() {
+                    div { key: "{note.id}", class: "knowledge-note",
+                        p { "{note.text}" }
+                        p { class: "muted", "{note.provenance.author} · {note.updated_at}" }
+                    }
+                }
+                if view.notes_next_cursor.is_some() {
+                    p { class: "warning", "Older notes are not shown." }
+                }
+            }
+            if !view.related.is_empty() {
+                section { class: "knowledge-related",
+                    h3 { "Related pages" }
+                    ul {
+                        for related in view.related.iter() {
+                            li { key: "{related.id}",
+                                button { r#type: "button",
+                                    onclick: { let id = related.id.clone(); move |_| selected.set(Some(id.clone())) },
+                                    "{related.title()}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !view.mentioned_by.is_empty() {
+                p { class: "muted", "Mentioned by {view.mentioned_by.len()} note(s) on other pages." }
+            }
+        }
+    }
+}
+
+#[component]
+fn ActivityPane(project_id: String, mut selected: Signal<Option<String>>) -> Element {
+    let mut refresh = use_signal(|| 0u64);
+    let activity = use_resource(use_reactive!(|project_id| {
+        let _ = refresh();
+        async move { load_activity(&project_id).await }
+    }));
+    rsx! {
+        section { class: "knowledge-activity",
+            header {
+                h2 { "Activity" }
+                button { r#type: "button", onclick: move |_| refresh += 1, "Refresh" }
+            }
+            match &*activity.read() {
+                None => rsx! { p { role: "status", "Loading activity…" } },
+                Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                Some(Ok(feed)) => rsx! {
+                    if feed.events.is_empty() { p { class: "muted", "No activity yet." } }
+                    ul {
+                        for event in feed.events.iter() {
+                            li { key: "{event.id}",
+                                span { "{event.action}" }
+                                span { class: "muted", " · {event.provenance.author} · {event.created_at}" }
+                                button { r#type: "button",
+                                    onclick: { let id = event.page_id.clone(); move |_| selected.set(Some(id.clone())) },
+                                    "Open page"
+                                }
+                            }
+                        }
+                    }
+                    if feed.next_cursor.is_some() { p { class: "warning", "Older activity is not shown." } }
+                },
+            }
+        }
+    }
+}

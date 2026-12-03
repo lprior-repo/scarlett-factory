@@ -1,0 +1,7 @@
+{"name":"factory-ui","method":"GET","path":"/"}
+{"name":"factory-projects","method":"GET","path":"/web/factory/projects","headers":{"accept":"application/json"}}
+{"name":"factory-models","method":"GET","path":"/web/config/models","headers":{"accept":"application/json"}}
+{"name":"missing-factory-project","method":"GET","path":"/web/factory/projects/00000000-0000-4000-8000-000000000001","headers":{"accept":"application/json"}}
+{"name":"missing-factory-board","method":"GET","path":"/web/factory/projects/00000000-0000-4000-8000-000000000001/boards/work","headers":{"accept":"application/json"}}
+{"name":"factory-health","method":"GET","path":"/health"}
+{"name":"unknown-route","method":"GET","path":"/parity-not-a-real-route","headers":{"accept":"application/json"}}
