@@ -63,6 +63,9 @@ mod factory_skill_overrides_write;
 mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 mod factory_skill_yaml;
+mod factory_work_item_patch_input;
+mod factory_work_item_patch_route;
+mod factory_work_item_patch_store;
 mod factory_work_item_reads;
 mod factory_work_item_wire;
 
@@ -883,6 +886,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/filter-options",
             any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/work-items/{id}",
+            any(factory_work_item_patch_route::handle),
         )
         .route(
             "/web/factory/projects/{id}/session-rows",

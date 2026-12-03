@@ -188,6 +188,9 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-work-item-patch-input.rs rust/app/src/units/factory_work_item_patch_input.rs
+cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_item_patch_route.rs
+cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
 cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
 cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
 cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
@@ -276,7 +279,17 @@ unstarted total alongside a limited page. A board without a stored version has n
 a fresh ETag per read. Versioned boards keep their validator until a write or cache expiry; cursor
 reads send changed cards, deleted IDs, and a checksum of the current board. The runner checks
 ordering, conditional requests, decoded gzip, cursor boundaries, and stored changes. Legacy split
-storage, Review projections, and card writes still use Node.
+storage, Review projections, and unported card writes still use Node.
+
+### Local work-item edits
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay covers refusal precedence, card versus work-row identity, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It compares PostgreSQL effects and audits, including an unchanged card on a repeated request, concurrent updates, and a forced rollback between the split rows. Nonlocal authorization, legacy projections, parent changes, board assignment, source-owned metadata writes, and live feed delivery are outside this replay.
 
 ### Factory run queue
 

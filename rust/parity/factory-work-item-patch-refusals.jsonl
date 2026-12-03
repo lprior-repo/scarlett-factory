@@ -1,0 +1,9 @@
+{"name":"card-path-before-invalid-json","method":"PATCH","path":"/web/factory/work-items/not-a-uuid","body":"{bad"}
+{"name":"invalid-json-before-missing-card","method":"PATCH","path":"/web/factory/work-items/00000000-0000-0000-0000-000000000000","body":"{bad"}
+{"name":"unknown-only-fields-are-stripped","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"expectedRevision\":7}"}
+{"name":"invalid-patch-before-missing-card","method":"PATCH","path":"/web/factory/work-items/00000000-0000-0000-0000-000000000000","body":"{\"title\":\" \"}"}
+{"name":"work-row-id-does-not-identify-card","method":"PATCH","path":"/web/factory/work-items/71000000-0000-4000-8000-000000000011","body":"{\"title\":\"Different\"}"}
+{"name":"duplicate-stages-not-a-valid-patch","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"stages\":[\"execute\",\"execute\"]}"}
+{"name":"stage-needs-governed-transition","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"stages\":[\"execute\"]}"}
+{"name":"cannot-reassign-existing-board","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","headers":{"Host":"127.0.0.1:4111","Origin":"http://127.0.0.1:4111","Content-Type":"application/json"},"body":"{\"board\":\"missing\",\"stages\":[\"intake\"]}"}
+{"name":"session-schema-refuses-string","method":"PATCH","path":"/web/factory/work-items/72000000-0000-4000-8000-000000000011","body":"{\"sessions\":{\"execute\":\"new-session\"}}"}

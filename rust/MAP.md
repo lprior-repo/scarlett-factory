@@ -52,14 +52,16 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 3 | 4 |
 | Intake | 15 | 2 | 13 |
-| Work items and sessions | 12 | 4 | 8 |
+| Work items and sessions | 12 | 5 | 7 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **33** | **33** |
+| **Total** | **66** | **34** | **32** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
+
+The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches nine refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It does not cover changes to parents, board assignments, or source-owned metadata.
 
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.
 
