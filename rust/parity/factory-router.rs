@@ -25,6 +25,7 @@ mod factory_metrics_storage;
 mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
+mod factory_run_queue;
 mod factory_session_cards;
 mod factory_session_reads;
 mod factory_session_rows;
@@ -63,6 +64,7 @@ pub struct ProjectReads {
     pub native_features: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_board_deletes: bool,
+    pub cold_run_queue: bool,
 }
 
 fn local_auth_host(request: &Request) -> bool {
@@ -562,6 +564,46 @@ async fn thresholds_or_original(
     }
 }
 
+async fn run_queue_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET
+        || !storage.cold_run_queue
+        || !plain_loopback_request(&request)
+    {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    // The isolated runner prevents dispatch from acquiring its fixture rows. No run
+    // holds a slot on that process; other servers' live leases are still visible.
+    let slots = factory_run_queue::Slots {
+        automated: factory_run_queue::SlotUsage { in_use: 0, cap: 8 },
+        interactive: factory_run_queue::SlotUsage { in_use: 0, cap: 2 },
+    };
+    match factory_run_queue::read(&storage.pool, "local", &id, Some(slots)).await {
+        Ok(factory_run_queue::Read::Found(body)) => {
+            native_json(StatusCode::OK, body, request.headers())
+        }
+        Ok(factory_run_queue::Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        ),
+        Ok(factory_run_queue::Read::NeedsMigration) => {
+            original::proxy(State(original), request).await
+        }
+        Err(error) => {
+            eprintln!("Native run queue storage error: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
 async fn metrics_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -733,6 +775,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/session-rows",
             any(session_rows_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/run-queue",
+            any(run_queue_or_original),
         )
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",

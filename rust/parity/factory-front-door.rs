@@ -1,7 +1,8 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod factory_spa;
-mod original;
+#[path = "original.rs"]
+mod generated_original;
 mod units;
 
 use std::error::Error;
@@ -20,6 +21,36 @@ use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+
+mod original {
+    use axum::{
+        extract::{Request, State},
+        http::StatusCode,
+        response::{IntoResponse, Response},
+    };
+
+    use super::generated_original;
+    pub(super) use generated_original::{report_fallbacks, shutdown_signal};
+
+    #[derive(Clone)]
+    pub enum Original {
+        Comparison(generated_original::Original),
+        Disabled,
+    }
+
+    pub async fn proxy(State(original): State<Original>, request: Request) -> Response {
+        match original {
+            Original::Comparison(original) => {
+                generated_original::proxy(State(original), request).await
+            }
+            Original::Disabled => (
+                StatusCode::NOT_IMPLEMENTED,
+                axum::Json(serde_json::json!({ "error": "native_route_unavailable" })),
+            )
+                .into_response(),
+        }
+    }
+}
 
 fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
@@ -125,7 +156,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     original::report_fallbacks();
-    let original = original::Original::start().await;
+    let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
+    let original = if native_only {
+        original::Original::Disabled
+    } else {
+        original::Original::Comparison(generated_original::Original::start().await)
+    };
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let app = units::router(units::ProjectReads {
         pool,
@@ -134,6 +170,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         cold_session_integrations,
         cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
             == Ok("yes"),
+        cold_run_queue: native_only
+            && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
     })
     .with_state(original.clone());
     let app = match ui_dist {
@@ -148,7 +186,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             tokio::time::sleep(Duration::from_secs(10)).await;
         } => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain")),
     };
-    original.stop();
+    if let original::Original::Comparison(process) = original {
+        process.stop();
+    }
     result?;
     Ok(())
 }

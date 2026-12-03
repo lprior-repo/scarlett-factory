@@ -124,6 +124,7 @@ cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_optio
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
+cp rust/parity/factory-run-queue.rs rust/app/src/units/factory_run_queue.rs
 cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
@@ -225,6 +226,18 @@ a fresh ETag per read. Versioned boards keep their validator until a write or ca
 reads send changed cards, deleted IDs, and a checksum of the current board. The runner checks
 ordering, conditional requests, decoded gzip, cursor boundaries, and stored changes. Legacy split
 storage, Review projections, and card writes still use Node.
+
+### Factory run queue
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-run-queue.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The installed Factory and Rust matched all eight cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all eight without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
+
+The run queue route uses the quiescent fixture's server-local capacity. This does not replace live dispatcher slot accounting. Setting `SCARLETT_PARITY_NATIVE_ONLY=yes` prevents the lab front door from launching the original and returns `501` for a request that would otherwise fall back.
 
 ### Audit history and stored transcripts
 
