@@ -1,0 +1,10 @@
+{"name":"stale-review-and-terminal-card","args":["no-approval"]}
+{"name":"two-approved-pulls-merge-one","args":["approved"]}
+{"name":"closed-pull-is-skipped","args":["closed"]}
+{"name":"github-head-no-longer-reviewed","args":["stale"]}
+{"name":"fetched-head-moved-after-github-check","args":["moved"]}
+{"name":"conflict-refused-only-once","args":["conflict"]}
+{"name":"green-main-failing-head-refused-only-once","args":["failing-head"]}
+{"name":"red-main-head-deferred-without-comment","args":["red-main"]}
+{"name":"deferred-head-retried-on-new-main","args":["red-retry"]}
+{"name":"bad-command-exits-two","args":["usage","not-a-command"]}

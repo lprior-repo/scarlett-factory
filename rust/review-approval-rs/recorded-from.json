@@ -1,0 +1,15 @@
+{
+  "unit": "scripts/review-approval/",
+  "files": 1,
+  "fingerprint": "5fa44967c605f2f4",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 289,
+  "cases_hash": "61f6f65bee078856",
+  "generated": 289,
+  "dropped": 0,
+  "inapplicable": 0
+}

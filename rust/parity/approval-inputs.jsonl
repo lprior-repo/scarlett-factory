@@ -1,0 +1,15 @@
+{"fn":"approvesCurrentHead","args":["approve",47,47,"A00Ba1","a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"a00ba1","a00ba2",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,48,"a00ba1","a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["changes",47,47,"A00Ba1","a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"A00Ba1","a00ba1",["pr-review","done"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"A00Ba1","a00ba1",["canceled"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"A00Ba1","a00ba1",[]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,null,"a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"a00ba1",null,["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",null,null,"a00ba1","a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,null,"a00ba1","a00ba1",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"","",["pr-review"]]}
+{"fn":"approvesCurrentHead","args":["approve",0,-0,"İΣ","i̇ς",["review"]]}
+{"fn":"approvesCurrentHead","args":["approve",-1,-1,"Kelvin K","kELVIN K",["review"]]}
+{"fn":"approvesCurrentHead","args":["approve",47,47,"A00Ba1","a00ba1",["Done","cancelled"]]}

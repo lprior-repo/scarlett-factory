@@ -21,6 +21,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { approvesCurrentHead } from './review-approval/eligibility.ts';
 
 const exec = promisify(execFile);
 
@@ -105,15 +106,14 @@ async function approvedCards(): Promise<Card[]> {
     const { workItems } = (await response.json()) as { workItems: Card[] };
     for (const card of workItems) {
       const meta = card.metadata;
-      if (
-        meta?.reviewVerdict === 'approve' &&
-        typeof meta.openPullRequestNumber === 'number' &&
-        meta.reviewedPullRequestNumber === meta.openPullRequestNumber &&
-        typeof meta.reviewedHeadSha === 'string' &&
-        meta.reviewedHeadSha.toLowerCase() === meta.pullRequestHeadSha?.toLowerCase() &&
-        !card.stages.includes('done') &&
-        !card.stages.includes('canceled')
-      ) {
+      if (approvesCurrentHead(
+        meta?.reviewVerdict,
+        meta?.openPullRequestNumber,
+        meta?.reviewedPullRequestNumber,
+        meta?.reviewedHeadSha,
+        meta?.pullRequestHeadSha,
+        card.stages,
+      )) {
         approved.push(card);
       }
     }
