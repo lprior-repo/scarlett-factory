@@ -262,7 +262,7 @@ bash rust/parity/replay-native-http.sh "$lab" /path/to/native-rust-anything \
 
 Rust Anything recorded and replayed all 16 cases against both servers with no candidate fallback. Cases include local and non-local origins, a deep SPA link, the current hashed loader, and API and health paths requested as HTML. A separate request compared the active Wasm asset byte for byte and verified MIME, immutable caching, and `Content-Length` on `HEAD`.
 
-### Factory board catalog and Work definition
+### Factory board catalog and stored definitions
 
 With a fresh disposable database warmed by the original and `project-storage-fixtures.sql` loaded, stop the server and run this once inside the same isolated namespace:
 
@@ -270,7 +270,7 @@ With a fresh disposable database warmed by the original and `project-storage-fix
 bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-All 11 responses matched. Nine were native, including the populated Work catalog and definition, inaccessible-project errors, stored custom boards, and a retired Review board still in use. The noncanonical project ID and individual custom board definition cases delegated.
+The replay covers populated Work and custom definitions, nested rule normalization, a project-created runner skill and an inaccessible runner skill, missing and invalid keys, inaccessible projects, and a retired Review board in the catalog. The two noncanonical project paths and the retired Review definition delegate.
 
 For a catalog-only replay with cold and warm board registries, run:
 

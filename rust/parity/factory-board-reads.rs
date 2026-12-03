@@ -1,14 +1,16 @@
-//! Board catalog projection from the project registry, plus the settled Work definition read.
+//! Project board catalog and stored definition reads.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_boards::{
-    BoardGet, BoardReadError, FACTORY_SKILL_NAMES, PhaseProjection, SkillEnv, WORK_BOARD_KEY,
-    read_board, skill_problems, stored_next_phases, work_code_problems,
+    BoardGet, BoardProjection, BoardReadError, BoardSource, FACTORY_SKILL_NAMES, PhaseProjection,
+    SkillEnv, WORK_BOARD_KEY, read_board, skill_problems, stored_next_phases, valid_board_key,
+    work_code_problems,
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
@@ -61,6 +63,8 @@ pub(super) enum BoardRead {
     Native(Value),
     /// 404 `Project not found`: the id is not a UUID, or no such project in the org.
     ProjectNotFound,
+    /// 404 response returned by the board detail route.
+    BoardNotFound(Value),
     Delegate(DelegateReason),
 }
 
@@ -76,20 +80,29 @@ pub enum BoardCatalogError {
     Registry(#[from] RegistryError),
 }
 
-/// Reads the project catalog or a settled Work definition. Other definitions use the original.
+/// Reads the project catalog or one of its stored definitions.
 pub(super) async fn get(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
-    definition: bool,
+    board_key: Option<&str>,
 ) -> Result<BoardRead, BoardCatalogError> {
     if is_uuid(project_id) && project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
         // Project lookup is UUID-typed; board storage uses the raw text scope.
         return Ok(delegate(unsupported("noncanonical project scope")));
     }
-    if !definition {
-        return catalog(pool, org_id, project_id).await;
+    match board_key {
+        None => catalog(pool, org_id, project_id).await,
+        Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id).await,
+        Some(key) => custom_detail(pool, org_id, project_id, key).await,
     }
+}
+
+async fn work_detail(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<BoardRead, BoardCatalogError> {
     let skills = BTreeSet::new();
     let env = SkillEnv {
         project_skills: &skills,
@@ -121,9 +134,136 @@ pub(super) async fn get(
     if !board.problems.is_empty() {
         return Ok(delegate(DelegateReason::BoardProblems));
     }
-    Ok(BoardRead::Native(
-        json!({"board": board.to_json(), "canEdit": true}),
-    ))
+    Ok(BoardRead::Native(detail_response(&board, true)))
+}
+
+/// The detail envelope shared by a stored board read and a successful create response.
+pub(super) fn detail_response(board: &BoardProjection, can_edit: bool) -> Value {
+    json!({"board": board.to_json(), "canEdit": can_edit})
+}
+
+async fn custom_detail(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    board_key: &str,
+) -> Result<BoardRead, BoardCatalogError> {
+    if !is_uuid(project_id) || !project_exists(pool, org_id, project_id).await? {
+        return Ok(BoardRead::ProjectNotFound);
+    }
+    if !valid_board_key(board_key) {
+        return Ok(BoardRead::BoardNotFound(
+            json!({"error": "board_not_found"}),
+        ));
+    }
+    if board_key == REVIEW_BOARD_KEY {
+        // The registry hides untouched Review rows; detail may still return their stored definition.
+        return Ok(delegate(unsupported(
+            "the Review definition may be retired",
+        )));
+    }
+    if split_read_requires_original(pool, org_id, project_id).await? {
+        return Ok(delegate(DelegateReason::SplitMigrationPending));
+    }
+    let snapshot = registry_snapshot(pool, org_id, project_id).await?;
+    if !snapshot.prepared {
+        return Ok(delegate(DelegateReason::RegistryNotReady));
+    }
+    let Some(stored) = snapshot
+        .stored
+        .into_iter()
+        .find(|board| board.key == board_key)
+    else {
+        return Ok(BoardRead::BoardNotFound(json!({
+            "error": "board_not_found",
+            "message": format!("Board \"{board_key}\" does not exist.")
+        })));
+    };
+    let revision = stored.revision;
+    let board = match CatalogBoard::from_stored(stored) {
+        Ok(board) => board,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    let skills = BoardSkills::load(pool, org_id, project_id, &board.phases).await?;
+    let exists = |name: &str| skills.local_skill_exists(name);
+    let mut ordered: Vec<_> = board.phases.iter().collect();
+    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
+    let problems = skill_problems(&board.key, ordered, &skills.env(&exists));
+    Ok(BoardRead::Native(detail_response(
+        &BoardProjection {
+            key: board.key,
+            name: board.name,
+            description: board.description,
+            phases: board.phases,
+            revision,
+            source: BoardSource::Stored,
+            code_behaviour: None,
+            problems,
+        },
+        true,
+    )))
+}
+
+async fn split_read_requires_original(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        return Ok(true);
+    }
+    split_migration_pending(pool, org, project).await
+}
+
+#[derive(Default)]
+struct BoardSkills {
+    names: BTreeSet<String>,
+    local_root: Option<PathBuf>,
+}
+
+impl BoardSkills {
+    async fn load<'a>(
+        pool: &PgPool,
+        org: &str,
+        project: &str,
+        phases: impl IntoIterator<Item = &'a PhaseProjection>,
+    ) -> Result<Self, sqlx::Error> {
+        let needs_lookup = phases
+            .into_iter()
+            .filter(|phase| phase.kind == "working")
+            .filter_map(|phase| phase.runner.get("skill").and_then(Value::as_str))
+            .any(|skill| !skill.is_empty() && !FACTORY_SKILL_NAMES.contains(&skill));
+        if !needs_lookup {
+            return Ok(Self::default());
+        }
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT skill_name FROM factory_skill_overrides \
+             WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'created'",
+        )
+        .bind(org)
+        .bind(project)
+        .fetch_all(pool)
+        .await?;
+        Ok(Self {
+            names: names.into_iter().collect(),
+            local_root: std::env::current_dir()
+                .ok()
+                .and_then(|cwd| resolve_local_root(&cwd)),
+        })
+    }
+
+    fn local_skill_exists(&self, name: &str) -> bool {
+        self.local_root
+            .as_ref()
+            .is_some_and(|root| root.join(name).join("SKILL.md").exists())
+    }
+
+    fn env<'a>(&'a self, exists: &'a (dyn Fn(&str) -> bool + Sync)) -> SkillEnv<'a> {
+        SkillEnv {
+            project_skills: &self.names,
+            local_skill_exists: exists,
+        }
+    }
 }
 
 fn delegate(reason: DelegateReason) -> BoardRead {
@@ -151,9 +291,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
     }
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-        || split_migration_pending(pool, org, project).await?
-    {
+    if split_read_requires_original(pool, org, project).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org, project).await?;
@@ -173,38 +311,10 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         Ok(stored) => stored,
         Err(reason) => return Ok(delegate(reason)),
     };
-    let needs_skill_lookup = work
-        .iter()
-        .chain(&stored)
-        .flat_map(|board| &board.phases)
-        .filter_map(|phase| phase.runner.get("skill").and_then(Value::as_str))
-        .any(|skill| !FACTORY_SKILL_NAMES.contains(&skill));
-    let (skills, local_skills) = if needs_skill_lookup {
-        let names: Vec<String> = sqlx::query_scalar(
-            "SELECT skill_name FROM factory_skill_overrides \
-             WHERE org_id = $1 AND factory_project_id = $2 AND kind = 'created'",
-        )
-        .bind(org)
-        .bind(project)
-        .fetch_all(pool)
-        .await?;
-        (
-            names.into_iter().collect(),
-            std::env::current_dir()
-                .ok()
-                .and_then(|cwd| resolve_local_root(&cwd)),
-        )
-    } else {
-        (BTreeSet::new(), None)
-    };
-    let skill_env = SkillEnv {
-        project_skills: &skills,
-        local_skill_exists: &|name| {
-            local_skills
-                .as_ref()
-                .is_some_and(|root| root.join(name).join("SKILL.md").exists())
-        },
-    };
+    let phases = work.iter().chain(&stored).flat_map(|board| &board.phases);
+    let skills = BoardSkills::load(pool, org, project, phases).await?;
+    let exists = |name: &str| skills.local_skill_exists(name);
+    let skill_env = skills.env(&exists);
     let mut body = Map::new();
     let mut problems = Vec::new();
     let retired = snapshot
@@ -596,7 +706,10 @@ fn working_fields(
     }
     entry.insert("autoStart".to_owned(), json!(phase.auto_start));
     if !phase.auto_start_when.is_null() {
-        entry.insert("autoStartWhen".to_owned(), phase.auto_start_when.clone());
+        entry.insert(
+            "autoStartWhen".to_owned(),
+            compiled_rule_json(&phase.auto_start_when),
+        );
     }
     match &phase.exit_tool {
         Value::Null => {}
@@ -614,7 +727,7 @@ fn working_fields(
                 ),
             );
             if let Some(when) = tool.get("autoApproveWhen").filter(|value| !value.is_null()) {
-                exit.insert("autoApproveWhen".to_owned(), when.clone());
+                exit.insert("autoApproveWhen".to_owned(), compiled_rule_json(when));
             }
             entry.insert("exitTool".to_owned(), Value::Object(exit));
         }
@@ -654,6 +767,21 @@ fn working_fields(
     };
     entry.insert("outcomes".to_owned(), Value::Array(outcomes));
     Ok(())
+}
+
+/// The catalog emits compiled rules in schema order; detail keeps the stored JSON order.
+fn compiled_rule_json(rule: &Value) -> Value {
+    if let Some(children) = rule.get("conditions").and_then(Value::as_array) {
+        let conditions = children.iter().map(compiled_rule_json).collect();
+        return json!({"operator": rule["operator"], "conditions": Value::Array(conditions)});
+    }
+    let mut leaf = Map::new();
+    for field in ["field", "operator", "value"] {
+        if let Some(value) = rule.get(field) {
+            leaf.insert(field.to_owned(), value.clone());
+        }
+    }
+    Value::Object(leaf)
 }
 
 /// A stored outcome, projected to the three fields the vendor returns.

@@ -267,7 +267,7 @@ fn normalize_project_id(raw: &str) -> Option<String> {
 }
 
 /// The vendor's `z.string().min(1).max(128)`, which counts UTF-16 code units.
-fn valid_board_key(key: &str) -> bool {
+pub(super) fn valid_board_key(key: &str) -> bool {
     let units = key.encode_utf16().count();
     (1..=128).contains(&units)
 }

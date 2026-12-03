@@ -8,4 +8,9 @@
 {"name":"boards-list-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards"}
 {"name":"board-detail-work-seeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards/work"}
 {"name":"board-detail-work-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/work"}
-{"name":"board-detail-custom-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-custom"}
+{"name":"board-detail-custom-native","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-custom"}
+{"name":"board-detail-custom-missing","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/absent"}
+{"name":"board-detail-custom-invalid-key","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"}
+{"name":"board-detail-custom-uppercase-project-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000003/boards/parity-custom"}
+{"name":"board-detail-custom-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/parity-custom"}
+{"name":"board-detail-retired-review","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards/review"}

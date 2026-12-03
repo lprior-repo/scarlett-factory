@@ -39,6 +39,12 @@ INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, b
 VALUES ('72000000-0000-4000-8000-000000000005', 'local', 'a1000000-0000-4000-8000-000000000002',
         '71000000-0000-4000-8000-000000000005', 'review', '["review"]', '[]', '{}', 'local',
         '2026-02-03T10:00:00Z', '2026-02-03T10:00:00Z');
+INSERT INTO factory_skill_overrides
+    (id, org_id, factory_project_id, skill_name, content, base_hash, kind, updated_by, updated_at)
+VALUES ('7a000000-0000-4000-8000-000000000008', 'local', 'a1000000-0000-4000-8000-000000000003',
+        'parity-created-runner', 'Run the local parity check.', 'fixture', 'created', 'local', '2026-02-03T10:00:00Z'),
+       ('7a000000-0000-4000-8000-000000000009', 'local', 'a1000000-0000-4000-8000-000000000001',
+        'parity-foreign-runner', 'This skill belongs to a different project.', 'fixture', 'created', 'local', '2026-02-03T10:00:00Z');
 COMMIT;
 SQL
 PORT=4127 setsid npm --prefix "$lab" run dev >"$recording/seed.log" 2>&1 &
@@ -56,8 +62,9 @@ done
 jq -e '[.boards[].id] == ["work"]' "$recording/seed-1.json"
 jq -e 'any(.boards[]; .id == "review")' "$recording/seed-2.json"
 curl -fsS --max-time 10 -H 'Content-Type: application/json' \
-    --data '{"key":"parity-custom","name":"Parity custom","description":null,"phases":[{"key":"open","name":"Open","kind":"resting"},{"key":"done","name":"Done","kind":"terminal"}]}' \
-    "$projects/${project_prefix}3/boards" | jq -e '.board.key == "parity-custom"'
+    --data '{"key":"parity-custom","name":"Parity custom","description":null,"phases":[{"key":"intake","name":"Intake","kind":"resting","nextPhases":["build"]},{"key":"build","name":"Build","kind":"working","nextPhases":["check"],"runner":{"context":"work","skill":"parity-created-runner"},"autoStart":true,"autoStartWhen":{"operator":"AND","conditions":[{"operator":"OR","conditions":[{"field":"author.trusted","operator":"equals","value":true}]}]}},{"key":"check","name":"Check","kind":"working","nextPhases":["done"],"runner":{"context":"work"},"exitTool":{"id":"submit_fixture","autoApprove":true,"autoApproveWhen":{"operator":"AND","conditions":[{"field":"item.trusted","operator":"equals","value":true},{"field":"item.pullRequest","operator":"not_exists"}]}}},{"key":"done","name":"Done","kind":"terminal"}]}' \
+    "$projects/${project_prefix}3/boards" | jq -e '.board.problems == [] and
+    .board.phases[1].autoStartWhen.conditions[0].conditions[0].field == "item.trusted"'
 stop_server
 trap - EXIT
 
@@ -68,6 +75,9 @@ DELETE FROM factory_board_phases WHERE org_id = 'local'
   AND factory_project_id = 'a1000000-0000-4000-8000-000000000004' AND board_key = 'work';
 DELETE FROM factory_boards WHERE org_id = 'local'
   AND factory_project_id = 'a1000000-0000-4000-8000-000000000004' AND board_key = 'work';
+UPDATE factory_board_phases SET runner = '{"context":"work","skill":"parity-foreign-runner"}'
+WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000003'
+  AND board_key = 'parity-custom' AND phase_key = 'check';
 COMMIT;
 SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
@@ -80,5 +90,6 @@ report=$recording/replay.json
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 11 and .total == 11 and (.fallback.names | sort) == ([
-    "boards-list-uppercase-project-id", "board-detail-custom-delegated"] | sort)' "$report"
+jq -e '.passed == 16 and .total == 16 and (.fallback.names | sort) == [
+    "board-detail-custom-uppercase-project-id", "board-detail-retired-review",
+    "boards-list-uppercase-project-id"]' "$report"

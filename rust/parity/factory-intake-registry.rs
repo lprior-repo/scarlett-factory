@@ -58,7 +58,7 @@ pub(super) struct StoredBoard {
     id: String,
     pub(super) key: String,
     position: i32,
-    revision: i32,
+    pub(super) revision: i32,
     created_by: String,
     updated_by: String,
     pub(super) definition: Value,

@@ -379,8 +379,6 @@ async fn boards_or_original(
     path: Result<Path<BoardPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    use factory_board_reads::BoardRead;
-
     if storage.cold_board_deletes
         && request.method() == Method::DELETE
         && local_mutation_request(&request)
@@ -400,21 +398,20 @@ async fn boards_or_original(
     let Ok(Path(BoardPath { id, board_key })) = path else {
         return original::proxy(State(original), request).await;
     };
-    let definition = match board_key.as_deref() {
-        None => false,
-        Some("work") => true,
-        Some(_) => return original::proxy(State(original), request).await,
-    };
-    match factory_board_reads::get(&storage.pool, "local", &id, definition).await {
+    use factory_board_reads::BoardRead;
+    match factory_board_reads::get(&storage.pool, "local", &id, board_key.as_deref()).await {
         Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
         Ok(BoardRead::ProjectNotFound) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Project not found"}),
             request.headers(),
         ),
+        Ok(BoardRead::BoardNotFound(body)) => {
+            native_json(StatusCode::NOT_FOUND, body, request.headers())
+        }
         Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
         Err(error) => {
-            eprintln!("Native Work board fallback: {error}");
+            eprintln!("Native board read fallback: {error}");
             original::proxy(State(original), request).await
         }
     }
