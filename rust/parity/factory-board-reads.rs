@@ -132,8 +132,8 @@ fn unsupported(reason: impl Into<String>) -> DelegateReason {
     DelegateReason::UnsupportedRow(reason.into())
 }
 
-async fn review_board_in_use(
-    pool: &PgPool,
+pub(super) async fn review_board_in_use<'c>(
+    executor: impl sqlx::Executor<'c, Database = sqlx::Postgres>,
     org_id: &str,
     project_id: &str,
 ) -> Result<bool, sqlx::Error> {
@@ -141,7 +141,7 @@ async fn review_board_in_use(
         .bind(org_id)
         .bind(project_id)
         .bind(REVIEW_BOARD_KEY)
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await
 }
 

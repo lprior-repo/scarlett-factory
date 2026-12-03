@@ -10,6 +10,8 @@ mod factory_boards;
 mod factory_build_history;
 mod factory_card_activity_read;
 mod factory_card_search;
+mod factory_decision_list;
+mod factory_decision_query;
 mod factory_environment;
 mod factory_features;
 mod factory_filter_options;
@@ -564,6 +566,40 @@ async fn thresholds_or_original(
     }
 }
 
+async fn decisions_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_decision_list::Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_decision_list::read(&storage.pool, "local", &id, &query).await {
+        Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
+        Ok(Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        ),
+        Ok(Read::InvalidCursor) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "invalid_cursor"}),
+            request.headers(),
+        ),
+        Ok(Read::NeedsMigration) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native decision list read error: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
 async fn run_queue_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -775,6 +811,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/session-rows",
             any(session_rows_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/decisions",
+            any(decisions_or_original),
         )
         .route(
             "/web/factory/projects/{id}/run-queue",

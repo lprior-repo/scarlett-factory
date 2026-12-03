@@ -118,6 +118,8 @@ cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
+cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
+cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
@@ -238,6 +240,16 @@ bash rust/parity/replay-factory-run-queue.sh "$lab" /path/to/native-rust-anythin
 The installed Factory and Rust matched all eight cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all eight without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
 
 The run queue route uses the quiescent fixture's server-local capacity. This does not replace live dispatcher slot accounting. Setting `SCARLETT_PARITY_NATIVE_ONLY=yes` prevents the lab front door from launching the original and returns `501` for a request that would otherwise fall back.
+
+### Factory decision list
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-decision-list.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The shipped Factory and Rust matched all 16 cases without normalization. The candidate served them in native-only mode with zero fallback. The replay covers status filters, default and capped pages, equal timestamps, cursor validation and millisecond rounding, failed decision summaries, and refusal for foreign and malformed project IDs. It exercises a migrated, seeded Work board under loopback auth, not legacy Review projections or approval, cancellation, and retry mutations.
 
 ### Audit history and stored transcripts
 
