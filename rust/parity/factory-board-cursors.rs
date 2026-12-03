@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::DateTime;
 use serde_json::Value;
 
+use super::factory_filter_options::{self, FilterOptionsError};
 use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_work_item_wire::CardWireError;
 
@@ -85,6 +86,7 @@ pub(super) struct Board {
     taken_at: Instant,
     id: String,
     full: OnceLock<Arc<Snapshot>>,
+    filter_options: OnceLock<Result<Arc<Snapshot>, FilterOptionsError>>,
     check: OnceLock<String>,
 }
 
@@ -104,6 +106,7 @@ impl Board {
             id,
             full: OnceLock::new(),
             check: OnceLock::new(),
+            filter_options: OnceLock::new(),
         }
     }
 
@@ -115,6 +118,16 @@ impl Board {
                 Some(self.cursor),
             ))
         }))
+    }
+
+    pub(super) fn filter_options(&self) -> Option<Arc<Snapshot>> {
+        self.filter_options
+            .get_or_init(|| {
+                factory_filter_options::snapshot(self.cards.iter().map(|card| &card.wire))
+            })
+            .as_ref()
+            .ok()
+            .map(Arc::clone)
     }
 
     pub(super) fn check(&self) -> &str {

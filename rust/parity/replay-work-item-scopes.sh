@@ -195,6 +195,39 @@ verify_activity() {
     fi
 }
 
+verify_filter_options() {
+    local label=$1 prefix=$recording/$1.filters
+    local uri=${path/000000000001/000000000042}/filter-options tag status
+    curl -fsS --max-time 10 -D "$prefix.headers" "$base$uri" >"$prefix.json"
+    jq -e '
+        .actorIds == ["same-actor","😀","\uE000"] and
+        (.labels | index("Café")) != null and
+        (.labels | index("Cafe\u0301")) != null and
+        (.labels | index("not-the-attached-label")) == null and
+        ([.people[] | select(.id == "github:alice") | .name] == ["aLiCe"]) and
+        ([.people[] | select(.name == "Sam") | .source] == ["gitlab","linear"]) and
+        ([.people[] | select(.id == "gitlab:élodie") | .name] == ["Élodie"]) and
+        (.people | all(.name | startswith("not-") | not))
+    ' "$prefix.json"
+    curl -fsS --max-time 10 "$base${path/000000000001/000000000004}/filter-options" |
+        jq -e '. == {labels:[],people:[],actorIds:[]}'
+    tag=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.headers")
+    [[ $tag == 'W/"'*'"' ]]
+    printf '%s\n' "$tag" >"$prefix.etag"
+    grep -qi '^cache-control: private, no-cache' "$prefix.headers"
+    : >"$prefix.cached"
+    status=$(curl -fsS --max-time 10 -o "$prefix.cached" -w '%{http_code}' \
+        -H "If-None-Match: \"different\", ${tag#W/}" "$base$uri")
+    [[ $status == 304 && ! -s $prefix.cached ]]
+    curl -fsS --max-time 10 --compressed -H 'Accept-Encoding: gzip' -D "$prefix.gzip" "$base$uri" |
+        cmp -- "$prefix.json" -
+    grep -qi '^content-encoding: gzip' "$prefix.gzip"
+    if [[ $label == native ]]; then
+        cmp -- "$recording/original.filters.json" "$prefix.json"
+        cmp -- "$recording/original.filters.etag" "$prefix.etag"
+    fi
+}
+
 source "$source_dir/work-item-cursor-checks.sh"
 
 seed_versioned_board() {
@@ -204,11 +237,13 @@ seed_versioned_board() {
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-activity-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-filter-options-fixtures.sql"
 seed_versioned_board
 start_server original 4127 npm --prefix "$lab" run dev
 activity_list=${path/000000000001/000000000041}
 curl -fsS --max-time 10 "$base${activity_list%/work-items}/boards" >/dev/null
 verify_activity original
+verify_filter_options original
 verify_snapshot original
 verify_session_cards original
 verify_uncached_board original
@@ -218,7 +253,7 @@ seed_versioned_board
 
 cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
     "$source_dir/work-item-sessions-inputs.jsonl" "$source_dir/work-item-cursor-inputs.jsonl" \
-    "$source_dir/work-item-activity-inputs.jsonl" \
+    "$source_dir/work-item-activity-inputs.jsonl" "$source_dir/work-item-filter-options-inputs.jsonl" \
     >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
@@ -228,7 +263,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 95 and .total == 95 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
+jq -e '.passed == 103 and .total == 103 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
     cat -- "$report"
     exit 1
 }
@@ -236,6 +271,7 @@ jq -e '.passed == 95 and .total == 95 and .fallback.names == ["work-item-upperca
 seed_versioned_board
 start_server native 4128 "$candidate"
 verify_activity native
+verify_filter_options native
 verify_snapshot native
 verify_session_cards native
 verify_uncached_board native

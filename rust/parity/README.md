@@ -103,6 +103,7 @@ Both original and proxy passed 128/128 cases (seven named requests and 121 gener
 
 Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `base64 = "0.22"`, `chrono = "0.4"`, `flate2 = "1"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `float_roundtrip`, `preserve_order`, and `raw_value`, `sha2 = "0.10"`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
 Board snapshot refreshes use Tokio's `sync` feature.
+Filter options use `icu_collator = "=2.4.0"`, `icu_locale = "=2.4.0"`, and `indexmap = "2"`.
 
 ```sh
 lab=$PWD
@@ -115,9 +116,11 @@ cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.r
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
+cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
+cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs

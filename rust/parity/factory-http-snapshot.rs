@@ -139,8 +139,12 @@ fn card_array_body<'a>(cards: impl IntoIterator<Item = &'a Value>, versioned: bo
 }
 
 pub(super) fn hashed(body: String, headers: &HeaderMap) -> io::Result<Response> {
+    hashed_snapshot(body).respond(headers)
+}
+
+pub(super) fn hashed_snapshot(body: String) -> Snapshot {
     let hash = digest(body.as_bytes());
-    Snapshot::new(body, format!("W/\"{hash}\"")).respond(headers)
+    Snapshot::new(body, format!("W/\"{hash}\""))
 }
 
 pub(super) fn hashed_plain(body: String, headers: &HeaderMap) -> io::Result<Response> {

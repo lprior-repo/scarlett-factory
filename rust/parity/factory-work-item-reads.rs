@@ -13,6 +13,7 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
 use super::factory_card_activity_read;
 use super::factory_card_search::CardSearch;
+use super::factory_filter_options;
 use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_js_text::is_whitespace;
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
@@ -85,6 +86,7 @@ enum Filter<'a> {
     Sessions(Option<HashSet<&'a str>>),
     Unstarted { query: &'a str, limit: usize },
     Activity(i64),
+    Options,
 }
 
 #[derive(Clone, Copy)]
@@ -237,6 +239,15 @@ pub(super) async fn get_activity(
     read(pool, cache, org_id, project_id, filter, &[]).await
 }
 
+pub(super) async fn get_filter_options(
+    pool: &PgPool,
+    cache: &Cache,
+    org_id: &str,
+    project_id: &str,
+) -> Result<WorkItemRead, WorkItemReadError> {
+    read(pool, cache, org_id, project_id, Ok(Filter::Options), &[]).await
+}
+
 async fn read(
     pool: &PgPool,
     cache: &Cache,
@@ -365,7 +376,7 @@ async fn read(
                 .push_bind(sources)
                 .push(")))");
         }
-        Filter::Whole | Filter::Sessions(_) | Filter::Activity(_) => {}
+        Filter::Whole | Filter::Sessions(_) | Filter::Activity(_) | Filter::Options => {}
         Filter::Unstarted { .. } => {
             sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
         }
@@ -420,6 +431,10 @@ async fn read(
     }
     if let Filter::Activity(since) = filter {
         return Ok(read_activity(&cards, since));
+    }
+    if matches!(filter, Filter::Options) {
+        return Ok(factory_filter_options::snapshot(&cards)
+            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot));
     }
     Ok(part(
         &cards,
@@ -581,6 +596,9 @@ fn read_cached(
     match filter {
         Filter::Whole => WorkItemRead::Snapshot(board.full()),
         Filter::Activity(since) => read_activity(cards, since),
+        Filter::Options => board
+            .filter_options()
+            .map_or(WorkItemRead::Delegate, WorkItemRead::Snapshot),
         Filter::Ids(ids) => part(
             board
                 .cards

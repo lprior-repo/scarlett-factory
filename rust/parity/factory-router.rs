@@ -12,6 +12,7 @@ mod factory_card_activity_read;
 mod factory_card_search;
 mod factory_environment;
 mod factory_features;
+mod factory_filter_options;
 mod factory_health;
 mod factory_http_snapshot;
 mod factory_intake_bindings;
@@ -395,10 +396,14 @@ async fn work_items_or_original(
     let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
         return original::proxy(State(original), request).await;
     };
-    let result = if request.uri().path().ends_with("/activity") {
-        factory_work_item_reads::get_activity(&storage.pool, &cache, "local", &id, &query).await
-    } else {
-        factory_work_item_reads::get(&storage.pool, &cache, "local", &id, &query).await
+    let result = match request.uri().path().rsplit('/').next() {
+        Some("activity") => {
+            factory_work_item_reads::get_activity(&storage.pool, &cache, "local", &id, &query).await
+        }
+        Some("filter-options") => {
+            factory_work_item_reads::get_filter_options(&storage.pool, &cache, "local", &id).await
+        }
+        _ => factory_work_item_reads::get(&storage.pool, &cache, "local", &id, &query).await,
     };
     match result {
         Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
@@ -719,6 +724,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/work-items/activity",
+            any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/filter-options",
             any(work_items_or_original),
         )
         .route(
