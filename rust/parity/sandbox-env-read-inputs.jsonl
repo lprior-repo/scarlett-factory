@@ -1,0 +1,6 @@
+{"name":"sandbox-envs-populated-ordered","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs"}
+{"name":"sandbox-envs-empty","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000006/sandbox-envs"}
+{"name":"sandbox-envs-refused-non-uuid","method":"GET","path":"/web/factory/projects/not-a-project/sandbox-envs"}
+{"name":"sandbox-envs-refused-missing-project","method":"GET","path":"/web/factory/projects/b1000000-0000-4000-8000-0000000000ff/sandbox-envs"}
+{"name":"sandbox-envs-refused-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/sandbox-envs"}
+{"name":"sandbox-envs-uppercase-id-raw-key","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/sandbox-envs"}

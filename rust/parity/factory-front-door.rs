@@ -156,6 +156,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     original::report_fallbacks();
+    let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
+        Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
+            "the disposable Factory credential encryption key must contain 32 base64 bytes",
+        )?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
     let original = if native_only {
         original::Original::Disabled
@@ -175,6 +182,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             == Ok("yes"),
         cold_run_queue: native_only
             && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
+        sandbox_env_key,
+        cold_sandbox_env_writes: native_only
+            && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
     })
     .with_state(original.clone());
     let app = match ui_dist {

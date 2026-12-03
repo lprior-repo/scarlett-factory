@@ -104,6 +104,7 @@ Both original and proxy passed 128/128 cases (seven named requests and 121 gener
 Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `base64 = "0.22"`, `chrono = "0.4"`, `flate2 = "1"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `float_roundtrip`, `preserve_order`, and `raw_value`, `sha2 = "0.10"`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
 Board snapshot refreshes use Tokio's `sync` feature.
 Filter options use `icu_collator = "=2.4.0"`, `icu_locale = "=2.4.0"`, and `indexmap = "2"`.
+Encrypted sandbox environment writes use `aes-gcm = "0.10.3"`.
 
 ```sh
 lab=$PWD
@@ -128,6 +129,10 @@ cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
 cp rust/parity/factory-run-queue.rs rust/app/src/units/factory_run_queue.rs
+cp rust/parity/factory-sandbox-env-input.rs rust/app/src/units/factory_sandbox_env_input.rs
+cp rust/parity/factory-sandbox-env-read.rs rust/app/src/units/factory_sandbox_env_read.rs
+cp rust/parity/factory-sandbox-env-routes.rs rust/app/src/units/factory_sandbox_env_routes.rs
+cp rust/parity/factory-sandbox-env-store.rs rust/app/src/units/factory_sandbox_env_store.rs
 cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
@@ -261,6 +266,18 @@ bash rust/parity/replay-disabled-integrations.sh "$lab" /path/to/native-rust-any
 ```
 
 The runner compares six loopback GETs in native-only mode, checks that five excluded requests reach the original in comparison mode, and uses direct HTTP for the two non-loopback `Host` cases. The candidate enables these native routes only with `SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes`; a configured integration is not covered by this profile.
+
+### Sandbox environment variables
+
+With a fresh disposable database running and no other server using it, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-sandbox-envs.sh "$lab" "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The shipped Factory and the Node-free front door matched 21 metadata reads and request refusals with zero fallback. A separate lifecycle compares successful create, replacement, applicability changes, and deletion in PostgreSQL. It checks metadata-only responses, `Cache-Control: no-store`, both revision tokens, and local audit events. The original decrypts the Rust-written values. A forced revision write failure rolls back the variable without recording a success event. Without a credential key, the native route refuses PUT and PATCH before reading a body.
+
+Writes are enabled only in the isolated native-only profile with `SCARLETT_PARITY_COLD_SANDBOX_ENVS=yes`. The proof does not cover live workspace refresh, cross-replica cache invalidation, nonlocal authorization, or provider-backed build callbacks. Node remains authoritative outside the lab.
 
 ### Audit history and stored transcripts
 

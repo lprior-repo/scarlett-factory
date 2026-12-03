@@ -29,6 +29,10 @@ mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
 mod factory_run_queue;
+mod factory_sandbox_env_input;
+mod factory_sandbox_env_read;
+mod factory_sandbox_env_routes;
+mod factory_sandbox_env_store;
 mod factory_session_cards;
 mod factory_session_reads;
 mod factory_session_rows;
@@ -51,6 +55,7 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 pub(crate) use factory_health::add_cors;
+pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 
 async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
     match *request.method() {
@@ -69,6 +74,8 @@ pub struct ProjectReads {
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_board_deletes: bool,
     pub cold_run_queue: bool,
+    pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub cold_sandbox_env_writes: bool,
 }
 
 fn local_auth_host(request: &Request) -> bool {
@@ -816,6 +823,14 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
         .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route(
+            "/web/factory/projects/{id}/sandbox-envs",
+            any(factory_sandbox_env_routes::collection),
+        )
+        .route(
+            "/web/factory/projects/{id}/sandbox-envs/{name}",
+            any(factory_sandbox_env_routes::named),
+        )
         .route("/web/factory/projects/{id}/boards", any(boards_or_original))
         .route(
             "/web/factory/projects/{id}/boards/{board_key}",

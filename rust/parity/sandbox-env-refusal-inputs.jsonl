@@ -1,0 +1,15 @@
+{"name":"env-refuse-other-project-first","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/sandbox-envs/GH_TOKEN"}
+{"name":"env-refuse-invalid-project-first","method":"DELETE","path":"/web/factory/projects/not-a-project/sandbox-envs/1INVALID"}
+{"name":"env-refuse-reserved-short-deployment-token","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/MASTRA_REPOSITORY_ACCESS_TOKEN"}
+{"name":"env-refuse-reserved-token-suffix","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/GH_TOKEN_2"}
+{"name":"env-refuse-prototype-name","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/__proto__"}
+{"name":"env-refuse-invalid-percent-decoded-name","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/%31broken"}
+{"name":"env-refuse-wrong-media-type","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"text/plain"},"body":"{}"}
+{"name":"env-refuse-jsonp-media-type","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/jsonp"},"body":"{}"}
+{"name":"env-refuse-invalid-json","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"env-refuse-wrong-root","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/json"},"body":"[]"}
+{"name":"env-refuse-missing-secret","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"env-refuse-nul-secret-first","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/json"},"body":"{\"value\":\"a\\u0000b\",\"appliesTo\":\"invalid\"}"}
+{"name":"env-refuse-wrong-applicability","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/TEST","headers":{"content-type":"application/json+vendor"},"body":"{\"appliesTo\":7}"}
+{"name":"env-refuse-absent-variable-patch","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/NEVER_CREATED","headers":{"content-type":"application/json"},"body":"{\"appliesTo\":\"runtime\"}"}
+{"name":"env-refuse-absent-variable-delete","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/NEVER_CREATED","headers":{"content-type":"text/plain"},"body":"ignored body"}
