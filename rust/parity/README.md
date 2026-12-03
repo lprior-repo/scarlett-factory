@@ -152,6 +152,9 @@ cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.r
 cp rust/parity/factory-skill-catalog.rs rust/app/src/units/factory_skill_catalog.rs
 cp rust/parity/factory-skill-originals.rs rust/app/src/units/factory_skill_originals.rs
 cp rust/parity/factory-skill-overrides-read.rs rust/app/src/units/factory_skill_overrides_read.rs
+cp rust/parity/factory-skill-overrides-write.rs rust/app/src/units/factory_skill_overrides_write.rs
+cp rust/parity/factory-skill-write-routes.rs rust/app/src/units/factory_skill_write_routes.rs
+cp rust/parity/factory-skill-write-validation.rs rust/app/src/units/factory_skill_write_validation.rs
 cp rust/parity/factory-skill-yaml.rs rust/app/src/units/factory_skill_yaml.rs
 cp -r rust/parity/factory-skill-originals-assets rust/app/src/units/
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
@@ -381,7 +384,19 @@ bash rust/parity/replay-factory-skill-catalog.sh "$lab" /path/to/native-rust-any
 
 All 18 local catalog requests matched with zero fallback in native-only mode. They cover Scarlett's 97 folder skills and nine bundled skills, built-in edits, project-created skills, shadowed and orphaned entries, and project and organization isolation.
 
-The native route reads the skill mount and existing overrides. It does not create, edit, revert, or invoke skills. Nonlocal auth and parser-specific cases such as malformed YAML, aliases, and explicit tags still use the original in comparison mode.
+Nonlocal auth and parser-specific cases such as malformed YAML, aliases, and explicit tags still use the original in comparison mode.
+
+### Factory skill mutations
+
+Warm a fresh disposable database, load `project-storage-fixtures.sql`, and stop the original. Run inside the isolated namespace:
+
+```bash
+bash rust/parity/replay-factory-skill-writes.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The local native-only candidate matched ten invalid or missing-request cases without fallback. The ordered replay also compares create, edit, and revert responses and their PostgreSQL effects. It checks original content hashes, replacement of orphaned overrides, a single winner for concurrent creates, serialized revisions for concurrent saves, and rollback on a revision failure. An audit sink failure leaves the committed override intact on both servers.
+
+The runner tests that an unsupported malformed YAML document leaves the native database unchanged. Its diagnostic still differs from the original: native-only mode returns `501`, while the original reports the parser error. Nonlocal authorization and runtime invocation are not covered by these routes.
 
 ### Audit history and stored transcripts
 

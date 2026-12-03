@@ -138,41 +138,64 @@ pub(super) fn discover_originals(
         .collect();
     names.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
 
-    let mut originals = Vec::with_capacity(names.len());
-    for name in names {
-        if let Some((_, raw)) = code.iter().find(|(code_name, _)| *code_name == name) {
-            originals.push(OriginalRecord {
-                name,
-                raw: Cow::Owned((*raw).to_owned()),
-                origin: Origin::Code,
-            });
-            continue;
-        }
-        if let Some(root) = local_root {
-            let file = root.join(&name).join("SKILL.md");
-            if fs::metadata(&file).is_ok() {
-                if let Ok(bytes) = fs::read(&file) {
-                    originals.push(OriginalRecord {
-                        name,
-                        raw: Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
-                        origin: Origin::Folder,
-                    });
+    Ok(names
+        .into_iter()
+        .filter_map(|name| read_original(local_root, code, name))
+        .collect())
+}
+
+/// Resolve one name for a write without loading every other file in the catalog.
+pub(super) fn discover_named_original(
+    local_root: Option<&Path>,
+    name: String,
+) -> io::Result<Option<OriginalRecord>> {
+    if let Some(root) = local_root {
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            if entry.file_name() == name.as_str() {
+                if !entry_is_directory(&entry) {
+                    return Ok(None);
                 }
-                continue;
+                break;
             }
         }
-        if let Some((_, raw)) = BUNDLED
-            .iter()
-            .find(|(bundled_name, _)| *bundled_name == name)
-        {
-            originals.push(OriginalRecord {
+    }
+    Ok(read_original(local_root, &[], name))
+}
+
+fn read_original(
+    local_root: Option<&Path>,
+    code: &[(&str, &str)],
+    name: String,
+) -> Option<OriginalRecord> {
+    if let Some((_, raw)) = code.iter().find(|(code_name, _)| *code_name == name) {
+        return Some(OriginalRecord {
+            name,
+            raw: Cow::Owned((*raw).to_owned()),
+            origin: Origin::Code,
+        });
+    }
+    if let Some(root) = local_root {
+        let file = root.join(&name).join("SKILL.md");
+        if fs::metadata(&file).is_ok() {
+            let bytes = fs::read(&file).ok()?;
+            let raw = String::from_utf8(bytes)
+                .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+            return Some(OriginalRecord {
                 name,
-                raw: Cow::Borrowed(raw),
-                origin: Origin::Bundled,
+                raw: Cow::Owned(raw),
+                origin: Origin::Folder,
             });
         }
     }
-    Ok(originals)
+    let (_, raw) = BUNDLED
+        .iter()
+        .find(|(bundled_name, _)| *bundled_name == name)?;
+    Some(OriginalRecord {
+        name,
+        raw: Cow::Borrowed(raw),
+        origin: Origin::Bundled,
+    })
 }
 
 /// `LocalSkillSource.readdir`'s type: a symlink takes its target's type, and a broken one is a file.

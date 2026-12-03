@@ -59,6 +59,9 @@ mod factory_session_rows;
 mod factory_skill_catalog;
 mod factory_skill_originals;
 mod factory_skill_overrides_read;
+mod factory_skill_overrides_write;
+mod factory_skill_write_routes;
+mod factory_skill_write_validation;
 mod factory_skill_yaml;
 mod factory_work_item_reads;
 mod factory_work_item_wire;
@@ -848,6 +851,14 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
         .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route(
+            "/web/factory/projects/{id}/skills",
+            any(factory_skill_write_routes::collection),
+        )
+        .route(
+            "/web/factory/projects/{id}/skills/{name}",
+            any(factory_skill_write_routes::named),
+        )
         .route(
             "/web/factory/projects/{id}/sandbox-envs",
             any(factory_sandbox_env_routes::collection),

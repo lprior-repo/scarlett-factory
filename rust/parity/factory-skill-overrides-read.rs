@@ -92,7 +92,7 @@ pub(super) enum Origin {
 }
 
 impl Origin {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Code => "code",
             Self::Folder => "folder",
@@ -204,12 +204,8 @@ pub(super) fn response(skills: Vec<Value>, can_edit: Option<bool>) -> Value {
 
 /// `createdSkillInfo`.
 fn created_info(row: &OverrideRow, yaml: YamlDecoder<'_>) -> Result<Value, UnsupportedFrontmatter> {
-    let mut entry = Map::new();
-    entry.insert("name".to_owned(), json!(row.skill_name));
-    parse_skill_markdown(&row.skill_name, &row.content, yaml)?.write_into(&mut entry);
-    entry.insert("origin".to_owned(), json!("project"));
-    entry.insert("builtIn".to_owned(), json!(false));
-    entry.insert("created".to_owned(), stamp(row));
+    let mut entry = skill_entry(&row.skill_name, &row.content, None, yaml)?;
+    entry.insert("created".to_owned(), stamp(&row.updated_by, row.updated_at));
     Ok(Value::Object(entry))
 }
 
@@ -222,16 +218,9 @@ fn original_info(
     yaml: YamlDecoder<'_>,
 ) -> Result<Value, UnsupportedFrontmatter> {
     let text = edit.map_or(original.raw, |row| row.content.as_str());
-    let mut entry = Map::new();
-    entry.insert("name".to_owned(), json!(name));
-    parse_skill_markdown(name, text, yaml)?.write_into(&mut entry);
-    entry.insert("origin".to_owned(), json!(original.origin.as_str()));
-    entry.insert(
-        "builtIn".to_owned(),
-        json!(FACTORY_SKILL_NAMES.contains(&name)),
-    );
+    let mut entry = skill_entry(name, text, Some(original.origin), yaml)?;
     if let Some(row) = edit {
-        entry.insert("edited".to_owned(), stamp(row));
+        entry.insert("edited".to_owned(), stamp(&row.updated_by, row.updated_at));
         entry.insert(
             "originalChanged".to_owned(),
             json!(content_hash(original.raw) != row.base_hash),
@@ -240,19 +229,53 @@ fn original_info(
     Ok(Value::Object(entry))
 }
 
-fn stamp(row: &OverrideRow) -> Value {
+pub(super) fn skill_entry(
+    name: &str,
+    text: &str,
+    origin: Option<Origin>,
+    yaml: YamlDecoder<'_>,
+) -> Result<Map<String, Value>, UnsupportedFrontmatter> {
+    let mut entry = Map::new();
+    entry.insert("name".to_owned(), json!(name));
+    parse_skill_markdown(name, text, yaml)?.write_into(&mut entry);
+    entry.insert(
+        "origin".to_owned(),
+        json!(origin.map_or("project", Origin::as_str)),
+    );
+    entry.insert(
+        "builtIn".to_owned(),
+        json!(origin.is_some() && FACTORY_SKILL_NAMES.contains(&name)),
+    );
+    Ok(entry)
+}
+
+pub(super) fn stamp(actor: &str, updated_at: DateTime<Utc>) -> Value {
     json!({
-        "updatedBy": row.updated_by,
-        "updatedAt": iso_millis(row.updated_at.timestamp_millis()),
+        "updatedBy": actor,
+        "updatedAt": iso_millis(updated_at.timestamp_millis()),
     })
 }
 
 /// `hashSkillContent`: lowercase hex SHA-256 of the raw SKILL.md text.
-fn content_hash(raw: &str) -> String {
-    Sha256::digest(raw.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+pub(super) fn content_hash(raw: &str) -> String {
+    format!("{:x}", Sha256::digest(raw.as_bytes()))
+}
+
+pub(super) fn validate_skill_markdown(
+    name: &str,
+    raw: &str,
+    yaml: YamlDecoder<'_>,
+) -> Result<Option<String>, UnsupportedFrontmatter> {
+    match read_frontmatter(raw, yaml) {
+        Err(FrontmatterError::Unsupported) => Err(UnsupportedFrontmatter),
+        Err(FrontmatterError::Invalid(message)) => {
+            Ok(Some(format!("Invalid frontmatter: {message}")))
+        }
+        Ok((data, _)) => {
+            let errors = validate_metadata(name, &data);
+            Ok((!errors.is_empty()).then(|| errors.join("\n")))
+        }
+    }
 }
 
 /// `parseSkillMarkdown` through `validateSkillContent`, for the file named `name`.

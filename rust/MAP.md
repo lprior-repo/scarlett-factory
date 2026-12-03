@@ -56,8 +56,8 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
-| Skills | 4 | 1 | 3 |
-| **Total** | **66** | **30** | **36** |
+| Skills | 4 | 4 | 0 |
+| **Total** | **66** | **33** | **33** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -69,7 +69,7 @@ The [sandbox environment replay](parity/README.md#sandbox-environment-variables)
 
 The [attention read-all replay](parity/README.md#factory-attention-read-all) matched 16 native-only cases and compared each resulting PostgreSQL snapshot with the original. The [attention list replay](parity/README.md#factory-attention-list) matched 60 native-only requests without fallback. Both cover persisted decisions in a quiescent Factory; live parked agents remain separate.
 
-The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 native-only requests, including the app's folder skills and project overrides. Skill mutations and some frontmatter syntax still require the original.
+The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 native-only requests, including folder skills and project overrides. The [skill mutation replay](parity/README.md#factory-skill-mutations) matched ten local HTTP refusals and compared successful create, edit, and revert effects against PostgreSQL, including concurrency and rollback. Some YAML syntax and diagnostics still require the original; runtime invocation is separate.
 
 The [intake order replay](parity/README.md#factory-intake-order) matched 24 native-only GET requests with zero fallback and compared persisted board bootstrap and order reconciliation against PostgreSQL. Intake order writes and nonlocal authorization still require the original.
 
