@@ -96,7 +96,8 @@ patch() {
         -H 'Accept: application/json' -H 'Content-Type: application/json' \
         --data-binary "$body" -o "$root/$mode.$label.body" -w '%{http_code}' \
         "http://127.0.0.1:$port/web/factory/work-items/$card")
-    if [[ $actual != "$expected" ]]; then
+    printf '%s\n' "$actual" > "$root/$mode.$label.status"
+    if [[ " $expected " != *" $actual "* ]]; then
         printf '%s %s: expected HTTP %s, got %s\n' "$mode" "$label" "$expected" "$actual" >&2
         cat "$root/$mode.$label.body" "$root/$mode.log" >&2
         return 1
@@ -116,6 +117,82 @@ SELECT jsonb_build_object(
             AND (a.targets::jsonb -> 0 ->> 'id') IN ('$manual', '$sourced'))
 );
 SQL
+}
+
+parent_body() { jq -cn --arg parent "$1" '{parentWorkItemId:$parent}'; }
+
+parent_error() {
+    jq -e --arg message "$3" '. == {error:"invalid_work_item_relation", message:$message}' "$root/$1.$2.body"
+}
+
+check_relations() {
+    local mode=$1 parent left right left_status right_status
+    snapshot > "$root/$mode.parent-before.json"
+    patch "$mode" parent-self "$manual" "$(parent_body "$manual")" 400
+    parent_error "$mode" parent-self 'A work item cannot relate to itself.'
+    patch "$mode" parent-loop "$manual" "$(parent_body '72000000-0000-4000-8000-00000000001a')" 400
+    parent_error "$mode" parent-loop 'The related work item chain contains a cycle.'
+    for parent in 72000000-0000-4000-8000-ffffffffffff \
+        71000000-0000-4000-8000-000000000012 72000000-0000-4000-8000-00000000001c \
+        72000000-0000-4000-8000-00000000001A; do
+        patch "$mode" parent-scope "$manual" "$(parent_body "$parent")" 400
+        parent_error "$mode" parent-scope 'Related work item not found in this project.'
+    done
+    snapshot > "$root/$mode.parent-refused.json"
+    cmp "$root/$mode.parent-before.json" "$root/$mode.parent-refused.json"
+
+    patch "$mode" parent-set "$manual" "$(parent_body "$sourced")" 200
+    jq -e --arg parent "$sourced" '.workItem.parentWorkItemId == $parent' "$root/$mode.parent-set.body"
+    snapshot > "$root/$mode.parent-set.json"
+    patch "$mode" parent-repeat "$manual" "$(parent_body "$sourced")" 200
+    cmp "$root/$mode.parent-set.body" "$root/$mode.parent-repeat.body"
+    patch "$mode" parent-cycle "$sourced" "$(parent_body "$manual")" 400
+    parent_error "$mode" parent-cycle 'This relationship would create a cycle.'
+    snapshot > "$root/$mode.parent-repeat.json"
+    diff -u <(jq -c 'del(.audit)' "$root/$mode.parent-set.json") <(jq -c 'del(.audit)' "$root/$mode.parent-repeat.json")
+
+    patch "$mode" parent-clear "$manual" '{"parentWorkItemId":null}' 200
+    jq -e '.workItem.parentWorkItemId == null' "$root/$mode.parent-clear.body"
+    snapshot > "$root/$mode.parent-clear.json"
+    patch "$mode" parent-clear-repeat "$manual" '{"parentWorkItemId":null}' 200
+    cmp "$root/$mode.parent-clear.body" "$root/$mode.parent-clear-repeat.body"
+    snapshot > "$root/$mode.parent-clear-repeat.json"
+    diff -u <(jq -c 'del(.audit)' "$root/$mode.parent-clear.json") <(jq -c 'del(.audit)' "$root/$mode.parent-clear-repeat.json")
+    patch "$mode" parent-rollback "$manual" \
+        "$(jq -cn --arg parent "$sourced" '{parentWorkItemId:$parent,title:"Must roll back",metadata:{reject:true}}')" 500
+    snapshot > "$root/$mode.parent-rollback.json"
+    cmp "$root/$mode.parent-clear-repeat.json" "$root/$mode.parent-rollback.json"
+
+    patch "$mode" parent-race-left "$manual" "$(parent_body "$sourced")" '200 400' & left=$!
+    patch "$mode" parent-race-right "$sourced" "$(parent_body "$manual")" '200 400' & right=$!
+    wait "$left"
+    wait "$right"
+    left_status=$(< "$root/$mode.parent-race-left.status")
+    right_status=$(< "$root/$mode.parent-race-right.status")
+    if [[ $left_status == 200 ]]; then
+        [[ $right_status == 400 ]]
+        parent_error "$mode" parent-race-right 'This relationship would create a cycle.'
+    else
+        [[ $left_status == 400 && $right_status == 200 ]]
+        parent_error "$mode" parent-race-left 'This relationship would create a cycle.'
+    fi
+    snapshot > "$root/$mode.parent-race.json"
+    jq -en --arg left "$left_status" --arg manual "$manual" --arg sourced "$sourced" \
+        --slurpfile before "$root/$mode.parent-before.json" --slurpfile set "$root/$mode.parent-set.json" \
+        --slurpfile same "$root/$mode.parent-repeat.json" --slurpfile clear "$root/$mode.parent-clear-repeat.json" \
+        --slurpfile race "$root/$mode.parent-race.json" '
+      $before[0] as $i | $set[0] as $s | $same[0] as $n | $clear[0] as $c | $race[0] as $r |
+      $s.cards[0].revision == $i.cards[0].revision + 1 and $s.cards[0].parent_board_item_id == $sourced and
+      $s.cards[0].changed_at > $i.cards[0].changed_at and $s.cards[1] == $i.cards[1] and
+      $s.audit[-1].metadata.fields == ["parentWorkItemId"] and
+      ($n.audit | length) == ($s.audit | length) + 1 and $n.audit[-1] == $s.audit[-1] and
+      $c.cards[0].revision == $s.cards[0].revision + 1 and $c.cards[0].parent_board_item_id == null and
+      $r.work == $i.work and $r.sources == $i.sources and ($r.audit | length) == ($c.audit | length) + 1 and
+      (if $left == "200" then
+        $r.cards[0].parent_board_item_id == $sourced and $r.cards[1] == $c.cards[1]
+      else
+        $r.cards[1].parent_board_item_id == $manual and $r.cards[0] == $c.cards[0]
+      end)'
 }
 
 for mode in original native; do
@@ -148,6 +225,7 @@ for mode in original native; do
     wait "$race_description"
     snapshot > "$root/$mode.race.json"
     python3 "$source_dir/factory-feed-checks.py" "$port"
+    check_relations "$mode"
     stop
     jq -e --slurpfile description "$root/$mode.race-description.body" \
         --slurpfile title "$root/$mode.race-title.body" '
@@ -175,7 +253,7 @@ for mode in original native; do
       $r.work[0].title == "Concurrent title" and $r.work[0].description == "Concurrent text"'
 done
 
-for step in title repeat clear source merge null; do
+for step in title repeat clear source merge null parent-set parent-repeat parent-clear parent-clear-repeat; do
     diff -u <(jq -S '.workItem |= (del(.updatedAt, .changedAt) | .workItem |= del(.updatedAt))' "$root/original.$step.body") \
         <(jq -S '.workItem |= (del(.updatedAt, .changedAt) | .workItem |= del(.updatedAt))' "$root/native.$step.body")
 done
@@ -188,4 +266,4 @@ for step in before title repeat clear source merge null rollback race; do
     fi
     diff -u <(jq -S "$filter" "$root/original.$step.json") <(jq -S "$filter" "$root/native.$step.json")
 done
-printf 'Matched local PATCH responses, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'
+printf 'Matched local PATCH responses, parent relations, feed and cursor behavior, split-row and audit changes, concurrency, and rollback.\n'

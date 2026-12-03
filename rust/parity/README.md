@@ -191,6 +191,7 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
 cp rust/parity/factory-work-item-patch-input.rs rust/app/src/units/factory_work_item_patch_input.rs
 cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_item_patch_route.rs
 cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
@@ -300,7 +301,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay covers refusal precedence, card versus work-row identity, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It compares PostgreSQL effects and audits, including an unchanged card on a repeated request, concurrent updates, and a forced rollback between the split rows. It also opens the same project's `GET /web/factory/projects/:id/feed-events` stream on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy projections, parent changes, board assignment, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
+The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, manual and source-backed title edits, description clearing, session merging, and manual-card metadata. It checks parent links by card ID, rejects both kinds of cycles, and verifies that concurrent requests cannot create a cycle. It also opens `GET /web/factory/projects/:id/feed-events` on both servers and verifies live notifications and refreshed board validators, with silence for other projects, reconnects, no-ops, and rollbacks. Nonlocal authorization, legacy projections, board assignment, source-owned metadata writes, and feed delivery from other writers or processes are outside this replay.
 
 ### Factory run queue
 

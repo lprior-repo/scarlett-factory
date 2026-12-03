@@ -76,6 +76,11 @@ pub(super) async fn handle(
         }
         Ok(Outcome::NotFound) => reply(StatusCode::NOT_FOUND, "Work item not found"),
         Ok(Outcome::BoardAlreadyAssigned) => reply(StatusCode::CONFLICT, "board_already_assigned"),
+        Ok(Outcome::InvalidRelation(message)) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_work_item_relation","message":message}),
+            &parts.headers,
+        ),
         Ok(Outcome::GovernedTransition) => native_json(
             StatusCode::CONFLICT,
             json!({

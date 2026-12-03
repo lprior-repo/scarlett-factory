@@ -1,10 +1,11 @@
 //! Local split-table execution for ordinary Factory work-item PATCH updates.
 
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Row, types::Json};
+use sqlx::{PgConnection, PgPool, Row, types::Json};
 use thiserror::Error;
 
 use super::factory_http_snapshot::write_js_object;
+use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 #[derive(Debug, Error)]
@@ -24,6 +25,7 @@ pub(super) enum Outcome {
     NotFound,
     GovernedTransition,
     BoardAlreadyAssigned,
+    InvalidRelation(&'static str),
     Fallback,
 }
 
@@ -35,7 +37,16 @@ pub(super) async fn patch(
     id: &str,
     patch: &Map<String, Value>,
 ) -> Result<Outcome, Error> {
-    let mut tx = pool.begin().await?;
+    let parent_patch = patch.get("parentWorkItemId");
+    let (_project_guard, mut tx) = if parent_patch.is_some() {
+        let Some(project) = relation_scope(pool, org, id).await? else {
+            return missing_card(&mut *pool.acquire().await?, org, id).await;
+        };
+        let (guard, tx) = factory_work_item_parent::begin(pool, org, &project).await?;
+        (Some(guard), tx)
+    } else {
+        (None, pool.begin().await?)
+    };
     let row = sqlx::query(
         "SELECT to_jsonb(b) AS board, b.work_item_id, b.factory_project_id, b.board AS board_kind \
          FROM factory_board_items b \
@@ -47,25 +58,7 @@ pub(super) async fn patch(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
-        let legacy: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
-            .fetch_one(&mut *tx)
-            .await?;
-        if legacy {
-            let old_card: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM work_items w \
-                 JOIN factory_projects p ON p.org_id = w.org_id \
-                     AND p.id::text = w.factory_project_id \
-                 WHERE w.org_id = $1 AND w.id = $2::uuid)",
-            )
-            .bind(org)
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if old_card {
-                return Ok(Outcome::Fallback);
-            }
-        }
-        return Ok(Outcome::NotFound);
+        return missing_card(&mut tx, org, id).await;
     };
 
     let board: Value = row.try_get("board")?;
@@ -116,8 +109,16 @@ pub(super) async fn patch(
     if patch.contains_key("stages") {
         return Ok(Outcome::GovernedTransition);
     }
-    if patch.contains_key("parentWorkItemId") {
-        return Ok(Outcome::Fallback);
+    let parent = parent_patch.and_then(Value::as_str);
+    if let Some(parent) = parent {
+        let Some(card_id) = board["id"].as_str() else {
+            return Ok(Outcome::Fallback);
+        };
+        match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
+            Relation::Valid => {}
+            Relation::Legacy => return Ok(Outcome::Fallback),
+            Relation::Invalid(message) => return Ok(Outcome::InvalidRelation(message)),
+        }
     }
     if patch.contains_key("metadata") && !sources.is_empty() {
         return Ok(Outcome::Fallback);
@@ -135,10 +136,12 @@ pub(super) async fn patch(
     }
     let sessions = sessions.filter(|value| changed(&board["sessions"], value));
     let metadata = metadata.filter(|value| changed(&board["metadata"], value));
+    let parent_changed = parent_patch.is_some() && parent != board["parent_board_item_id"].as_str();
     let board_changed = (title_changed && sources.is_empty())
         || description_changed
         || sessions.is_some()
-        || metadata.is_some();
+        || metadata.is_some()
+        || parent_changed;
     let wrote_work = title_changed || description_changed;
 
     if wrote_work {
@@ -167,6 +170,7 @@ pub(super) async fn patch(
             "UPDATE factory_board_items b SET \
          sessions = COALESCE($3, sessions), \
          metadata = CASE WHEN $4 THEN $5 ELSE metadata END, \
+         parent_board_item_id = CASE WHEN $7 THEN $8 ELSE parent_board_item_id END, \
          revision = revision + CASE WHEN $6 THEN 1 ELSE 0 END, \
          updated_at = CASE WHEN $6 THEN date_trunc('milliseconds', statement_timestamp()) ELSE updated_at END, \
          changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
@@ -180,6 +184,8 @@ pub(super) async fn patch(
     .bind(metadata.is_some())
     .bind(metadata.filter(|value| !value.is_null()))
     .bind(board_changed)
+    .bind(parent_changed)
+    .bind(parent)
     .fetch_one(&mut *tx)
     .await?
     } else {
@@ -208,6 +214,26 @@ pub(super) async fn patch(
         project,
         changed,
     })
+}
+
+async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT factory_project_id FROM factory_board_items WHERE org_id = $1 AND id = $2::uuid",
+    )
+    .bind(org)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+async fn missing_card(conn: &mut PgConnection, org: &str, id: &str) -> Result<Outcome, Error> {
+    Ok(
+        if factory_work_item_parent::needs_legacy_card(conn, org, id).await? {
+            Outcome::Fallback
+        } else {
+            Outcome::NotFound
+        },
+    )
 }
 
 fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<Value> {
