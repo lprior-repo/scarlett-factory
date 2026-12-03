@@ -318,6 +318,8 @@ bash rust/parity/replay-factory-intake-order.sh "$lab" /path/to/native-rust-anyt
 
 The replay compares 24 loopback GET responses in native-only mode with no Node on the candidate's `PATH`. It covers the legacy, project, and forced evaluators, new-board placement, the 200-item comparison sample, and project isolation. It also compares persisted boards, migration markers, default routes, and intake order from a reset fixture. Reordering writes, nonlocal authorization, and legacy storage awaiting a split are outside this profile.
 
+The same runner compares the local intake route list against cold and warm storage. It checks board filters, custom and retired boards, cross-board moves, malformed data outside the filtered board, and target warnings. The cold comparison ignores generated route IDs and timestamps and compares persisted bootstrap state; the warm comparison keeps exact responses.
+
 The isolated `e3100000-*` fixture is reset before each cold comparison and remains in the disposable database for inspection.
 
 ### Absent integration status

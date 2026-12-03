@@ -1,18 +1,19 @@
-//! Native `GET /web/factory/projects/:id/intake-routes`, for a project whose only board is the
-//! seeded Work board. Anything the vendor would write, or any board this slice cannot prove, is
-//! delegated to Node.
+//! Native `GET /web/factory/projects/:id/intake-routes` for local Factory projects.
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
-use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
-use super::factory_projects::is_uuid;
+use super::factory_boards::current_rule_group;
+use super::factory_intake_bootstrap::ensure;
+use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
+use super::factory_intake_registry::{RegistryError, registry};
+use super::factory_metrics_storage::split_migration_pending;
+use super::factory_sandbox_env_read::project_exists;
 
-const ORIGINAL_DEFAULT_KEYS: &[&str] = &["outside-authors"];
 pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
     "outside-authors",
     "outside-author-pull-requests",
@@ -29,48 +30,25 @@ pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
     "everything-else",
 ];
 const DEFAULT_ROUTE_EVENTS: &[&str] = &["work_item.created"];
-const WORK_BOARD_KEY: &str = "work";
 const PROJECT_NOT_FOUND_BODY: &str = "Project not found";
 
-/// The Work board's phases, as the guard proves them: `(phase_key, kind)`, in board order.
-const WORK_PHASES: &[(&str, &str)] = &[
-    ("intake", "resting"),
-    ("planning", "working"),
-    ("execute", "working"),
-    ("pr-review", "working"),
-    ("done", "terminal"),
-    ("canceled", "terminal"),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DelegateReason {
-    /// The vendor's `#ensureIntakeRoutes` inserts the lock row.
-    LockMissing,
-    /// The vendor's `#ensureIntakeRoutes` seeds default routes missing from `seeded_defaults`.
-    DefaultsMissing,
-    /// The Work board is not in the seeded shape this slice renders.
-    WorkNotSeeded,
-    /// A route refers to a board or legacy phase outside the proven Work definition.
-    UnsupportedTarget,
-    /// Two routes share a position, so the vendor's order (`findMany` with no tie breaker) is unknown.
-    AmbiguousPosition,
-}
-
 #[derive(Debug, PartialEq)]
-pub enum IntakeRouteList {
+pub(super) enum IntakeRouteList {
     /// 200 `intakeRoutes`: each entry is the vendor's `present()` output, without `canEdit`.
     Listed(Vec<Value>),
     /// 404 `{"error":"Project not found"}`: the id is not a UUID or not a project of the org.
     ProjectNotFound,
     /// 422 `{"error":"invalid_request","message":"boardKey: …"}`.
     InvalidBoardKey(String),
-    Delegate(DelegateReason),
+    Delegate,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum IntakeRouteError {
+pub(super) enum IntakeRouteError {
     #[error("storage: {0}")]
     Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
     #[error("{what} is malformed: {reason}")]
     Malformed { what: String, reason: String },
 }
@@ -120,10 +98,10 @@ struct IntakeRoute {
     name: String,
     enabled: bool,
     position: i32,
-    when_condition: Option<Value>,
+    when_condition: Value,
     board_key: String,
     phase_key: Option<String>,
-    on_events: Option<Value>,
+    on_events: Vec<String>,
     join_closed_issue: Option<bool>,
     opened_files_pull_requests: Option<bool>,
     outsider_pull_requests_gated: Option<bool>,
@@ -136,16 +114,26 @@ struct IntakeRoute {
 }
 
 impl IntakeRoute {
-    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+    fn from_row(row: &PgRow) -> Result<Self, IntakeRouteError> {
+        let id: String = row.try_get("id")?;
+        let when_condition = current_rule_group(
+            row.try_get::<Option<Value>, _>("when_condition")?
+                .unwrap_or(Value::Null),
+        )
+        .map_err(|reason| IntakeRouteError::Malformed {
+            what: format!("intake route `{id}` when_condition"),
+            reason,
+        })?;
+        let on_events = route_events(&id, row.try_get("on_events")?)?;
         Ok(Self {
-            id: row.try_get("id")?,
+            id,
             name: row.try_get("name")?,
             enabled: row.try_get("enabled")?,
             position: row.try_get("position")?,
-            when_condition: row.try_get("when_condition")?,
+            when_condition,
             board_key: row.try_get("board_key")?,
             phase_key: row.try_get("phase_key")?,
-            on_events: row.try_get("on_events")?,
+            on_events,
             join_closed_issue: row.try_get("join_closed_issue")?,
             opened_files_pull_requests: row.try_get("opened_files_pull_requests")?,
             outsider_pull_requests_gated: row.try_get("outsider_pull_requests_gated")?,
@@ -157,103 +145,73 @@ impl IntakeRoute {
             updated_at: row.try_get("updated_at")?,
         })
     }
-
-    /// Vendor `routeEvents`.
-    fn events(&self) -> Result<Vec<String>, IntakeRouteError> {
-        match &self.on_events {
-            None | Some(Value::Null) => Ok(DEFAULT_ROUTE_EVENTS
-                .iter()
-                .map(|e| (*e).to_owned())
-                .collect()),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|item| {
-                    item.as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| IntakeRouteError::Malformed {
-                            what: format!("intake route `{}` on_events", self.id),
-                            reason: "an event is not a string".to_owned(),
-                        })
-                })
-                .collect(),
-            Some(_) => Err(IntakeRouteError::Malformed {
-                what: format!("intake route `{}` on_events", self.id),
-                reason: "not an array".to_owned(),
-            }),
-        }
-    }
-
     /// Vendor `routeArrivals().pullRequestOpenedMovesOnly`.
-    fn pull_request_opened_moves_only(&self, on: &[String]) -> bool {
+    fn pull_request_opened_moves_only(&self) -> bool {
         self.opened_files_pull_requests != Some(true)
-            && on.iter().any(|e| e == "pull_request.opened")
+            && self.on_events.iter().any(|e| e == "pull_request.opened")
     }
 
     /// Vendor `arrivalKinds(route).size > 0` (`placesNewCards`).
-    fn places_new_cards(&self, on: &[String]) -> bool {
-        let moves_only = self.pull_request_opened_moves_only(on);
-        on.iter()
+    fn places_new_cards(&self) -> bool {
+        self.on_events
+            .iter()
             .any(|e| e == "work_item.opened" || e == "work_item.created")
-            || (on.iter().any(|e| e == "pull_request.opened") && !moves_only)
+            || (self.on_events.iter().any(|e| e == "pull_request.opened")
+                && !self.pull_request_opened_moves_only())
     }
 }
 
-/// Vendor `currentRuleGroup`: a stored condition naming `author.trusted` reads as `item.trusted`.
-fn current_rule_group(group: &Value) -> Result<Value, String> {
-    let Value::Object(map) = group else {
-        return Err("a rule group is not an object".to_owned());
+/// Stored routes from before event selection file both issues and pull requests.
+fn route_events(id: &str, stored: Option<Value>) -> Result<Vec<String>, IntakeRouteError> {
+    let malformed = |reason: &str| IntakeRouteError::Malformed {
+        what: format!("intake route `{id}` on_events"),
+        reason: reason.to_owned(),
     };
-    let Some(Value::Array(members)) = map.get("conditions") else {
-        return Err("a rule group has no conditions list".to_owned());
-    };
-    let mut out = map.clone();
-    let members = members
-        .iter()
-        .map(current_rule_member)
-        .collect::<Result<Vec<_>, _>>()?;
-    out.insert("conditions".to_owned(), Value::Array(members));
-    Ok(Value::Object(out))
-}
-
-fn current_rule_member(member: &Value) -> Result<Value, String> {
-    let Value::Object(map) = member else {
-        return Err("a rule member is not an object".to_owned());
-    };
-    if map.contains_key("conditions") {
-        return current_rule_group(member);
+    match stored {
+        None | Some(Value::Null) => Ok(DEFAULT_ROUTE_EVENTS
+            .iter()
+            .map(|event| (*event).to_owned())
+            .collect()),
+        Some(Value::Array(items)) => items
+            .into_iter()
+            .map(|item| match item {
+                Value::String(event) => Ok(event),
+                _ => Err(malformed("an event is not a string")),
+            })
+            .collect(),
+        Some(_) => Err(malformed("not an array")),
     }
-    let mut out = map.clone();
-    if map.get("field").and_then(Value::as_str) == Some("author.trusted") {
-        out.insert("field".to_owned(), Value::String("item.trusted".to_owned()));
-    }
-    Ok(Value::Object(out))
 }
 
-/// The Work board's phase kind, from the guarded phase table.
-fn work_phase_kind(key: &str) -> Option<&'static str> {
-    WORK_PHASES
-        .iter()
-        .find(|(phase, _)| *phase == key)
-        .map(|(_, kind)| *kind)
-}
-
-/// Vendor `intakeTargetProblem`, with Work as the only installed board. The message `present()` reports,
-/// or `None` when the route is sound.
-fn target_problem(route: &IntakeRoute, on: &[String]) -> Option<String> {
+/// Why a route cannot place or move a card to its destination in this project's registry.
+fn target_problem(registry: &HashMap<&str, &ArrivalBoard>, route: &IntakeRoute) -> Option<String> {
+    let missing_board = |key| Some(format!("Board \"{key}\" is not installed in this project."));
+    let Some(owner) = registry.get(route.board_key.as_str()).copied() else {
+        return missing_board(route.board_key.as_str());
+    };
     let move_key = route
         .move_to_board_key
         .as_deref()
         .filter(|key| !key.is_empty());
     let phase_key = route.phase_key.as_deref().filter(|key| !key.is_empty());
-    let places = route.places_new_cards(on);
+    let places = route.places_new_cards();
     let joins = route.join_closed_issue == Some(true);
     if move_key.is_some() && (joins || places) {
         return Some(
             "Only a route moving existing cards on later events can send them to another board: its `on` must not name an arrival event (`work_item.opened`, `pull_request.opened` or `work_item.created`).".to_owned(),
         );
     }
+    let board = if let Some(key) = move_key {
+        let Some(destination) = registry.get(key).copied() else {
+            return missing_board(key);
+        };
+        destination
+    } else {
+        owner
+    };
     if joins
-        && on
+        && route
+            .on_events
             .iter()
             .any(|e| e != "pull_request.opened" && e != "work_item.created")
     {
@@ -262,87 +220,35 @@ fn target_problem(route: &IntakeRoute, on: &[String]) -> Option<String> {
         );
     }
     let phase = phase_key?;
-    let kind = work_phase_kind(phase);
-    let board = WORK_BOARD_KEY;
-    let unknown_phase = || Some(format!("Board \"{board}\" has no phase \"{phase}\"."));
-    if joins {
-        return match kind {
-            Some("terminal") => Some(format!(
-                "Phase \"{phase}\" on board \"{board}\" is terminal; a card a pull request joins can't move there."
-            )),
-            Some(_) => None,
-            None => unknown_phase(),
-        };
-    }
-    let Some(kind) = kind else {
-        return unknown_phase();
+    let board_id = &board.id;
+    let Some(kind) = board.phase_kinds.get(phase) else {
+        return Some(format!("Board \"{board_id}\" has no phase \"{phase}\"."));
     };
-    if places && kind == "terminal" {
+    if *kind != PhaseKind::Terminal {
+        return None;
+    }
+    if joins {
         return Some(format!(
-            "Phase \"{phase}\" on board \"{board}\" is terminal; new cards can't land there."
+            "Phase \"{phase}\" on board \"{board_id}\" is terminal; a card a pull request joins can't move there."
         ));
     }
-    None
-}
-
-/// Vendor `#ensureIntakeRoutes`' writes: the lock row and any seeded default still missing.
-async fn seed_gap(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-) -> Result<Option<DelegateReason>, IntakeRouteError> {
-    let Some(lock) = sqlx::query(
-        "SELECT seeded_defaults FROM factory_intake_route_locks WHERE org_id = $1 AND factory_project_id = $2",
-    )
-    .bind(org_id)
-    .bind(project_id)
-    .fetch_optional(pool)
-    .await?
-    else {
-        return Ok(Some(DelegateReason::LockMissing));
-    };
-    let seeded: Vec<String> = match lock.try_get::<Option<Value>, _>("seeded_defaults")? {
-        None | Some(Value::Null) => ORIGINAL_DEFAULT_KEYS
-            .iter()
-            .map(|k| (*k).to_owned())
-            .collect(),
-        Some(Value::Array(items)) => items
-            .into_iter()
-            .map(|item| match item {
-                Value::String(key) => Ok(key),
-                _ => Err(IntakeRouteError::Malformed {
-                    what: "intake route lock seeded_defaults".to_owned(),
-                    reason: "an entry is not a string".to_owned(),
-                }),
-            })
-            .collect::<Result<_, _>>()?,
-        Some(_) => {
-            return Err(IntakeRouteError::Malformed {
-                what: "intake route lock seeded_defaults".to_owned(),
-                reason: "not an array".to_owned(),
-            });
-        }
-    };
-    let seeded: BTreeSet<&str> = seeded.iter().map(String::as_str).collect();
-    if DEFAULT_INTAKE_ROUTE_KEYS
-        .iter()
-        .any(|key| !seeded.contains(key))
-    {
-        return Ok(Some(DelegateReason::DefaultsMissing));
-    }
-    Ok(None)
+    places.then(|| {
+        format!(
+            "Phase \"{phase}\" on board \"{board_id}\" is terminal; new cards can't land there."
+        )
+    })
 }
 
 /// Lists a project's intake routes in position order, optionally only those targeting `board_key`.
 /// `board_key` is the raw query value; validation follows the project check, as the vendor orders it.
 /// The caller adds `canEdit`.
-pub async fn list_intake_routes(
+pub(super) async fn list_intake_routes(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
     board_key: Option<&str>,
 ) -> Result<IntakeRouteList, IntakeRouteError> {
-    if !is_uuid(project_id) || !project_exists(pool, org_id, project_id).await? {
+    if !project_exists(pool, org_id, project_id).await? {
         return Ok(IntakeRouteList::ProjectNotFound);
     }
     let board_key = match parse_board_key_query(board_key) {
@@ -353,14 +259,49 @@ pub async fn list_intake_routes(
             ));
         }
     };
-    match require_seeded_work(pool, org_id, project_id).await {
-        Ok(()) => {}
-        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
-        Err(_) => return Ok(IntakeRouteList::Delegate(DelegateReason::WorkNotSeeded)),
+    // Registry migrations must not read a partial projection while the original splits cards.
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
+        || split_migration_pending(pool, org_id, project_id).await?
+    {
+        return Ok(IntakeRouteList::Delegate);
     }
-    if let Some(reason) = seed_gap(pool, org_id, project_id).await? {
-        return Ok(IntakeRouteList::Delegate(reason));
+
+    // The filtered variant snapshots the stored routes before loading the board registry.
+    let (boards, mut routes) = if let Some(key) = board_key {
+        let routes = route_rows(pool, org_id, project_id, Some(key)).await?;
+        (registry(pool, org_id, project_id).await?, routes)
+    } else {
+        let boards = registry(pool, org_id, project_id).await?;
+        (boards, route_rows(pool, org_id, project_id, None).await?)
+    };
+    // The original sorts by position alone and leaves ties to its database scan.
+    routes.sort_by_key(|route| route.position);
+    if routes
+        .windows(2)
+        .any(|items| items[0].position == items[1].position)
+    {
+        return Ok(IntakeRouteList::Delegate);
     }
+
+    let boards = boards
+        .iter()
+        .map(|board| (board.arrival.id.as_str(), &board.arrival))
+        .collect();
+    Ok(IntakeRouteList::Listed(
+        routes
+            .into_iter()
+            .map(|route| present(&boards, route))
+            .collect(),
+    ))
+}
+
+async fn route_rows(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    board_key: Option<&str>,
+) -> Result<Vec<IntakeRoute>, IntakeRouteError> {
+    ensure(pool, org_id, project_id).await?;
 
     let rows = sqlx::query(
         "SELECT id::text AS id, name, enabled, position, when_condition, board_key, phase_key, on_events, \
@@ -374,74 +315,27 @@ pub async fn list_intake_routes(
     .fetch_all(pool)
     .await?;
 
-    let mut all = rows
-        .iter()
-        .map(IntakeRoute::from_row)
-        .collect::<Result<Vec<_>, _>>()?;
-    // The vendor sorts by `position` alone, so equal positions leave the order to the database.
-    all.sort_by_key(|route| route.position);
-    if all
-        .windows(2)
-        .any(|pair| pair[0].position == pair[1].position)
-    {
-        return Ok(IntakeRouteList::Delegate(DelegateReason::AmbiguousPosition));
-    }
-
-    let mut routes = Vec::with_capacity(all.len());
-    for route in all
-        .iter()
-        .filter(|route| board_key.is_none_or(|key| route.board_key == key))
-    {
-        if route.board_key != WORK_BOARD_KEY
-            || route
-                .move_to_board_key
-                .as_deref()
-                .is_some_and(|key| !key.is_empty() && key != WORK_BOARD_KEY)
-            || route.phase_key.as_deref() == Some("triage")
-        {
-            return Ok(IntakeRouteList::Delegate(DelegateReason::UnsupportedTarget));
-        }
-        let on = route.events()?;
-        let problem = target_problem(route, &on);
-        routes.push(present(route, &on, problem)?);
-    }
-    Ok(IntakeRouteList::Listed(routes))
-}
-
-async fn project_exists(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-) -> Result<bool, sqlx::Error> {
-    Ok(
-        sqlx::query("SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid")
-            .bind(org_id)
-            .bind(project_id)
-            .fetch_optional(pool)
-            .await?
-            .is_some(),
-    )
+    rows.iter()
+        .filter_map(|row| match row.try_get::<&str, _>("board_key") {
+            Ok(key) if board_key.is_none_or(|filter| key == filter) => {
+                Some(IntakeRoute::from_row(row))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error.into())),
+        })
+        .collect::<Result<_, _>>()
 }
 
 /// Vendor `toIntakeRouteRecord` followed by `present()`: org and project ids dropped, `problems` added.
-fn present(
-    route: &IntakeRoute,
-    on: &[String],
-    problem: Option<String>,
-) -> Result<Value, IntakeRouteError> {
-    let when = match &route.when_condition {
-        None | Some(Value::Null) => Value::Null,
-        Some(group) => current_rule_group(group).map_err(|reason| IntakeRouteError::Malformed {
-            what: format!("intake route `{}` when_condition", route.id),
-            reason,
-        })?,
-    };
+fn present(boards: &HashMap<&str, &ArrivalBoard>, route: IntakeRoute) -> Value {
+    let problem = target_problem(boards, &route);
+    let moves_only = route.pull_request_opened_moves_only();
     let mut out = Map::new();
     out.insert("id".to_owned(), json!(route.id));
     out.insert("name".to_owned(), json!(route.name));
     out.insert("enabled".to_owned(), json!(route.enabled));
     out.insert("position".to_owned(), json!(route.position));
-    out.insert("when".to_owned(), when);
+    out.insert("when".to_owned(), route.when_condition);
     out.insert(
         "target".to_owned(),
         json!({
@@ -451,8 +345,8 @@ fn present(
             "moveToBoardKey": route.move_to_board_key,
         }),
     );
-    out.insert("on".to_owned(), json!(on));
-    if route.pull_request_opened_moves_only(on) {
+    out.insert("on".to_owned(), json!(route.on_events));
+    if moves_only {
         out.insert("pullRequestOpenedMovesOnly".to_owned(), json!(true));
     }
     if route.outsider_pull_requests_gated != Some(false) {
@@ -481,5 +375,5 @@ fn present(
         "problems".to_owned(),
         json!(problem.into_iter().collect::<Vec<_>>()),
     );
-    Ok(Value::Object(out))
+    Value::Object(out)
 }

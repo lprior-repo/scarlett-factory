@@ -798,7 +798,7 @@ async fn intake_rules_or_original(
             StatusCode::UNPROCESSABLE_ENTITY,
             factory_intake_rules::invalid_board_key_body(&message),
         ),
-        Ok(IntakeRouteList::Delegate(_)) => return original::proxy(State(original), request).await,
+        Ok(IntakeRouteList::Delegate) => return original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native intake rules fallback: {error}");
             return original::proxy(State(original), request).await;

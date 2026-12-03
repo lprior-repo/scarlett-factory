@@ -33,7 +33,7 @@ chmod +x "$native"
 record() {
     mkdir -- "$recording"
     "$recorder" app record "$recording" --name factory-intake-order --http --no-traps \
-        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 "$@" -- npm --prefix "$lab" run dev
 }
 
 replay() {
@@ -57,7 +57,14 @@ snapshot_local_state() {
     psql "$DATABASE_URL" -XAt -F $'\t' -v ON_ERROR_STOP=1 <<'SQL'
 SELECT 'board', to_jsonb(b) - 'id' - 'created_at' - 'updated_at' FROM factory_boards b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, board_key;
 SELECT 'phase', to_jsonb(b) - 'id' FROM factory_board_phases b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, board_key, position, phase_key;
-SELECT 'version', to_jsonb(b) - 'id' - 'updated_at' - 'version' FROM factory_board_definition_versions b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id;
+-- seeded_boards is a membership marker populated from an unordered board scan.
+SELECT 'version', (to_jsonb(b) - 'id' - 'updated_at' - 'version') ||
+    jsonb_build_object('seeded_boards', CASE WHEN b.seeded_boards IS NOT NULL THEN
+        (SELECT COALESCE(jsonb_agg(key ORDER BY key COLLATE "C"), '[]'::jsonb)
+         FROM jsonb_array_elements_text(b.seeded_boards) AS keys(key))
+    END)
+FROM factory_board_definition_versions b
+WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id;
 SELECT 'order', to_jsonb(b) - 'id' - 'locked_at' FROM factory_intake_route_locks b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id;
 SELECT 'route', to_jsonb(b) - 'id' - 'created_at' - 'updated_at' FROM factory_intake_routes b WHERE org_id='local' AND factory_project_id LIKE 'e3100000-%' ORDER BY factory_project_id, position, name;
 SQL
@@ -93,3 +100,47 @@ replay
 snapshot_local_state > "$recording/native-state.tsv"
 diff -u -- "$recording/original-state.tsv" "$recording/native-state.tsv"
 printf 'PASS persisted intake order, boards, migration markers, and default routes\n'
+
+reset_route_list() {
+    reset_held_out
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-intake-route-list-fixtures.sql"
+}
+
+inputs=$source_dir/factory-intake-route-list-inputs.jsonl
+recording=$proof/route-list-cold
+reset_route_list
+# Independent boots allocate fresh route IDs and audit timestamps.
+record --normalize uuids --normalize timestamps
+snapshot_local_state > "$recording/original-state.tsv"
+reset_route_list
+replay
+snapshot_local_state > "$recording/native-state.tsv"
+diff -u -- "$recording/original-state.tsv" "$recording/native-state.tsv"
+printf 'PASS persisted route list bootstrap from cold state\n'
+
+recording=$proof/route-list-warm
+record
+cases=$recording/rust/app-cases/http
+jq -e '
+    .canEdit and ([.intakeRoutes[].position] == ([.intakeRoutes[].position] | sort))
+    and ([.intakeRoutes[] | select(.name == "Later move to terminal") | .problems] == [[]])
+    and ([.intakeRoutes[] | select(.name == "Later move to unknown board") | .problems]
+        == [["Board \"gone\" is not installed in this project."]])
+    and ([.intakeRoutes[] | select(.name == "Later move to unknown phase") | .problems]
+        == [["Board \"review\" has no phase \"landing\"."]])
+    and ([.intakeRoutes[] | select(.name == "Cannot join to terminal") | .problems]
+        == [["Phase \"done\" on board \"review\" is terminal; a card a pull request joins can'\''t move there."]])
+' "$cases/routes-projection-problems.body" >/dev/null
+jq -e '[.intakeRoutes[].target.boardKey] == ["review", "review", "review"]' \
+    "$cases/routes-filter-by-owner-not-destination.body" >/dev/null
+jq -e '.intakeRoutes | length == 1 and .[0].name == "Filtered custom rule"
+    and .[0].on == ["work_item.created"] and .[0].problems == []
+    and .[0].when.conditions[0].conditions[0].field == "item.trusted"' \
+    "$cases/routes-filter-excludes-malformed-row.body" >/dev/null
+jq -e '.intakeRoutes != [] and all(.intakeRoutes[]; .problems == ["Board \"work\" is not installed in this project."])' \
+    "$cases/routes-cold-seed-filtered-without-work.body" >/dev/null
+cmp "$cases/routes-cold-seed-unfiltered.body" "$cases/routes-cold-after-seed.body"
+jq -e '.intakeRoutes == [] and .canEdit' "$cases/routes-limit-128.body" >/dev/null
+jq -e '. == {error:"invalid_request",message:"boardKey: Too big: expected string to have <=128 characters"}' \
+    "$cases/routes-limit-129.body" >/dev/null
+replay
