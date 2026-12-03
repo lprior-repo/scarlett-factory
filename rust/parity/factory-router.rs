@@ -392,6 +392,12 @@ async fn work_items_or_original(
         return original::proxy(State(original), request).await;
     };
     match factory_work_item_reads::get(&storage.pool, "local", &id, &query).await {
+        Ok(WorkItemRead::UncachedBoard { cards, id }) => {
+            match factory_http_snapshot::uncached_board(cards, &id, request.headers()) {
+                Ok(response) => return response,
+                Err(error) => eprintln!("Native whole-board snapshot fallback: {error}"),
+            }
+        }
         Ok(WorkItemRead::Part { cards, total }) => {
             match factory_http_snapshot::work_items(cards, total, request.headers()) {
                 Ok(response) => return response,

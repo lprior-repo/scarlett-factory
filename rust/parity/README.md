@@ -205,7 +205,7 @@ sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board de
 Successful deletes still delegate because the original owns immediate board-cache invalidation and
 the associated audit events.
 
-### Work-item reads by card ID, source, session, and unstarted search
+### Whole-board and scoped work-item reads
 
 With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
 
@@ -215,9 +215,10 @@ bash rust/parity/replay-work-item-scopes.sh "$lab" /path/to/native-rust-anything
 
 This compares scoped responses from both servers, including card and work-item IDs, attached sources,
 session holders and their one-hop relationships in board order, search by links or words, and the full
-unstarted total alongside a limited page. It checks millisecond ordering ties, conditional `304`,
-decoded gzip, and query limits directly. Legacy split storage, whole-board cursors, and card writes
-still use Node.
+unstarted total alongside a limited page. The whole board without a stored version has no cursor
+and gets a fresh ETag for each read. The runner checks status, ordering, conditional `304`, decoded
+gzip, and query limits directly. Legacy split storage, versioned whole-board cursors, and card
+writes still use Node.
 
 ### Audit history and stored transcripts
 

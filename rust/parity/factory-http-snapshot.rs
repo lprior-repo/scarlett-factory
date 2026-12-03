@@ -1,4 +1,4 @@
-//! Cache validators for scoped Factory snapshots (`routes/board-snapshot.js`).
+//! Cache validators for Factory card snapshots (`routes/board-snapshot.js`).
 
 use std::io::{self, Write as _};
 
@@ -22,9 +22,8 @@ pub(super) fn work_items(
     total: Option<usize>,
     headers: &HeaderMap,
 ) -> io::Result<Response> {
-    let mut body = String::from("{\"workItems\":");
-    let start = body.len();
-    write_js_value(&Value::Array(cards), &mut body);
+    let mut body = card_array_body(cards);
+    let start = "{\"workItems\":".len();
     let array_hash = digest(&body.as_bytes()[start..]);
     let rest_hash = if let Some(total) = total {
         use std::fmt::Write as _;
@@ -40,6 +39,22 @@ pub(super) fn work_items(
         digest(b"{}")
     };
     respond(body, &format!("W/\"{array_hash}.{rest_hash}\""), headers)
+}
+
+pub(super) fn uncached_board(
+    cards: Vec<Value>,
+    id: &str,
+    headers: &HeaderMap,
+) -> io::Result<Response> {
+    let mut body = card_array_body(cards);
+    body.push('}');
+    respond(body, &format!("W/\"{id}.{}\"", digest(b"{}")), headers)
+}
+
+fn card_array_body(cards: Vec<Value>) -> String {
+    let mut body = String::from("{\"workItems\":");
+    write_js_value(&Value::Array(cards), &mut body);
+    body
 }
 
 pub(super) fn hashed(body: String, headers: &HeaderMap) -> io::Result<Response> {

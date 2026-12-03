@@ -141,11 +141,38 @@ verify_session_cards() {
         jq -e '[.workItems[].id | split("-") | last | tonumber] == [8,7,5,3,2,1]'
 }
 
+verify_uncached_board() {
+    local label=$1 prefix=$recording/$1.whole
+    local uri=${path/000000000001/000000000031} tag next status
+    local tag_shape='^W/"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.RBNvo1WzZ4oRRq0W9-hknpT7T8If536DEMBg9hyq_4o"$'
+    curl -fsS --max-time 10 -D "$prefix.headers" "$base$uri" >"$prefix.json"
+    jq -e 'keys == ["workItems"] and all(.workItems[]; has("version") | not) and
+        [.workItems[].id | split("-") | last | tonumber] == [range(16;0;-1)]' "$prefix.json"
+    tag=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.headers")
+    [[ $tag =~ $tag_shape ]]
+    status=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$prefix.next.json" -D "$prefix.next.headers" \
+        -H "If-None-Match: $tag" "$base$uri?since=1")
+    [[ $status == 200 ]]
+    next=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.next.headers")
+    [[ $next =~ $tag_shape && $next != "$tag" ]]
+    cmp -- "$prefix.json" "$prefix.next.json"
+    curl -fsS --compressed --max-time 10 -H 'Accept-Encoding: gzip' -D "$prefix.gzip" "$base$uri" |
+        cmp -- "$prefix.json" -
+    grep -qi '^content-encoding: gzip' "$prefix.gzip"
+    : >"$prefix.cached"
+    status=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$prefix.cached" -H 'If-None-Match: *' "$base$uri")
+    [[ $status == 304 && ! -s $prefix.cached ]]
+    if [[ $label == native ]]; then
+        cmp -- "$recording/original.whole.json" "$prefix.json"
+    fi
+}
+
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
 start_server original 4127 npm --prefix "$lab" run dev
 verify_snapshot original
 verify_session_cards original
+verify_uncached_board original
 stop_server
 
 cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
@@ -158,8 +185,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 57 and .total == 57 and (.fallback.names | sort) == ( [
-    "work-item-whole-board-delegated", "work-item-uppercase-project-delegated"] | sort)' "$report" || {
+jq -e '.passed == 62 and .total == 62 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
     cat -- "$report"
     exit 1
 }
@@ -167,6 +193,7 @@ jq -e '.passed == 57 and .total == 57 and (.fallback.names | sort) == ( [
 start_server native 4128 "$candidate"
 verify_snapshot native
 verify_session_cards native
+verify_uncached_board native
 [[ ! -s $recording/native.journal ]]
 stop_server
 printf 'Scoped card responses, validators, and filter boundaries matched.\n'

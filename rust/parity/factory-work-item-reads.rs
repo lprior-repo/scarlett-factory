@@ -1,4 +1,4 @@
-//! Native deterministic, scoped Factory card reads. The whole-board cursor stays with Factory.
+//! Native Factory card reads. Versioned whole-board cursors still belong to Factory.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -44,9 +44,17 @@ const SOURCE_ID_FILTER: &str = ") OR (CASE WHEN starts_with(s.external_id, scope
 const BAD_SESSIONS: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items \
     WHERE org_id = $1 AND factory_project_id = $2 \
         AND jsonb_typeof(sessions::jsonb) IS DISTINCT FROM 'object')";
+// Without a stored version Factory does not cache this list and issues no cursor.
+const UNCACHED_BOARD_ID: &str = "SELECT gen_random_uuid()::text WHERE NOT EXISTS (\
+    SELECT 1 FROM factory_board_versions WHERE org_id = $1 AND factory_project_id = $2 \
+        AND version <> '')";
 
 #[derive(Debug)]
 pub(super) enum WorkItemRead {
+    UncachedBoard {
+        cards: Vec<Value>,
+        id: String,
+    },
     Part {
         cards: Vec<Value>,
         total: Option<usize>,
@@ -67,15 +75,14 @@ pub(super) enum WorkItemReadError {
 }
 
 enum Filter<'a> {
+    Whole,
     Ids(Vec<&'a str>),
     Sources(Vec<&'a str>),
     Sessions(Option<HashSet<&'a str>>),
     Unstarted { query: &'a str, limit: usize },
 }
 
-fn parse_filter<'a>(
-    query: &'a [(Cow<'_, str>, Cow<'_, str>)],
-) -> Result<Option<Filter<'a>>, &'static str> {
+fn parse_filter<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Result<Filter<'a>, &'static str> {
     let mut ids = Vec::new();
     let mut sources = Vec::new();
     let mut sessions = HashSet::new();
@@ -105,7 +112,7 @@ fn parse_filter<'a>(
             "limit" => {
                 limit.get_or_insert(value);
             }
-            // The oracle ignores unrecognized keys and discards `since` on a scoped read.
+            // The oracle ignores unrecognized keys and disregards `since` without a version.
             _ => {}
         }
     }
@@ -144,18 +151,22 @@ fn parse_filter<'a>(
         return Err("invalid_work_item_id");
     }
     if session_scope {
-        return Ok(Some(Filter::Sessions(scope.is_none().then_some(sessions))));
+        return Ok(Filter::Sessions(scope.is_none().then_some(sessions)));
     }
     if started.is_some() {
-        return Ok(Some(Filter::Unstarted {
+        return Ok(Filter::Unstarted {
             query: search.unwrap_or_default(),
             limit: unstarted_limit(limit),
-        }));
+        });
     }
     if !sources.is_empty() {
-        return Ok(Some(Filter::Sources(sources)));
+        return Ok(Filter::Sources(sources));
     }
-    Ok((!ids.is_empty()).then_some(Filter::Ids(ids)))
+    Ok(if ids.is_empty() {
+        Filter::Whole
+    } else {
+        Filter::Ids(ids)
+    })
 }
 
 fn valid_scoped_name(value: &str) -> bool {
@@ -182,9 +193,6 @@ pub(super) async fn get(
     query: &[(Cow<'_, str>, Cow<'_, str>)],
 ) -> Result<WorkItemRead, WorkItemReadError> {
     let filter = parse_filter(query);
-    if matches!(filter, Ok(None)) {
-        return Ok(WorkItemRead::Delegate);
-    }
     if !is_uuid(project_id) {
         return Ok(WorkItemRead::ProjectNotFound);
     }
@@ -205,9 +213,8 @@ pub(super) async fn get(
         return Ok(WorkItemRead::ProjectNotFound);
     }
     let filter = match filter {
-        Ok(Some(filter)) => filter,
+        Ok(filter) => filter,
         Err(error) => return Ok(WorkItemRead::InvalidQuery(error)),
-        Ok(None) => return Ok(WorkItemRead::Delegate),
     };
     let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
         .fetch_one(&mut *tx)
@@ -223,6 +230,19 @@ pub(super) async fn get(
     if needs_oracle {
         return Ok(WorkItemRead::Delegate);
     }
+    let uncached_board_id = if matches!(filter, Filter::Whole) {
+        let id = sqlx::query_scalar::<_, String>(UNCACHED_BOARD_ID)
+            .bind(org_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        match id {
+            Some(id) => Some(id),
+            None => return Ok(WorkItemRead::Delegate),
+        }
+    } else {
+        None
+    };
     let (limit, search) = match &filter {
         Filter::Unstarted { query, limit } => {
             let bad_sessions: bool = sqlx::query_scalar(BAD_SESSIONS)
@@ -259,7 +279,7 @@ pub(super) async fn get(
                 .push_bind(sources)
                 .push(")))");
         }
-        Filter::Sessions(_) => {}
+        Filter::Whole | Filter::Sessions(_) => {}
         Filter::Unstarted { .. } => {
             sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
         }
@@ -305,6 +325,9 @@ pub(super) async fn get(
         if limit.is_none_or(|limit| cards.len() < limit) {
             cards.push(card);
         }
+    }
+    if let Some(id) = uncached_board_id {
+        return Ok(WorkItemRead::UncachedBoard { cards, id });
     }
     if let Filter::Sessions(wanted) = filter {
         let Some(selected) = factory_session_cards::select(cards, wanted.as_ref()) else {
