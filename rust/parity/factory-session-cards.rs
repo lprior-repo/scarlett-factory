@@ -72,9 +72,14 @@ impl<'a> Card<'a> {
     }
 }
 
-pub(super) fn select(cards: Vec<Value>, wanted: Option<&HashSet<&str>>) -> Option<Vec<Value>> {
+pub(super) fn select<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    wanted: Option<&HashSet<&str>>,
+) -> Option<Vec<&'a Value>> {
+    let cards: Vec<_> = cards.into_iter().collect();
     let board = cards
         .iter()
+        .copied()
         .map(Card::from_wire)
         .collect::<Option<Vec<_>>>()?;
     let mut holders = HashSet::new();

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod factory_audit_read;
+mod factory_board_cursors;
 mod factory_board_delete;
 mod factory_board_reads;
 mod factory_boards;
@@ -29,6 +30,7 @@ mod factory_work_item_reads;
 mod factory_work_item_wire;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::{HttpBody, to_bytes};
@@ -380,6 +382,7 @@ async fn delete_board(
 async fn work_items_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(cache): Extension<Arc<factory_board_cursors::Cache>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -391,17 +394,15 @@ async fn work_items_or_original(
     let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
         return original::proxy(State(original), request).await;
     };
-    match factory_work_item_reads::get(&storage.pool, "local", &id, &query).await {
-        Ok(WorkItemRead::UncachedBoard { cards, id }) => {
-            match factory_http_snapshot::uncached_board(cards, &id, request.headers()) {
+    match factory_work_item_reads::get(&storage.pool, &cache, "local", &id, &query).await {
+        Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
+            Ok(response) => return response,
+            Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
+        },
+        Ok(WorkItemRead::Delta(body)) => {
+            match factory_http_snapshot::send_delta(&body, request.headers()) {
                 Ok(response) => return response,
-                Err(error) => eprintln!("Native whole-board snapshot fallback: {error}"),
-            }
-        }
-        Ok(WorkItemRead::Part { cards, total }) => {
-            match factory_http_snapshot::work_items(cards, total, request.headers()) {
-                Ok(response) => return response,
-                Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
+                Err(error) => eprintln!("Native board delta fallback: {error}"),
             }
         }
         Ok(WorkItemRead::ProjectNotFound) => {
@@ -736,6 +737,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             "/web/factory/projects/{id}/metrics",
             any(metrics_or_original),
         )
+        .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(projects))
         .fallback(original::proxy)
 }

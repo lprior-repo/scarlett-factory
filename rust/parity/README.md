@@ -102,6 +102,7 @@ Both original and proxy passed 128/128 cases (seven named requests and 121 gener
 ## Native HTTP experiment
 
 Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `base64 = "0.22"`, `chrono = "0.4"`, `flate2 = "1"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `float_roundtrip`, `preserve_order`, and `raw_value`, `sha2 = "0.10"`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
+Board snapshot refreshes use Tokio's `sync` feature.
 
 ```sh
 lab=$PWD
@@ -109,6 +110,7 @@ mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
+cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
@@ -215,10 +217,11 @@ bash rust/parity/replay-work-item-scopes.sh "$lab" /path/to/native-rust-anything
 
 This compares scoped responses from both servers, including card and work-item IDs, attached sources,
 session holders and their one-hop relationships in board order, search by links or words, and the full
-unstarted total alongside a limited page. The whole board without a stored version has no cursor
-and gets a fresh ETag for each read. The runner checks status, ordering, conditional `304`, decoded
-gzip, and query limits directly. Legacy split storage, versioned whole-board cursors, and card
-writes still use Node.
+unstarted total alongside a limited page. A board without a stored version has no cursor and gets
+a fresh ETag per read. Versioned boards keep their validator until a write or cache expiry; cursor
+reads send changed cards, deleted IDs, and a checksum of the current board. The runner checks
+ordering, conditional requests, decoded gzip, cursor boundaries, and stored changes. Legacy split
+storage, Review projections, and card writes still use Node.
 
 ### Audit history and stored transcripts
 

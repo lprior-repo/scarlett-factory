@@ -1,0 +1,5 @@
+{"name":"versioned-board-wildcard-revalidation","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000032/work-items","headers":{"If-None-Match":"*"}}
+{"name":"versioned-board-ids-with-invalid-cursor","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000032/work-items?since=invalid&workItemId=72300000-0000-4000-8000-000000000001&workItemId=72300000-0000-4000-8000-000000000005"}
+{"name":"versioned-board-attached-source","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000032/work-items?source=cursor-source"}
+{"name":"versioned-board-session-scope","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000032/work-items?sessionId=cursor-session"}
+{"name":"versioned-board-unstarted-limit","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000032/work-items?started=false&q=cursor&limit=2"}

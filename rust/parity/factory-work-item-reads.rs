@@ -1,12 +1,18 @@
-//! Native Factory card reads. Versioned whole-board cursors still belong to Factory.
+//! Native Factory card reads over split storage, including shared versioned snapshots.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use axum::body::Bytes;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, QueryBuilder, Row};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 
+use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
 use super::factory_card_search::CardSearch;
+use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
@@ -44,21 +50,14 @@ const SOURCE_ID_FILTER: &str = ") OR (CASE WHEN starts_with(s.external_id, scope
 const BAD_SESSIONS: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items \
     WHERE org_id = $1 AND factory_project_id = $2 \
         AND jsonb_typeof(sessions::jsonb) IS DISTINCT FROM 'object')";
-// Without a stored version Factory does not cache this list and issues no cursor.
-const UNCACHED_BOARD_ID: &str = "SELECT gen_random_uuid()::text WHERE NOT EXISTS (\
-    SELECT 1 FROM factory_board_versions WHERE org_id = $1 AND factory_project_id = $2 \
-        AND version <> '')";
+const BOARD_VERSION: &str = "SELECT NULLIF(version, '') FROM factory_board_versions \
+    WHERE org_id = $1 AND factory_project_id = $2";
+const REMOVED_SINCE: &str = "SELECT id::text FROM factory_board_item_tombstones \
+    WHERE org_id = $1 AND factory_project_id = $2 AND deleted_at > $3 ORDER BY deleted_at ASC";
 
-#[derive(Debug)]
 pub(super) enum WorkItemRead {
-    UncachedBoard {
-        cards: Vec<Value>,
-        id: String,
-    },
-    Part {
-        cards: Vec<Value>,
-        total: Option<usize>,
-    },
+    Snapshot(Arc<Snapshot>),
+    Delta(Bytes),
     ProjectNotFound,
     InvalidQuery(&'static str),
     Delegate,
@@ -72,6 +71,8 @@ pub(super) enum WorkItemReadError {
     Wire(#[from] CardWireError),
     #[error("the source aggregate is not an array")]
     Sources,
+    #[error("the board cursor is outside the supported time range")]
+    CursorTimestamp,
 }
 
 enum Filter<'a> {
@@ -80,6 +81,25 @@ enum Filter<'a> {
     Sources(Vec<&'a str>),
     Sessions(Option<HashSet<&'a str>>),
     Unstarted { query: &'a str, limit: usize },
+}
+
+#[derive(Clone, Copy)]
+struct Since {
+    millis: i64,
+    canonical: bool,
+}
+
+impl Since {
+    fn parse(value: &str) -> Option<Self> {
+        if value.is_empty() || value.len() > 15 || !value.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        Some(Self {
+            millis: value.parse().ok()?,
+            canonical: value.len() == 1 || !value.starts_with('0'),
+        })
+    }
 }
 
 fn parse_filter<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Result<Filter<'a>, &'static str> {
@@ -188,6 +208,7 @@ fn unstarted_limit(value: Option<&str>) -> usize {
 
 pub(super) async fn get(
     pool: &PgPool,
+    cache: &Cache,
     org_id: &str,
     project_id: &str,
     query: &[(Cow<'_, str>, Cow<'_, str>)],
@@ -200,6 +221,8 @@ pub(super) async fn get(
         // Project lookups are UUID-typed, but the card scope is the raw text.
         return Ok(WorkItemRead::Delegate);
     }
+    let scope = (org_id, project_id);
+    let refresh_lock = cache.lock(scope).await;
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -216,30 +239,63 @@ pub(super) async fn get(
         Ok(filter) => filter,
         Err(error) => return Ok(WorkItemRead::InvalidQuery(error)),
     };
+    let since = if matches!(filter, Filter::Whole) {
+        query
+            .iter()
+            .find(|(key, _)| key == "since")
+            .and_then(|(_, value)| Since::parse(value))
+    } else {
+        None
+    };
     let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
         .fetch_one(&mut *tx)
         .await?;
     if legacy {
         return Ok(WorkItemRead::Delegate);
     }
-    let needs_oracle: bool = sqlx::query_scalar(NEEDS_ORACLE)
+    let version: Option<String> = sqlx::query_scalar::<_, Option<String>>(BOARD_VERSION)
         .bind(org_id)
         .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if needs_oracle {
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+    if let Some(version) = version {
+        let previous = cache.fresh(scope);
+        let board = match previous {
+            Some(board) if board.version == version => board,
+            previous => {
+                if requires_oracle(&mut tx, scope).await? {
+                    cache.remove(scope);
+                    return Ok(WorkItemRead::Delegate);
+                }
+                let Some(board) = refresh(&mut tx, scope, version, previous.as_deref()).await?
+                else {
+                    cache.remove(scope);
+                    return Ok(WorkItemRead::Delegate);
+                };
+                cache.insert(scope, Arc::clone(&board));
+                board
+            }
+        };
+        let removed = if let Some(since) =
+            since.filter(|since| !since.canonical || since.millis != board.cursor)
+        {
+            removed_since(&mut tx, scope, cutoff(since.millis)?).await?
+        } else {
+            Vec::new()
+        };
+        tx.commit().await?;
+        // The rows and cursor are now fixed; serialization doesn't need a database connection
+        // or to block another request for this board.
+        drop(refresh_lock);
+        return Ok(read_cached(&board, filter, since, removed));
+    }
+    cache.remove(scope);
+    if requires_oracle(&mut tx, scope).await? {
         return Ok(WorkItemRead::Delegate);
     }
     let uncached_board_id = if matches!(filter, Filter::Whole) {
-        let id = sqlx::query_scalar::<_, String>(UNCACHED_BOARD_ID)
-            .bind(org_id)
-            .bind(project_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        match id {
-            Some(id) => Some(id),
-            None => return Ok(WorkItemRead::Delegate),
-        }
+        Some(snapshot_id(&mut tx).await?)
     } else {
         None
     };
@@ -259,15 +315,7 @@ pub(super) async fn get(
         _ => (None, None),
     };
     let counted = limit.filter(|_| search.is_none());
-    let versioned = matches!(filter, Filter::Ids(_));
-    let mut sql = QueryBuilder::<Postgres>::new(CARD_COLUMNS);
-    if counted.is_some() {
-        sql.push(", count(*) OVER () AS total");
-    }
-    sql.push(CARD_TABLES)
-        .push_bind(org_id)
-        .push(" AND b.factory_project_id = ")
-        .push_bind(project_id);
+    let mut sql = board_query(scope, counted.is_some());
     match &filter {
         Filter::Ids(ids) => {
             sql.push(" AND b.id::text = ANY(").push_bind(ids).push(")");
@@ -295,6 +343,7 @@ pub(super) async fn get(
     }
     let rows = sql.build().fetch_all(&mut *tx).await?;
     tx.commit().await?;
+    drop(refresh_lock);
 
     let mut total = 0;
     if counted.is_some()
@@ -305,17 +354,9 @@ pub(super) async fn get(
     }
     let mut cards = Vec::with_capacity(limit.map_or(rows.len(), |limit| rows.len().min(limit)));
     for row in rows {
-        let board = row.try_get("board")?;
-        let work = row.try_get("work")?;
-        let aggregate: Value = row.try_get("sources")?;
-        let sources = aggregate.as_array().ok_or(WorkItemReadError::Sources)?;
-        if sources.iter().any(|source| {
-            source.get("org_id").and_then(Value::as_str) != Some(org_id)
-                || source.get("factory_project_id").and_then(Value::as_str) != Some(project_id)
-        }) {
+        let Some(card) = wire_row(&row, scope)? else {
             return Ok(WorkItemRead::Delegate);
-        }
-        let card = card_wire(&board, &work, sources, versioned)?;
+        };
         if let Some(search) = &search {
             if !search.matches(&card) {
                 continue;
@@ -327,16 +368,248 @@ pub(super) async fn get(
         }
     }
     if let Some(id) = uncached_board_id {
-        return Ok(WorkItemRead::UncachedBoard { cards, id });
+        return Ok(WorkItemRead::Snapshot(Arc::new(
+            factory_http_snapshot::board(&cards, &id, None),
+        )));
     }
     if let Filter::Sessions(wanted) = filter {
-        let Some(selected) = factory_session_cards::select(cards, wanted.as_ref()) else {
-            return Ok(WorkItemRead::Delegate);
-        };
-        cards = selected;
+        return Ok(
+            match factory_session_cards::select(&cards, wanted.as_ref()) {
+                Some(cards) => part(cards, None, false),
+                None => WorkItemRead::Delegate,
+            },
+        );
     }
-    Ok(WorkItemRead::Part {
+    Ok(part(
+        &cards,
+        limit.map(|_| total),
+        matches!(filter, Filter::Ids(_)),
+    ))
+}
+
+fn part<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    total: Option<usize>,
+    versioned: bool,
+) -> WorkItemRead {
+    WorkItemRead::Snapshot(Arc::new(factory_http_snapshot::work_items(
+        cards, total, versioned,
+    )))
+}
+
+fn board_query<'a>(scope: (&'a str, &'a str), counted: bool) -> QueryBuilder<'a, Postgres> {
+    let mut sql = QueryBuilder::new(CARD_COLUMNS);
+    if counted {
+        sql.push(", count(*) OVER () AS total");
+    }
+    sql.push(CARD_TABLES)
+        .push_bind(scope.0)
+        .push(" AND b.factory_project_id = ")
+        .push_bind(scope.1);
+    sql
+}
+
+async fn requires_oracle(
+    tx: &mut PgConnection,
+    (org_id, project_id): (&str, &str),
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(NEEDS_ORACLE)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_one(tx)
+        .await
+}
+
+async fn snapshot_id(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(tx)
+        .await
+}
+
+fn cutoff(cursor: i64) -> Result<DateTime<Utc>, WorkItemReadError> {
+    DateTime::from_timestamp_millis(cursor - CLOCK_SKEW_MS)
+        .ok_or(WorkItemReadError::CursorTimestamp)
+}
+
+async fn removed_since(
+    tx: &mut PgConnection,
+    (org_id, project_id): (&str, &str),
+    cutoff: DateTime<Utc>,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(REMOVED_SINCE)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(cutoff)
+        .fetch_all(tx)
+        .await
+}
+
+async fn refresh(
+    tx: &mut PgConnection,
+    scope: (&str, &str),
+    version: String,
+    previous: Option<&Board>,
+) -> Result<Option<Arc<Board>>, WorkItemReadError> {
+    let cursor = Utc::now().timestamp_millis();
+    let mut sql = board_query(scope, false);
+    let mut removed = Vec::new();
+    if let Some(previous) = previous {
+        let cutoff = cutoff(previous.cursor)?;
+        sql.push(" AND b.changed_at > ").push_bind(cutoff);
+        removed = removed_since(tx, scope, cutoff).await?;
+    } else {
+        sql.push(" ORDER BY ").push(BOARD_ORDER);
+    }
+    let rows = sql.build().fetch_all(&mut *tx).await?;
+    let mut cards = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(wire) = wire_row(&row, scope)? else {
+            return Ok(None);
+        };
+        cards.push(Arc::new(Card::new(wire)?));
+    }
+    if let Some(previous) = previous {
+        cards = previous.merge(cards, &removed);
+    }
+    Ok(Some(Arc::new(Board::new(
+        version,
+        cursor,
+        snapshot_id(tx).await?,
         cards,
-        total: limit.map(|_| total),
-    })
+        previous,
+    ))))
+}
+
+fn wire_row(
+    row: &PgRow,
+    (org_id, project_id): (&str, &str),
+) -> Result<Option<Value>, WorkItemReadError> {
+    let board = row.try_get("board")?;
+    let work = row.try_get("work")?;
+    let aggregate: Value = row.try_get("sources")?;
+    let sources = aggregate.as_array().ok_or(WorkItemReadError::Sources)?;
+    if sources.iter().any(|source| {
+        source.get("org_id").and_then(Value::as_str) != Some(org_id)
+            || source.get("factory_project_id").and_then(Value::as_str) != Some(project_id)
+    }) {
+        return Ok(None);
+    }
+    Ok(Some(card_wire(&board, &work, sources)?))
+}
+
+fn read_cached(
+    board: &Board,
+    filter: Filter<'_>,
+    since: Option<Since>,
+    mut removed: Vec<String>,
+) -> WorkItemRead {
+    if let Some(since) = since {
+        if since.canonical && since.millis == board.cursor {
+            return WorkItemRead::Delta(factory_http_snapshot::delta(
+                [],
+                &[],
+                board.check(),
+                board.cursor,
+            ));
+        }
+        if !removed.is_empty() {
+            let live: HashSet<_> = board.cards.iter().map(|card| card.id()).collect();
+            removed.retain(|id| !live.contains(id.as_str()));
+        }
+        let changed = board
+            .cards
+            .iter()
+            .filter(|card| {
+                card.changed_at
+                    .is_some_and(|stamp| stamp > since.millis - CLOCK_SKEW_MS)
+            })
+            .map(|card| &card.wire);
+        return WorkItemRead::Delta(factory_http_snapshot::delta(
+            changed,
+            &removed,
+            board.check(),
+            board.cursor,
+        ));
+    }
+    let cards = board.cards.iter().map(|card| &card.wire);
+    match filter {
+        Filter::Whole => WorkItemRead::Snapshot(board.full()),
+        Filter::Ids(ids) => part(
+            board
+                .cards
+                .iter()
+                .filter(|card| ids.contains(&card.id()))
+                .map(|card| &card.wire),
+            None,
+            true,
+        ),
+        Filter::Sources(sources) => part(
+            cards.filter(|card| from_sources(card, &sources)),
+            None,
+            false,
+        ),
+        Filter::Sessions(wanted) => match factory_session_cards::select(cards, wanted.as_ref()) {
+            Some(cards) => part(cards, None, false),
+            None => WorkItemRead::Delegate,
+        },
+        Filter::Unstarted { query, limit } => {
+            let search = (!query.chars().all(is_whitespace)).then(|| CardSearch::new(query));
+            let mut found = Vec::new();
+            for card in cards {
+                let Some(sessions) = card["sessions"].as_object() else {
+                    return WorkItemRead::Delegate;
+                };
+                if sessions.is_empty() && search.as_ref().is_none_or(|search| search.matches(card))
+                {
+                    found.push(card);
+                }
+            }
+            let total = found.len();
+            // Four-digit UTC ISO timestamps sort by their JS millisecond value.
+            found.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+            found.truncate(limit);
+            part(found, Some(total), false)
+        }
+    }
+}
+
+fn from_sources(card: &Value, wanted: &[&str]) -> bool {
+    let keys = [
+        card.pointer("/externalSource/externalId")
+            .and_then(Value::as_str),
+        card.pointer("/externalSource/url").and_then(Value::as_str),
+        card.pointer("/workItem/url").and_then(Value::as_str),
+    ];
+    keys.into_iter().flatten().any(|key| wanted.contains(&key))
+        || card
+            .pointer("/workItem/sources")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|source| {
+                let id = source["externalId"].as_str();
+                let unprefixed = id.map(|id| {
+                    let after_type = source["sourceType"]
+                        .as_str()
+                        .and_then(|kind| id.strip_prefix(kind))
+                        .and_then(|rest| rest.strip_prefix(':'));
+                    after_type
+                        .and_then(|rest| {
+                            match source["workspaceId"]
+                                .as_str()
+                                .filter(|workspace| !workspace.is_empty())
+                            {
+                                Some(workspace) => rest
+                                    .strip_prefix(workspace)
+                                    .and_then(|rest| rest.strip_prefix(':')),
+                                None => Some(rest),
+                            }
+                        })
+                        .unwrap_or(id)
+                });
+                unprefixed
+                    .into_iter()
+                    .chain(source["url"].as_str())
+                    .any(|key| wanted.contains(&key))
+            })
 }

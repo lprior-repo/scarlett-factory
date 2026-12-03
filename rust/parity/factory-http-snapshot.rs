@@ -1,7 +1,9 @@
 //! Cache validators for Factory card snapshots (`routes/board-snapshot.js`).
 
 use std::io::{self, Write as _};
+use std::sync::OnceLock;
 
+use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
@@ -16,97 +18,176 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
 }
 
+pub(super) struct Snapshot {
+    body: Bytes,
+    validator: String,
+    gzip: OnceLock<Bytes>,
+}
+
+impl Snapshot {
+    fn new(body: String, validator: String) -> Self {
+        Self {
+            body: Bytes::from(body),
+            validator,
+            gzip: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn respond(&self, request: &HeaderMap) -> io::Result<Response> {
+        let validator = HeaderValue::from_str(&self.validator).map_err(io::Error::other)?;
+        let unchanged = request
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|tag| tag.trim() == "*" || bare_tag(tag) == bare_tag(&self.validator));
+        let mut response = if unchanged {
+            StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            json_response(&self.body, Some(&self.gzip), request)?
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::ETAG, validator);
+        set_response_headers(headers, request, "private, no-cache");
+        Ok(response)
+    }
+}
+
 /// The oracle separately names the card array and the remaining object.
-pub(super) fn work_items(
-    cards: Vec<Value>,
+pub(super) fn work_items<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
     total: Option<usize>,
-    headers: &HeaderMap,
-) -> io::Result<Response> {
-    let mut body = card_array_body(cards);
+    versioned: bool,
+) -> Snapshot {
+    let mut body = card_array_body(cards, versioned);
     let start = "{\"workItems\":".len();
     let array_hash = digest(&body.as_bytes()[start..]);
     let rest_hash = if let Some(total) = total {
-        use std::fmt::Write as _;
+        let rest = format!("{{\"total\":{total}}}");
         body.push(',');
-        let rest_start = body.len();
-        write!(body, "\"total\":{total}}}").map_err(io::Error::other)?;
-        let mut hasher = Sha256::new();
-        hasher.update(b"{");
-        hasher.update(&body.as_bytes()[rest_start..]);
-        URL_SAFE_NO_PAD.encode(hasher.finalize())
+        body.push_str(&rest[1..]);
+        digest(rest.as_bytes())
     } else {
         body.push('}');
         digest(b"{}")
     };
-    respond(body, &format!("W/\"{array_hash}.{rest_hash}\""), headers)
+    Snapshot::new(body, format!("W/\"{array_hash}.{rest_hash}\""))
 }
 
-pub(super) fn uncached_board(
-    cards: Vec<Value>,
+pub(super) fn board<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
     id: &str,
-    headers: &HeaderMap,
-) -> io::Result<Response> {
-    let mut body = card_array_body(cards);
-    body.push('}');
-    respond(body, &format!("W/\"{id}.{}\"", digest(b"{}")), headers)
+    cursor: Option<i64>,
+) -> Snapshot {
+    let mut body = card_array_body(cards, false);
+    let rest_hash = if let Some(cursor) = cursor {
+        let rest = format!("{{\"cursor\":\"{cursor}\"}}");
+        body.push(',');
+        body.push_str(&rest[1..]);
+        digest(rest.as_bytes())
+    } else {
+        body.push('}');
+        digest(b"{}")
+    };
+    Snapshot::new(body, format!("W/\"{id}.{rest_hash}\""))
 }
 
-fn card_array_body(cards: Vec<Value>) -> String {
-    let mut body = String::from("{\"workItems\":");
-    write_js_value(&Value::Array(cards), &mut body);
+pub(super) fn delta<'a>(
+    cards: impl IntoIterator<Item = &'a Value>,
+    removed: &[String],
+    check: &str,
+    cursor: i64,
+) -> Bytes {
+    let mut body = card_array_body(cards, false);
+    body.push_str(",\"removedIds\":[");
+    for (index, id) in removed.iter().enumerate() {
+        if index > 0 {
+            body.push(',');
+        }
+        write_js_string(id, &mut body);
+    }
+    // The checksum and cursor are decimal digits separated only by the checksum's dot.
+    body.push_str(&format!(
+        "],\"check\":\"{check}\",\"cursor\":\"{cursor}\"}}"
+    ));
+    Bytes::from(body)
+}
+
+fn card_array_body<'a>(cards: impl IntoIterator<Item = &'a Value>, versioned: bool) -> String {
+    let mut body = String::from("{\"workItems\":[");
+    for (index, card) in cards.into_iter().enumerate() {
+        if index > 0 {
+            body.push(',');
+        }
+        let start = body.len();
+        write_js_value(card, &mut body);
+        if versioned {
+            // The digest omits the field it names, and `version` is last in the wire object.
+            let version = digest(&body.as_bytes()[start..]);
+            body.pop();
+            body.push_str(",\"version\":");
+            write_js_string(&version, &mut body);
+            body.push('}');
+        }
+    }
+    body.push(']');
     body
 }
 
 pub(super) fn hashed(body: String, headers: &HeaderMap) -> io::Result<Response> {
     let hash = digest(body.as_bytes());
-    respond(body, &format!("W/\"{hash}\""), headers)
+    Snapshot::new(body, format!("W/\"{hash}\"")).respond(headers)
 }
 
-fn respond(body: String, validator: &str, request: &HeaderMap) -> io::Result<Response> {
-    let validator_header = HeaderValue::from_str(validator).map_err(io::Error::other)?;
-    let validator = bare_tag(validator);
-    let unchanged = request
-        .get_all(header::IF_NONE_MATCH)
+pub(super) fn send_delta(body: &Bytes, request: &HeaderMap) -> io::Result<Response> {
+    let mut response = json_response(body, None, request)?;
+    set_response_headers(response.headers_mut(), request, "no-store");
+    Ok(response)
+}
+
+fn json_response(
+    body: &Bytes,
+    cache: Option<&OnceLock<Bytes>>,
+    request: &HeaderMap,
+) -> io::Result<Response> {
+    let gzip = request
+        .get_all(header::ACCEPT_ENCODING)
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .any(|tag| tag.trim() == "*" || bare_tag(tag) == validator);
-    let mut response = if unchanged {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        let gzip = request
-            .get_all(header::ACCEPT_ENCODING)
-            .iter()
-            .any(|value| accepts_gzip(value.as_bytes()));
-        let mut response = if gzip {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-            encoder.write_all(body.as_bytes())?;
-            let mut encoded = encoder.finish()?.into_response();
-            encoded
-                .headers_mut()
-                .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            encoded
+        .any(|value| accepts_gzip(value.as_bytes()));
+    let mut response = if gzip {
+        let encoded = if let Some(encoded) = cache.and_then(OnceLock::get) {
+            encoded.clone()
         } else {
-            body.into_bytes().into_response()
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(body)?;
+            let encoded = Bytes::from(encoder.finish()?);
+            if let Some(cache) = cache {
+                let _ = cache.set(encoded.clone());
+            }
+            encoded
         };
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json; charset=UTF-8"),
-        );
+        let mut response = encoded.into_response();
         response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        response
+    } else {
+        body.clone().into_response()
     };
-    let headers = response.headers_mut();
-    add_cors(request, headers);
-    headers.insert(header::ETAG, validator_header);
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=UTF-8"),
     );
+    Ok(response)
+}
+
+fn set_response_headers(headers: &mut HeaderMap, request: &HeaderMap, cache: &'static str) {
+    add_cors(request, headers);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     headers.insert(
         header::VARY,
         HeaderValue::from_static("Accept-Encoding, Origin"),
     );
-    Ok(response)
 }
 
 fn bare_tag(tag: &str) -> &str {

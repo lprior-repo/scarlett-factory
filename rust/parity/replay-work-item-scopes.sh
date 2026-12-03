@@ -167,16 +167,26 @@ verify_uncached_board() {
     fi
 }
 
+source "$source_dir/work-item-cursor-checks.sh"
+
+seed_versioned_board() {
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-cursor-fixtures.sql"
+}
+
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
+seed_versioned_board
 start_server original 4127 npm --prefix "$lab" run dev
 verify_snapshot original
 verify_session_cards original
 verify_uncached_board original
+verify_versioned_board original
 stop_server
+seed_versioned_board
 
 cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
-    "$source_dir/work-item-sessions-inputs.jsonl" >"$recording/inputs.jsonl"
+    "$source_dir/work-item-sessions-inputs.jsonl" "$source_dir/work-item-cursor-inputs.jsonl" \
+    >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
@@ -185,15 +195,18 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 62 and .total == 62 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
+jq -e '.passed == 67 and .total == 67 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
     cat -- "$report"
     exit 1
 }
 
+seed_versioned_board
 start_server native 4128 "$candidate"
 verify_snapshot native
 verify_session_cards native
 verify_uncached_board native
+verify_versioned_board native
 [[ ! -s $recording/native.journal ]]
 stop_server
-printf 'Scoped card responses, validators, and filter boundaries matched.\n'
+seed_versioned_board
+printf 'Card responses, scoped and cursor boundaries, and validators matched.\n'
