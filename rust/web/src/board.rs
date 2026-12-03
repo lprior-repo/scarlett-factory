@@ -2,7 +2,10 @@ use std::collections::{HashMap, VecDeque};
 
 use dioxus::prelude::*;
 
-use crate::{ErrorNotice, api, board_route, card_metadata::CardMetadataEditor, feed, form_text};
+use crate::{
+    ErrorNotice, FactoryShellData, api, board_route, board_run_queue,
+    card_metadata::CardMetadataEditor, feed, form_text,
+};
 
 const PAGE: usize = 50;
 const MAX_WINDOW: usize = 999_999;
@@ -56,10 +59,24 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
             .await
         }
     }));
+    let queue = use_resource(use_reactive!(|project_id| async move {
+        board_run_queue::load(&project_id).await
+    }));
+    let mut queue_expanded = use_signal(|| false);
+    use_effect(move || {
+        if !matches!(&*queue.read(), Some(Ok(queue)) if queue.has_waiters())
+            && *queue_expanded.peek()
+        {
+            queue_expanded.set(false);
+        }
+    });
+    let shell = use_context::<FactoryShellData>();
     let (connected, settlements) = feed::use_project_feed(&project_id, move || {
         let mut view = view;
+        let mut queue = queue;
         let mut card_refresh = card_refresh;
         view.restart();
+        queue.restart();
         *card_refresh.write() += 1;
     });
     let refresh = move |_| view.restart();
@@ -69,11 +86,22 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         Some(Err(error)) => return rsx! { ErrorNotice { message: error.to_string() } },
         None => return rsx! { p { role: "status", "Loading board…" } },
     };
+    let shell = shell.read();
+    let catalog = shell
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|(_, catalog)| catalog);
+    let queue = queue.read();
+    let queue = queue.as_ref().and_then(|result| result.as_ref().ok());
+    let positions = queue.map_or_else(HashMap::new, board_run_queue::RunQueue::positions);
     rsx! {
         main { class: "board", "data-testid": "factory-board",
             header { class: "board-header",
                 h1 { "{board.name}" }
                 span { class: "connection", if connected() { "Live" } else { "Connecting…" } }
+                if let Some(queue) = queue {
+                    { board_run_queue::render(&project_id, catalog, queue, queue_expanded) }
+                }
                 button { onclick: move |_| create_open.toggle(), "New work item" }
             }
             if let Some(description) = &board.description { p { class: "muted", "{description}" } }
@@ -84,7 +112,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
             }
             BoardToolbar { options }
             match &*view.read() {
-                Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(),
+                Some(Ok(data)) => render_view(board, data, &project_id, &board_id, item.as_deref(), &positions,
                     ViewActions {
                         show_more: EventHandler::new(move |phase: String| options.write().show_more(&phase)),
                         settlements,
@@ -142,6 +170,7 @@ fn render_view(
     project: &str,
     board_id: &str,
     item: Option<&str>,
+    positions: &HashMap<&str, u64>,
     actions: ViewActions,
 ) -> Element {
     let cards: HashMap<_, _> = data
@@ -165,7 +194,7 @@ fn render_view(
             div { class: "phase-list",
                 for view in &data.phases {
                     if let Some(phase) = board.phases.iter().find(|phase| phase.key == view.phase) {
-                        { render_phase(phase, view, &cards, project, board_id, actions.show_more) }
+                        { render_phase(phase, view, &cards, project, board_id, positions, actions.show_more) }
                     }
                 }
             }
@@ -179,6 +208,7 @@ fn render_phase(
     cards: &HashMap<&str, &api::Card>,
     project: &str,
     board_id: &str,
+    positions: &HashMap<&str, u64>,
     show_more: EventHandler<String>,
 ) -> Element {
     let phase_id = phase.key.clone();
@@ -189,7 +219,14 @@ fn render_phase(
             ul { class: "cards",
                 for stamp in &view.cards {
                     if let Some(card) = cards.get(stamp.id.as_str()) {
-                        li { key: "{card.id}", Link { to: board_route(project, board_id, Some(card.id.clone())), "{card.title}" } }
+                        li { key: "{card.id}",
+                            Link { to: board_route(project, board_id, Some(card.id.clone())),
+                                "{card.title}"
+                                if let Some(position) = positions.get(card.id.as_str()) {
+                                    span { class: "run-queue-badge", "Queued (#{position})" }
+                                }
+                            }
+                        }
                     }
                 }
             }

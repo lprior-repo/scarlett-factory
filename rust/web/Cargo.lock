@@ -2348,6 +2348,7 @@ dependencies = [
  "dioxus",
  "futures",
  "gloo-net",
+ "js-sys",
  "percent-encoding",
  "serde",
  "serde_json",

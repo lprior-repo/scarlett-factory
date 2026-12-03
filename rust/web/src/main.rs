@@ -1,10 +1,12 @@
 mod api;
 mod attention;
 mod board;
+mod board_run_queue;
 mod board_settings;
 mod card_metadata;
 mod card_timeline;
 mod create_board;
+mod dates;
 mod factory_switcher;
 mod feed;
 mod intake;
@@ -199,15 +201,19 @@ fn FactoryBoard(project_id: String, board_id: String, item: Option<String>) -> E
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }
 
+type FactoryShellData = Resource<Result<(Project, BoardCatalog), api::ApiError>>;
+
 #[component]
 fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
     let shell = use_resource(use_reactive!(|project_id| async move {
+        // The sidebar and board queue use the same catalog response.
         futures::try_join!(api::project(&project_id), api::catalog(project_id.clone()))
     }));
+    use_context_provider(|| shell);
     match &*shell.read() {
-        Some(Ok((project, catalog))) => rsx! {
+        Some(Ok(_)) => rsx! {
             div { class: "app-frame",
-                Sidebar { project: project.clone(), catalog: catalog.clone(), active }
+                Sidebar { active }
                 {child}
             }
         },
@@ -300,8 +306,13 @@ fn intake_route(project_id: &str, board_id: &str) -> Route {
 }
 
 #[component]
-fn Sidebar(project: Project, catalog: BoardCatalog, active: String) -> Element {
+fn Sidebar(active: String) -> Element {
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
+    let shell = use_context::<FactoryShellData>();
+    let shell = shell.read();
+    let Some(Ok((project, catalog))) = &*shell else {
+        return rsx! {};
+    };
     let knowledge_enabled = matches!(&*features.read(), Some(Ok(features)) if features.knowledge);
     rsx! {
         aside { class: "sidebar",
@@ -309,7 +320,7 @@ fn Sidebar(project: Project, catalog: BoardCatalog, active: String) -> Element {
             h2 { "{project.name}" }
             factory_switcher::FactorySwitcher { project_id: project.id.clone(), project_name: project.name.clone() }
             nav { aria_label: "Boards",
-                for board in catalog.boards {
+                for board in &catalog.boards {
                     Link {
                         key: "{board.id}",
                         to: board_route(&project.id, &board.id, None),
@@ -330,7 +341,7 @@ fn Sidebar(project: Project, catalog: BoardCatalog, active: String) -> Element {
                 }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
             }
-            sessions::SessionSidebar { project_id: project.id }
+            sessions::SessionSidebar { project_id: project.id.clone() }
         }
     }
 }

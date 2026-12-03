@@ -11,9 +11,11 @@ use crate::{
 mod environment_build_history;
 mod factory_details;
 mod repository_inventory;
+mod sandbox_envs;
 use environment_build_history::EnvironmentBuildHistory;
 use factory_details::FactoryDetails;
 use repository_inventory::{EnvironmentRepository, RepositoryInventory};
+use sandbox_envs::SandboxEnvsBlock;
 
 const AUTH_ME: &str = "/auth/me";
 const THEME_KEY: &str = "mastracode.theme";
@@ -276,7 +278,7 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 match current {
                     Some(Section::Account) => rsx! { AccountSettings {} },
                     Some(Section::Preferences) => rsx! { PreferenceSettings {} },
-                    Some(Section::Repositories) => rsx! { RepositorySettings { project_id: project_id.clone() } },
+                    Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
                     Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
                     Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
                     None => rsx! {
@@ -394,6 +396,7 @@ fn RepositorySettings(project_id: String) -> Element {
                         environment.restart();
                     },
                 }
+                SandboxEnvsBlock { project_id: project_id.clone() }
                 RepositoryInventory { repositories: loaded.repositories.clone() }
                 EnvironmentBuildHistory { project_id: project_id.clone() }
             }

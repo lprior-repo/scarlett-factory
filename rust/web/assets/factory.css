@@ -46,6 +46,39 @@ button:disabled { opacity: .55; }
 .board-header, .board-toolbar, .move-form { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
 .board-header h1 { margin: 0 auto 0 0; }
 .board-toolbar { margin-block: 1.2rem; }
+.run-queue-trigger { font-variant-numeric: tabular-nums; }
+.run-queue-menu {
+  inline-size: min(24rem, calc(100vw - 2rem));
+  max-block-size: min(30rem, 75vh);
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: .55rem;
+  padding: .5rem;
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 .25rem 1rem #0003;
+}
+.run-queue-menu[data-ready="false"] { visibility: hidden; }
+.run-queue-menu h2, .run-queue-menu p { margin: .35rem; font-size: .85rem; }
+.run-queue-menu ul { margin: 0; padding: 0; list-style: none; }
+.run-queue-menu hr { border: 0; border-block-start: 1px solid var(--rule); }
+.run-queue-menu-item { display: flex; align-items: baseline; gap: .5rem; padding: .4rem; }
+.run-queue-menu a { color: inherit; text-decoration: none; border-radius: .3rem; }
+.run-queue-menu a:hover { background: var(--canvas); text-decoration: underline; }
+.run-queue-position { min-inline-size: 2ch; font-variant-numeric: tabular-nums; }
+.run-queue-menu-run { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.run-queue-details { display: flex; flex-wrap: wrap; gap: .25rem .5rem; font-size: .8rem; color: var(--muted); }
+.run-queue-badge { margin-inline-start: .6rem; font-size: .8rem; color: var(--muted); }
+@supports (position-area: block-end span-inline-start) {
+  @media (min-width: 721px) {
+    .run-queue-menu {
+      position-area: block-end span-inline-start;
+      justify-self: end;
+      margin: .35rem 0;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    }
+  }
+}
 .connection, .muted { color: var(--muted); }
 .phase-list { display: grid; gap: .65rem; }
 .phase, .card-detail, .card-editor { border: 1px solid var(--rule); border-radius: .65rem; background: var(--panel); }
@@ -185,3 +218,26 @@ button:disabled { opacity: .55; }
 .build-history-list li { margin-block: .5rem; overflow-wrap: anywhere; }
 .build-history-detail { min-width: 0; overflow-wrap: anywhere; }
 .build-history-logs { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; }
+
+.sandbox-envs { margin-block: 1.5rem; }
+.sandbox-envs-header, .sandbox-env-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.sandbox-envs-header { justify-content: space-between; }
+.sandbox-envs-header h2 { margin: 0; }
+.sandbox-env-table { overflow-x: auto; }
+.sandbox-env-table table { width: 100%; border-collapse: collapse; }
+.sandbox-env-table :is(td, th) { border-block-end: 1px solid var(--rule); padding: .55rem .4rem; text-align: start; }
+.sandbox-env-table code { overflow-wrap: anywhere; }
+.sandbox-env-dialog {
+  inline-size: min(28rem, calc(100% - 2rem));
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: .65rem;
+  padding: 1rem;
+}
+.sandbox-env-dialog::backdrop { background: #0006; }
+.sandbox-env-dialog h3 { margin-block-start: 0; }
+.sandbox-env-dialog form { display: grid; gap: .5rem; }
+.sandbox-env-dialog fieldset { border: 1px solid var(--rule); }
+.sandbox-env-dialog fieldset label + label { margin-inline-start: .5rem; }
+.sandbox-env-dialog footer { display: flex; justify-content: end; gap: .5rem; }

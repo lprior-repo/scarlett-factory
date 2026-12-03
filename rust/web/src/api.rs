@@ -47,7 +47,7 @@ struct Failure {
     result: Option<MoveResult>,
 }
 
-async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ApiError> {
+pub(super) async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ApiError> {
     if response.ok() {
         return Ok(response.json().await?);
     }
@@ -95,11 +95,11 @@ async fn post<T: DeserializeOwned>(url: &str, data: &impl Serialize) -> Result<T
     .await
 }
 
-fn encode(value: &str) -> impl Display + '_ {
+pub(super) fn encode(value: &str) -> impl Display + '_ {
     utf8_percent_encode(value, URI_COMPONENT)
 }
 
-fn project_path(id: &str) -> String {
+pub(super) fn project_path(id: &str) -> String {
     format!("{PROJECTS}/{}", encode(id))
 }
 
@@ -149,6 +149,15 @@ pub(super) struct BoardCatalog {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct BoardLink {
+    pub id: String,
+    pub title: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub phases: Vec<CatalogPhase>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(super) struct CatalogPhase {
     pub id: String,
     pub title: String,
     pub name: Option<String>,
