@@ -119,6 +119,7 @@ cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
+cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
@@ -204,7 +205,7 @@ sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board de
 Successful deletes still delegate because the original owns immediate board-cache invalidation and
 the associated audit events.
 
-### Work-item reads by card ID, source, and unstarted search
+### Work-item reads by card ID, source, session, and unstarted search
 
 With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
 
@@ -213,9 +214,10 @@ bash rust/parity/replay-work-item-scopes.sh "$lab" /path/to/native-rust-anything
 ```
 
 This compares scoped responses from both servers, including card and work-item IDs, attached sources,
-search by links or words, session exclusion, millisecond ordering ties, and the full unstarted total
-alongside a limited page. It checks conditional `304`, decoded gzip, and query limits directly.
-Legacy split storage, whole-board cursors, session-scoped card lists, and card writes still use Node.
+session holders and their one-hop relationships in board order, search by links or words, and the full
+unstarted total alongside a limited page. It checks millisecond ordering ties, conditional `304`,
+decoded gzip, and query limits directly. Legacy split storage, whole-board cursors, and card writes
+still use Node.
 
 ### Audit history and stored transcripts
 

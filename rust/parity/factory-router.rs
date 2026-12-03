@@ -22,6 +22,7 @@ mod factory_metrics_storage;
 mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
+mod factory_session_cards;
 mod factory_session_reads;
 mod factory_session_rows;
 mod factory_work_item_reads;

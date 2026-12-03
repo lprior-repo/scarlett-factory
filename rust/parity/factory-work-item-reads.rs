@@ -1,6 +1,7 @@
 //! Native deterministic, scoped Factory card reads. The whole-board cursor stays with Factory.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
@@ -8,6 +9,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use super::factory_card_search::CardSearch;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
+use super::factory_session_cards;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 const MAX_FILTER_VALUES: usize = 100;
@@ -67,6 +69,7 @@ pub(super) enum WorkItemReadError {
 enum Filter<'a> {
     Ids(Vec<&'a str>),
     Sources(Vec<&'a str>),
+    Sessions(Option<HashSet<&'a str>>),
     Unstarted { query: &'a str, limit: usize },
 }
 
@@ -75,6 +78,9 @@ fn parse_filter<'a>(
 ) -> Result<Option<Filter<'a>>, &'static str> {
     let mut ids = Vec::new();
     let mut sources = Vec::new();
+    let mut sessions = HashSet::new();
+    let mut scope = None;
+    let mut invalid_session = false;
     let mut started = None;
     let mut search = None;
     let mut limit = None;
@@ -83,6 +89,13 @@ fn parse_filter<'a>(
         match key.as_ref() {
             "workItemId" if ids.len() <= MAX_FILTER_VALUES => ids.push(value),
             "source" if sources.len() <= MAX_FILTER_VALUES => sources.push(value),
+            "sessionId" => {
+                invalid_session |= !valid_scoped_name(value);
+                sessions.insert(value);
+            }
+            "scope" => {
+                scope.get_or_insert(value);
+            }
             "started" => {
                 started.get_or_insert(value);
             }
@@ -92,35 +105,46 @@ fn parse_filter<'a>(
             "limit" => {
                 limit.get_or_insert(value);
             }
-            "sessionId" | "scope" => return Ok(None),
             // The oracle ignores unrecognized keys and discards `since` on a scoped read.
             _ => {}
         }
     }
+    if invalid_session {
+        return Err("invalid_session_id");
+    }
+    if scope.is_some_and(|value| value != "sessions") {
+        return Err("invalid_scope");
+    }
     if started.is_some_and(|value| value != "false") {
         return Err("invalid_started");
     }
-    if search.is_some_and(|value| value.encode_utf16().count() > 200) {
+    if search.is_some_and(|value| value.chars().take(201).count() > 200) {
         return Err("invalid_search");
     }
-    if sources.len() > MAX_FILTER_VALUES
-        || sources
-            .iter()
-            .any(|value| !(1..=512).contains(&value.encode_utf16().count()))
-    {
+    if sources.len() > MAX_FILTER_VALUES || sources.iter().any(|value| !valid_scoped_name(value)) {
         return Err("invalid_source");
     }
     if ids.len() > MAX_FILTER_VALUES || !ids.iter().all(|id| is_uuid(id)) {
         return Err("invalid_work_item_id");
     }
+    let session_scope = scope.is_some() || !sessions.is_empty();
+    if scope.is_some() && !sessions.is_empty() {
+        return Err("invalid_scope");
+    }
+    if started.is_some() && session_scope {
+        return Err("invalid_started");
+    }
     if search.is_some() && started.is_none() {
         return Err("invalid_search");
     }
-    if !sources.is_empty() && started.is_some() {
+    if !sources.is_empty() && (started.is_some() || session_scope) {
         return Err("invalid_source");
     }
-    if !ids.is_empty() && (started.is_some() || !sources.is_empty()) {
+    if !ids.is_empty() && (started.is_some() || !sources.is_empty() || session_scope) {
         return Err("invalid_work_item_id");
+    }
+    if session_scope {
+        return Ok(Some(Filter::Sessions(scope.is_none().then_some(sessions))));
     }
     if started.is_some() {
         return Ok(Some(Filter::Unstarted {
@@ -132,6 +156,10 @@ fn parse_filter<'a>(
         return Ok(Some(Filter::Sources(sources)));
     }
     Ok((!ids.is_empty()).then_some(Filter::Ids(ids)))
+}
+
+fn valid_scoped_name(value: &str) -> bool {
+    !value.is_empty() && value.chars().take(513).count() <= 512
 }
 
 fn unstarted_limit(value: Option<&str>) -> usize {
@@ -231,6 +259,7 @@ pub(super) async fn get(
                 .push_bind(sources)
                 .push(")))");
         }
+        Filter::Sessions(_) => {}
         Filter::Unstarted { .. } => {
             sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
         }
@@ -276,6 +305,12 @@ pub(super) async fn get(
         if limit.is_none_or(|limit| cards.len() < limit) {
             cards.push(card);
         }
+    }
+    if let Filter::Sessions(wanted) = filter {
+        let Some(selected) = factory_session_cards::select(cards, wanted.as_ref()) else {
+            return Ok(WorkItemRead::Delegate);
+        };
+        cards = selected;
     }
     Ok(WorkItemRead::Part {
         cards,

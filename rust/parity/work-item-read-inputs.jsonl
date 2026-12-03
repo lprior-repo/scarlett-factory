@@ -5,7 +5,7 @@
 {"name":"work-item-empty-id-invalid","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId="}
 {"name":"work-item-not-uuid-invalid","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=not-a-uuid"}
 {"name":"work-item-since-cursor-ignored","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&since=1"}
-{"name":"work-item-scope-mode-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&scope=sessions"}
+{"name":"work-item-scope-mode-id-conflict","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&scope=sessions"}
 {"name":"work-item-invalid-project-id","method":"GET","path":"/web/factory/projects/not-a-uuid/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
 {"name":"work-item-unknown-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
 {"name":"work-item-other-org-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/work-items?workItemId=72000000-0000-4000-8000-000000000001"}

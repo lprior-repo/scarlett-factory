@@ -85,25 +85,71 @@ verify_snapshot() {
         jq -e --arg error "$key" '. == {error:$error}' "$prefix.invalid"
     done
     printf -v key '%*s' 200 ''
-    key=${key// /x}
+    key=${key// /%F0%9F%8C%B1}
     curl -fsS --max-time 10 "$base$path?started=false&q=$key" | jq -e '. == {workItems:[],total:0}'
     status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$path?started=false&q=${key}x")
     [[ $status == 400 ]]
     jq -e '. == {error:"invalid_search"}' "$prefix.invalid"
     printf -v key '%*s' 512 ''
-    key=${key// /x}
+    key=${key// /%F0%9F%8C%B1}
     curl -fsS --max-time 10 "$base$path?source=$key" | jq -e '. == {workItems:[]}'
     status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$path?source=${key}x")
     [[ $status == 400 ]]
     jq -e '. == {error:"invalid_source"}' "$prefix.invalid"
 }
 
+verify_session_cards() {
+    local label=$1 prefix=$recording/$1.sessions
+    local uri=${path/000000000001/000000000031} tag status query value ids
+    for query in 'sessionId=target%2Fsession' 'sessionId=merge-request' 'sessionId=other+author' \
+        'sessionId=merge-request&sessionId=missing&sessionId=target%2Fsession&sessionId=merge-request&since=1' \
+        'scope=sessions&scope=invalid&since=123'; do
+        case "$query" in
+            'sessionId=target%2Fsession') ids='[8,7,5,3,2,1]' ;;
+            'sessionId=merge-request') ids='[12,11]' ;;
+            'sessionId=other+author') ids='[9,5]' ;;
+            'sessionId=merge-request&'*) ids='[12,11,8,7,5,3,2,1]' ;;
+            *) ids='[16,14,12,11,9,8,7,5,3,2,1]' ;;
+        esac
+        curl -fsS --max-time 10 -D "$prefix.headers" "$base$uri?$query" >"$prefix.json"
+        jq -e --argjson ids "$ids" 'keys == ["workItems"] and
+            [.workItems[].id | split("-") | last | tonumber] == $ids and
+            all(.workItems[]; has("version") | not)' "$prefix.json"
+    done
+    tag=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.headers")
+    [[ $tag == 'W/"'*.*'"' ]]
+    printf '%s\n' "$tag" >"$prefix.etag"
+    : >"$prefix.cached"
+    status=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$prefix.cached" \
+        -H "If-None-Match: ${tag#W/}" "$base$uri?scope=sessions")
+    [[ $status == 304 && ! -s $prefix.cached ]]
+    curl -fsS --compressed --max-time 10 -H 'Accept-Encoding: gzip' -D "$prefix.gzip" "$base$uri?scope=sessions" |
+        cmp -- "$prefix.json" -
+    grep -qi '^content-encoding: gzip' "$prefix.gzip"
+    if [[ $label == native ]]; then
+        cmp -- "$recording/original.sessions.json" "$prefix.json"
+        cmp -- "$recording/original.sessions.etag" "$prefix.etag"
+    fi
+    printf -v value '%*s' 512 ''
+    value=${value// /%F0%9F%8C%B1}
+    curl -fsS --max-time 10 "$base$uri?sessionId=$value" | jq -e '. == {workItems:[]}'
+    status=$(curl -sS --max-time 10 -o "$prefix.invalid" -w '%{http_code}' "$base$uri?sessionId=${value}x")
+    [[ $status == 400 ]]
+    jq -e '. == {error:"invalid_session_id"}' "$prefix.invalid"
+    printf -v value 'sessionId=target%%2Fsession&%.0s' {1..101}
+    curl -fsS --max-time 10 "$base$uri?${value%&}" |
+        jq -e '[.workItems[].id | split("-") | last | tonumber] == [8,7,5,3,2,1]'
+}
+
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
 start_server original 4127 npm --prefix "$lab" run dev
 verify_snapshot original
+verify_session_cards original
 stop_server
 
-cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" >"$recording/inputs.jsonl"
+cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
+    "$source_dir/work-item-sessions-inputs.jsonl" >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
@@ -112,15 +158,15 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 39 and .total == 39 and (.fallback.names | sort) == ( [
-    "work-item-scope-mode-delegated", "work-item-whole-board-delegated",
-    "work-item-uppercase-project-delegated"] | sort)' "$report" || {
+jq -e '.passed == 57 and .total == 57 and (.fallback.names | sort) == ( [
+    "work-item-whole-board-delegated", "work-item-uppercase-project-delegated"] | sort)' "$report" || {
     cat -- "$report"
     exit 1
 }
 
 start_server native 4128 "$candidate"
 verify_snapshot native
+verify_session_cards native
 [[ ! -s $recording/native.journal ]]
 stop_server
 printf 'Scoped card responses, validators, and filter boundaries matched.\n'
