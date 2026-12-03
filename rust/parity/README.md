@@ -108,12 +108,14 @@ lab=$PWD
 mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
+cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
+cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
@@ -132,7 +134,7 @@ rust-anything app replay "$lab/health-replay" --build "$candidate" --json
 rust-anything app replay "$lab" --build "$candidate" --json
 ```
 
-The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules and metrics are native for previously seeded, migrated Factory Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
+The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules and metrics are native for previously seeded, migrated Factory Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
 ### Populated Factory read comparison
 
@@ -177,6 +179,30 @@ bash rust/parity/replay-native-http.sh "$lab" /path/to/native-rust-anything \
 ```
 
 Rust Anything recorded and replayed all 16 cases against both servers with no candidate fallback. Cases include local and non-local origins, a deep SPA link, the current hashed loader, and API and health paths requested as HTML. A separate request compared the active Wasm asset byte for byte and verified MIME, immutable caching, and `Content-Length` on `HEAD`.
+
+### Audit history and stored transcripts
+
+Warm a fresh disposable database as above, using only a synthetic `GITLAB_ACCESS_TOKEN`, loopback `GITLAB_BASE_URL`, and `SCARLETT_PARITY_SOURCE_CONTROL=gitlab`. Do not create or run live sessions. Stop the warm-up server after loading the project fixture. Load the following fixtures in order and opt into the cold transcript read **only** for this replay:
+
+```bash
+for fixture in transcript audit session-storage; do
+  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$lab/rust/parity/$fixture-fixtures.sql"
+done
+export SCARLETT_PARITY_COLD_SESSIONS=yes
+for group in audit-read session-reads session-delegation; do
+  recording=$(mktemp -d "$lab/$group-replay.XXXXXX")
+  rust-anything app record "$recording" --name "$group" --http --no-traps \
+    --inputs "$lab/rust/parity/$group-inputs.jsonl" --ready 'GET /health' \
+    --ready-timeout 30 -- npm --prefix "$lab" run dev
+  rust-anything app replay "$recording"
+  rust-anything app replay "$recording" --build "$candidate" --json
+done
+unset SCARLETT_PARITY_COLD_SESSIONS
+```
+
+Both servers matched all 22 audit cases: 20 native, with two delegated for cursor encodings accepted only by the original. The cases traverse a page boundary between events with the same timestamp, combine action filters, resolve stored actor names, and exclude other organizations' events.
+
+All 21 stored transcript cases matched without fallback. The cases distinguish database page membership from message display ordering, include messages on the wrong resource, and check private GitHub and other-organization GitLab sessions. In the separate delegation replay, 13/13 responses matched and 12 went through Node. Rust Anything did not send the requested nonlocal `Host`; a direct HTTP comparison verified that a nonlocal `Host` and a missing cold opt-in each delegate and match the original. This does not port live sessions, non-text messages, or other transcript query shapes.
 
 ### Project settings writes
 

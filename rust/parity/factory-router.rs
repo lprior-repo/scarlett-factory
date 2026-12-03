@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod factory_audit_read;
 mod factory_build_history;
 mod factory_environment;
 mod factory_features;
@@ -15,6 +16,9 @@ mod factory_metrics_storage;
 mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
+mod factory_session_reads;
+
+use std::borrow::Cow;
 
 use axum::Extension;
 use axum::body::{HttpBody, to_bytes};
@@ -43,6 +47,7 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub integrations: &'static [&'static str],
     pub native_features: bool,
+    pub cold_session_integrations: Option<&'static [&'static str]>,
 }
 
 fn local_auth_host(request: &Request) -> bool {
@@ -239,6 +244,104 @@ async fn build_history_or_original(
     }
 }
 
+fn query_bytes(request: &Request) -> Option<&[u8]> {
+    let query = request.uri().query().unwrap_or_default().as_bytes();
+    (!query.iter().enumerate().any(|(i, byte)| {
+        *byte == b'%'
+            && !query
+                .get(i + 1..i + 3)
+                .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
+    }))
+    .then_some(query)
+}
+
+type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
+
+fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
+    form_urlencoded::parse(query_bytes(request)?)
+        .map(|(key, value)| {
+            (!key.contains('\u{fffd}') && !value.contains('\u{fffd}')).then_some((key, value))
+        })
+        .collect()
+}
+
+async fn audit_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_audit_read::Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+        return original::proxy(State(original), request).await;
+    };
+    let pairs = query
+        .iter()
+        .map(|(key, value)| (key.as_ref(), value.as_ref()));
+    match factory_audit_read::get(&storage.pool, &id, "local", pairs).await {
+        Ok(Read::Reply { status, body }) => native_json(status, body, request.headers()),
+        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native audit fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct TranscriptPath {
+    session_id: String,
+    thread_id: String,
+}
+
+async fn transcript_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<TranscriptPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_session_reads::Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(path)), Some(query)) = (
+        storage.cold_session_integrations,
+        path,
+        query_pairs(&request),
+    ) else {
+        return original::proxy(State(original), request).await;
+    };
+    let pairs = query
+        .iter()
+        .map(|(key, value)| (key.as_ref(), value.as_ref()));
+    match factory_session_reads::get(
+        &storage.pool,
+        &path.session_id,
+        &path.thread_id,
+        pairs,
+        integrations,
+    )
+    .await
+    {
+        Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(Read::Denied) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Session not found"}),
+            request.headers(),
+        ),
+        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native transcript fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
 async fn thresholds_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -351,15 +454,9 @@ async fn intake_rules_or_original(
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    let query = request.uri().query().unwrap_or_default().as_bytes();
-    if query.iter().enumerate().any(|(i, byte)| {
-        *byte == b'%'
-            && !query
-                .get(i + 1..i + 3)
-                .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
-    }) {
+    let Some(query) = query_bytes(&request) else {
         return original::proxy(State(original), request).await;
-    }
+    };
     let board_key =
         form_urlencoded::parse(query).find_map(|(key, value)| (key == "boardKey").then_some(value));
     if board_key
@@ -421,6 +518,11 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/intake/config", any(intake_or_original))
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
+        .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route(
+            "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
+            any(transcript_or_original),
+        )
         .route(
             "/web/factory/projects/{id}/intake-routes",
             any(intake_rules_or_original),

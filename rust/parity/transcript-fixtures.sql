@@ -1,5 +1,12 @@
 -- Synthetic read-only transcript history for the guarded Rust browser runner.
 BEGIN;
+DO $$
+BEGIN
+  IF current_database() <> 'scarlett_rust_parity' THEN
+    RAISE EXCEPTION 'use the disposable Scarlett parity database';
+  END IF;
+END $$;
+
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('scarlett-parity-transcript', 'local', 'Transcript parity', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:02:00+00'),
   ('scarlett-parity-empty-thread', 'local', 'Empty transcript parity', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00');

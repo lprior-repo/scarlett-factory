@@ -1,0 +1,13 @@
+{"name":"query-session-scope-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?sessionScope=x"}
+{"name":"query-duplicate-page-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?page=1&page=2"}
+{"name":"query-non-digit-page-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?page=one"}
+{"name":"query-empty-per-page-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?perPage="}
+{"name":"query-page-overflow-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?page=9007199254740992"}
+{"name":"query-bracket-order-asc-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?orderBy[direction]=ASC"}
+{"name":"query-bracket-session-scope-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages?sessionScope[value]=x"}
+{"name":"unknown-thread-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-missing-thread/messages"}
+{"name":"wrong-thread-resource-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-session-wrong-thread/threads/scarlett-session-foreign-thread/messages"}
+{"name":"other-controller-left-to-original","method":"GET","path":"/api/agent-controller/other/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages"}
+{"name":"nonlocal-host-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages","headers":{"Host":"scarlett.example"}}
+{"name":"nonloopback-origin-left-to-original","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/scarlett-parity-transcript/messages","headers":{"Origin":"https://example.com"}}
+{"name":"loopback-bearer-foreign-org-forbidden","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-session-linked-owner/threads/scarlett-session-linked-owner/messages","headers":{"Authorization":"Bearer scarlett-parity-token","X-Mastra-Organization-Id":"other-org"}}

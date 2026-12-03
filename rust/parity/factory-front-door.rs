@@ -101,6 +101,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let integrations = lab_integrations()?;
+    // The Factory always includes the GitHub session partition, even without a GitHub token.
+    let cold_session_integrations: Option<&'static [&'static str]> =
+        (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
+            if integrations.contains(&"gitlab") {
+                &["github", "gitlab"][..]
+            } else {
+                &["github"][..]
+            }
+        });
     let ui_dist = match std::env::var_os("MASTRACODE_UI_DIST") {
         Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
         _ => None,
@@ -122,6 +131,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         pool,
         integrations,
         native_features,
+        cold_session_integrations,
     })
     .with_state(original.clone());
     let app = match ui_dist {
