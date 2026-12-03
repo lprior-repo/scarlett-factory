@@ -8,6 +8,7 @@ mod factory_board_delete;
 mod factory_board_reads;
 mod factory_boards;
 mod factory_build_history;
+mod factory_card_activity_read;
 mod factory_card_search;
 mod factory_environment;
 mod factory_features;
@@ -394,11 +395,22 @@ async fn work_items_or_original(
     let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
         return original::proxy(State(original), request).await;
     };
-    match factory_work_item_reads::get(&storage.pool, &cache, "local", &id, &query).await {
+    let result = if request.uri().path().ends_with("/activity") {
+        factory_work_item_reads::get_activity(&storage.pool, &cache, "local", &id, &query).await
+    } else {
+        factory_work_item_reads::get(&storage.pool, &cache, "local", &id, &query).await
+    };
+    match result {
         Ok(WorkItemRead::Snapshot(snapshot)) => match snapshot.respond(request.headers()) {
             Ok(response) => return response,
             Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
         },
+        Ok(WorkItemRead::Hashed(body)) => {
+            match factory_http_snapshot::hashed_plain(body, request.headers()) {
+                Ok(response) => return response,
+                Err(error) => eprintln!("Native work item activity fallback: {error}"),
+            }
+        }
         Ok(WorkItemRead::Delta(body)) => {
             match factory_http_snapshot::send_delta(&body, request.headers()) {
                 Ok(response) => return response,
@@ -703,6 +715,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/work-items",
+            any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/activity",
             any(work_items_or_original),
         )
         .route(

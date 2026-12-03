@@ -45,20 +45,20 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 3 | 4 |
 | Intake | 15 | 1 | 14 |
-| Work items and sessions | 12 | 2 | 10 |
+| Work items and sessions | 12 | 3 | 9 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 0 | 5 |
 | Attention | 5 | 0 | 5 |
 | Skills | 4 | 0 | 4 |
-| **Total** | **66** | **14** | **52** |
+| **Total** | **66** | **15** | **51** |
 
-The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 67 of 67 cases with 1 fallback; it is not a fresh whole-app fallback measurement. The existing broad replay at 128 cases is not the full route contract either.
+The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 95 of 95 cases with 1 fallback. This includes 28 activity cases; matching conditional responses and exact bytes were also checked directly. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
 ### Independent inventory and replay lanes
 
 | Lane | Source boundary | Remaining evidence |
 | --- | --- | --- |
-| Factory HTTP | Patched `@mastra/factory/dist/routes` and `dist/integrations` registrations | Enumerate separate and generated routes, then record missing methods and variants with Rust Anything. Begin with project and board writes, intake mutations, and activity/filter reads. |
+| Factory HTTP | Patched `@mastra/factory/dist/routes` and `dist/integrations` registrations | Enumerate separate and generated routes, then record missing methods and variants with Rust Anything. Begin with project and board writes, intake mutations, and card filter options. |
 | Factory runtime | `dist/rules`, `dist/session`, `dist/sandbox`, `dist/board-engine`, `dist/environment` | Dispatcher, approvals, feed delivery, idle and parked sessions, sandbox lifecycle, and build jobs need repeatable stateful evidence. |
 | Core | `packages/core` upstream and patched `@mastra/core`; 89 manifest export keys including `.` and `./package.json` | Trace `factory.prepare()` registration, then record the agent, workflow, tool, model routing, and streaming contracts. |
 | CLI, SDK, workers | `packages/cli`, `mastracode/sdk`, `mastracode/tui`, and Scarlett's two Velvet workers | Inventory SDK subpaths and command trees. Velvet one-shot replay does not cover service loops or cutover. |

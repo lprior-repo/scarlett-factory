@@ -34,6 +34,10 @@ impl Snapshot {
     }
 
     pub(super) fn respond(&self, request: &HeaderMap) -> io::Result<Response> {
+        self.respond_with(request, true)
+    }
+
+    fn respond_with(&self, request: &HeaderMap, gzip: bool) -> io::Result<Response> {
         let validator = HeaderValue::from_str(&self.validator).map_err(io::Error::other)?;
         let unchanged = request
             .get_all(header::IF_NONE_MATCH)
@@ -44,11 +48,11 @@ impl Snapshot {
         let mut response = if unchanged {
             StatusCode::NOT_MODIFIED.into_response()
         } else {
-            json_response(&self.body, Some(&self.gzip), request)?
+            json_response(&self.body, Some(&self.gzip), gzip && wants_gzip(request))?
         };
         let headers = response.headers_mut();
         headers.insert(header::ETAG, validator);
-        set_response_headers(headers, request, "private, no-cache");
+        set_response_headers(headers, request, "private, no-cache", gzip);
         Ok(response)
     }
 }
@@ -139,21 +143,22 @@ pub(super) fn hashed(body: String, headers: &HeaderMap) -> io::Result<Response> 
     Snapshot::new(body, format!("W/\"{hash}\"")).respond(headers)
 }
 
+pub(super) fn hashed_plain(body: String, headers: &HeaderMap) -> io::Result<Response> {
+    let hash = digest(body.as_bytes());
+    Snapshot::new(body, format!("W/\"{hash}\"")).respond_with(headers, false)
+}
+
 pub(super) fn send_delta(body: &Bytes, request: &HeaderMap) -> io::Result<Response> {
-    let mut response = json_response(body, None, request)?;
-    set_response_headers(response.headers_mut(), request, "no-store");
+    let mut response = json_response(body, None, wants_gzip(request))?;
+    set_response_headers(response.headers_mut(), request, "no-store", true);
     Ok(response)
 }
 
 fn json_response(
     body: &Bytes,
     cache: Option<&OnceLock<Bytes>>,
-    request: &HeaderMap,
+    gzip: bool,
 ) -> io::Result<Response> {
-    let gzip = request
-        .get_all(header::ACCEPT_ENCODING)
-        .iter()
-        .any(|value| accepts_gzip(value.as_bytes()));
     let mut response = if gzip {
         let encoded = if let Some(encoded) = cache.and_then(OnceLock::get) {
             encoded.clone()
@@ -181,13 +186,27 @@ fn json_response(
     Ok(response)
 }
 
-fn set_response_headers(headers: &mut HeaderMap, request: &HeaderMap, cache: &'static str) {
+fn wants_gzip(request: &HeaderMap) -> bool {
+    request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .any(|value| accepts_gzip(value.as_bytes()))
+}
+
+fn set_response_headers(
+    headers: &mut HeaderMap,
+    request: &HeaderMap,
+    cache: &'static str,
+    gzip: bool,
+) {
     add_cors(request, headers);
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-    headers.insert(
-        header::VARY,
-        HeaderValue::from_static("Accept-Encoding, Origin"),
-    );
+    if gzip {
+        headers.insert(
+            header::VARY,
+            HeaderValue::from_static("Accept-Encoding, Origin"),
+        );
+    }
 }
 
 fn bare_tag(tag: &str) -> &str {

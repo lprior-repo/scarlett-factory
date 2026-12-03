@@ -11,9 +11,11 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 
 use super::factory_board_cursors::{Board, CLOCK_SKEW_MS, Cache, Card};
+use super::factory_card_activity_read;
 use super::factory_card_search::CardSearch;
 use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_js_text::is_whitespace;
+use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_session_cards;
 use super::factory_work_item_wire::{CardWireError, card_wire};
@@ -58,6 +60,7 @@ const REMOVED_SINCE: &str = "SELECT id::text FROM factory_board_item_tombstones 
 pub(super) enum WorkItemRead {
     Snapshot(Arc<Snapshot>),
     Delta(Bytes),
+    Hashed(String),
     ProjectNotFound,
     InvalidQuery(&'static str),
     Delegate,
@@ -81,6 +84,7 @@ enum Filter<'a> {
     Sources(Vec<&'a str>),
     Sessions(Option<HashSet<&'a str>>),
     Unstarted { query: &'a str, limit: usize },
+    Activity(i64),
 }
 
 #[derive(Clone, Copy)]
@@ -213,7 +217,34 @@ pub(super) async fn get(
     project_id: &str,
     query: &[(Cow<'_, str>, Cow<'_, str>)],
 ) -> Result<WorkItemRead, WorkItemReadError> {
-    let filter = parse_filter(query);
+    read(pool, cache, org_id, project_id, parse_filter(query), query).await
+}
+
+pub(super) async fn get_activity(
+    pool: &PgPool,
+    cache: &Cache,
+    org_id: &str,
+    project_id: &str,
+    query: &[(Cow<'_, str>, Cow<'_, str>)],
+) -> Result<WorkItemRead, WorkItemReadError> {
+    let since = query
+        .iter()
+        .find(|(key, _)| key == "since")
+        .map(|(_, value)| value.as_ref());
+    let filter = factory_card_activity_read::since(since)
+        .map(Filter::Activity)
+        .ok_or("invalid_activity_since");
+    read(pool, cache, org_id, project_id, filter, &[]).await
+}
+
+async fn read(
+    pool: &PgPool,
+    cache: &Cache,
+    org_id: &str,
+    project_id: &str,
+    filter: Result<Filter<'_>, &'static str>,
+    query: &[(Cow<'_, str>, Cow<'_, str>)],
+) -> Result<WorkItemRead, WorkItemReadError> {
     if !is_uuid(project_id) {
         return Ok(WorkItemRead::ProjectNotFound);
     }
@@ -252,6 +283,13 @@ pub(super) async fn get(
         .await?;
     if legacy {
         return Ok(WorkItemRead::Delegate);
+    }
+    if matches!(filter, Filter::Activity(_)) {
+        match require_seeded_work(&mut *tx, org_id, project_id).await {
+            Ok(()) => {}
+            Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+            Err(_) => return Ok(WorkItemRead::Delegate),
+        }
     }
     let version: Option<String> = sqlx::query_scalar::<_, Option<String>>(BOARD_VERSION)
         .bind(org_id)
@@ -327,7 +365,7 @@ pub(super) async fn get(
                 .push_bind(sources)
                 .push(")))");
         }
-        Filter::Whole | Filter::Sessions(_) => {}
+        Filter::Whole | Filter::Sessions(_) | Filter::Activity(_) => {}
         Filter::Unstarted { .. } => {
             sql.push(" AND b.sessions::jsonb = '{}'::jsonb");
         }
@@ -380,11 +418,19 @@ pub(super) async fn get(
             },
         );
     }
+    if let Filter::Activity(since) = filter {
+        return Ok(read_activity(&cards, since));
+    }
     Ok(part(
         &cards,
         limit.map(|_| total),
         matches!(filter, Filter::Ids(_)),
     ))
+}
+
+fn read_activity<'a>(cards: impl IntoIterator<Item = &'a Value>, since: i64) -> WorkItemRead {
+    factory_card_activity_read::body(cards, since)
+        .map_or(WorkItemRead::Delegate, WorkItemRead::Hashed)
 }
 
 fn part<'a>(
@@ -534,6 +580,7 @@ fn read_cached(
     let cards = board.cards.iter().map(|card| &card.wire);
     match filter {
         Filter::Whole => WorkItemRead::Snapshot(board.full()),
+        Filter::Activity(since) => read_activity(cards, since),
         Filter::Ids(ids) => part(
             board
                 .cards

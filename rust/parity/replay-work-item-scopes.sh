@@ -167,6 +167,34 @@ verify_uncached_board() {
     fi
 }
 
+verify_activity() {
+    local label=$1 prefix=$recording/$1.activity
+    local activity=${path/000000000001/000000000041}/activity?since=2026-03-01T00:00:00Z
+    local tag status
+    curl -fsS --max-time 10 -D "$prefix.headers" "$base$activity" >"$prefix.json"
+    jq -e '.total == 10 and (.createdAt | length) == 10 and .doneAt == [
+        "2026-03-10T08:30:00.000Z", "2026-03-09T11:00:00.000Z",
+        "2026-03-09T10:30:00.000Z", "2026-03-12T10:00:00.250Z",
+        "2026-03-11T09:00:00.000Z", "2026-03-12T10:00:00.000Z"
+    ]' "$prefix.json"
+    tag=$(awk 'tolower($1) == "etag:" { sub(/\r$/, "", $2); print $2 }' "$prefix.headers")
+    [[ $tag == 'W/"'*'"' ]]
+    printf '%s\n' "$tag" >"$prefix.etag"
+    grep -qi '^cache-control: private, no-cache' "$prefix.headers"
+    : >"$prefix.cached"
+    status=$(curl -fsS --max-time 10 -o "$prefix.cached" -w '%{http_code}' \
+        -H "If-None-Match: \"different\", ${tag#W/}" "$base$activity")
+    [[ $status == 304 && ! -s $prefix.cached ]]
+    curl -fsS --max-time 10 --compressed -H 'Accept-Encoding: gzip' -D "$prefix.gzip" "$base$activity" |
+        cmp -- "$prefix.json" -
+    if [[ $label == native ]]; then
+        cmp -- "$recording/original.activity.json" "$prefix.json"
+        cmp -- "$recording/original.activity.etag" "$prefix.etag"
+        cmp <(grep -i '^content-encoding:' "$recording/original.activity.gzip" | tr '[:upper:]' '[:lower:]') \
+            <(grep -i '^content-encoding:' "$prefix.gzip" | tr '[:upper:]' '[:lower:]')
+    fi
+}
+
 source "$source_dir/work-item-cursor-checks.sh"
 
 seed_versioned_board() {
@@ -175,8 +203,12 @@ seed_versioned_board() {
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-activity-fixtures.sql"
 seed_versioned_board
 start_server original 4127 npm --prefix "$lab" run dev
+activity_list=${path/000000000001/000000000041}
+curl -fsS --max-time 10 "$base${activity_list%/work-items}/boards" >/dev/null
+verify_activity original
 verify_snapshot original
 verify_session_cards original
 verify_uncached_board original
@@ -186,6 +218,7 @@ seed_versioned_board
 
 cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-inputs.jsonl" \
     "$source_dir/work-item-sessions-inputs.jsonl" "$source_dir/work-item-cursor-inputs.jsonl" \
+    "$source_dir/work-item-activity-inputs.jsonl" \
     >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
@@ -195,13 +228,14 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 67 and .total == 67 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
+jq -e '.passed == 95 and .total == 95 and .fallback.names == ["work-item-uppercase-project-delegated"]' "$report" || {
     cat -- "$report"
     exit 1
 }
 
 seed_versioned_board
 start_server native 4128 "$candidate"
+verify_activity native
 verify_snapshot native
 verify_session_cards native
 verify_uncached_board native
