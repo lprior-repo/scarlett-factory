@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod factory_audit_read;
+mod factory_board_reads;
+mod factory_boards;
 mod factory_build_history;
 mod factory_environment;
 mod factory_features;
@@ -293,6 +295,46 @@ async fn audit_or_original(
 }
 
 #[derive(serde::Deserialize)]
+struct BoardPath {
+    id: String,
+    board_key: Option<String>,
+}
+
+async fn boards_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<BoardPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_board_reads::BoardRead;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(BoardPath { id, board_key })) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    let definition = match board_key.as_deref() {
+        None => false,
+        Some("work") => true,
+        Some(_) => return original::proxy(State(original), request).await,
+    };
+    match factory_board_reads::get(&storage.pool, "local", &id, definition).await {
+        Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(BoardRead::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        ),
+        Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native Work board fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct TranscriptPath {
     session_id: String,
     thread_id: String,
@@ -519,6 +561,11 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/factory/projects", any(projects_or_original))
         .route("/web/factory/projects/{id}", any(project_or_original))
         .route("/web/factory/projects/{id}/audit", any(audit_or_original))
+        .route("/web/factory/projects/{id}/boards", any(boards_or_original))
+        .route(
+            "/web/factory/projects/{id}/boards/{board_key}",
+            any(boards_or_original),
+        )
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),

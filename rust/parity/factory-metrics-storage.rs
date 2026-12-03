@@ -256,7 +256,7 @@ const LEGACY_PENDING_SQL: &str = "SELECT EXISTS (\
 
 /// Whether the vendor's `ensureReady` would copy a legacy row. Reads the frozen table only when
 /// an earlier release created it.
-async fn split_migration_pending(
+pub(super) async fn split_migration_pending(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,

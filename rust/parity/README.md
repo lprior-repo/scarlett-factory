@@ -109,6 +109,8 @@ mkdir -p "$lab/health-replay"
 cp rust/parity/factory-front-door.rs rust/app/src/main.rs
 cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
+cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
+cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
@@ -134,7 +136,7 @@ rust-anything app replay "$lab/health-replay" --build "$candidate" --json
 rust-anything app replay "$lab" --build "$candidate" --json
 ```
 
-The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules and metrics are native for previously seeded, migrated Factory Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
+The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. Existing project rules, metrics, the board catalog, and Work's definition are native for supported seeded, migrated Work boards. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
 ### Populated Factory read comparison
 
@@ -179,6 +181,16 @@ bash rust/parity/replay-native-http.sh "$lab" /path/to/native-rust-anything \
 ```
 
 Rust Anything recorded and replayed all 16 cases against both servers with no candidate fallback. Cases include local and non-local origins, a deep SPA link, the current hashed loader, and API and health paths requested as HTML. A separate request compared the active Wasm asset byte for byte and verified MIME, immutable caching, and `Content-Length` on `HEAD`.
+
+### Factory board catalog and Work definition
+
+With a fresh disposable database warmed by the original and `project-storage-fixtures.sql` loaded, stop the server and run this once inside the same isolated namespace:
+
+```bash
+bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+Both servers matched all 11 responses. Six were native, including the populated Work catalog and definition and inaccessible-project errors. Five delegated: an uppercase project ID with text-scoped board storage, a legacy Review board still in use, a catalog with a custom board, a missing Work definition, and a custom definition. This does not port board seeding, migrations, or writes.
 
 ### Audit history and stored transcripts
 
