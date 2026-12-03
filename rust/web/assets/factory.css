@@ -131,6 +131,15 @@ button:disabled { opacity: .55; }
 .intake-board, .intake-order-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .intake-board { padding-block: .25rem; }
 .intake-order-bar { margin-block: .5rem; }
+.intake-history { display: grid; gap: .75rem; max-inline-size: 48rem; margin-block-start: 1.5rem; }
+.intake-history details { padding: .75rem 1rem; border: 1px solid var(--rule); border-radius: .6rem; background: var(--panel); overflow-wrap: anywhere; }
+.intake-history summary { cursor: pointer; font-weight: 650; }
+.intake-history-list { list-style: none; margin: .75rem 0; padding: 0; }
+.intake-history-list > li { border-block-start: 1px solid var(--rule); padding-block: .75rem; }
+.intake-history-list h2 { margin: 0; font-size: 1rem; }
+.intake-history-list p { margin: .25rem 0 0; }
+.intake-history-meta { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .875rem; }
+.intake-history button[aria-disabled="true"] { cursor: wait; opacity: .55; }
 .knowledge-browse { min-width: 0; }
 .knowledge-body, .message pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {

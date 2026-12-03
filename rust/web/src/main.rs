@@ -10,6 +10,7 @@ mod dates;
 mod factory_switcher;
 mod feed;
 mod intake;
+mod intake_history;
 mod knowledge;
 mod models;
 mod overview;
@@ -40,12 +41,16 @@ enum Route {
         board_id: String,
         item: Option<String>,
     },
-    #[route("/factories/:project_id/work/intake")]
-    WorkIntake { project_id: String },
-    #[route("/factories/:project_id/boards/:board_id/intake")]
+    #[route("/factories/:project_id/work/intake#:fragment")]
+    WorkIntake {
+        project_id: String,
+        fragment: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/intake#:fragment")]
     CustomIntake {
         project_id: String,
         board_id: String,
+        fragment: String,
     },
     #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
     BoardSettings {
@@ -223,14 +228,19 @@ fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
 }
 
 #[component]
-fn WorkIntake(project_id: String) -> Element {
-    rsx! { CustomIntake { project_id, board_id: "work".to_string() } }
+fn WorkIntake(project_id: String, fragment: String) -> Element {
+    rsx! { CustomIntake { project_id, board_id: "work".to_string(), fragment } }
 }
 
 #[component]
-fn CustomIntake(project_id: String, board_id: String) -> Element {
-    let child =
-        rsx! { intake::IntakePage { project_id: project_id.clone(), board_id: board_id.clone() } };
+fn CustomIntake(project_id: String, board_id: String, fragment: String) -> Element {
+    let child = rsx! {
+        intake::IntakePage {
+            project_id: project_id.clone(),
+            board_id: board_id.clone(),
+            show_not_routed: fragment == intake_history::NOT_ROUTED_ANCHOR,
+        }
+    };
     rsx! { FactoryShell { project_id, active: board_id, child } }
 }
 
@@ -296,11 +306,13 @@ fn intake_route(project_id: &str, board_id: &str) -> Route {
     if board_id == "work" {
         Route::WorkIntake {
             project_id: project_id.to_owned(),
+            fragment: String::new(),
         }
     } else {
         Route::CustomIntake {
             project_id: project_id.to_owned(),
             board_id: board_id.to_owned(),
+            fragment: String::new(),
         }
     }
 }

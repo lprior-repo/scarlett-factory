@@ -4,6 +4,12 @@ use wasm_bindgen::JsValue;
 thread_local! {
     static MONTH_DAY: DateTimeFormat = formatter(false);
     static MONTH_DAY_YEAR: DateTimeFormat = formatter(true);
+    static DECISION_TIME: DateTimeFormat = {
+        let options = Object::new();
+        let _ = Reflect::set(&options, &"dateStyle".into(), &"medium".into());
+        let _ = Reflect::set(&options, &"timeStyle".into(), &"short".into());
+        DateTimeFormat::new(&Array::new(), &options)
+    };
 }
 
 fn formatter(include_year: bool) -> DateTimeFormat {
@@ -23,14 +29,22 @@ fn calendar_date(date: &Date, include_year: bool) -> String {
     } else {
         &MONTH_DAY
     };
-    format.with(|format| {
-        format
-            .format()
-            .call1(&JsValue::UNDEFINED, date)
-            .ok()
-            .and_then(|text| text.as_string())
-            .unwrap_or_default()
-    })
+    format.with(|format| format_date(format, date).unwrap_or_default())
+}
+
+fn format_date(format: &DateTimeFormat, date: &Date) -> Option<String> {
+    format
+        .format()
+        .call1(&JsValue::UNDEFINED, date)
+        .ok()
+        .and_then(|text| text.as_string())
+}
+
+pub(super) fn decision_time(iso: &str) -> String {
+    let date = Date::new(&JsValue::from_str(iso));
+    DECISION_TIME
+        .with(|format| format_date(format, &date))
+        .unwrap_or_else(|| iso.into())
 }
 
 pub(super) fn queue_time(iso: &str, now: &Date) -> String {

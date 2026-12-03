@@ -323,7 +323,17 @@ async fn save_board_order(project: &str, board_keys: &[String]) -> Result<(), Ap
 // ---- Components ----
 
 #[component]
-pub(super) fn IntakePage(project_id: String, board_id: String) -> Element {
+pub(super) fn IntakePage(project_id: String, board_id: String, show_not_routed: bool) -> Element {
+    rsx! {
+        main { class: "intake", "data-testid": "intake-page",
+            IntakeRules { key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id }
+            crate::intake_history::IntakeHistory { key: "{project_id}", project_id, show_not_routed }
+        }
+    }
+}
+
+#[component]
+fn IntakeRules(project_id: String, board_id: String) -> Element {
     let mut selected = use_signal(|| board_id.clone());
     let mut drafting = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
@@ -386,7 +396,7 @@ pub(super) fn IntakePage(project_id: String, board_id: String) -> Element {
         })
         .collect();
     rsx! {
-        main { class: "intake", "data-testid": "intake-page",
+        section { aria_label: "Intake rules",
             header { class: "intake-header",
                 h1 { "Intake routing" }
                 if list.can_edit {
