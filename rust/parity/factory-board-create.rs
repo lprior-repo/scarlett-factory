@@ -1,0 +1,202 @@
+//! Local POST of an ordinary stored board. Delegate unsupported inputs before taking the write.
+
+use axum::Extension;
+use axum::body::{Body, to_bytes};
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use serde_json::{Value, json};
+
+use crate::original::{self, Original};
+
+use super::factory_audit_write::{self, Event};
+use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
+use super::factory_boards::{
+    BoardDefinition, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
+};
+use super::factory_intake_board_compile::valid_create_input;
+use super::factory_intake_registry::{create_custom_board, registry_snapshot};
+use super::factory_projects::is_uuid;
+use super::factory_sandbox_env_read::project_exists;
+use super::{ProjectReads, local_mutation_request, native_json};
+
+const LOCAL: &str = "local";
+const BODY_LIMIT: usize = 4_718_592;
+
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let Ok(Path(project)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    if !storage.native_features
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return original::proxy(State(original), request).await;
+    }
+    let pool = &storage.pool;
+    let missing = |headers| {
+        native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            headers,
+        )
+    };
+    if !is_uuid(&project) {
+        return missing(request.headers());
+    }
+    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return original::proxy(State(original), request).await;
+    }
+    match project_exists(pool, LOCAL, &project).await {
+        Ok(true) => {}
+        Ok(false) => return missing(request.headers()),
+        Err(error) => return internal(error, request.headers()),
+    }
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return native_json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error":"Request body too large"}),
+            headers,
+        );
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let input: Value = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
+        Ok(input) => input,
+        Err(error) if error.is_eof() => {
+            return refusal(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Invalid JSON body.",
+                headers,
+            );
+        }
+        // Some valid JavaScript values (e.g. lone UTF-16 surrogates) cannot be decoded here.
+        Err(_) => {
+            return original::proxy(
+                State(original),
+                Request::from_parts(parts, Body::from(bytes)),
+            )
+            .await;
+        }
+    };
+    if input["key"] == WORK_BOARD_KEY {
+        return refusal(
+            StatusCode::CONFLICT,
+            "code_board",
+            "Board \"work\" is defined in code and can't be created over here.",
+            headers,
+        );
+    }
+    let fallback = |parts, bytes| {
+        original::proxy(
+            State(original),
+            Request::from_parts(parts, Body::from(bytes)),
+        )
+    };
+    if input["key"] == "review" || !valid_create_input(&input) {
+        return fallback(parts, bytes).await;
+    }
+    let Ok(mut board) = serde_json::from_value::<BoardDefinition>(input) else {
+        return fallback(parts, bytes).await;
+    };
+    for phase in &mut board.phases {
+        let Ok(auto_start_when) = current_rule_group(std::mem::take(&mut phase.auto_start_when))
+        else {
+            return fallback(parts, bytes).await;
+        };
+        let Ok(exit_tool) = current_exit_tool(std::mem::take(&mut phase.exit_tool)) else {
+            return fallback(parts, bytes).await;
+        };
+        phase.auto_start_when = auto_start_when;
+        phase.exit_tool = exit_tool;
+    }
+    let problems = match stored_skill_problems(pool, LOCAL, &project, &board).await {
+        Ok(problems) => problems,
+        Err(error) => return internal(error, headers),
+    };
+    let unknown: Vec<_> = problems
+        .into_iter()
+        .filter(|problem| problem.contains("but no such skill exists"))
+        .collect();
+    if !unknown.is_empty() {
+        return refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_skill",
+            unknown.join(" "),
+            headers,
+        );
+    }
+    match split_requires_original(pool, LOCAL, &project).await {
+        Ok(false) => {}
+        Ok(true) => return fallback(parts, bytes).await,
+        Err(error) => return internal(error, headers),
+    }
+    match registry_snapshot(pool, LOCAL, &project).await {
+        Ok(snapshot) if snapshot.prepared => {}
+        Ok(_) => return fallback(parts, bytes).await,
+        Err(error) => return internal(error, headers),
+    }
+    // After this point, a storage failure may have occurred after the COMMIT reached Postgres.
+    match create_custom_board(pool, LOCAL, &project, LOCAL, &board).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return refusal(
+                StatusCode::CONFLICT,
+                "board_exists",
+                format!("Board \"{}\" already exists in this project.", board.key),
+                headers,
+            );
+        }
+        Err(error) => return internal(error, headers),
+    }
+    let event = Event {
+        org: LOCAL,
+        actor: LOCAL,
+        project: &project,
+        action: "factory.board.created",
+        targets: json!([{"type":"board","id":board.key,"name":board.name}]),
+        metadata: json!({}),
+    };
+    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
+        eprintln!("Native board create audit failed: {error}");
+    }
+    match factory_board_reads::get(pool, LOCAL, &project, Some(&board.key)).await {
+        Ok(BoardRead::Native(body)) => native_json(StatusCode::CREATED, body, headers),
+        Ok(BoardRead::BoardNotFound(body)) => native_json(StatusCode::NOT_FOUND, body, headers),
+        Ok(board) => internal(
+            format_args!("unexpected post-create detail: {board:?}"),
+            headers,
+        ),
+        Err(error) => internal(error, headers),
+    }
+}
+
+fn refusal(
+    status: StatusCode,
+    code: &str,
+    message: impl AsRef<str>,
+    headers: &HeaderMap,
+) -> Response {
+    native_json(
+        status,
+        json!({"error":code,"message":message.as_ref()}),
+        headers,
+    )
+}
+
+fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
+    eprintln!("Native board create failed: {error}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"Internal server error"}),
+        headers,
+    )
+}

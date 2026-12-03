@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
@@ -96,21 +96,35 @@ pub struct SkillEnv<'a> {
     pub local_skill_exists: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Deserialize)]
+pub(super) struct BoardDefinition {
+    pub(super) key: String,
+    pub(super) name: String,
+    pub(super) description: Option<String>,
+    pub(super) phases: Vec<PhaseProjection>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PhaseProjection {
     pub key: String,
     pub name: String,
     pub description: Option<String>,
     pub kind: String,
+    #[serde(default)]
     pub runner: Value,
     pub next_phases: Option<Vec<String>>,
+    #[serde(default)]
     pub auto_start: bool,
     /// Stored rule group with renamed fields applied (`author.trusted` reads as `item.trusted`).
+    #[serde(default)]
     pub auto_start_when: Value,
     /// Stored exit tool; its `autoApproveWhen` rule group is renamed like `auto_start_when`.
+    #[serde(default)]
     pub exit_tool: Value,
+    #[serde(default)]
     pub tools: Value,
+    #[serde(default)]
     pub outcomes: Value,
 }
 

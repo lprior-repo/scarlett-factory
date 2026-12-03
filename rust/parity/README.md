@@ -134,6 +134,7 @@ cp rust/parity/attention-page-inputs.jsonl rust/app/src/units/
 cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-audit-write.rs rust/app/src/units/factory_audit_write.rs
+cp rust/parity/factory-board-create.rs rust/app/src/units/factory_board_create.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
 cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
@@ -278,7 +279,13 @@ For a catalog-only replay with cold and warm board registries, run:
 bash rust/parity/replay-factory-intake-order.sh "$lab" /path/to/native-rust-anything "$candidate" --catalog
 ```
 
-Eight cold and eight warm cases matched without fallback. The cold replay also verified persisted boards, phases, and migration markers. Cases cover sidebar ordering, an empty project that seeds Work, a project with only a custom board, Review with active or only terminal cards, legacy automation switches, and custom phase flow and diagnostics. The native Chromium Routing checks exercised the catalog, intake order, and route list against the real PostgreSQL lab, without intercepting those requests. Board writes and some diagnostics for invalid stored definitions still require the original.
+Eight cold and eight warm cases matched without fallback. The cold replay also verified persisted boards, phases, and migration markers. Cases cover sidebar ordering, an empty project that seeds Work, a project with only a custom board, Review with active or only terminal cards, legacy automation switches, and custom phase flow and diagnostics. The native Chromium Routing checks exercised the catalog, intake order, and route list against the real PostgreSQL lab, without intercepting those requests. Some diagnostics for invalid stored definitions still require the original.
+
+`replay-board-create.sh` compares ordinary custom board creation on the original and Rust-only
+servers. It checks the POST, immediate GET and catalog, project-scoped runner skills, durable phase
+order and audit events, concurrent attempts at the same key, and rollback on an insert failure.
+Review takeover and complex validation errors still require the original. Proxy comparison mode
+continues to send all board writes to the original rather than sharing a native writer with Node.
 
 `replay-board-delete.sh` checks read-only delete refusals on settled snapshots in the same lab. It
 sets `SCARLETT_PARITY_COLD_BOARD_DELETES=yes`; without that opt-in, all board deletes delegate.

@@ -10,6 +10,7 @@ mod factory_attention_query;
 mod factory_attention_receipts;
 mod factory_audit_read;
 mod factory_audit_write;
+mod factory_board_create;
 mod factory_board_cursors;
 mod factory_board_delete;
 mod factory_board_reads;
@@ -892,7 +893,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             "/web/factory/projects/{id}/sandbox-envs/{name}",
             any(factory_sandbox_env_routes::named),
         )
-        .route("/web/factory/projects/{id}/boards", any(boards_or_original))
+        .route(
+            "/web/factory/projects/{id}/boards",
+            any(boards_or_original).post(factory_board_create::handle),
+        )
         .route(
             "/web/factory/projects/{id}/boards/{board_key}",
             any(boards_or_original),

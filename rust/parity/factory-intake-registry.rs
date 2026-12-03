@@ -5,10 +5,11 @@ use std::sync::OnceLock;
 
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
+use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
 
-use super::factory_boards::{current_exit_tool, current_rule_group};
+use super::factory_boards::{BoardDefinition, current_exit_tool, current_rule_group};
 use super::factory_intake_board_compile::compile;
 use super::factory_intake_board_migrations::{RetiredSettings, migrate, work_seed};
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
@@ -305,6 +306,53 @@ pub(super) async fn registry_snapshot(
     })
 }
 
+/// Insert an ordinary custom definition after registry preparation. Only the scoped board-key
+/// conflict is a duplicate; a later phase or version failure rolls the entire write back.
+pub(super) async fn create_custom_board(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    actor: &str,
+    board: &BoardDefinition,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let inserted = sqlx::query(
+        "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, \
+             description, position, revision, created_by, created_at, updated_by, updated_at) \
+         SELECT gen_random_uuid(), $1, $2, $3, $4, $5, GREATEST(MAX(position), -1) + 1, \
+             1, $6, date_trunc('milliseconds', statement_timestamp()), $6, \
+             date_trunc('milliseconds', statement_timestamp()) \
+         FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2 \
+         ON CONFLICT (org_id, factory_project_id, board_key) DO NOTHING",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(&board.key)
+    .bind(&board.name)
+    .bind(&board.description)
+    .bind(actor)
+    .execute(&mut *tx)
+    .await?;
+    let created = inserted.rows_affected() == 1;
+    if created {
+        insert_phases(&mut tx, Scope { org, project }, &board.key, &board.phases).await?;
+        sqlx::query(
+            "INSERT INTO factory_board_definition_versions \
+                 (id, org_id, factory_project_id, version, updated_at) \
+             VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, \
+                 date_trunc('milliseconds', statement_timestamp())) \
+             ON CONFLICT (org_id, factory_project_id) DO UPDATE \
+             SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at",
+        )
+        .bind(org)
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(created)
+}
+
 pub(super) async fn registry(
     pool: &PgPool,
     org: &str,
@@ -418,7 +466,7 @@ async fn seed_work(pool: &PgPool, scope: Scope<'_>) -> Result<(), RegistryError>
             if inserted.rows_affected() != 1 {
                 return Err(RegistryError::ConcurrentWrite);
             }
-            insert_phases(&mut transaction, scope, WORK, &seed).await?;
+            insert_phases(&mut transaction, scope, WORK, &seed["phases"]).await?;
         }
         let mut seeded = marker.seeded_boards.map_or(present, |keys| keys.0);
         if !seeded.iter().any(|key| key == WORK) {
@@ -535,7 +583,7 @@ async fn rewrite_board(
         .ok_or(RegistryError::ConcurrentWrite)?;
     sqlx::query("DELETE FROM factory_board_phases WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3")
         .bind(scope.org).bind(scope.project).bind(&board.key).execute(&mut *connection).await?;
-    insert_phases(connection, scope, &board.key, &board.definition).await?;
+    insert_phases(connection, scope, &board.key, &board.definition["phases"]).await?;
     board.revision = revision;
     board.updated_by = FACTORY.to_owned();
     Ok(())
@@ -545,7 +593,7 @@ async fn insert_phases(
     connection: &mut PgConnection,
     scope: Scope<'_>,
     board: &str,
-    definition: &Value,
+    phases: impl Serialize + Send + Sync,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO factory_board_phases \
          (id, org_id, factory_project_id, board_key, phase_key, position, name, description, kind, runner, \
@@ -556,7 +604,7 @@ async fn insert_phases(
           NULLIF(phase->'exitTool', 'null'), CASE WHEN phase->'tools' <> '[]' THEN NULLIF(phase->'tools', 'null') END, \
           CASE WHEN phase->'outcomes' <> '[]' THEN NULLIF(phase->'outcomes', 'null') END \
          FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS rows(phase, pos)")
-        .bind(scope.org).bind(scope.project).bind(board).bind(&definition["phases"])
+        .bind(scope.org).bind(scope.project).bind(board).bind(sqlx::types::Json(phases))
         .execute(connection).await?;
     Ok(())
 }

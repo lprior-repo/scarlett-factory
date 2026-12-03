@@ -115,6 +115,65 @@ pub(super) fn compile(board: &Value) -> Option<CompiledBoard> {
     })
 }
 
+/// API input is strict, unlike the stored-row compiler (which tolerates old wire shapes).
+pub(super) fn valid_create_input(board: &Value) -> bool {
+    const FIELDS: &[&str] = &["key", "name", "description", "phases"];
+    const PHASE_FIELDS: &[&str] = &[
+        "key",
+        "name",
+        "description",
+        "kind",
+        "runner",
+        "nextPhases",
+        "autoStart",
+        "autoStartWhen",
+        "exitTool",
+        "tools",
+        "outcomes",
+    ];
+    let Some(object) = board.as_object() else {
+        return false;
+    };
+    only_keys(object, FIELDS)
+        && object
+            .get("phases")
+            .and_then(Value::as_array)
+            .is_some_and(|phases| {
+                phases.iter().all(|phase| {
+                    phase.as_object().is_some_and(|phase| {
+                        only_keys(phase, PHASE_FIELDS)
+                            && phase.get("autoStart").is_none_or(Value::is_boolean)
+                            && phase
+                                .get("exitTool")
+                                .is_none_or(|v| v.is_null() || v.is_object())
+                            && ["tools", "outcomes"].into_iter().all(|key| {
+                                phase.get(key).is_none_or(|v| v.is_null() || v.is_array())
+                            })
+                            && phase.get("runner").is_none_or(|runner| {
+                                runner.is_null()
+                                    || runner.as_object().is_some_and(|runner| {
+                                        !runner.contains_key("agentId")
+                                            && runner.get("context").is_none_or(Value::is_string)
+                                    })
+                            })
+                    })
+                })
+            })
+        && compile(board).is_some()
+        && json_numbers_match_js(board)
+}
+
+fn json_numbers_match_js(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => number
+            .as_f64()
+            .is_some_and(|n| ryu_js::Buffer::new().format_finite(n) == number.to_string()),
+        Value::Array(items) => items.iter().all(json_numbers_match_js),
+        Value::Object(fields) => fields.values().all(json_numbers_match_js),
+        _ => true,
+    }
+}
+
 struct Phase {
     key: String,
     kind: &'static str,

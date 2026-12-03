@@ -3,14 +3,13 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::factory_boards::{
-    BoardGet, BoardProjection, BoardReadError, BoardSource, FACTORY_SKILL_NAMES, PhaseProjection,
-    SkillEnv, WORK_BOARD_KEY, read_board, skill_problems, stored_next_phases, valid_board_key,
-    work_code_problems,
+    BoardDefinition, BoardGet, BoardProjection, BoardReadError, BoardSource, FACTORY_SKILL_NAMES,
+    PhaseProjection, SkillEnv, WORK_BOARD_KEY, read_board, skill_problems, stored_next_phases,
+    valid_board_key, work_code_problems,
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
@@ -137,7 +136,7 @@ async fn work_detail(
     Ok(BoardRead::Native(detail_response(&board, true)))
 }
 
-/// The detail envelope shared by a stored board read and a successful create response.
+/// The detail envelope shared by stored board reads and writes.
 pub(super) fn detail_response(board: &BoardProjection, can_edit: bool) -> Value {
     json!({"board": board.to_json(), "canEdit": can_edit})
 }
@@ -162,7 +161,7 @@ async fn custom_detail(
             "the Review definition may be retired",
         )));
     }
-    if split_read_requires_original(pool, org_id, project_id).await? {
+    if split_requires_original(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
@@ -180,15 +179,11 @@ async fn custom_detail(
         })));
     };
     let revision = stored.revision;
-    let board = match CatalogBoard::from_stored(stored) {
+    let board = match BoardDefinition::from_stored(stored) {
         Ok(board) => board,
         Err(reason) => return Ok(delegate(reason)),
     };
-    let skills = BoardSkills::load(pool, org_id, project_id, &board.phases).await?;
-    let exists = |name: &str| skills.local_skill_exists(name);
-    let mut ordered: Vec<_> = board.phases.iter().collect();
-    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
-    let problems = skill_problems(&board.key, ordered, &skills.env(&exists));
+    let problems = stored_skill_problems(pool, org_id, project_id, &board).await?;
     Ok(BoardRead::Native(detail_response(
         &BoardProjection {
             key: board.key,
@@ -204,7 +199,20 @@ async fn custom_detail(
     )))
 }
 
-async fn split_read_requires_original(
+pub(super) async fn stored_skill_problems(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    board: &BoardDefinition,
+) -> Result<Vec<String>, sqlx::Error> {
+    let skills = BoardSkills::load(pool, org, project, &board.phases).await?;
+    let exists = |name: &str| skills.local_skill_exists(name);
+    let mut ordered: Vec<_> = board.phases.iter().collect();
+    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
+    Ok(skill_problems(&board.key, ordered, &skills.env(&exists)))
+}
+
+pub(super) async fn split_requires_original(
     pool: &PgPool,
     org: &str,
     project: &str,
@@ -291,21 +299,21 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
     }
-    if split_read_requires_original(pool, org, project).await? {
+    if split_requires_original(pool, org, project).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org, project).await?;
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
-    let work = match snapshot.work.map(CatalogBoard::from_stored).transpose() {
+    let work = match snapshot.work.map(BoardDefinition::from_stored).transpose() {
         Ok(work) => work,
         Err(reason) => return Ok(delegate(reason)),
     };
     let stored = match snapshot
         .stored
         .into_iter()
-        .map(CatalogBoard::from_stored)
+        .map(BoardDefinition::from_stored)
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(stored) => stored,
@@ -319,7 +327,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     let mut problems = Vec::new();
     let retired = snapshot
         .retired_review_in_use
-        .then(CatalogBoard::retired_review);
+        .then(BoardDefinition::retired_review);
     let boards = work
         .iter()
         .map(|board| (board, CatalogSource::Work))
@@ -342,15 +350,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     Ok(BoardRead::Native(Value::Object(body)))
 }
 
-#[derive(Deserialize)]
-struct CatalogBoard {
-    key: String,
-    name: String,
-    description: Option<String>,
-    phases: Vec<PhaseProjection>,
-}
-
-impl CatalogBoard {
+impl BoardDefinition {
     fn from_stored(board: StoredBoard) -> Result<Self, DelegateReason> {
         if compile(&board.definition).is_none() {
             return Err(unsupported(format!(
@@ -410,7 +410,7 @@ enum CatalogSource {
 }
 
 fn catalog_entry(
-    board: &CatalogBoard,
+    board: &BoardDefinition,
     source: CatalogSource,
     skills: &SkillEnv<'_>,
     project_problems: &mut Vec<String>,
