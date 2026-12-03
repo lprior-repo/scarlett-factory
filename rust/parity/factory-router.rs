@@ -9,6 +9,7 @@ mod factory_build_history;
 mod factory_environment;
 mod factory_features;
 mod factory_health;
+mod factory_http_snapshot;
 mod factory_intake_bindings;
 mod factory_intake_config;
 mod factory_intake_rules;
@@ -19,6 +20,8 @@ mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
 mod factory_session_reads;
+mod factory_work_item_reads;
+mod factory_work_item_wire;
 
 use std::borrow::Cow;
 
@@ -334,6 +337,47 @@ async fn boards_or_original(
     }
 }
 
+async fn work_items_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_work_item_reads::WorkItemRead;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_work_item_reads::get(&storage.pool, "local", &id, &query).await {
+        Ok(WorkItemRead::Part(cards)) => {
+            match factory_http_snapshot::work_items(cards, request.headers()) {
+                Ok(response) => return response,
+                Err(error) => eprintln!("Native work item snapshot fallback: {error}"),
+            }
+        }
+        Ok(WorkItemRead::ProjectNotFound) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Project not found"}),
+                request.headers(),
+            );
+        }
+        Ok(WorkItemRead::InvalidWorkItemId) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "invalid_work_item_id"}),
+                request.headers(),
+            );
+        }
+        Ok(WorkItemRead::Delegate) => {}
+        Err(error) => eprintln!("Native work item lookup fallback: {error}"),
+    }
+    original::proxy(State(original), request).await
+}
+
 #[derive(serde::Deserialize)]
 struct TranscriptPath {
     session_id: String,
@@ -565,6 +609,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/boards/{board_key}",
             any(boards_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items",
+            any(work_items_or_original),
         )
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",

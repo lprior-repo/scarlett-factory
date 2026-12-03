@@ -1,0 +1,17 @@
+{"name":"work-item-populated-by-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
+{"name":"work-item-absent-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-0000000000ff"}
+{"name":"work-item-repeated-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000002&workItemId=72000000-0000-4000-8000-000000000002"}
+{"name":"work-item-ordering-two-ids","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000003&workItemId=72000000-0000-4000-8000-000000000001"}
+{"name":"work-item-empty-id-invalid","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId="}
+{"name":"work-item-not-uuid-invalid","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=not-a-uuid"}
+{"name":"work-item-since-cursor-ignored","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&since=1"}
+{"name":"work-item-scope-mode-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&scope=sessions"}
+{"name":"work-item-invalid-project-id","method":"GET","path":"/web/factory/projects/not-a-uuid/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
+{"name":"work-item-unknown-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
+{"name":"work-item-other-org-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/work-items?workItemId=72000000-0000-4000-8000-000000000001"}
+{"name":"work-item-upper-case-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-0000000000FF"}
+{"name":"work-item-invalid-project-precedes-invalid-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/work-items?workItemId=no"}
+{"name":"work-item-id-is-card-not-work-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=71000000-0000-4000-8000-000000000001"}
+{"name":"work-item-unrecognized-query-key","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001&unrelated=1"}
+{"name":"work-item-whole-board-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/work-items"}
+{"name":"work-item-uppercase-project-delegated","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/work-items?workItemId=72000000-0000-4000-8000-000000000001"}

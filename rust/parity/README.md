@@ -101,7 +101,7 @@ Both original and proxy passed 128/128 cases (seven named requests and 121 gener
 
 ## Native HTTP experiment
 
-Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `chrono = "0.4"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `preserve_order` and `raw_value`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
+Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `base64 = "0.22"`, `chrono = "0.4"`, `flate2 = "1"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `float_roundtrip`, `preserve_order`, and `raw_value`, `sha2 = "0.10"`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
 
 ```sh
 lab=$PWD
@@ -119,12 +119,15 @@ cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
+cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
+cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
 cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
 cargo build --manifest-path rust/app/Cargo.toml
 candidate=${CARGO_TARGET_DIR:-$lab/rust/app/target}/debug/dev
@@ -191,6 +194,22 @@ bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$ca
 ```
 
 Both servers matched all 11 responses. Six were native, including the populated Work catalog and definition and inaccessible-project errors. Five delegated: an uppercase project ID with text-scoped board storage, a legacy Review board still in use, a catalog with a custom board, a missing Work definition, and a custom definition. This does not port board seeding, migrations, or writes.
+
+### Work-item reads by card ID
+
+With the disposable database populated by `project-storage-fixtures.sql`, keep both servers stopped and record the scoped reads using UTC:
+
+```bash
+export TZ=UTC
+recording=$(mktemp -d "$lab/work-item-read-replay.XXXXXX")
+rust-anything app record "$recording" --name work-item-by-id --http --no-traps \
+  --inputs "$lab/rust/parity/work-item-read-inputs.jsonl" --ready 'GET /health' \
+  --ready-timeout 30 -- npm --prefix "$lab" run dev
+rust-anything app replay "$recording"
+rust-anything app replay "$recording" --build "$candidate" --json
+```
+
+All 17 matched: 14 native, three delegated (whole-board view, mixed scope, and uppercase project ID). Cases verify card identity versus work-item identity, source selection, stable card ordering, and repeated IDs. Direct requests matched the original's ETag, conditional `304`, and decoded gzip payload, and exercised the 100/101-ID boundary. An additional populated comparison matched nested metadata byte for byte, including key order, private bookkeeping omitted from the card, and timestamp precision. Legacy split storage, other card-list filters, and writes still use Node.
 
 ### Audit history and stored transcripts
 
