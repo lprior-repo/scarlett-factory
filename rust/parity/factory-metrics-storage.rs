@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{Executor, PgPool, Postgres, Row};
 
 use super::factory_metrics::{
     CardInput, FactoryMetrics, MetricsError, PhaseOutcome, StageEntry, Window,
@@ -341,15 +341,15 @@ const READY_WORK_PHASES_SQL: &str = "SELECT p.phase_key, p.kind \
           WHERE o.org_id = $1 AND o.factory_project_id = $2 AND o.board_key <> 'work') \
     ORDER BY p.position";
 
-pub(super) async fn require_seeded_work(
-    pool: &PgPool,
+pub(super) async fn require_seeded_work<'c>(
+    executor: impl Executor<'c, Database = Postgres>,
     org_id: &str,
     project_id: &str,
 ) -> Result<(), MetricsStorageError> {
     let mut phases = sqlx::query_as::<_, (String, String)>(READY_WORK_PHASES_SQL)
         .bind(org_id)
         .bind(project_id)
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await?;
     if phases
         .get(1)

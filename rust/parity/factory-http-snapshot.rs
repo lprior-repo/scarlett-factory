@@ -27,6 +27,11 @@ pub(super) fn work_items(cards: Vec<Value>, headers: &HeaderMap) -> io::Result<R
     respond(body, &format!("W/\"{array_hash}.{rest_hash}\""), headers)
 }
 
+pub(super) fn hashed(body: String, headers: &HeaderMap) -> io::Result<Response> {
+    let hash = digest(body.as_bytes());
+    respond(body, &format!("W/\"{hash}\""), headers)
+}
+
 fn respond(body: String, validator: &str, request: &HeaderMap) -> io::Result<Response> {
     let validator_header = HeaderValue::from_str(validator).map_err(io::Error::other)?;
     let validator = bare_tag(validator);

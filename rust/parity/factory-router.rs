@@ -20,6 +20,7 @@ mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
 mod factory_session_reads;
+mod factory_session_rows;
 mod factory_work_item_reads;
 mod factory_work_item_wire;
 
@@ -378,6 +379,50 @@ async fn work_items_or_original(
     original::proxy(State(original), request).await
 }
 
+async fn session_rows_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_session_rows::Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(id)), Some(query)) = (
+        storage.cold_session_integrations,
+        path,
+        query_pairs(&request),
+    ) else {
+        return original::proxy(State(original), request).await;
+    };
+    let headers = request.headers();
+    match factory_session_rows::get(&storage.pool, &id, &query, integrations).await {
+        Ok(Read::Native(body)) => match factory_http_snapshot::hashed(body, headers) {
+            Ok(response) => return response,
+            Err(error) => eprintln!("Native session rows snapshot fallback: {error}"),
+        },
+        Ok(Read::ProjectNotFound) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Project not found"}),
+                headers,
+            );
+        }
+        Ok(Read::InvalidQuery) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "invalid_session_rows_query"}),
+                headers,
+            );
+        }
+        Ok(Read::Delegate) => {}
+        Err(error) => eprintln!("Native session rows fallback: {error}"),
+    }
+    original::proxy(State(original), request).await
+}
+
 #[derive(serde::Deserialize)]
 struct TranscriptPath {
     session_id: String,
@@ -613,6 +658,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items",
             any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/session-rows",
+            any(session_rows_or_original),
         )
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",

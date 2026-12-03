@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Run inside the disposable network namespace after warming the project schema and fixtures.
+set -euo pipefail
+
+if (($# != 3)); then
+    printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
+    exit 2
+fi
+expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ||
+      ${SCARLETT_PARITY_SOURCE_CONTROL:-} != github,gitlab ]]; then
+    printf 'Use the disposable Scarlett database with synthetic GitHub and GitLab integrations.\n' >&2
+    exit 2
+fi
+while IFS=: read -r interface _; do
+    [[ $interface != *'|'* ]] || continue
+    if [[ ${interface//[[:space:]]/} != lo ]]; then
+        printf 'Run the session replay in a network namespace with only loopback.\n' >&2
+        exit 2
+    fi
+done </proc/net/dev
+
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+lab=$(realpath -e -- "$1")
+recorder=$(realpath -e -- "$2")
+candidate=$(realpath -e -- "$3")
+recording=$(mktemp -d "$lab/session-rows-replay.XXXXXX")
+printf 'Session rows replay: %s\n' "$recording"
+export TZ=UTC SCARLETT_PARITY_COLD_SESSIONS=yes
+cold=/web/factory/projects/a1000000-0000-4000-8000-000000000011/session-rows
+attached=/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-rows
+
+server=''
+stop_server() {
+    if [[ -n $server ]]; then
+        kill -TERM -- "-$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+        server=''
+    fi
+}
+trap stop_server EXIT
+
+start_server() {
+    local label=$1 port=$2
+    shift 2
+    base=http://127.0.0.1:$port
+    PORT=$port RUST_ANYTHING_FALLBACK_JOURNAL="$recording/$label.journal" \
+        setsid "$@" > "$recording/$label.log" 2>&1 &
+    server=$!
+    for ((attempt=0; attempt<100; attempt++)); do
+        if curl -fsS --max-time 2 "$base/health" >/dev/null 2>&1; then return; fi
+        kill -0 "$server" || break
+        sleep 0.2
+    done
+    cat -- "$recording/$label.log" >&2
+    return 1
+}
+
+header() {
+    awk -v key="$1" 'tolower($1) == key ":" { sub(/^[^:]+:[[:space:]]*/, ""); sub(/\r$/, ""); print }' "$2"
+}
+
+verify_snapshot() {
+    local label=$1 expected=$2 prefix=$recording/$1 etag strong code pins=() windows=() i
+    curl -fsS --max-time 10 -D "$prefix.headers" "$base$cold" > "$prefix.json"
+    jq -e --argjson total "$expected" '.total == $total and .matching == $total and
+        .groups[0].total == $total and (.groups[0].rows | length) == 5 and
+        (.groups[0].rows[2] | .session.sessionId == "scarlett-rows-idle-tie" and
+            (.session | has("title") and .title == null) and .updatedAt == "2026-03-07T12:00:00.000Z")' "$prefix.json"
+    etag=$(header etag "$prefix.headers")
+    [[ $etag == W/\"*\" ]]
+    [[ $(header cache-control "$prefix.headers") == 'private, no-cache' ]]
+    [[ $(header vary "$prefix.headers") == 'Accept-Encoding, Origin' ]]
+    [[ $(header content-type "$prefix.headers") == 'application/json; charset=UTF-8' ]]
+    printf '%s\n' "$etag" > "$prefix.etag"
+    strong=${etag#W/}
+    local tag
+    for tag in "$etag" "\"absent\", $strong" '*'; do
+        code=$(curl -sS --max-time 10 -D "$prefix.304.headers" -o "$prefix.304" \
+            -w '%{http_code}' -H "If-None-Match: $tag" "$base$cold")
+        [[ $code == 304 && ! -s $prefix.304 ]]
+        [[ $(header etag "$prefix.304.headers") == "$etag" ]]
+        [[ $(header cache-control "$prefix.304.headers") == 'private, no-cache' ]]
+    done
+    curl -fsS --max-time 10 --compressed -H 'Accept-Encoding: gzip;q=0' \
+        -H 'If-None-Match: "absent"' -D "$prefix.gz.headers" "$base$cold" > "$prefix.decoded"
+    [[ $(header content-encoding "$prefix.gz.headers") == gzip ]]
+    [[ $(header etag "$prefix.gz.headers") == "$etag" ]]
+    cmp -- "$prefix.json" "$prefix.decoded"
+
+    for ((i=0; i<100; i++)); do pins+=(--data-urlencode 'pin=scarlett-rows-user-main'); done
+    curl -fsS --max-time 10 -G "${pins[@]}" "$base$cold" |
+        jq -e '.groups[0].rows[0] | .session.sessionId == "scarlett-rows-user-main" and .pinned'
+    code=$(curl -sS --max-time 10 -G "${pins[@]}" --data-urlencode 'pin=scarlett-rows-user-main' \
+        -o "$prefix.invalid" -w '%{http_code}' "$base$cold")
+    [[ $code == 400 ]]
+    jq -e '. == {error:"invalid_session_rows_query"}' "$prefix.invalid"
+
+    for ((i=0; i<64; i++)); do windows+=(--data-urlencode "window=group:$i:500"); done
+    curl -fsS --max-time 10 -G "${windows[@]}" "$base$cold" | cmp -- "$prefix.json" -
+    code=$(curl -sS --max-time 10 -G "${windows[@]}" --data-urlencode 'window=group:64:500' \
+        -o "$prefix.invalid" -w '%{http_code}' "$base$cold")
+    [[ $code == 400 ]]
+    jq -e '. == {error:"invalid_session_rows_query"}' "$prefix.invalid"
+}
+
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
+start_server original 4127 npm --prefix "$lab" run dev
+verify_snapshot original 8
+curl -fsS --max-time 10 "$base$attached" |
+    jq -e 'any(.groups[].rows[]; (.cardSessionIds // []) | sort == ["scarlett-rows-card-exec", "scarlett-rows-card-plan"])'
+stop_server
+
+"$recorder" app record "$recording" --name session-rows --http --no-traps \
+    --inputs "$source_dir/session-rows-inputs.jsonl" --ready 'GET /health' \
+    --ready-timeout 30 -- npm --prefix "$lab" run dev
+"$recorder" app replay "$recording"
+report=$recording/replay.json
+"$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {
+    cat -- "$report"
+    exit 1
+}
+jq -e '.passed == 39 and .total == 39 and (.fallback.names | sort) == ([
+    "rows-children-true-attached-project", "rows-attached-project-default",
+    "rows-attached-project-status-idle-children", "rows-uppercase-project-delegated"] | sort)' "$report" || {
+    cat -- "$report"
+    cat -- "$recording"/replay*.log 2>/dev/null || true
+    exit 1
+}
+
+start_server native 4128 "$candidate"
+verify_snapshot native 8
+cmp -- "$recording/original.json" "$recording/native.json"
+cmp -- "$recording/original.etag" "$recording/native.etag"
+[[ ! -s $recording/native.journal ]]
+stop_server
+
+unset GITLAB_ACCESS_TOKEN
+export SCARLETT_PARITY_SOURCE_CONTROL=github
+start_server original-github 4127 npm --prefix "$lab" run dev
+verify_snapshot original-github 7
+stop_server
+start_server native-github 4128 "$candidate"
+verify_snapshot native-github 7
+cmp -- "$recording/original-github.json" "$recording/native-github.json"
+cmp -- "$recording/original-github.etag" "$recording/native-github.etag"
+[[ ! -s $recording/native-github.journal ]]
+stop_server
+
+unset SCARLETT_PARITY_COLD_SESSIONS
+start_server default 4128 "$candidate"
+curl -fsS --max-time 10 "$base$cold" | cmp -- "$recording/original-github.json" -
+[[ -s $recording/default.journal ]]
+stop_server
+printf 'Session snapshot bytes, validators, limits, and cold opt-in matched.\n'

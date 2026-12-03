@@ -118,6 +118,7 @@ cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
+cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
 cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
@@ -234,6 +235,16 @@ unset SCARLETT_PARITY_COLD_SESSIONS
 Both servers matched all 22 audit cases: 20 native, with two delegated for cursor encodings accepted only by the original. The cases traverse a page boundary between events with the same timestamp, combine action filters, resolve stored actor names, and exclude other organizations' events.
 
 All 21 stored transcript cases matched without fallback. The cases distinguish database page membership from message display ordering, include messages on the wrong resource, and check private GitHub and other-organization GitLab sessions. In the separate delegation replay, 13/13 responses matched and 12 went through Node. Rust Anything did not send the requested nonlocal `Host`; a direct HTTP comparison verified that a nonlocal `Host` and a missing cold opt-in each delegate and match the original. This does not port live sessions, non-text messages, or other transcript query shapes.
+
+### Project session sidebar
+
+With the original stopped, start the disposable PostgreSQL database already warmed by the original and populated by `project-storage-fixtures.sql`. Use the synthetic GitHub and GitLab configuration (`SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab`) and the same isolated namespace:
+
+```bash
+bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
 
 ### Project settings writes
 
