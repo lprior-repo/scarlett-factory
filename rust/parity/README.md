@@ -184,6 +184,7 @@ cp rust/parity/factory-intake-order-input.rs rust/app/src/units/factory_intake_o
 cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
 cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
 cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
+cp rust/parity/factory-intake-route-reorder.rs rust/app/src/units/factory_intake_route_reorder.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
 cp rust/parity/factory-intake-sample.rs rust/app/src/units/factory_intake_sample.rs
 cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
@@ -364,6 +365,14 @@ bash rust/parity/replay-factory-intake-order-write.sh "$lab" /path/to/native-rus
 ```
 
 Nineteen PUT responses matched with zero fallback. The replay checks that edits name every available board once, including retired Review while it has active cards. It also verifies forced evaluator precedence, persisted order and audit metadata, and that rejected permutations or unchanged evaluators do not create audit rows. Chromium used **Save order** and showed the persisted ordering after reload. Nonlocal authorization, comparison-mode writes, and projects with legacy storage awaiting a split still use the original.
+
+To check rule reordering in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-route-reorder.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only candidate matched 19 recorded responses. A separate comparison with PostgreSQL checked that board-scoped reorders keep the original slots and leave other boards alone, while project-wide reorders fill consecutive positions. Unchanged rules keep their revision and timestamp; cached derived board order is cleared, explicit order stays, and a stale rule set is refused without a write or audit. Chromium used **Check earlier** on a rule and showed its new position after reload. Nonlocal authorization, comparison-mode writes, and legacy storage awaiting a split still use the original.
 
 ### Absent integration status
 

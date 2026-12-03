@@ -201,7 +201,11 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
-async fn split_pending(pool: &PgPool, org: &str, project: &str) -> Result<bool, sqlx::Error> {
+pub(super) async fn split_pending(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<bool, sqlx::Error> {
     Ok(
         std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
             || split_migration_pending(pool, org, project).await?,

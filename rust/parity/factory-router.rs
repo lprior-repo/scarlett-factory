@@ -41,6 +41,7 @@ mod factory_intake_order_input;
 mod factory_intake_order_routes;
 mod factory_intake_order_store;
 mod factory_intake_registry;
+mod factory_intake_route_reorder;
 mod factory_intake_rules;
 mod factory_intake_sample;
 mod factory_js_text;
@@ -932,6 +933,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake-routes",
             any(intake_rules_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake-routes/reorder",
+            any(factory_intake_route_reorder::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-order",

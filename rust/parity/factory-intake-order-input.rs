@@ -34,19 +34,8 @@ pub(super) fn parse(value: &Value) -> Result<OrderEdit<'_>, String> {
             None
         }
     };
-    let mut extras: Vec<_> = object
-        .keys()
-        .filter(|key| !matches!(key.as_str(), "boardKeys" | "evaluator"))
-        .collect();
-    if !extras.is_empty() {
-        extras.sort_by_key(|key| phase_order_key(key));
-        let plural = if extras.len() == 1 { "" } else { "s" };
-        let names = extras
-            .into_iter()
-            .map(|key| format!(r#""{key}""#))
-            .collect::<Vec<_>>()
-            .join(", ");
-        messages.push(format!("Unrecognized key{plural}: {names}"));
+    if let Some(message) = unrecognized_keys(object, &["boardKeys", "evaluator"]) {
+        messages.push(message);
     }
     if !messages.is_empty() {
         return Err(messages.join("; "));
@@ -98,7 +87,28 @@ fn parse_keys<'a>(value: &'a Value, messages: &mut Vec<String>) -> Option<Vec<&'
     Some(keys)
 }
 
-fn type_error(expected: &str, value: &Value) -> String {
+pub(super) fn unrecognized_keys(
+    object: &serde_json::Map<String, Value>,
+    allowed: &[&str],
+) -> Option<String> {
+    let mut extras: Vec<_> = object
+        .keys()
+        .filter(|key| !allowed.contains(&key.as_str()))
+        .collect();
+    if extras.is_empty() {
+        return None;
+    }
+    extras.sort_by_key(|key| phase_order_key(key));
+    let plural = if extras.len() == 1 { "" } else { "s" };
+    let names = extras
+        .into_iter()
+        .map(|key| format!(r#""{key}""#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("Unrecognized key{plural}: {names}"))
+}
+
+pub(super) fn type_error(expected: &str, value: &Value) -> String {
     let kind = match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",

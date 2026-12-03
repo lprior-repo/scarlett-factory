@@ -21,7 +21,7 @@ pub(super) struct StoredOrder {
     pub(super) project_evaluator: Option<String>,
 }
 
-struct LockRow {
+pub(super) struct LockRow {
     intake_order: Option<Value>,
     origin: Option<String>,
     project_evaluator: Option<String>,
@@ -362,7 +362,8 @@ pub(super) async fn read_order(
     Ok(to_intake_order(lock, reconciled))
 }
 
-async fn lock_order(
+/// Acquires the same project lock as the original's intake rule mutations.
+pub(super) async fn lock_order(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,

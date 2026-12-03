@@ -10,7 +10,7 @@ use sqlx::{PgPool, Row};
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
-use super::factory_intake_registry::{RegistryError, registry};
+use super::factory_intake_registry::{RegisteredBoard, RegistryError, registry};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
 
@@ -93,7 +93,7 @@ pub fn invalid_board_key_body(message: &str) -> Value {
     json!({ "error": "invalid_request", "message": message })
 }
 
-struct IntakeRoute {
+pub(super) struct IntakeRoute {
     id: String,
     name: String,
     enabled: bool,
@@ -114,6 +114,10 @@ struct IntakeRoute {
 }
 
 impl IntakeRoute {
+    pub(super) fn audit_target(&self) -> Value {
+        json!({"type":"intake_route","id":self.id,"name":self.name})
+    }
+
     fn from_row(row: &PgRow) -> Result<Self, IntakeRouteError> {
         let id: String = row.try_get("id")?;
         let when_condition = current_rule_group(
@@ -267,7 +271,7 @@ pub(super) async fn list_intake_routes(
     }
 
     // The filtered variant snapshots the stored routes before loading the board registry.
-    let (boards, mut routes) = if let Some(key) = board_key {
+    let (boards, routes) = if let Some(key) = board_key {
         let routes = route_rows(pool, org_id, project_id, Some(key)).await?;
         (registry(pool, org_id, project_id).await?, routes)
     } else {
@@ -275,7 +279,6 @@ pub(super) async fn list_intake_routes(
         (boards, route_rows(pool, org_id, project_id, None).await?)
     };
     // The original sorts by position alone and leaves ties to its database scan.
-    routes.sort_by_key(|route| route.position);
     if routes
         .windows(2)
         .any(|items| items[0].position == items[1].position)
@@ -283,19 +286,21 @@ pub(super) async fn list_intake_routes(
         return Ok(IntakeRouteList::Delegate);
     }
 
+    Ok(IntakeRouteList::Listed(present_routes(&boards, routes)))
+}
+
+pub(super) fn present_routes(boards: &[RegisteredBoard], routes: Vec<IntakeRoute>) -> Vec<Value> {
     let boards = boards
         .iter()
         .map(|board| (board.arrival.id.as_str(), &board.arrival))
         .collect();
-    Ok(IntakeRouteList::Listed(
-        routes
-            .into_iter()
-            .map(|route| present(&boards, route))
-            .collect(),
-    ))
+    routes
+        .into_iter()
+        .map(|route| present(&boards, route))
+        .collect()
 }
 
-async fn route_rows(
+pub(super) async fn route_rows(
     pool: &PgPool,
     org_id: &str,
     project_id: &str,
@@ -308,7 +313,7 @@ async fn route_rows(
                 join_closed_issue, opened_files_pull_requests, outsider_pull_requests_gated, move_to_board_key, \
                 revision, created_by, created_at, updated_by, updated_at \
          FROM factory_intake_routes \
-         WHERE org_id = $1 AND factory_project_id = $2",
+         WHERE org_id = $1 AND factory_project_id = $2 ORDER BY position",
     )
     .bind(org_id)
     .bind(project_id)
