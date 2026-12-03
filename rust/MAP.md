@@ -23,6 +23,18 @@ Use the patched Factory bundle Scarlett ships as the Scarlett behavior reference
 
 The installed packages do not contain the full authored source. The public `@mastra/factory@0.32.0-alpha.12` [npm provenance](https://registry.npmjs.org/-/npm/v1/attestations/@mastra%2ffactory@0.32.0-alpha.12) identifies [upstream commit `f342fd8`](https://github.com/mastra-ai/mastra/tree/f342fd8c07f68339b254d15efa4ce91028efb116). Use it to read source, not as proof that it matches `vendor/*.tgz`. The Scarlett lockfile lists 33 distinct Mastra package names; a dependency appearing there is not evidence Factory calls it.
 
+### Public upstream source inventory
+
+Run from Scarlett with a Mastra checkout that contains the pinned commit:
+
+```bash
+bash rust/parity/inventory-mastra-upstream.sh /path/to/mastra-checkout > mastra-inventory.json
+```
+
+The census reads Git objects at the pin, not the checkout's working files. It lists all 26,806 tracked paths and 363 `package.json` files: the root, 196 pnpm workspace members, and 166 outside the workspace, including examples, templates, tests, and an intentionally invalid manifest fixture. It keeps export conditions and wildcard patterns, CLI and build entries, and package visibility. It also lists Scarlett's 33 locked Mastra package entries, same-name upstream paths, and the identities and checksums of its three vendor archives. A name match does not prove version or behavior parity; use the archive and its installed route registrations as the shipped reference.
+
+This is a source and package inventory, not a completed obligation ledger. Public export patterns still need to be traced to source or generated build entries, non-package paths need their behavior classified, and each reachable contract needs native code and replay evidence before it counts as ported.
+
 ### Rust Anything discovery
 
 Measured with Rust Anything 5.1.1. These are discovery counts, not validation or port progress.
@@ -77,7 +89,7 @@ The [skill catalog replay](parity/README.md#factory-skill-catalog) matched 18 na
 
 The [intake replays](parity/README.md#factory-intake-order) cover native order reads and updates, rule lists, reordering, individual rule changes, and reroute preview and apply. PostgreSQL checks persisted rule state and audits, plus card placement, conflicts, and decision retirement on reroute. Chromium exercises board order, rule order, and rule creation, editing, and deletion through native requests, with changes visible after reload. Nonlocal authorization still requires the original.
 
-The [intake dry-run replay](parity/README.md#factory-intake-dry-run) covers saved rules and unsaved drafts, the newest 200 outside items, recent filing counts, and why matching rules lost to an earlier board. It checks that a dry run does not file cards or write audit events. The single-item tester and **Route again** are separate.
+The [intake dry-run replay](parity/README.md#factory-intake-dry-run) covers saved rules and unsaved drafts, the newest 200 outside items, recent filing counts, and why matching rules lost to an earlier board. It compares default-rule and order initialization for a cold project without filing cards or writing decisions or audits. The single-item tester and **Route again** are separate.
 
 The [board catalog replay](parity/README.md#factory-board-catalog-and-work-definition) matched eight cold and eight warm requests with no fallback, including custom boards and retired Review. Native Chromium Routing used the real catalog, intake order, and route list in the local lab. This does not cover board writes or all browser routes.
 

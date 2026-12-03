@@ -91,43 +91,80 @@ jq -cn '
     check("join-rule-does-not-place";draft("alpha";[rule("Join PR")+{target:{joinClosedIssue:true},on:["pull_request.opened"]}]))
 ' > "$proof/inputs.jsonl"
 jq -c 'select(.name == "saved" or .name == "reversed-order")' "$proof/inputs.jsonl" > "$proof/forced.jsonl"
+jq -cn '{
+    name:"cold-draft",method:"POST",
+    path:"/web/factory/projects/e3100000-0000-4000-8000-000000000003/intake/dry-run",
+    body:({boards:[{boardKey:"work",routes:[]}]} | tojson)
+}' > "$proof/cold.jsonl"
 
 state() {
-    sql <<'SQL'
+    sql -v allow_bootstrap="${1:-false}" <<'SQL'
 SELECT 'board_item', to_jsonb(b) FROM factory_board_items b WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'work_item', to_jsonb(w) FROM factory_work_items w WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'source', to_jsonb(s) FROM factory_work_item_sources s WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SELECT 'decision', to_jsonb(d) FROM factory_intake_decisions d WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
-SELECT 'route', to_jsonb(r) FROM factory_intake_routes r WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
-SELECT 'order', to_jsonb(l) - 'locked_at' FROM factory_intake_route_locks l WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
+SELECT 'route', to_jsonb(r) FROM factory_intake_routes r WHERE factory_project_id LIKE 'e3100000-%'
+    AND (NOT :'allow_bootstrap'::boolean OR factory_project_id <> 'e3100000-0000-4000-8000-000000000003') ORDER BY id;
+SELECT 'order', to_jsonb(l) - 'locked_at' FROM factory_intake_route_locks l WHERE factory_project_id LIKE 'e3100000-%'
+    AND (NOT :'allow_bootstrap'::boolean OR factory_project_id <> 'e3100000-0000-4000-8000-000000000003') ORDER BY id;
 SELECT 'audit', to_jsonb(a) FROM audit_events a WHERE factory_project_id LIKE 'e3100000-%' ORDER BY id;
 SQL
 }
 
+cold_bootstrap_state() {
+    sql <<'SQL'
+SELECT 'route', to_jsonb(r) - 'id' - 'created_at' - 'updated_at' FROM factory_intake_routes r
+    WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000003' ORDER BY position;
+SELECT 'order', to_jsonb(l) - 'id' - 'locked_at' FROM factory_intake_route_locks l
+    WHERE factory_project_id = 'e3100000-0000-4000-8000-000000000003' ORDER BY org_id;
+SQL
+}
+
 run_replay() {
-    local label=$1 evaluator=$2 inputs=$3 count recording
+    local label=$1 evaluator=$2 inputs=$3 allow_bootstrap=${4:-false} count recording
     recording=$proof/$label
     count=$(wc -l < "$inputs")
     mkdir -- "$recording"
     prepare
-    state > "$recording/original-before.tsv"
+    state "$allow_bootstrap" > "$recording/original-before.tsv"
+    if [[ $allow_bootstrap == true ]]; then
+        cold_bootstrap_state > "$recording/original-bootstrap-before.tsv"
+        [[ ! -s $recording/original-bootstrap-before.tsv ]]
+    fi
     FACTORY_INTAKE_EVALUATOR=$evaluator "$recorder" app record "$recording" --name factory-intake-dry-run \
         --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
-    state > "$recording/original-after.tsv"
+    state "$allow_bootstrap" > "$recording/original-after.tsv"
     diff -u -- "$recording/original-before.tsv" "$recording/original-after.tsv" > "$recording/original-state.diff"
+    if [[ $allow_bootstrap == true ]]; then
+        cold_bootstrap_state > "$recording/original-bootstrap.tsv"
+        [[ $(sql -c "SELECT intake_order::text FROM factory_intake_route_locks
+            WHERE org_id='local' AND factory_project_id='e3100000-0000-4000-8000-000000000003'") == '["work"]' ]]
+        grep -q '^route' "$recording/original-bootstrap.tsv"
+    fi
     prepare
-    state > "$recording/native-before.tsv"
+    state "$allow_bootstrap" > "$recording/native-before.tsv"
+    if [[ $allow_bootstrap == true ]]; then
+        cold_bootstrap_state > "$recording/native-bootstrap-before.tsv"
+        [[ ! -s $recording/native-bootstrap-before.tsv ]]
+    fi
     FACTORY_INTAKE_EVALUATOR=$evaluator "$recorder" app replay "$recording" --build "$native" --json > "$recording/native.json" || {
         cat -- "$recording/native.json"
         return 1
     }
     jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/native.json" >/dev/null
-    state > "$recording/native-after.tsv"
+    state "$allow_bootstrap" > "$recording/native-after.tsv"
     diff -u -- "$recording/native-before.tsv" "$recording/native-after.tsv" > "$recording/native-state.diff"
-    printf 'PASS %s: %s native dry runs and refusals, no fallback or stored-state changes\n' "$label" "$count"
+    if [[ $allow_bootstrap == true ]]; then
+        cold_bootstrap_state > "$recording/native-bootstrap.tsv"
+        diff -u -- "$recording/original-bootstrap.tsv" "$recording/native-bootstrap.tsv"
+        printf 'PASS %s: matching bootstrap, with no draft, card, decision, or audit writes\n' "$label"
+    else
+        printf 'PASS %s: %s native dry runs and refusals, no fallback or stored-state changes\n' "$label" "$count"
+    fi
 }
 run_replay saved '' "$proof/inputs.jsonl"
 run_replay forced-route-list route-list "$proof/forced.jsonl"
+run_replay cold '' "$proof/cold.jsonl" true
 
 cases=$proof/saved/rust/app-cases/http
 jq -e '.sampled == 200 and (has("changed")|not) and .evaluator == "intake-order"

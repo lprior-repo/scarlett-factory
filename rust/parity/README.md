@@ -435,7 +435,7 @@ In the disposable lab:
 bash rust/parity/replay-factory-intake-dry-run.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay compares saved and draft results against the original with Node off the candidate's `PATH`. It covers the 200-item limit, stable ties, duplicate source keys, the 30-day filing counts, draft refusals, and closed-issue facts scoped to the project. It checks that drafts leave stored rules and order untouched and that neither path files cards or writes audit events.
+The replay compares saved and draft results against the original with Node off the candidate's `PATH`. It covers the 200-item limit, stable ties, duplicate source keys, the 30-day filing counts, draft refusals, and closed-issue facts scoped to the project. Dry runs don't save drafts, file cards, or log intake decisions or audits. On first use, the original seeds default rules and caches the derived board order; the cold-project replay compares those initialization effects separately.
 
 ### Absent integration status
 
