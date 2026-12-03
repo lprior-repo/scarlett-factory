@@ -141,6 +141,8 @@ cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
 cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
 cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
 cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
+cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
+cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
 cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
 cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
@@ -257,6 +259,16 @@ bash rust/parity/replay-factory-decision-list.sh "$lab" /path/to/native-rust-any
 ```
 
 The shipped Factory and Rust matched all 16 cases without normalization. The candidate served them in native-only mode with zero fallback. The replay covers status filters, default and capped pages, equal timestamps, cursor validation and millisecond rounding, failed decision summaries, and refusal for foreign and malformed project IDs. It exercises a migrated, seeded Work board under loopback auth, not legacy Review projections or approval, cancellation, and retry mutations.
+
+### Factory intake history
+
+With the project fixture loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-intake-history.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The loopback routes show unresolved arrivals oldest first and summarize card-move rules skipped in the last 30 days. The replay checks cursor paging, request refusals, tenant and project isolation, and rule counts across the database page boundary, with Node absent from the candidate's `PATH`. Routing an item again and nonlocal authorization are not covered.
 
 ### Absent integration status
 

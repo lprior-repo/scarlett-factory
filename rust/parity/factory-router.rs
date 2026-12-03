@@ -21,6 +21,8 @@ mod factory_health;
 mod factory_http_snapshot;
 mod factory_intake_bindings;
 mod factory_intake_config;
+mod factory_intake_history;
+mod factory_intake_history_routes;
 mod factory_intake_rules;
 mod factory_js_text;
 mod factory_metrics;
@@ -872,6 +874,14 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/intake-routes",
             any(intake_rules_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake/not-routed",
+            any(factory_intake_history_routes::read),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake/skipped",
+            any(factory_intake_history_routes::read),
         )
         .route(
             "/web/factory/projects/{id}/environment",
