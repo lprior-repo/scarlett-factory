@@ -1,9 +1,13 @@
-//! Intake history and links to test items that were not routed.
+//! Intake history, diagnostics, and filing items again after the rules change.
 
+use std::collections::HashSet;
+
+use dioxus::dioxus_core::Task;
 use dioxus::prelude::*;
+use gloo_net::http::Request;
 use serde::Deserialize;
 
-use crate::{ErrorNotice, api, dates};
+use crate::{ErrorNotice, FactoryShellData, api, dates};
 
 pub(super) const NOT_ROUTED_ANCHOR: &str = "not-routed";
 
@@ -24,6 +28,48 @@ struct Decision {
 struct NotRouted {
     not_routed: Vec<Decision>,
     next_cursor: Option<String>,
+    can_edit: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RouteAgain {
+    board_key: String,
+}
+
+enum FilingNotice {
+    Queued { title: String, board: String },
+    Failed(String),
+}
+
+async fn history_page(path: &str, cursor: Option<&str>) -> Result<NotRouted, api::ApiError> {
+    match cursor {
+        None => api::get(path).await,
+        Some(cursor) => api::get(&format!("{path}?cursor={}", api::encode(cursor))).await,
+    }
+}
+
+async fn refill(path: &str, depth: usize) -> Result<Vec<NotRouted>, api::ApiError> {
+    let mut loaded = Vec::new();
+    loaded.push(history_page(path, None).await?);
+    for _ in 1..depth {
+        let Some(cursor) = loaded.last().and_then(|page| page.next_cursor.as_deref()) else {
+            break;
+        };
+        loaded.push(history_page(path, Some(cursor)).await?);
+    }
+    Ok(loaded)
+}
+
+async fn route_again(path: &str, item: &str) -> Result<RouteAgain, api::ApiError> {
+    let url = format!("{path}/{}/route-again", api::encode(item));
+    api::decode(
+        Request::post(&url)
+            .header("accept", "application/json")
+            .send()
+            .await?,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -56,33 +102,96 @@ pub(super) fn IntakeHistory(
 #[component]
 fn NotRoutedList(project_id: String, expanded: bool, on_test: EventHandler<String>) -> Element {
     let path = format!("{}/intake/not-routed", api::project_path(&project_id));
-    let first = use_resource({
+    let mut refresh_depth = use_signal(|| 1);
+    let mut history = use_resource({
         let path = path.clone();
         move || {
             let path = path.clone();
-            async move { api::get::<NotRouted>(&path).await }
+            let depth = *refresh_depth.peek();
+            async move { refill(&path, depth).await }
         }
     });
     let mut pages = use_signal(Vec::<NotRouted>::new);
-    let mut busy = use_signal(|| false);
+    let mut paging = use_signal(|| None::<Task>);
     let mut load_error = use_signal(|| None::<String>);
-    let first = first.read();
+    let mut pending = use_signal(HashSet::<String>::new);
+    let mut queued = use_signal(HashSet::<String>::new);
+    let mut notice = use_signal(|| None::<FilingNotice>);
+    let shell = use_context::<FactoryShellData>();
+    let submit = {
+        let path = path.clone();
+        EventHandler::new(move |(id, title): (String, String)| {
+            if queued.peek().contains(&id) || !pending.write().insert(id.clone()) {
+                return;
+            }
+            notice.set(None);
+            let path = path.clone();
+            spawn(async move {
+                let result = route_again(&path, &id).await;
+                pending.write().remove(&id);
+                match result {
+                    Ok(placement) => {
+                        queued.write().insert(id);
+                        notice.set(Some(FilingNotice::Queued {
+                            title,
+                            board: placement.board_key,
+                        }));
+                    }
+                    Err(error) => {
+                        notice.set(Some(FilingNotice::Failed(error.to_string())));
+                        if history.finished() {
+                            let depth = history
+                                .peek()
+                                .as_ref()
+                                .and_then(|result| result.as_ref().ok())
+                                .map_or(1, Vec::len)
+                                + pages.peek().len();
+                            refresh_depth.set(depth);
+                            if let Some(task) = paging.write().take() {
+                                task.cancel();
+                            }
+                            pages.write().clear();
+                            load_error.set(None);
+                            history.restart();
+                        }
+                    }
+                }
+            });
+        })
+    };
+    let first = history.read();
     let more = pages.read();
+    let queued = queued.read();
+    let pending = pending.read();
     rsx! {
         details { id: NOT_ROUTED_ANCHOR, open: expanded,
             summary { "Not routed" }
             p { class: "muted", "Issues and pull requests that no board’s intake rules took, oldest first." }
+            match &*notice.read() {
+                Some(FilingNotice::Queued { title, board }) => {
+                    let shell = shell.read();
+                    let name = shell.as_ref().and_then(|result| result.as_ref().ok())
+                        .and_then(|(_, catalog)| catalog.boards.iter().find(|entry| entry.id == *board))
+                        .map_or(board.as_str(), |entry| entry.name.as_deref().unwrap_or(&entry.title));
+                    rsx! { p { class: "notice", role: "status", "Filing “{title}” on {name}." } }
+                }
+                Some(FilingNotice::Failed(message)) => rsx! { ErrorNotice { message: message.clone() } },
+                None => rsx! {},
+            }
             match first.as_ref() {
                 None => rsx! { p { role: "status", "Loading items not routed…" } },
                 Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
                 Some(Ok(initial)) => {
-                    let next = more.last().unwrap_or(initial).next_cursor.as_deref();
+                    let next = more.last().or_else(|| initial.last()).and_then(|page| page.next_cursor.as_deref());
+                    let can_edit = initial.first().is_some_and(|page| page.can_edit);
+                    let mut visible = initial.iter().chain(more.iter()).flat_map(|page| &page.not_routed)
+                        .filter(|item| !queued.contains(&item.id)).peekable();
                     rsx! {
-                        if initial.not_routed.is_empty() {
+                        if visible.peek().is_none() && next.is_none() {
                             p { "No items are waiting to be routed." }
                         } else {
                             ul { class: "intake-history-list", aria_label: "Items not routed",
-                                for item in std::iter::once(initial).chain(more.iter()).flat_map(|page| &page.not_routed) {
+                                for item in visible {
                                     li { key: "{item.id}",
                                         {decision(item, false)}
                                         button { r#type: "button",
@@ -91,6 +200,18 @@ fn NotRoutedList(project_id: String, expanded: bool, on_test: EventHandler<Strin
                                                 move |_| on_test.call(id.clone())
                                             },
                                             "Why?"
+                                        }
+                                        if can_edit {
+                                            button {
+                                                r#type: "button",
+                                                title: "Change a board’s rules, then route it again.",
+                                                disabled: pending.contains(&item.id),
+                                                onclick: {
+                                                    let item = (item.id.clone(), item.title.clone());
+                                                    move |_| submit.call(item.clone())
+                                                },
+                                                if pending.contains(&item.id) { "Routing…" } else { "Route again" }
+                                            }
                                         }
                                     }
                                 }
@@ -102,26 +223,28 @@ fn NotRoutedList(project_id: String, expanded: bool, on_test: EventHandler<Strin
                         if let Some(cursor) = next {
                             button {
                                 r#type: "button",
-                                aria_disabled: busy(),
+                                disabled: paging().is_some() || history.pending(),
                                 onclick: {
-                                    let url = format!("{path}?cursor={}", api::encode(cursor));
+                                    let path = path.clone();
+                                    let cursor = cursor.to_owned();
                                     move |_| {
-                                        if *busy.peek() {
+                                        if paging.peek().is_some() || history.pending() {
                                             return;
                                         }
-                                        busy.set(true);
+                                        let path = path.clone();
+                                        let cursor = cursor.clone();
                                         load_error.set(None);
-                                        let url = url.clone();
-                                        spawn(async move {
-                                            match api::get::<NotRouted>(&url).await {
+                                        let task = spawn(async move {
+                                            match history_page(&path, Some(&cursor)).await {
                                                 Ok(page) => pages.write().push(page),
                                                 Err(error) => load_error.set(Some(error.to_string())),
                                             }
-                                            busy.set(false);
+                                            paging.set(None);
                                         });
+                                        paging.set(Some(task));
                                     }
                                 },
-                                if busy() { "Loading more…" } else { "Load more" }
+                                if paging().is_some() { "Loading more…" } else { "Load more" }
                             }
                         }
                     }
