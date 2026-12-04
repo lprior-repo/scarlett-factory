@@ -260,7 +260,7 @@ With the populated disposable database and both servers stopped, compare the pro
 bash rust/parity/replay-environment-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The candidate matched six environment reads and nine PATCH refusals without fallback. The live sequence compares trimmed and cleared project settings, repository ordering and setup commands, validation and removal of stale settings, and rollback of a link update when the project write fails. Only Scarlett's local sandbox is covered; build triggers remain unavailable in that profile.
+The candidate matched six environment reads and nine PATCH refusals without fallback. The live sequence also compares trimmed and cleared values, repository ordering and setup commands, and rollback when the project write fails. An explicit settings patch removes retired Local settings; a workspace-only patch leaves them unchanged in both the response and the database. Build triggers remain unavailable in the Local profile.
 
 With the disposable database populated and both servers stopped, compare manual build requests, build history, and build details:
 

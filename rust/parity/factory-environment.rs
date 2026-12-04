@@ -195,6 +195,9 @@ pub(super) async fn update(
             Err(Settings::UseOriginal) => return Ok(Write::UseOriginal),
         }
     } else {
+        // Local's additional-property diagnostics are at the document root.
+        // The original payload's per-key cleanup leaves those stored keys alone
+        // unless the request explicitly patches settings.
         false
     };
     if let Some(repositories) = patch.repositories.as_ref() {

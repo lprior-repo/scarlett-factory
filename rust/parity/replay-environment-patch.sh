@@ -221,6 +221,13 @@ run_sequence() {
     [[ $(sql -c "SELECT count(*) FROM factory_project_repositories pr JOIN factory_project_source_control_connections c ON c.id::text=pr.connection_id WHERE c.factory_project_id='$project'") == 6 ]]
     [[ $(sql -c "SELECT position || ':' || in_environment || ':' || COALESCE(setup_command,'<null>') || ':' || COALESCE(teardown_command,'<null>') FROM factory_project_repositories WHERE id='e1000000-0000-4000-8000-000000000002'") == '2:false:echo second:echo done' ]]
     jq -e '.environment.settings == {} and .environment.workspaceSetupCommand == "printf ready" and .environment.sandboxWorkingDirectory == null' "$output_dir/5.get" >/dev/null
+
+    # Check the PATCH response and stored value before a GET can normalize settings.
+    sql -c "UPDATE factory_projects SET sandbox_settings='{\"retiredSetting\":true}'::jsonb WHERE id='$project'" >/dev/null
+    request PATCH "$project" '{"workspaceSetupCommand":"  printf workspace  "}' "$output_dir/workspace-only"
+    [[ $(<"$output_dir/workspace-only.status") == 200 ]]
+    jq -e '.environment.workspaceSetupCommand == "printf workspace"' "$output_dir/workspace-only" >/dev/null
+    state "$output_dir/workspace-only.tsv"
     local project_updated_after link_updated_after
     project_updated_after=$(sql -c "SELECT updated_at FROM factory_projects WHERE id='$project'")
     link_updated_after=$(sql -c "SELECT updated_at FROM factory_project_repositories WHERE id='e1000000-0000-4000-8000-000000000001'")
@@ -235,6 +242,8 @@ for n in 1 2 3 4 5; do
 done
 diff -u "$root/original/after.tsv" "$root/native/after.tsv"
 compare_response "$root/original/stale-rejection" "$root/native/stale-rejection"
+compare_response "$root/original/workspace-only" "$root/native/workspace-only"
+diff -u "$root/original/workspace-only.tsv" "$root/native/workspace-only.tsv"
 
 # A late failure after changing the link must roll back both the link and the project.
 run_failure() {
