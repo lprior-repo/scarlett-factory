@@ -90,6 +90,7 @@ mod factory_skill_overrides_write;
 mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 mod factory_skill_yaml;
+mod factory_stage_message;
 mod factory_starter_counts;
 mod factory_work_item_create_route;
 mod factory_work_item_create_store;
@@ -102,6 +103,8 @@ mod factory_work_item_patch_source;
 mod factory_work_item_patch_store;
 mod factory_work_item_reads;
 mod factory_work_item_starters;
+mod factory_work_item_transition;
+mod factory_work_item_transition_store;
 mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 
@@ -118,10 +121,13 @@ use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::any};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio::sync::Notify;
 
 use crate::original::{self, Original};
+pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
+pub(crate) use factory_stage_message::run as run_stage_messages;
 
 async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
     match *request.method() {
@@ -950,7 +956,11 @@ async fn integration_status_or_original(
     original::proxy(State(original), request).await
 }
 
-pub fn router(projects: ProjectReads) -> Router<Original> {
+pub fn router(
+    projects: ProjectReads,
+    feed: Arc<Feed>,
+    stage_wake: Arc<Notify>,
+) -> Router<Original> {
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     Router::new()
         .route("/health", any(health_or_original))
@@ -1033,6 +1043,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/automation-runs",
             any(factory_automation_runs::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/{work_item_id}/transition",
+            any(original::proxy).post(factory_work_item_transition::handle),
         )
         .route(
             "/web/factory/projects/{id}/runs/start",
@@ -1154,7 +1168,8 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             any(metrics_or_original),
         )
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
-        .layer(Extension(Arc::new(factory_feed_events::Feed::default())))
+        .layer(Extension(feed))
+        .layer(Extension(stage_wake))
         .layer(Extension(projects))
         .fallback(original::proxy)
 }

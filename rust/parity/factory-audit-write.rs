@@ -38,6 +38,25 @@ pub(super) async fn record<T: Serialize>(
     event: Event<'_, T>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
+    record_human(pool, event, None, headers).await
+}
+
+pub(super) async fn record_human_once<T: Serialize>(
+    pool: &PgPool,
+    event: Event<'_, T>,
+    key: &str,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
+    let id = idempotent_id(&event, key)?;
+    record_human(pool, event, Some(id), headers).await
+}
+
+async fn record_human<T: Serialize>(
+    pool: &PgPool,
+    event: Event<'_, T>,
+    id: Option<String>,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
     let metadata = serde_json::to_string(&Metadata {
         fields: event.metadata,
         actor_profile: json!({"name":"Local user"}),
@@ -45,8 +64,11 @@ pub(super) async fn record<T: Serialize>(
     sqlx::query(
         "INSERT INTO audit_events \
             (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
-         VALUES (gen_random_uuid(), $1, $2, 'human', $3, $4, $5::text::jsonb, $6, $7, date_trunc('milliseconds', statement_timestamp()))",
+         VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, 'human', $4, $5, $6::text::jsonb, \
+                 $7, $8, date_trunc('milliseconds', statement_timestamp())) \
+         ON CONFLICT (id) DO NOTHING",
     )
+    .bind(id)
     .bind(event.org)
     .bind(event.actor)
     .bind(event.action)
@@ -65,16 +87,7 @@ pub(super) async fn record_system_once<T: Serialize>(
     key: &str,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    let identity = serde_json::to_vec(&[event.org, event.project, event.action, key])?;
-    let hash = format!("{:x}", Sha256::digest(identity));
-    let id = format!(
-        "{}-{}-8{}-a{}-{}",
-        &hash[..8],
-        &hash[8..12],
-        &hash[13..16],
-        &hash[17..20],
-        &hash[20..32],
-    );
+    let id = idempotent_id(&event, key)?;
     let metadata = serde_json::to_string(&event.metadata)?;
     sqlx::query(
         "INSERT INTO audit_events \
@@ -93,6 +106,19 @@ pub(super) async fn record_system_once<T: Serialize>(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+fn idempotent_id<T>(event: &Event<'_, T>, key: &str) -> Result<String, serde_json::Error> {
+    let identity = serde_json::to_vec(&[event.org, event.project, event.action, key])?;
+    let hash = format!("{:x}", Sha256::digest(identity));
+    Ok(format!(
+        "{}-{}-8{}-a{}-{}",
+        &hash[..8],
+        &hash[8..12],
+        &hash[13..16],
+        &hash[17..20],
+        &hash[20..32],
+    ))
 }
 
 fn request_context(headers: &HeaderMap) -> Value {

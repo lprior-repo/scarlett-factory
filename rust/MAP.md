@@ -64,18 +64,20 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 7 | 0 |
 | Intake | 15 | 14 | 1 |
-| Work items and sessions | 12 | 11 | 1 |
+| Work items and sessions | 12 | 12 | 0 |
 | Runs and automations | 2 | 2 | 0 |
 | Decisions and run queue | 5 | 5 | 0 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **64** | **2** |
+| **Total** | **66** | **65** | **1** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
 The [local project creation replay](parity/README.md#local-project-creation) covers the creation response, immediate project and board reads, today's Work phases, and the project's explicit intake order. The [local deletion replay](parity/README.md#local-project-deletion) compares removal of sessionless projects and their intake subscriptions, including a late failure after repository cleanup. Hosted creation and session retirement remain separate.
 
 The [local Work card creation replay](parity/README.md#local-work-card-creation) covers source-less cards filed explicitly into Work Intake, including card numbers, parent links, session ownership, and the durable initial-entry receipt. Automatic placement, source reuse, and other boards still require the original.
+
+The [resting transition replay](parity/README.md#local-resting-work-item-transitions) covers same-board human moves on guarded custom boards, including durable receipts, audit, feed, and no-recipient stage-message recovery. Work/Review transitions, cross-board moves, and live session effects still require the original.
 
 The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes source metadata across the shipped provider adapters and custom providers, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. It also verifies the local feed stream and board-cache invalidation for native card edits. Legacy Review placements still require the original.
 

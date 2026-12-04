@@ -7,6 +7,7 @@ mod units;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::serve::ListenerExt;
@@ -19,6 +20,7 @@ use axum::{
 use factory_spa::UiDist;
 use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
+use tokio::sync::Notify;
 
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
 
@@ -170,22 +172,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
         original::Original::Comparison(generated_original::Original::start().await)
     };
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
-    let app = units::router(units::ProjectReads {
-        pool,
-        integrations,
-        native_features,
-        absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
-            .as_deref()
-            == Ok("yes"),
-        cold_session_integrations,
-        cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
-            == Ok("yes"),
-        cold_run_queue: native_only
-            && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
-        sandbox_env_key,
-        cold_sandbox_env_writes: native_only
-            && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
-    })
+    let feed = Arc::new(units::Feed::default());
+    let stage_wake = Arc::new(Notify::new());
+    let stage_messages = (native_only
+        && native_features
+        && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
+    .then(|| {
+        let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
+        tokio::spawn(async move { units::run_stage_messages(&pool, &feed, &wake).await })
+    });
+    let app = units::router(
+        units::ProjectReads {
+            pool,
+            integrations,
+            native_features,
+            absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
+                .as_deref()
+                == Ok("yes"),
+            cold_session_integrations,
+            cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
+                == Ok("yes"),
+            cold_run_queue: native_only
+                && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
+            sandbox_env_key,
+            cold_sandbox_env_writes: native_only
+                && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
+        },
+        feed,
+        stage_wake,
+    )
     .with_state(original.clone());
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
@@ -199,6 +214,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             tokio::time::sleep(Duration::from_secs(10)).await;
         } => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain")),
     };
+    if let Some(worker) = stage_messages {
+        worker.abort();
+        let _ = worker.await;
+    }
     if let original::Original::Comparison(process) = original {
         process.stop();
     }

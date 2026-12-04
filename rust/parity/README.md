@@ -213,6 +213,7 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-stage-message.rs rust/app/src/units/factory_stage_message.rs
 cp rust/parity/factory-starter-counts.rs rust/app/src/units/factory_starter_counts.rs
 cp rust/parity/factory-work-item-create-route.rs rust/app/src/units/factory_work_item_create_route.rs
 cp rust/parity/factory-work-item-create-store.rs rust/app/src/units/factory_work_item_create_store.rs
@@ -225,6 +226,8 @@ cp rust/parity/factory-work-item-patch-source.rs rust/app/src/units/factory_work
 cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
 cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
 cp rust/parity/factory-work-item-starters.rs rust/app/src/units/factory_work_item_starters.rs
+cp rust/parity/factory-work-item-transition.rs rust/app/src/units/factory_work_item_transition.rs
+cp rust/parity/factory-work-item-transition-store.rs rust/app/src/units/factory_work_item_transition_store.rs
 cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
 cp rust/parity/factory-work-item-working-pr.rs rust/app/src/units/factory_work_item_working_pr.rs
 cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
@@ -361,6 +364,16 @@ bash rust/parity/replay-factory-work-item-create.sh "$lab" /path/to/native-rust-
 ```
 
 The native-only candidate files source-less cards explicitly sent to Work's resting Intake phase. The replay compares refusals and successful responses, card numbering, parent links, and session ownership. It also compares the split rows, governed entry receipt and evaluation, board version changes, audit, and immediate board reads. Automatic filing, external sources, and other board entry behavior still require the original.
+
+### Local resting work-item transitions
+
+With the shipped server's schema initialized and the server stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-resting-transitions.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+Local human moves between allowed resting phases on one custom board can use the native-only server for split, source-less cards without active bindings, subscribers, or phase goals. The replay compares revision checks, request-key replays, same-phase disarming, stage history, audit, rollback, and feed invalidation against the shipped handler. The worker recovers queued stage messages that have no delivery target; decisions with a live recipient still need the original dispatcher. Other transition paths, including cross-board moves and phases that start or stop work, still require the original.
 
 ### Local work-item edits
 

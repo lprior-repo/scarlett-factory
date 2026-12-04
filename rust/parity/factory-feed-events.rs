@@ -30,7 +30,7 @@ const PING: &[u8] = b": ping\n\n";
 const TOUCH: &[u8] = b"event: feed\ndata: {}\n\n";
 
 #[derive(Default)]
-pub(super) struct Feed {
+pub(crate) struct Feed {
     topics: Mutex<HashMap<String, broadcast::Sender<()>>>,
 }
 

@@ -68,6 +68,10 @@ pub(super) struct StoredBoard {
 }
 
 impl StoredBoard {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
     fn untouched_review(&self) -> bool {
         self.key == REVIEW
             && self.revision == 1
