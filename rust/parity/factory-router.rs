@@ -62,6 +62,7 @@ mod factory_metrics;
 mod factory_metrics_route;
 mod factory_metrics_storage;
 mod factory_project_create;
+mod factory_project_delete;
 mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
@@ -913,7 +914,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             "/web/factory/projects",
             any(projects_or_original).post(factory_project_create::handle),
         )
-        .route("/web/factory/projects/{id}", any(project_or_original))
+        .route(
+            "/web/factory/projects/{id}",
+            any(project_or_original).delete(factory_project_delete::handle),
+        )
         .route(
             "/web/factory/projects/{id}/feed-events",
             any(factory_feed_events::handle),

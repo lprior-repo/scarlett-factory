@@ -1,0 +1,4 @@
+{"name":"project-delete-invalid-id","method":"DELETE","path":"/web/factory/projects/not-a-uuid"}
+{"name":"project-delete-missing-id","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff"}
+{"name":"project-delete-foreign-owner","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000d3"}
+{"name":"project-delete-late-failure-500","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000d2"}

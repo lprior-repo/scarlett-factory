@@ -153,6 +153,7 @@ cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
 cp rust/parity/factory-project-create.rs rust/app/src/units/factory_project_create.rs
+cp rust/parity/factory-project-delete.rs rust/app/src/units/factory_project_delete.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
@@ -624,6 +625,16 @@ bash rust/parity/replay-project-create.sh "$lab" /path/to/native-rust-anything "
 ```
 
 The replay matched 12 refusal responses without fallback and compared project creation, immediate reads, and PostgreSQL state against the original. A new project starts with Work without Triage and explicit intake ordering. If the intake setting fails to save, creation rolls back. If a Work phase fails to save, the project stays created without a partial board.
+
+### Local project deletion
+
+In the isolated lab with the original stopped and `project-storage-fixtures.sql` loaded:
+
+```bash
+bash rust/parity/replay-project-delete.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay compares the empty 204 response, subsequent reads and repeat deletes, and the final PostgreSQL rows for linked and unlinked projects. A late project-delete failure rolls back intake release but keeps the earlier repository-link cleanup, as in the original. Native deletion requires the quiescent, native-only lab with `SCARLETT_PARITY_COLD_PROJECT_DELETES=yes`; live session retirement still uses the original.
 
 ### Project settings writes
 
