@@ -262,7 +262,13 @@ rust-anything app replay "$lab/environment-replay" --build "$candidate" --json
 
 Both servers matched all six cases; the candidate recorded zero fallbacks. This supplemental replay is not a registered Rust Anything unit or an app-lift pass.
 
-Use the same commands with `build-history-inputs.jsonl` and a separate recording directory to compare both build-history endpoints. All ten cases matched with zero fallback, including populated, empty, unknown, malformed, and cross-organization project IDs. Scarlett's local sandbox provider does not expose build history.
+With the disposable database populated and both servers stopped, compare manual build requests, build history, and build details:
+
+```bash
+bash rust/parity/replay-build-history.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+All 17 cases matched without fallback or changes to stored build metadata. Scarlett's local sandbox cannot build templates: a project in the current organization returns `404 no_builds`, regardless of its stored build metadata or the POST body. Malformed, missing, and other-organization project IDs return `404 Project not found` first.
 
 With the same populated database and both servers stopped, record the intake and static UI cases:
 

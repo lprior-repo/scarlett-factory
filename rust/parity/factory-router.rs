@@ -310,13 +310,13 @@ struct BuildProjectPath {
     id: String,
 }
 
-async fn build_history_or_original(
+async fn local_build_unavailable_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<BuildProjectPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(BuildProjectPath { id })) = path else {
@@ -325,7 +325,7 @@ async fn build_history_or_original(
     match factory_build_history::read(&storage.pool, "local", &id).await {
         Ok(read) => native_json(StatusCode::NOT_FOUND, read.body(), request.headers()),
         Err(error) => {
-            eprintln!("Native build history fallback: {error}");
+            eprintln!("Native local build lookup fallback: {error}");
             original::proxy(State(original), request).await
         }
     }
@@ -1052,12 +1052,20 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             any(environment_or_original),
         )
         .route(
+            "/web/factory/projects/{id}/environment/build",
+            any(original::proxy).post(local_build_unavailable_or_original),
+        )
+        .route(
             "/web/factory/projects/{id}/environment/builds",
-            any(build_history_or_original),
+            any(original::proxy)
+                .get(local_build_unavailable_or_original)
+                .head(original::proxy),
         )
         .route(
             "/web/factory/projects/{id}/environment/builds/{build_id}",
-            any(build_history_or_original),
+            any(original::proxy)
+                .get(local_build_unavailable_or_original)
+                .head(original::proxy),
         )
         .route(
             "/web/factory/projects/{id}/health/thresholds",

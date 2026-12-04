@@ -7,7 +7,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 | Merge approval eligibility | Rust implementation gated; not enabled in Node | [`review-approval-rs`](review-approval-rs/) matched all 289 recorded cases and 100 generated/perturbed inputs. |
 | Merge worker | Rust candidate; TypeScript still live | [`velvet-merge-rs`](velvet-merge-rs/) matched all 20 isolated CLI cases. A [bounded service check](parity/README.md#bounded-worker-service-loops) covers startup, saved deferral across restart, and idle SIGTERM. Real providers, active gate cancellation, and the full cadence remain unverified. |
 | Factory feeder worker | Rust candidate; TypeScript still live | [`velvet-feeder-rs`](velvet-feeder-rs/) matched 15/15 isolated CLI cases. A [bounded service check](parity/README.md#bounded-worker-service-loops) covers startup, state after restart with Factory unavailable, and idle SIGTERM. Live dependencies and the full cadence remain unverified. |
-| Factory HTTP process | Selected native routes and Dioxus static assets in the lab | Broad replay matched 128/128 with 116 Node fallbacks. The candidate matched 43 populated read cases, 16 intake and UI ingress cases, 10 build-history cases, and 22 project settings writes with no fallback on those cases. See [the HTTP experiment](parity/README.md#native-http-experiment). |
+| Factory HTTP process | Selected native routes and Dioxus static assets in the lab | Broad replay matched 128/128 with 116 Node fallbacks. The candidate matched 43 populated read cases, 16 intake and UI ingress cases, 17 local build cases, and 22 project settings writes with no fallback on those cases. See [the HTTP experiment](parity/README.md#native-http-experiment). |
 | Factory storage, boards, and agent runtime | Project settings writes and selected reads are native; most writes and runtime still in Mastra | The [lifecycle scenario](parity/README.md#stateful-factory-lifecycle) covers project creation, the seeded Work board, card cancellation, and rejected stale and illegal moves through Node. Authentication modes, long-lived backend feed handling, real provider calls, sandbox lifecycle, and external webhooks remain unported or unverified. |
 | Factory browser client | Dioxus/Wasm candidate, not the default bundle | [Isolated Chromium acceptance](parity/README.md#dioxus-browser-acceptance) covers onboarding, switching factories, live board and card workflows, board deletion and stale revisions, intake, Overview, sessions, repositories, attention, knowledge-disabled behavior, theme, model pack and scope changes, and factory details. Full visual, route, and interaction parity is unproven. |
 
@@ -59,7 +59,7 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Family | Contract keys | At least one native branch | No native branch |
 | --- | ---: | ---: | ---: |
 | Projects | 5 | 5 | 0 |
-| Environment and builds | 5 | 3 | 2 |
+| Environment and builds | 5 | 4 | 1 |
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 7 | 0 |
@@ -69,7 +69,7 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **55** | **11** |
+| **Total** | **66** | **56** | **10** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 

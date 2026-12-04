@@ -8,3 +8,10 @@
 {"name":"build-detail-absent-project-unknown-build","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/environment/builds/no-such-build"}
 {"name":"build-detail-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/environment/builds/build-input-1"}
 {"name":"build-detail-malformed-id","method":"GET","path":"/web/factory/projects/not-a-uuid/environment/builds/build-input-1"}
+{"name":"build-start-populated-project","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/environment/build"}
+{"name":"build-start-absent-environment","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/environment/build"}
+{"name":"build-start-uppercase-id","method":"POST","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/environment/build"}
+{"name":"build-start-other-organization","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/environment/build"}
+{"name":"build-start-unknown-project","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ff/environment/build"}
+{"name":"build-start-malformed-id","method":"POST","path":"/web/factory/projects/not-a-uuid/environment/build"}
+{"name":"build-start-ignores-body","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/environment/build","headers":{"Content-Type":"application/json"},"body":"{"}
