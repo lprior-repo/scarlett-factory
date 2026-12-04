@@ -1,0 +1,3 @@
+{"name":"automation-malformed-project-precedes-work-item","method":"POST","path":"/web/factory/projects/not-a-uuid/work-items/8c000000-0000-4000-8000-000000000001/automation-runs"}
+{"name":"automation-missing-project-before-work-item","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000009999/work-items/not-a-uuid/automation-runs"}
+{"name":"automation-invalid-work-item-id","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000091/work-items/not-a-uuid/automation-runs"}

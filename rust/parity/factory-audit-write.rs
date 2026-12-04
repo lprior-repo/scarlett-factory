@@ -1,8 +1,9 @@
-//! Durable local-user audit events. The mutation owns the transaction; the audit sink is best-effort.
+//! Durable local Factory audit events. The mutation owns the transaction; the sink is best-effort.
 
 use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 use sqlx::PgPool;
 
 use super::factory_js_text;
@@ -41,6 +42,60 @@ pub(super) async fn record<T: Serialize>(
         fields: event.metadata,
         actor_profile: json!({"name":"Local user"}),
     })?;
+    sqlx::query(
+        "INSERT INTO audit_events \
+            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
+         VALUES (gen_random_uuid(), $1, $2, 'human', $3, $4, $5::text::jsonb, $6, $7, date_trunc('milliseconds', statement_timestamp()))",
+    )
+    .bind(event.org)
+    .bind(event.actor)
+    .bind(event.action)
+    .bind(event.targets)
+    .bind(metadata)
+    .bind(event.project)
+    .bind(request_context(headers))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn record_system_once<T: Serialize>(
+    pool: &PgPool,
+    event: Event<'_, T>,
+    key: &str,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
+    let identity = serde_json::to_vec(&[event.org, event.project, event.action, key])?;
+    let hash = format!("{:x}", Sha256::digest(identity));
+    let id = format!(
+        "{}-{}-8{}-a{}-{}",
+        &hash[..8],
+        &hash[8..12],
+        &hash[13..16],
+        &hash[17..20],
+        &hash[20..32],
+    );
+    let metadata = serde_json::to_string(&event.metadata)?;
+    sqlx::query(
+        "INSERT INTO audit_events \
+            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
+         VALUES ($1::uuid, $2, $3, 'system', $4, $5, $6::text::jsonb, $7, $8, \
+            date_trunc('milliseconds', statement_timestamp())) ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(event.org)
+    .bind(event.actor)
+    .bind(event.action)
+    .bind(event.targets)
+    .bind(metadata)
+    .bind(event.project)
+    .bind(request_context(headers))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn request_context(headers: &HeaderMap) -> Value {
     let mut context = Map::new();
     if let Some(location) = headers
         .get("x-forwarded-for")
@@ -58,19 +113,5 @@ pub(super) async fn record<T: Serialize>(
     {
         context.insert("userAgent".to_owned(), json!(user_agent));
     }
-    sqlx::query(
-        "INSERT INTO audit_events \
-            (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
-         VALUES (gen_random_uuid(), $1, $2, 'human', $3, $4, $5::text::jsonb, $6, $7, date_trunc('milliseconds', statement_timestamp()))",
-    )
-    .bind(event.org)
-    .bind(event.actor)
-    .bind(event.action)
-    .bind(event.targets)
-    .bind(metadata)
-    .bind(event.project)
-    .bind(Value::Object(context))
-    .execute(pool)
-    .await?;
-    Ok(())
+    Value::Object(context)
 }

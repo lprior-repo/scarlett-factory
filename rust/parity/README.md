@@ -134,6 +134,8 @@ cp rust/parity/attention-page-inputs.jsonl rust/app/src/units/
 cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
 cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
 cp rust/parity/factory-audit-write.rs rust/app/src/units/factory_audit_write.rs
+cp rust/parity/factory-automation-ingress.rs rust/app/src/units/factory_automation_ingress.rs
+cp rust/parity/factory-automation-runs.rs rust/app/src/units/factory_automation_runs.rs
 cp rust/parity/factory-board-create.rs rust/app/src/units/factory_board_create.rs
 cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
 cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
@@ -637,6 +639,16 @@ bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$c
 The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
 
 For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
+
+### Factory automation-run ingress
+
+With the disposable PostgreSQL schema and original packages prepared, run:
+
+```bash
+bash rust/parity/replay-automation-runs.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only profile accepts local automation requests for seeded Work cards. The replay checks validation, idempotent enqueue, collision and stale responses, and the accepted request's pending decision and audit. Enqueue is not skill execution; the live dispatcher and hosted authorization still require the original.
 
 ### Local session repository
 

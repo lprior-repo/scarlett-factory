@@ -10,6 +10,8 @@ mod factory_attention_query;
 mod factory_attention_receipts;
 mod factory_audit_read;
 mod factory_audit_write;
+mod factory_automation_ingress;
+mod factory_automation_runs;
 mod factory_board_create;
 mod factory_board_cursors;
 mod factory_board_delete;
@@ -1024,6 +1026,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
             any(factory_work_item_working_pr::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/{work_item_id}/automation-runs",
+            any(factory_automation_runs::handle),
         )
         .route(
             "/web/factory/work-items/{id}",
