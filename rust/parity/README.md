@@ -212,6 +212,7 @@ cp rust/parity/factory-work-item-patch-source.rs rust/app/src/units/factory_work
 cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
 cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
 cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
+cp rust/parity/factory-work-item-working-pr.rs rust/app/src/units/factory_work_item_working_pr.rs
 cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
 cargo build --manifest-path rust/app/Cargo.toml
 candidate=${CARGO_TARGET_DIR:-$lab/rust/app/target}/debug/dev
@@ -353,6 +354,16 @@ bash rust/parity/replay-factory-work-item-delete.sh "$lab" "$candidate"
 ```
 
 The native-only candidate serves loopback `DELETE /web/factory/work-items/:id` for split cards. The replay compares refusals, rollback, child placement, source and rule-state cleanup, audit, and board feeds. A card still stored in the legacy table, or a deletion that would rewrite a legacy Review child's placement, needs the original.
+
+### Local working pull request selection
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-working-pull-request.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The candidate matched 12 refusal responses with no fallback. The live comparison checks that selecting an attached PR clears the old head, preserves other card data and sources, and advances the card revision once. Repeating the selection audits the request without changing the card or board version; concurrent updates with the same revision yield one success and one conflict. Legacy placements and hosted authorization still require the original.
 
 ### Factory run queue
 

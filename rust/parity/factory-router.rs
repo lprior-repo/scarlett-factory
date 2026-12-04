@@ -88,6 +88,7 @@ mod factory_work_item_patch_source;
 mod factory_work_item_patch_store;
 mod factory_work_item_reads;
 mod factory_work_item_wire;
+mod factory_work_item_working_pr;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -956,6 +957,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/filter-options",
             any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
+            any(factory_work_item_working_pr::handle),
         )
         .route(
             "/web/factory/work-items/{id}",

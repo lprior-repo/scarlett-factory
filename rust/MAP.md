@@ -64,18 +64,20 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 7 | 0 |
 | Intake | 15 | 14 | 1 |
-| Work items and sessions | 12 | 6 | 6 |
+| Work items and sessions | 12 | 7 | 5 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **51** | **15** |
+| **Total** | **66** | **52** | **14** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
 The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes source metadata across the shipped provider adapters and custom providers, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. It also verifies the local feed stream and board-cache invalidation for native card edits. Legacy Review placements still require the original.
 
 The [local work-item DELETE replay](parity/README.md#local-work-item-deletion) covers nine matching responses, including scoped refusals, and compares rollback, child detachment, cleanup, audit and feed effects in PostgreSQL. Cross-process feed delivery and other writers outside these native paths still require the original broker.
+
+The [working pull request replay](parity/README.md#local-working-pull-request-selection) matched 12 refusal responses without fallback and compared successful selection, repetition without a revision change, and a stale concurrent writer against the original. It covers local split cards; legacy placements and hosted authorization still require the original.
 
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.
 
