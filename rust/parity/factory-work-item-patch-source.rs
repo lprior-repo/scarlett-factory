@@ -8,6 +8,7 @@ use super::factory_work_item_wire::owns_provider_key;
 
 #[derive(Default)]
 struct SourcePatch {
+    url: Option<Option<String>>,
     key: Option<Option<String>>,
     state: Option<Option<String>>,
     labels: Option<Vec<String>>,
@@ -29,6 +30,7 @@ impl MetadataPatch {
     ) -> Result<bool, sqlx::Error> {
         let patch = self.source;
         if patch.key.is_none()
+            && patch.url.is_none()
             && patch.state.is_none()
             && patch.labels.is_none()
             && patch.author.is_none()
@@ -42,6 +44,7 @@ impl MetadataPatch {
              state = CASE WHEN $4 THEN $5 ELSE state END, \
              labels = COALESCE($6, labels), \
              author = CASE WHEN $7 THEN $8 ELSE author END, \
+             url = CASE WHEN $11 THEN $12 ELSE url END, \
              metadata = CASE WHEN NOT $9 THEN metadata WHEN $10::jsonb IS NULL THEN NULL \
                  ELSE COALESCE(metadata, '{}'::jsonb) || $10::jsonb END, \
              revision = revision + 1, \
@@ -59,6 +62,8 @@ impl MetadataPatch {
         .bind(patch.author.flatten())
         .bind(patch.metadata.is_some())
         .bind(patch.metadata.filter(|value| !value.is_null()))
+        .bind(patch.url.is_some())
+        .bind(patch.url.flatten())
         .fetch_one(conn)
         .await?;
         Ok(true)
@@ -77,6 +82,26 @@ enum Provider {
 }
 
 pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<MetadataPatch> {
+    let url = source["url"].as_str();
+    plan_edit(board, source, Some(incoming), url, url)
+}
+
+pub(super) fn plan_reuse(
+    board: &Value,
+    source: &Value,
+    incoming: Option<&Value>,
+    url: Option<&str>,
+) -> Option<MetadataPatch> {
+    plan_edit(board, source, incoming, text(source.get("url")), url)
+}
+
+fn plan_edit(
+    board: &Value,
+    source: &Value,
+    incoming: Option<&Value>,
+    before_url: Option<&str>,
+    after_url: Option<&str>,
+) -> Option<MetadataPatch> {
     let integration = source["integration_id"].as_str()?;
     let kind = source["source_type"].as_str()?;
     let provider = match (integration, kind) {
@@ -88,40 +113,50 @@ pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<Me
         ("incidentio", _) => Provider::IncidentIo,
         _ => Provider::Custom,
     };
-    let url = source["url"].as_str();
     let mut joined = board["metadata"].as_object().cloned().unwrap_or_default();
     if let Some(raw) = source["metadata"].as_object() {
         joined.extend(raw.iter().map(|(key, value)| (key.clone(), value.clone())));
     }
     let owns = |key: &str| owns_provider_key(integration, kind, key);
-    let mut patch = SourcePatch::default();
-    let next = if incoming.is_null() {
-        if joined.keys().any(|key| owns(key)) {
-            patch.metadata = Some(Value::Null);
+    let mut patch = SourcePatch {
+        url: (before_url != after_url).then(|| after_url.map(str::to_owned)),
+        ..SourcePatch::default()
+    };
+    let next = match incoming {
+        Some(Value::Null) => {
+            if joined.keys().any(|key| owns(key)) {
+                patch.metadata = Some(Value::Null);
+            }
+            None
         }
-        None
-    } else {
-        let incoming = incoming.as_object()?;
-        let raw_changes: Map<_, _> = incoming
-            .iter()
-            .filter(|(key, value)| owns(key) && json_changed(joined.get(*key), Some(*value)))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        if !raw_changes.is_empty() {
-            patch.metadata = Some(Value::Object(raw_changes));
-        }
-        let mut next = joined.clone();
-        next.extend(
-            incoming
+        Some(Value::Object(incoming)) => {
+            let raw_changes: Map<_, _> = incoming
                 .iter()
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
-        Some(next)
+                .filter(|(key, value)| owns(key) && json_changed(joined.get(*key), Some(*value)))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            if !raw_changes.is_empty() {
+                patch.metadata = Some(Value::Object(raw_changes));
+            }
+            let mut next = joined.clone();
+            next.extend(
+                incoming
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone())),
+            );
+            Some(next)
+        }
+        None => None,
+        _ => return None,
     };
     let empty = Map::new();
-    let after = next.as_ref().unwrap_or(&empty);
-    let before_key = provider.key(kind, url, &joined);
-    let after_key = provider.key(kind, url, after);
+    let after = if incoming.is_none() {
+        &joined
+    } else {
+        next.as_ref().unwrap_or(&empty)
+    };
+    let before_key = provider.key(kind, before_url, &joined);
+    let after_key = provider.key(kind, after_url, after);
     if before_key != after_key {
         patch.key = Some(after_key);
     }
@@ -136,15 +171,66 @@ pub(super) fn plan(board: &Value, source: &Value, incoming: &Value) -> Option<Me
     if provider.author(&joined) != author {
         patch.author = Some(author.map(str::to_owned));
     }
-    let board = next.map_or(Value::Null, |mut metadata| {
-        // `splitCardMetadata` assigns into ordinary JS objects; __proto__ is not an own key.
-        metadata.retain(|key, _| key != "__proto__" && !owns(key));
-        Value::Object(metadata)
-    });
+    let board = if incoming.is_none() {
+        board["metadata"].clone()
+    } else {
+        next.map_or(Value::Null, |mut metadata| {
+            // `splitCardMetadata` assigns into ordinary JS objects; __proto__ is not an own key.
+            metadata.retain(|key, _| key != "__proto__" && !owns(key));
+            Value::Object(metadata)
+        })
+    };
     Some(MetadataPatch {
         board,
         source: patch,
     })
+}
+
+pub(super) struct IssueFacts<'a> {
+    pub(super) key: Option<String>,
+    pub(super) state: Option<&'a str>,
+    pub(super) labels: Vec<&'a str>,
+    pub(super) author: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IssueProvider {
+    GitHub,
+    GitLab,
+}
+
+impl IssueProvider {
+    pub(super) fn parse(integration: &str) -> Option<Self> {
+        match integration {
+            "github" => Some(Self::GitHub),
+            "gitlab" => Some(Self::GitLab),
+            _ => None,
+        }
+    }
+
+    pub(super) fn integration(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+        }
+    }
+
+    pub(super) fn facts<'a>(
+        self,
+        url: Option<&str>,
+        metadata: Option<&'a Map<String, Value>>,
+    ) -> IssueFacts<'a> {
+        let provider = match self {
+            Self::GitHub => Provider::GitHub,
+            Self::GitLab => Provider::GitLab,
+        };
+        IssueFacts {
+            key: provider.key("issue", url, metadata.unwrap_or(&Map::new())),
+            state: metadata.and_then(|map| provider.state(map)),
+            labels: metadata.into_iter().flat_map(labels).collect(),
+            author: metadata.and_then(|map| provider.author(map)),
+        }
+    }
 }
 
 fn labels(metadata: &Map<String, Value>) -> impl Iterator<Item = &str> {

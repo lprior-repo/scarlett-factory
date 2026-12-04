@@ -77,7 +77,7 @@ The 66-key total excludes separately registered routes, including auth, OAuth, p
 
 The [local project creation replay](parity/README.md#local-project-creation) covers the creation response, immediate project and board reads, today's Work phases, and the project's explicit intake order. The [local deletion replay](parity/README.md#local-project-deletion) compares removal of sessionless projects and their intake subscriptions, including a late failure after repository cleanup. Hosted creation and session retirement remain separate.
 
-The [local Work card creation replay](parity/README.md#local-work-card-creation) covers source-less cards filed explicitly into Work Intake, including card numbers, parent links, session ownership, and the durable initial-entry receipt. Automatic placement, source reuse, and other boards still require the original.
+The [local Work card creation replays](parity/README.md#local-work-card-creation) cover explicit Work Intake filing of source-less cards and GitHub/GitLab issues, including repeat issue filing, parent links, session ownership, and the durable initial-entry receipt. Automatic placement, other source types, and other boards still require the original.
 
 The [resting transition replay](parity/README.md#local-resting-work-item-transitions) covers same-board human moves on guarded custom boards, including durable receipts, audit, feed, and no-recipient stage-message recovery. Work/Review transitions, cross-board moves, and live session effects still require the original.
 

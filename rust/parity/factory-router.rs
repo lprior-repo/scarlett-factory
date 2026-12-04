@@ -93,6 +93,7 @@ mod factory_skill_yaml;
 mod factory_stage_message;
 mod factory_starter_counts;
 mod factory_work_item_create_route;
+mod factory_work_item_create_source;
 mod factory_work_item_create_store;
 mod factory_work_item_delete;
 mod factory_work_item_delete_store;

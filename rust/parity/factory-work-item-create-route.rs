@@ -1,4 +1,4 @@
-//! Native filing of source-less work directly into the Work board's Intake phase.
+//! Native filing of local work directly into the Work board's Intake phase.
 
 use std::sync::Arc;
 
@@ -18,7 +18,8 @@ use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_compare::PhaseKind;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_create_store::{Placement, enter_work_intake, file_work_card};
+use super::factory_work_item_create_source::Issue;
+use super::factory_work_item_create_store::{Filing, Placement, enter_work_intake, file_work_card};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, local_mutation_request, native_json};
@@ -108,7 +109,7 @@ pub(super) async fn handle(
         || board.arrival.phase_kinds.get(initial) != Some(&PhaseKind::Resting)
         || input
             .get("externalSource")
-            .is_some_and(|source| !source.is_null())
+            .is_some_and(|source| !source.is_null() && Issue::parse(source).is_none())
     {
         return original::proxy(
             State(original),
@@ -132,9 +133,9 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     }
-    let id = match file_work_card(&storage.pool, LOCAL, LOCAL, &project, input).await {
-        Ok(Placement::Filed(id)) => id,
-        Ok(Placement::LegacyParent) => {
+    let written = match file_work_card(&storage.pool, LOCAL, LOCAL, &project, input).await {
+        Ok(Placement::Written(written)) => written,
+        Ok(Placement::OutsideContract) => {
             return original::proxy(
                 State(original),
                 Request::from_parts(parts, Body::from(bytes)),
@@ -154,6 +155,21 @@ pub(super) async fn handle(
         return internal(failure, headers);
     }
     feed.touch(&project);
+    let id = match written {
+        Filing::New(id) => id,
+        Filing::Reused { item, fields } => {
+            audit(
+                &storage.pool,
+                &project,
+                &item,
+                "factory.work_item.updated",
+                json!({"fields":fields}),
+                headers,
+            )
+            .await;
+            return native_json(StatusCode::OK, json!({"workItem":item}), headers);
+        }
+    };
     let item = match enter_work_intake(&storage.pool, LOCAL, &project, &id).await {
         Ok(Some(item)) => item,
         Ok(None) => {
@@ -165,7 +181,15 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     };
-    audit(&storage.pool, &project, &item, headers).await;
+    audit(
+        &storage.pool,
+        &project,
+        &item,
+        "factory.work_item.created",
+        json!({"externalSource":item["externalSource"], "stages":item["stages"]}),
+        headers,
+    )
+    .await;
     native_json(StatusCode::OK, json!({"workItem":item}), headers)
 }
 
@@ -177,14 +201,21 @@ async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Erro
     scoped_project_exists(&mut connection, LOCAL, project).await
 }
 
-async fn audit(pool: &PgPool, project: &str, item: &Value, headers: &HeaderMap) {
+async fn audit(
+    pool: &PgPool,
+    project: &str,
+    item: &Value,
+    action: &str,
+    metadata: Value,
+    headers: &HeaderMap,
+) {
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
         project,
-        action: "factory.work_item.created",
+        action,
         targets: json!([{"type":"work_item", "id":item["id"], "name":item["title"]}]),
-        metadata: json!({"externalSource": item["externalSource"], "stages": item["stages"]}),
+        metadata,
     };
     if let Err(failure) = factory_audit_write::record(pool, event, headers).await {
         eprintln!("Native work-item creation audit failed: {failure}");
