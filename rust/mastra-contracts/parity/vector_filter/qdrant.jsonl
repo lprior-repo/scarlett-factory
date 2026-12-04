@@ -1,0 +1,30 @@
+{"fn":"translate","args":[0],"ok":{"match":{"value":0}},"post":true}
+{"fn":"translate","args":["x"],"ok":{"match":{"value":"x"}},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"must":[{"key":"a","match":{"value":"b"}}]},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[true],"ok":{"match":{"value":true}},"post":true}
+{"fn":"translate","args":[[]],"ok":[],"post":true}
+{"fn":"translate","args":[["a",1]],"ok":{"match":{"any":["a",1]}},"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":{"must":[{"key":"a.b","match":{"value":"c"}}]},"post":true}
+{"fn":"translate","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":{"must":[{"key":"2","match":{"value":4}},{"key":"10","match":{"value":3}},{"key":"zebra","match":{"value":1}},{"key":"apple","match":{"value":2}},{"key":"é","match":{"value":5}},{"key":"Apple","match":{"value":6}}]},"post":true}
+{"fn":"translate","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":{"must":[{"key":"n","match":{"value":9007199254740992}},{"key":"f","match":{"value":1e+21}},{"key":"t","match":{"value":0.1}},{"key":"neg","match":{"value":-7}}]},"post":true}
+{"fn":"translate","args":[[3,1,2]],"ok":{"match":{"any":[3,1,2]}},"post":true}
+{"fn":"translate","args":[{"age":{"$gt":18,"$lt":65},"active":true}],"ok":{"must":[{"key":"age","range":{"gt":18,"lt":65}},{"key":"active","match":{"value":true}}]},"post":true}
+{"fn":"translate","args":[{"$and":[{"status":"ready"},{"$or":[{"score":{"$gte":4}},{"score":{"$eq":null}}]}]}],"ok":{"must":[{"key":"status","match":{"value":"ready"}},{"should":[{"key":"score","range":{"gte":4}},{"is_null":{"key":"score"}}]}]},"post":true}
+{"fn":"translate","args":[{"tags":{"$in":["a","b"],"$nin":["c"],"$all":["x","y"]}}],"ok":{"must":[{"must_not":[{"key":"tags","match":{"any":["c"]}}]},{"key":"tags","match":{"value":"x"}},{"key":"tags","match":{"value":"y"}},{"key":"tags","match":{"any":["a","b"]}}]},"post":true}
+{"fn":"translate","args":[{"labels":[]}],"ok":{"must":[{"is_empty":{"key":"labels"}}]},"post":true}
+{"fn":"translate","args":[{"metadata":{"$nested":{"key":"name","filter":{"$eq":"alpha"}}}}],"ok":{"must":[{"nested":{"key":"metadata","filter":{"must":[{"key":"key","match":{"value":"name"}},{"key":"filter","match":{"value":"alpha"}}]}}}]},"post":true}
+{"fn":"translate","args":[{"$hasId":["p1","p2"]}],"ok":{"must":[{"has_id":["p1","p2"]}]},"post":true}
+{"fn":"translate","args":[{"geo":{"$geo":{"type":"radius","center":{"lat":10,"lon":20},"radius":500}}}],"ok":{"must":[{"key":"geo","geo_radius":{"center":{"lat":10,"lon":20},"radius":500}}]},"post":true}
+{"fn":"translate","args":[{"createdAt":{"$datetime":{"range":{"gte":"2024-01-01T00:00:00Z","lt":"2025-01-01T00:00:00Z"}}}}],"ok":{"must":[{"key":"createdAt","range":{"gte":"2024-01-01T00:00:00Z","lt":"2025-01-01T00:00:00Z"}}]},"post":true}
+{"fn":"translate","args":[{"items":{"$count":{"$gte":3}}}],"ok":{"must":[{"key":"items","values_count":{"gte":3}}]},"post":true}
+{"fn":"translate","args":[{"deleted":{"$null":true},"empty":{"$empty":true},"vector":{"$hasVector":true}}],"error":"Logical operator $hasVector cannot be used at field level: vector.$hasVector","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$nor":[{"x":1}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$regex":"^a"}}],"ok":{"must":[{"key":"x","match":{"text":"^a"}}]},"post":true}
+{"fn":"translate","args":[{"x":{"$not":{"$gt":3}}}],"ok":{"must":[{"must_not":[{"key":"x","range":{"gt":3}}]}]},"post":true}
+{"fn":"translate","args":[{"$hasId":"x","age":{"$gte":4}}],"ok":{"must":[{"has_id":["x"]},{"key":"age","range":{"gte":4}}]},"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{"x":{"$geo":{"type":"invalid"}}}],"error":"Unsupported geo filter type: invalid","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$not":{}}}],"error":"$not operator cannot be empty","error_type":"Error","post":true}

@@ -1,0 +1,19 @@
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"literal":"x","number":3,"truth":true,"nil":null}],"ok":{"literal":"x","number":3,"truth":true,"nil":null},"post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gt":18}},{"$or":[{"tags":{"$in":["a","b"]}},{"active":false}]}]}],"ok":{"$and":[{"age":{"$gt":18}},{"$or":[{"tags":{"$in":["a","b"]}},{"active":false}]}]},"post":true}
+{"fn":"translate","args":[{"tags":{"$all":[1,"x",null],"$nin":[]},"count":{"$size":4},"name":{"$regex":"^ab"}}],"ok":{"tags":{"$all":[1,"x",null],"$nin":[]},"count":{"$size":4},"name":{"$regex":"^ab"}},"post":true}
+{"fn":"translate","args":[{"field":{"$not":{"$eq":0}},"$not":{"field":"value"}}],"ok":{"field":{"$not":{"$eq":0}},"$not":{"field":"value"}},"post":true}
+{"fn":"translate","args":[{"user":{"profile":{"age":{"$gte":21},"prefs":{}},"active":true}}],"ok":{"user":{"profile":{"age":{"$gte":21},"prefs":{}},"active":true}},"post":true}
+{"fn":"translate","args":[{"$unknown":[{"field":"x"}],"field":{"$unknown":"y"}}],"error":"Unsupported operator: $unknown, Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$exists":"yes"}}],"error":"Value for $exists operator must be a boolean","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$in":"not-array"}}],"error":"Value for array operator $in must be an array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$not":{}}],"error":"$not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":{"field":"x"}}],"error":"Value for logical operator $and must be an array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$eq":2,"$gt":3,"$bogus":4}],"error":"Invalid top-level operator: $eq, Invalid top-level operator: $gt, Unsupported operator: $bogus","error_type":"Error","post":true}
+{"fn":"translate","args":[{"z":1,"$or":[{"b":2}],"a":3}],"ok":{"z":1,"$or":[{"b":2}],"a":3},"post":true}
+{"fn":"translate","args":[[1,"x",{"$size":2}]],"error":"Invalid top-level operator: $size","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$elemMatch":{"$gt":5}}}],"ok":{"field":{"$elemMatch":{"$gt":5}}},"post":true}
+{"fn":"translate","args":[{"field":{"$size":-1}}],"error":"Value for $size operator must be a non-negative integer","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$regex":3}}],"error":"Value for $regex operator must be a RegExp or string","error_type":"Error","post":true}

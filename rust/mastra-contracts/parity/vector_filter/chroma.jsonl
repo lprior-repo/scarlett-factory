@@ -1,0 +1,24 @@
+{"fn":"translate","args":[0],"ok":0,"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":{"a.b":"c"},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"a":"b"},"post":true}
+{"fn":"translate","args":[["a",1]],"ok":{"$in":["a",1]},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":["x"],"ok":"x","post":true}
+{"fn":"translate","args":[true],"ok":true,"post":true}
+{"fn":"translate","args":[[]],"ok":[],"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"age":{"$gt":18,"$lt":65}}],"ok":{"$and":[{"age":{"$gt":18}},{"age":{"$lt":65}}]},"post":true}
+{"fn":"translate","args":[{"name":{"$eq":"Ada"},"active":true}],"ok":{"$and":[{"name":{"$eq":"Ada"}},{"active":true}]},"post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gte":21}},{"$or":[{"city":"Oslo"},{"city":"Rome"}]}]}],"ok":{"$and":[{"age":{"$gte":21}},{"$or":[{"city":"Oslo"},{"city":"Rome"}]}]},"post":true}
+{"fn":"translate","args":[{"profile":{"address":{"zip":"12345"}}}],"ok":{"profile.address.zip":"12345"},"post":true}
+{"fn":"translate","args":[{"tags":["a","b"]}],"ok":{"tags":{"$in":["a","b"]}},"post":true}
+{"fn":"translate","args":[{"score":{"$in":[]}}],"ok":{"score":{"$in":[]}},"post":true}
+{"fn":"translate","args":[{"field":{"$regex":"x"}}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$nor":[{"field":"x"}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$gt":4}],"error":"Invalid top-level operator: $gt","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$and":[{"$eq":"x"}]}}],"error":"Logical operator $and cannot be used at field level: field.$and","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":1,"b":2,"c":3}],"ok":{"$and":[{"a":1},{"b":2},{"c":3}]},"post":true}

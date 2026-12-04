@@ -1,0 +1,34 @@
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"score":{"$gt":2,"$lte":9}}],"ok":["And",[["score","Gt",2],["score","Lte",9]]],"post":true}
+{"fn":"translate","args":[{"$or":[{"name":"Ada"},{"age":{"$gte":40}}]}],"ok":["Or",[["name","Eq","Ada"],["age","Gte",40]]],"post":true}
+{"fn":"translate","args":[{"name":"Ada","age":{"$gt":20}}],"ok":["And",[["name","Eq","Ada"],["age","Gt",20]]],"post":true}
+{"fn":"translate","args":[{"labels":["red",null,4,true]}],"ok":["And",[["labels","In",["red",null,4,true]]]],"post":true}
+{"fn":"translate","args":[{"labels":{"$nin":["x","y"]}}],"ok":["And",[["labels","NotIn",["x","y"]]]],"post":true}
+{"fn":"translate","args":[{"labels":{"$all":["red",2]}}],"ok":["And",[["labels","In",["red"]],["labels","In",[2]]]],"post":true}
+{"fn":"translate","args":[{"metadata":{"team":"research","active":true}}],"ok":["And",[["metadata.team","Eq","research"],["metadata.active","Eq",true]]],"post":true}
+{"fn":"translate","args":[{"$and":[{"a":1},{"b":{"$exists":false}}]}],"ok":["And",[["a","Eq",1],["b","Eq",null]]],"post":true}
+{"fn":"translate","args":[{"a":1,"$or":[{"b":2},{"c":3}]}],"ok":["And",[["a","Eq",1],["Or",[["b","Eq",2],["c","Eq",3]]]]],"post":true}
+{"fn":"translate","args":[{"$or":[{"b":2},{"a":1}],"c":3}],"ok":["And",[["Or",[["b","Eq",2],["a","Eq",1]]],["c","Eq",3]]],"post":true}
+{"fn":"translate","args":[{"$nor":[{"a":1}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$not":{"a":1}}],"error":"Unsupported operator: $not","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$regex":"x"}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":{"$elemMatch":{"$eq":2}}}],"error":"Unsupported operator: $elemMatch","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":{"$options":"i"}}],"error":"Unsupported operator: $options","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":{"$exists":0}}],"ok":["And",[["a","Eq",null]]],"post":true}
+{"fn":"translate","args":[{"a":{"$exists":"yes"}}],"ok":["And",[["a","NotEq",null]]],"post":true}
+{"fn":"translate","args":[{"a":{"$all":[]}}],"error":"$all operator requires a non-empty array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":{"$unknown":1}}],"error":"Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":{"$gt":1,"z":2}}],"ok":["And",[["a.$gt","Eq",1],["a.z","Eq",2]]],"post":true}
+{"fn":"translate","args":[{"a":{"x":1,"y":2}}],"ok":["And",[["a.x","Eq",1],["a.y","Eq",2]]],"post":true}
+{"fn":"translate","args":[{"$and":[]}],"ok":["And",[]],"post":true}
+{"fn":"translate","args":[{"$and":{}}],"error":"Logical operator $and requires an array of conditions","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":[1]}],"error":"Invalid condition for logical operator $and","error_type":"Error","post":true}
+{"fn":"translate","args":[[1,2]],"error":"Direct array values not valid in this context for Turbopuffer","error_type":"Error","post":true}
+{"fn":"translate","args":[1],"ok":["And",[]],"post":true}
+{"fn":"translate","args":["x"],"error":"Direct primitive values not valid in this context for Turbopuffer","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":[]}],"ok":["And",[["a","In",[]]]],"post":true}
+{"fn":"translate","args":[{"a":{}}],"error":"Unsupported filter format for field: a","error_type":"Error","post":true}
+{"fn":"translate","args":[{"a":null}],"ok":["And",[["a","Eq",null]]],"post":true}
+{"fn":"translate","args":[{"1":3,"2":2,"z":1,"a":4}],"ok":["And",[["1","Eq",3],["2","Eq",2],["z","Eq",1],["a","Eq",4]]],"post":true}

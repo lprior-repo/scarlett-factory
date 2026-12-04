@@ -1,0 +1,34 @@
+{"fn":"translate","args":[0],"ok":0,"post":true}
+{"fn":"translate","args":["x"],"ok":"x","post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"a":"b"},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[true],"ok":true,"post":true}
+{"fn":"translate","args":[[]],"ok":[],"post":true}
+{"fn":"translate","args":[["a",1]],"ok":["a",1],"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":{"a":{"b":"c"}},"post":true}
+{"fn":"translate","args":[{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6}],"ok":{"2":4,"10":3,"zebra":1,"apple":2,"é":5,"Apple":6},"post":true}
+{"fn":"translate","args":[{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7}],"ok":{"n":9007199254740992,"f":1e+21,"t":0.1,"neg":-7},"post":true}
+{"fn":"translate","args":[[3,1,2]],"ok":[3,1,2],"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[[]],"ok":[],"post":true}
+{"fn":"translate","args":[0],"ok":0,"post":true}
+{"fn":"translate","args":["field"],"ok":"field","post":true}
+{"fn":"translate","args":[{"age":{"$gte":0,"$lt":42,"$ne":null},"scores":{"$in":[0,2,"x"],"$nin":[false]},"tags":{"$all":["a","b"]},"flags":{"$exists":true},"length":{"$size":3}}],"ok":{"age":{"$gte":0,"$lt":42,"$ne":null},"scores":{"$in":[0,2,"x"],"$nin":[false]},"tags":{"$all":["a","b"]},"flags":{"$exists":true},"length":{"$size":3}},"post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gt":18}},{"name":{"$eq":"Ada"}}],"$or":[{"active":true},{"score":{"$lte":9}}]}],"ok":{"$and":[{"age":{"$gt":18}},{"name":{"$eq":"Ada"}}],"$or":[{"active":true},{"score":{"$lte":9}}]},"post":true}
+{"fn":"translate","args":[{"$not":{"deleted":{"$eq":false}}}],"ok":{"$not":{"deleted":{"$eq":false}}},"post":true}
+{"fn":"translate","args":[{"profile":{"location":{"city":{"$eq":"Oslo"}}}}],"ok":{"profile":{"location":{"city":{"$eq":"Oslo"}}}},"post":true}
+{"fn":"translate","args":[{"items":{"$elemMatch":{"qty":{"$gt":1}}}}],"error":"Unsupported operator: $elemMatch","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$nor":[{"x":1}]}],"error":"Unsupported operator: $nor","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$regex":"x"}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$regex":"x"}}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$unknown":1}}],"error":"Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$and":[{"$eq":1}]}}],"error":"Logical operator $and cannot be used at field level: x.$and","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$eq":1}],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$not":[]}}],"error":"$not operator requires an object","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$not":{}}}],"error":"$not operator cannot be empty","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$size":[1,{"a":{"$eq":2}}]}}],"ok":{"x":{"$size":[1,{"a":{"$eq":2}}]}},"post":true}
+{"fn":"translate","args":[{"2":{"$eq":2},"10":true,"z":1,"a":{"$in":[1]},"$and":[{"q":1}]}],"ok":{"2":{"$eq":2},"10":true,"z":1,"a":{"$in":[1]},"$and":[{"q":1}]},"post":true}
+{"fn":"translate","args":[{"x":{"$in":{"nested":{"$eq":0}}}}],"ok":{"x":{"$in":{"nested":{"$eq":0}}}},"post":true}
