@@ -251,16 +251,7 @@ pub(super) async fn run_rejection(
                 message: "The existing session repository is not linked to this Factory.".into(),
             })
         }
-        Resolution::Resolved(link) if link.id != bound_link => link
-            .slug
-            .as_deref()
-            .filter(|slug| !card.repository_chosen_by_run(slug))
-            .map(|slug| RunRejection {
-                code: "repository_mismatch",
-                message: format!(
-                    "This run session is bound to a different repository than {slug}."
-                ),
-            }),
+        Resolution::Resolved(link) => card.bound_link_rejection(bound_link, link),
         _ => None,
     })
 }
@@ -286,6 +277,19 @@ impl Card {
                 .and_then(|choice| choice.get("slug"))
                 .and_then(Value::as_str)
                 == Some(slug)
+    }
+
+    fn bound_link_rejection(&self, bound_link: &str, target: &Link) -> Option<RunRejection> {
+        target
+            .slug
+            .as_deref()
+            .filter(|slug| target.id != bound_link && !self.repository_chosen_by_run(slug))
+            .map(|slug| RunRejection {
+                code: "repository_mismatch",
+                message: format!(
+                    "This run session is bound to a different repository than {slug}."
+                ),
+            })
     }
 }
 
@@ -505,7 +509,46 @@ fn unlinked(hint: impl Into<Value>) -> Read {
 
 #[cfg(test)]
 mod tests {
-    use super::repository_name_from_url;
+    use super::{Card, Link, repository_name_from_url};
+    use serde_json::json;
+
+    #[test]
+    fn existing_session_keeps_its_link_for_a_repository_chosen_by_a_run() {
+        let beta = Link {
+            integration_id: "github".into(),
+            owned_connection: true,
+            id: "beta-link".into(),
+            external_id: Some("5002".into()),
+            slug: Some("acme/beta".into()),
+            in_environment: true,
+            position: 2,
+            created_ms: 0,
+        };
+        let mut card = Card {
+            joined: true,
+            repository: Some(json!("acme/beta")),
+            repository_choice: Some(json!({"slug":"acme/beta"})),
+            source_metadata: None,
+            source_url: None,
+        };
+
+        // An existing session on alpha can keep working on a card that another
+        // run chose to file under beta.
+        assert!(card.bound_link_rejection("alpha-link", &beta).is_none());
+
+        // A stale choice for a different repository does not grant that exception.
+        card.repository_choice = Some(json!({"slug":"acme/gamma"}));
+        let rejection = card.bound_link_rejection("alpha-link", &beta);
+        assert_eq!(
+            rejection.as_ref().map(|v| v.code),
+            Some("repository_mismatch")
+        );
+        assert_eq!(
+            rejection.as_ref().map(|v| v.message.as_str()),
+            Some("This run session is bound to a different repository than acme/beta.")
+        );
+        assert!(card.bound_link_rejection("beta-link", &beta).is_none());
+    }
 
     #[test]
     fn provider_item_urls_preserve_repository_paths() {
