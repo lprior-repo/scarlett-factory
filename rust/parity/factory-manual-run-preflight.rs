@@ -12,6 +12,7 @@ use crate::original::{self, Original};
 
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
+use super::factory_session_repository::{self, RunRejection};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, local_mutation_request, native_json};
@@ -21,9 +22,10 @@ const BODY_LIMIT: usize = 4_718_592;
 
 // A session ID selects the provider before project links do. Only the
 // connection's provider is checked during lookup; membership comes afterward.
-const SOURCE_REFUSAL: &str = "
+const SOURCE_CHECK: &str = "
     WITH session AS (
         SELECT s.org_id, s.user_id, c.factory_project_id,
+            c.integration_id, r.id::text AS link,
             EXISTS (SELECT 1 FROM source_control_installations i
                 WHERE i.id::text = c.installation_id AND i.org_id = $1
                     AND i.integration_id = c.integration_id)
@@ -51,7 +53,15 @@ const SOURCE_REFUSAL: &str = "
         WHERE c.factory_project_id = $2
             AND (c.integration_id = 'github' OR c.integration_id = ANY($4::text[]))
             AND EXISTS (SELECT 1 FROM factory_project_repositories r WHERE r.connection_id = c.id::text)
-    ) END";
+    ) END AS refusal,
+    (SELECT integration_id FROM session) AS provider, (SELECT link FROM session) AS link";
+
+#[derive(sqlx::FromRow)]
+struct SourceCheck {
+    refusal: Option<String>,
+    provider: Option<String>,
+    link: Option<String>,
+}
 
 pub(super) async fn handle(
     State(original): State<Original>,
@@ -99,29 +109,31 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    let Some(session) = parse_source_session_id(&body) else {
+    let Some((session, card, input)) = parse_start(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_factory_start",
             &parts.headers,
         );
     };
-    let refusal = sqlx::query_scalar::<_, Option<String>>(SOURCE_REFUSAL)
-        .bind(LOCAL)
-        .bind(project)
-        .bind(session)
-        .bind(storage.integrations)
-        .fetch_one(&storage.pool)
-        .await;
-    match refusal {
-        Ok(Some(message)) => {
+    match check_repository(
+        &storage.pool,
+        &project,
+        session,
+        card,
+        input,
+        storage.integrations,
+    )
+    .await
+    {
+        Ok(Some((status, rejection))) => {
             return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"internal_error","message":message}),
+                status,
+                json!({"error":rejection.code,"message":rejection.message}),
                 &parts.headers,
             );
         }
-        Err(failure) => eprintln!("Native run start source session lookup failed: {failure}"),
+        Err(failure) => eprintln!("Native run start repository lookup failed: {failure}"),
         Ok(None) => {}
     }
     original::proxy(
@@ -129,6 +141,46 @@ pub(super) async fn handle(
         Request::from_parts(parts, Body::from(bytes)),
     )
     .await
+}
+
+async fn check_repository(
+    pool: &PgPool,
+    project: &str,
+    session: &str,
+    card: &str,
+    mut input: serde_json::Map<String, Value>,
+    integrations: &[&str],
+) -> Result<Option<(StatusCode, RunRejection)>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(session)
+        .bind(integrations)
+        .fetch_one(&mut *conn)
+        .await?;
+    if let Some(message) = source.refusal {
+        return Ok(Some((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            RunRejection {
+                code: "internal_error",
+                message,
+            },
+        )));
+    }
+    let (Some(provider), Some(link)) = (source.provider, source.link) else {
+        return Ok(None);
+    };
+    Ok(factory_session_repository::run_rejection(
+        &mut conn,
+        project,
+        &provider,
+        &link,
+        card,
+        input.remove("metadata"),
+    )
+    .await?
+    .map(|rejection| (StatusCode::CONFLICT, rejection)))
 }
 
 async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
@@ -139,15 +191,14 @@ async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Erro
     scoped_project_exists(&mut connection, LOCAL, project).await
 }
 
-fn parse_source_session_id(body: &Value) -> Option<&str> {
+fn parse_start(body: &Value) -> Option<(&str, &str, serde_json::Map<String, Value>)> {
     let session = trimmed_uuid(body.get("sessionId")?)?;
     bounded_trimmed(body.get("threadTitle")?, 512)?;
     trimmed_uuid(body.get("kickoffKey")?)?;
     let work_item = body.get("workItem")?;
-    trimmed_uuid(work_item.get("id")?)?;
+    let card = trimmed_uuid(work_item.get("id")?)?;
     bounded_trimmed(work_item.get("role")?, 32)?;
-    parse_create(work_item.get("input")?)?;
-    Some(session)
+    Some((session, card, parse_create(work_item.get("input")?)?))
 }
 
 fn trimmed_uuid(value: &Value) -> Option<&str> {

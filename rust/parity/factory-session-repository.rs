@@ -24,6 +24,7 @@ const PROJECT_EXISTS: &str =
 // first origin (or first attached source if there is no origin) owns the signal.
 const CARD: &str = "\
     SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
+           b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
            s.metadata::jsonb AS source_metadata, s.url AS source_url
     FROM factory_board_items b
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id
@@ -33,7 +34,8 @@ const CARD: &str = "\
         WHERE work_item_id = w.id::text
         ORDER BY (role IS NOT DISTINCT FROM 'attached'), created_at, id LIMIT 1
     ) s ON true
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid";
+    WHERE b.org_id = $1 AND ($2::text IS NULL OR b.factory_project_id = $2)
+        AND b.id = $3::uuid";
 
 // Provider selection counts links on owned connections even if their repository
 // row is missing. The environment fallback uses all connections the provider
@@ -58,6 +60,7 @@ const LINKS: &str = "\
 struct Card {
     joined: bool,
     repository: Option<Value>,
+    repository_choice: Option<Value>,
     source_metadata: Option<Value>,
     source_url: Option<String>,
 }
@@ -181,33 +184,140 @@ async fn read(
             }),
         ));
     }
-    resolve(&mut conn, &card_row, &links, provider).await
+    Ok(
+        match resolve(&mut conn, &card_row, &links, provider).await? {
+            Resolution::Resolved(link) => resolved(link),
+            Resolution::Unlinked(hint) => unlinked(hint),
+            Resolution::Ambiguous => environment(&links, provider),
+            Resolution::Delegate => Read::Delegate,
+        },
+    )
 }
 
-async fn resolve(
+pub(super) struct RunRejection {
+    pub(super) code: &'static str,
+    pub(super) message: String,
+}
+
+// A manually started run is already filed under a source session. Unlike the
+// picker, ambiguity keeps that link rather than choosing the environment's first.
+pub(super) async fn run_rejection(
+    conn: &mut PgConnection,
+    project: &str,
+    provider: &str,
+    bound_link: &str,
+    card_id: &str,
+    new_card_metadata: Option<Value>,
+) -> Result<Option<RunRejection>, sqlx::Error> {
+    let card = sqlx::query_as::<_, Card>(CARD)
+        .bind(LOCAL)
+        .bind(None::<&str>)
+        .bind(card_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let card = match card {
+        Some(card) if card.joined => card,
+        Some(_) => return Ok(None),
+        None if needs_legacy_card(conn, LOCAL, card_id).await? => return Ok(None),
+        None => Card {
+            joined: false,
+            repository: None,
+            repository_choice: None,
+            source_metadata: new_card_metadata,
+            source_url: None,
+        },
+    };
+    let links = sqlx::query_as::<_, Link>(LINKS)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(&[provider][..])
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(match resolve(conn, &card, &links, provider).await? {
+        Resolution::Unlinked(message) => Some(RunRejection {
+            code: "repository_unlinked",
+            message,
+        }),
+        Resolution::Ambiguous
+            if !links.iter().any(|link| {
+                link.id == bound_link
+                    && link.integration_id == provider
+                    && link.owned_connection
+                    && link.slug.is_some()
+            }) =>
+        {
+            Some(RunRejection {
+                code: "repository_unlinked",
+                message: "The existing session repository is not linked to this Factory.".into(),
+            })
+        }
+        Resolution::Resolved(link) if link.id != bound_link => link
+            .slug
+            .as_deref()
+            .filter(|slug| !card.repository_chosen_by_run(slug))
+            .map(|slug| RunRejection {
+                code: "repository_mismatch",
+                message: format!(
+                    "This run session is bound to a different repository than {slug}."
+                ),
+            }),
+        _ => None,
+    })
+}
+
+impl Card {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.source_metadata
+            .as_ref()
+            .and_then(|value| value.get(key))
+    }
+
+    fn repository(&self) -> Option<&str> {
+        self.field("repository")
+            .or(self.repository.as_ref())
+            .and_then(Value::as_str)
+    }
+
+    fn repository_chosen_by_run(&self, slug: &str) -> bool {
+        self.repository() == Some(slug)
+            && self
+                .field("repositoryChoice")
+                .or(self.repository_choice.as_ref())
+                .and_then(|choice| choice.get("slug"))
+                .and_then(Value::as_str)
+                == Some(slug)
+    }
+}
+
+enum Resolution<'a> {
+    Resolved(&'a Link),
+    Unlinked(String),
+    Ambiguous,
+    Delegate,
+}
+
+async fn resolve<'a>(
     conn: &mut PgConnection,
     card: &Card,
-    links: &[Link],
+    links: &'a [Link],
     integration: &str,
-) -> Result<Read, sqlx::Error> {
+) -> Result<Resolution<'a>, sqlx::Error> {
     let (key, other_key, other_label) = match integration {
         "github" => ("githubRepositoryId", "gitlabProjectId", "GitLab"),
         "gitlab" => ("gitlabProjectId", "githubRepositoryId", "GitHub"),
-        _ => return Ok(Read::Delegate),
+        _ => return Ok(Resolution::Delegate),
     };
-    let source = card.source_metadata.as_ref();
-    let field = |key| source.and_then(|value| value.get(key));
     let repositories = links.iter().filter(|link| {
         link.integration_id == integration && link.owned_connection && link.slug.is_some()
     });
-    let external = match field(key) {
+    let external = match card.field(key) {
         None | Some(Value::Null) => None,
         Some(Value::String(id)) => Some(Cow::Borrowed(id.as_str())),
         Some(Value::Number(id)) => id
             .as_f64()
             .map(|number| Cow::Owned(ryu_js::Buffer::new().format(number).to_owned())),
         Some(Value::Bool(value)) => Some(Cow::Borrowed(if *value { "true" } else { "false" })),
-        Some(_) => return Ok(Read::Delegate),
+        Some(_) => return Ok(Resolution::Delegate),
     };
     if let Some(external) = external.as_deref() {
         if let Some(link) = pick_link(
@@ -217,22 +327,18 @@ async fn resolve(
         )
         .only()
         {
-            return Ok(resolved(link));
+            return Ok(Resolution::Resolved(link));
         }
-    } else if field(other_key).is_some_and(|value| !value.is_null()) {
-        return Ok(unlinked(format!(
+    } else if card.field(other_key).is_some_and(|value| !value.is_null()) {
+        return Ok(Resolution::Unlinked(format!(
             "This card comes from {other_label}, and no {other_label} repository is linked to this Factory."
         )));
     }
-    if let Some(slug) = field("repository")
-        .or(card.repository.as_ref())
-        .and_then(Value::as_str)
-        .filter(|slug| !slug.is_empty())
-    {
+    if let Some(slug) = card.repository().filter(|slug| !slug.is_empty()) {
         return Ok(match_slug(repositories, slug, "Repository"));
     }
     if let Some(external) = external {
-        return Ok(unlinked(
+        return Ok(Resolution::Unlinked(
             match card
                 .source_url
                 .as_deref()
@@ -245,7 +351,8 @@ async fn resolve(
             },
         ));
     }
-    if let Some(project) = field("linearProjectId")
+    if let Some(project) = card
+        .field("linearProjectId")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
     {
@@ -263,23 +370,29 @@ async fn resolve(
                 return Ok(match_slug(repositories, &slug, "Mapped repository"));
             }
             None | Some(Value::String(_) | Value::Null | Value::Bool(false)) => {}
-            Some(_) => return Ok(Read::Delegate),
+            Some(_) => return Ok(Resolution::Delegate),
         }
     }
     let Some(first) = repositories.clone().next() else {
-        return Ok(unlinked(
-            "This Factory has no linked source-control repositories.",
+        return Ok(Resolution::Unlinked(
+            "This Factory has no linked source-control repositories.".into(),
         ));
     };
     if repositories.clone().all(|link| link.slug == first.slug) {
         return Ok(pick_link(repositories).resolve());
     }
-    Ok(environment(links, integration))
+    Ok(Resolution::Ambiguous)
 }
 
-fn match_slug<'a>(repositories: impl Iterator<Item = &'a Link>, slug: &str, label: &str) -> Read {
+fn match_slug<'a>(
+    repositories: impl Iterator<Item = &'a Link>,
+    slug: &str,
+    label: &str,
+) -> Resolution<'a> {
     match pick_link(repositories.filter(|link| link.slug.as_deref() == Some(slug))) {
-        Pick::Missing => unlinked(format!("{label} {slug} is not linked to this Factory.")),
+        Pick::Missing => {
+            Resolution::Unlinked(format!("{label} {slug} is not linked to this Factory."))
+        }
         pick => pick.resolve(),
     }
 }
@@ -298,8 +411,9 @@ impl<'a> Pick<'a> {
         }
     }
 
-    fn resolve(self) -> Read {
-        self.only().map_or(Read::Delegate, resolved)
+    fn resolve(self) -> Resolution<'a> {
+        self.only()
+            .map_or(Resolution::Delegate, Resolution::Resolved)
     }
 }
 

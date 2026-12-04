@@ -99,7 +99,7 @@ The [decision list](parity/README.md#factory-decision-list), [dismissal](parity/
 
 The [automation-run ingress replay](parity/README.md#factory-automation-run-ingress) compares local enqueue, exact retries and collisions, and persisted decisions and audit records. It does not exercise live skill execution or the separate manual start route.
 
-The [manual run preflight replay](parity/README.md#manual-run-preflight) compares project, request, and source-session refusals before the controller is touched. Preparing an accepted session and starting a run still require the original.
+The [manual run preflight replay](parity/README.md#manual-run-preflight) compares project, request, source-session, and repository refusals before the controller is touched. Preparing an accepted session and starting a run still require the original.
 
 The [local project environment replay](parity/README.md#local-project-environment-settings) covers settings and repository-link changes, including reordered links, stale settings, and rollback when the project write fails. This is separate from sandbox environment variables.
 
