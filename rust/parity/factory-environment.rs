@@ -1,9 +1,11 @@
-//! Read-only projection of Scarlett's LocalFactorySandbox environment.
+//! Project environment storage and projection for Scarlett's local sandbox.
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
-use sqlx::PgPool;
+use serde_json::{Map, Value, json};
+use sqlx::{PgExecutor, PgPool, QueryBuilder};
 
+use super::factory_environment_patch_input::Patch;
+use super::factory_environment_patch_repositories::{self, Outcome as RepositoryOutcome};
 use super::factory_projects::is_uuid;
 
 #[derive(sqlx::FromRow)]
@@ -39,9 +41,23 @@ pub(super) enum Read {
     UseOriginal,
 }
 
-const ENVIRONMENT_SQL: &str = "SELECT id::text, sandbox_settings, sandbox_working_directory, \
-    workspace_setup_command, active_template_id, active_template_heads FROM factory_projects \
-    WHERE id = $2::uuid AND org_id = $1";
+macro_rules! environment_columns {
+    () => {
+        "id::text, sandbox_settings, sandbox_working_directory, \
+         workspace_setup_command, active_template_id, active_template_heads"
+    };
+}
+
+macro_rules! select_environment {
+    ($suffix:literal) => {
+        concat!(
+            "SELECT ",
+            environment_columns!(),
+            " FROM factory_projects WHERE org_id = $1 AND id = $2::uuid",
+            $suffix
+        )
+    };
+}
 
 // Environment links are scoped by the authorized project and configured integration,
 // not by the connection's installation; the linked repository's own installation
@@ -68,7 +84,7 @@ pub(super) async fn get(
     if !is_uuid(id) {
         return Ok(Read::NotFound);
     }
-    let Some(environment) = sqlx::query_as::<_, Environment>(ENVIRONMENT_SQL)
+    let Some(environment) = sqlx::query_as::<_, Environment>(select_environment!(""))
         .bind(org_id)
         .bind(id)
         .fetch_optional(pool)
@@ -83,6 +99,20 @@ pub(super) async fn get(
         // cleanup. Don't hide that side effect by returning a projected empty document.
         Some(_) => return Ok(Read::UseOriginal),
     }
+    Ok(
+        match project_payload(pool, org_id, environment, integrations).await? {
+            Some(body) => Read::Native(body),
+            None => Read::UseOriginal,
+        },
+    )
+}
+
+async fn project_payload<'db>(
+    db: impl PgExecutor<'db>,
+    org_id: &str,
+    environment: Environment,
+    integrations: &[&str],
+) -> Result<Option<Value>, sqlx::Error> {
     let repositories = if integrations.is_empty() {
         Vec::new()
     } else {
@@ -90,7 +120,7 @@ pub(super) async fn get(
             .bind(org_id)
             .bind(&environment.id)
             .bind(integrations)
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?
     };
     // The per-integration query in Factory does not define a tie-break for these rows.
@@ -100,10 +130,10 @@ pub(super) async fn get(
             && left.position == right.position
             && left.created_at == right.created_at
     }) {
-        return Ok(Read::UseOriginal);
+        return Ok(None);
     }
     let repositories: Vec<_> = repositories.into_iter().map(repository_dto).collect();
-    Ok(Read::Native(json!({ "environment": {
+    Ok(Some(json!({ "environment": {
         "sandbox": {
             "provider": "local",
             "settingsSchema": {
@@ -114,13 +144,141 @@ pub(super) async fn get(
             },
             "capabilities": {"template": false, "builds": {"available": false, "history": false}}
         },
-        "settings": {},
+        "settings": environment.sandbox_settings.filter(|settings| !settings.is_null()).unwrap_or_else(|| json!({})),
         "sandboxWorkingDirectory": environment.sandbox_working_directory,
         "workspaceSetupCommand": environment.workspace_setup_command,
         "activeTemplateId": environment.active_template_id,
         "activeTemplateHeads": environment.active_template_heads,
         "repositories": repositories
     }})))
+}
+
+pub(super) async fn exists(pool: &PgPool, org_id: &str, id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+pub(super) enum Write {
+    Native(Value),
+    ProjectNotFound,
+    RepositoryNotFound,
+    IncompleteReorder,
+    InvalidSettings(usize),
+    UseOriginal,
+}
+
+pub(super) async fn update(
+    pool: &PgPool,
+    org_id: &str,
+    id: &str,
+    integrations: &[&str],
+    patch: Patch,
+) -> Result<Write, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(current) = sqlx::query_as::<_, Environment>(select_environment!(" FOR UPDATE"))
+        .bind(org_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Write::ProjectNotFound);
+    };
+    let settings = if let Some(settings) = patch.settings.as_ref() {
+        match merge_local_settings(current.sandbox_settings.as_ref(), settings) {
+            Ok(()) => true,
+            Err(Settings::Invalid(issues)) => return Ok(Write::InvalidSettings(issues)),
+            Err(Settings::UseOriginal) => return Ok(Write::UseOriginal),
+        }
+    } else {
+        false
+    };
+    if let Some(repositories) = patch.repositories.as_ref() {
+        match factory_environment_patch_repositories::apply(
+            &mut tx,
+            org_id,
+            &current.id,
+            integrations,
+            repositories,
+        )
+        .await?
+        {
+            RepositoryOutcome::Updated => {}
+            RepositoryOutcome::NotFound => return Ok(Write::RepositoryNotFound),
+            RepositoryOutcome::IncompleteReorder => return Ok(Write::IncompleteReorder),
+        }
+    }
+
+    let mut query = QueryBuilder::new(
+        "UPDATE factory_projects SET updated_at = date_trunc('milliseconds', clock_timestamp())",
+    );
+    if let Some(directory) = patch.sandbox_working_directory {
+        query
+            .push(", sandbox_working_directory = ")
+            .push_bind(directory);
+    }
+    if let Some(command) = patch.workspace_setup_command {
+        query
+            .push(", workspace_setup_command = ")
+            .push_bind(command);
+    }
+    if settings {
+        query.push(", sandbox_settings = NULL");
+    }
+    query.push(" WHERE org_id = ").push_bind(org_id);
+    query
+        .push(" AND id = ")
+        .push_bind(id)
+        .push("::uuid RETURNING ")
+        .push(environment_columns!());
+    let updated = query
+        .build_query_as::<Environment>()
+        .fetch_one(&mut *tx)
+        .await?;
+    match project_payload(&mut *tx, org_id, updated, integrations).await? {
+        Some(body) => {
+            tx.commit().await?;
+            Ok(Write::Native(body))
+        }
+        None => {
+            tx.rollback().await?;
+            Ok(Write::UseOriginal)
+        }
+    }
+}
+
+enum Settings {
+    Invalid(usize),
+    UseOriginal,
+}
+
+fn merge_local_settings(
+    stored: Option<&Value>,
+    patch: &Map<String, Value>,
+) -> Result<(), Settings> {
+    let stored = match stored {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(stored)) => Some(stored),
+        Some(_) => return Err(Settings::UseOriginal),
+    };
+    let supplied = patch.values().filter(|value| !value.is_null()).count();
+    if supplied == 0 {
+        return Ok(());
+    }
+    // AJV reports one root issue per extra property of the attempted merge.
+    // The original reports this first set of issues if retrying without stale
+    // keys still fails; only keys replaced or removed by the patch aren't extra.
+    let untouched = stored.map_or(0, |stored| {
+        stored
+            .keys()
+            .filter(|key| !patch.contains_key(*key))
+            .count()
+    });
+    Err(Settings::Invalid(supplied + untouched))
 }
 
 fn repository_dto(repository: Repository) -> Value {

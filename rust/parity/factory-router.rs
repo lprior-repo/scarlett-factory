@@ -28,6 +28,9 @@ mod factory_decision_list;
 mod factory_decision_query;
 mod factory_disabled_integrations;
 mod factory_environment;
+mod factory_environment_patch_input;
+mod factory_environment_patch_repositories;
+mod factory_environment_patch_route;
 mod factory_features;
 mod factory_feed_events;
 mod factory_filter_options;
@@ -284,12 +287,18 @@ async fn environment_or_original(
 ) -> Response {
     use factory_environment::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    let patch = request.method() == Method::PATCH;
+    if !(patch && local_mutation_request(&request)
+        || request.method() == Method::GET && plain_loopback_request(&request))
+    {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
+    if patch {
+        return factory_environment_patch_route::handle(original, storage, &id, request).await;
+    }
     match factory_environment::get(&storage.pool, "local", &id, storage.integrations).await {
         Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
         Ok(Read::NotFound) => native_json(

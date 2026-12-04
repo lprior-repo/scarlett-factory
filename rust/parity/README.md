@@ -150,6 +150,9 @@ cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list
 cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
 cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
+cp rust/parity/factory-environment-patch-input.rs rust/app/src/units/factory_environment_patch_input.rs
+cp rust/parity/factory-environment-patch-repositories.rs rust/app/src/units/factory_environment_patch_repositories.rs
+cp rust/parity/factory-environment-patch-route.rs rust/app/src/units/factory_environment_patch_route.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
 cp rust/parity/factory-project-create.rs rust/app/src/units/factory_project_create.rs
@@ -249,18 +252,15 @@ RUST_ANYTHING_FALLBACK_LOG="$PWD/project-fallback.log" PORT=4128 "$candidate"
 
 All 43 populated responses matched byte for byte with no Node fallback. Cases cover organization-scoped projects and Local sandbox environments, repository order and build status, feature flags, queue thresholds and number formatting, Overview, intake configuration and bindings, and project intake-rule filters and validation. Overview cases include completed, reopened, canceled, and unrun cards, source attribution, WIP, dates, and the 366-day cap. Intake includes repeated parameters, the 128/129 Unicode character boundary, and rejection of inaccessible projects. These are read cases; a separate stale-environment-settings scenario matched through Node, including the storage update.
 
-With the populated database still in place and both servers stopped, replay the six environment cases using Rust Anything itself. Keep the same synthetic integration settings:
+### Local project environment settings
 
-```sh
-mkdir -p "$lab/environment-replay"
-rust-anything app record "$lab/environment-replay" --name environment --http --no-traps \
-  --inputs "$lab/rust/parity/environment-inputs.jsonl" --ready-timeout 30 \
-  -- npm --prefix "$lab" run dev
-rust-anything app replay "$lab/environment-replay"
-rust-anything app replay "$lab/environment-replay" --build "$candidate" --json
+With the populated disposable database and both servers stopped, compare the project environment reads and settings writes:
+
+```bash
+bash rust/parity/replay-environment-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-Both servers matched all six cases; the candidate recorded zero fallbacks. This supplemental replay is not a registered Rust Anything unit or an app-lift pass.
+The candidate matched six environment reads and nine PATCH refusals without fallback. The live sequence compares trimmed and cleared project settings, repository ordering and setup commands, validation and removal of stale settings, and rollback of a link update when the project write fails. Only Scarlett's local sandbox is covered; build triggers remain unavailable in that profile.
 
 With the disposable database populated and both servers stopped, compare manual build requests, build history, and build details:
 
