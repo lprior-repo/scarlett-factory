@@ -434,6 +434,16 @@ bash rust/parity/replay-factory-decision-actions.sh "$lab" /path/to/native-rust-
 
 The native-only replay compares 11 refusals, including attempts to retry stale or missing cards. Live requests compare linked and unlinked approvals, card arming, valid retries, a same-evaluation transition that keeps a retry eligible, and rollback if a receipt or card write fails. A fixture blocks dispatcher claims: the replay covers the HTTP and persisted decision changes, not execution of an approved run.
 
+### Manual run preflight
+
+With `project-storage-fixtures.sql` loaded and the shipped app stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-manual-run-preflight.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+This replay compares loopback project and input validation, source provider selection, and session ownership checks. It verifies that refused starts leave cards, threads, sessions, bindings, and pending starts unchanged. A start that passes these checks still needs the original controller.
+
 ### Factory work-item starters
 
 With the disposable project fixture loaded and the shipped app stopped:

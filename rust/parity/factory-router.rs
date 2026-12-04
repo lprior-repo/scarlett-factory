@@ -65,6 +65,7 @@ mod factory_intake_test_history;
 mod factory_intake_test_item;
 mod factory_intake_test_move;
 mod factory_js_text;
+mod factory_manual_run_preflight;
 mod factory_metrics;
 mod factory_metrics_route;
 mod factory_metrics_storage;
@@ -1032,6 +1033,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/automation-runs",
             any(factory_automation_runs::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/runs/start",
+            any(original::proxy).post(factory_manual_run_preflight::handle),
         )
         .route(
             "/web/factory/work-items/{id}",

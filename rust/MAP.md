@@ -65,11 +65,11 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Boards | 7 | 7 | 0 |
 | Intake | 15 | 14 | 1 |
 | Work items and sessions | 12 | 11 | 1 |
-| Runs and automations | 2 | 1 | 1 |
+| Runs and automations | 2 | 2 | 0 |
 | Decisions and run queue | 5 | 5 | 0 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **63** | **3** |
+| **Total** | **66** | **64** | **2** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -94,6 +94,8 @@ The [run queue replay](parity/README.md#factory-run-queue) matched all eight cas
 The [decision list](parity/README.md#factory-decision-list), [dismissal](parity/README.md#factory-decision-dismissal), and [approval and retry](parity/README.md#factory-decision-approval-and-retry) replays cover migrated Work projects in native-only mode. They verify listing, proposal consent audit, receipt cleanup, card arming, retry eligibility, and atomic rollback. Legacy Review projections and live dispatch are not covered.
 
 The [automation-run ingress replay](parity/README.md#factory-automation-run-ingress) compares local enqueue, exact retries and collisions, and persisted decisions and audit records. It does not exercise live skill execution or the separate manual start route.
+
+The [manual run preflight replay](parity/README.md#manual-run-preflight) compares project, request, and source-session refusals before the controller is touched. Preparing an accepted session and starting a run still require the original.
 
 The [local project environment replay](parity/README.md#local-project-environment-settings) covers settings and repository-link changes, including reordered links, stale settings, and rollback when the project write fails. This is separate from sandbox environment variables.
 
