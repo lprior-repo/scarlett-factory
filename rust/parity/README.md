@@ -163,6 +163,7 @@ cp rust/parity/factory-sandbox-env-routes.rs rust/app/src/units/factory_sandbox_
 cp rust/parity/factory-sandbox-env-store.rs rust/app/src/units/factory_sandbox_env_store.rs
 cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
+cp rust/parity/factory-session-repository.rs rust/app/src/units/factory_session_repository.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
 cp rust/parity/factory-skill-catalog.rs rust/app/src/units/factory_skill_catalog.rs
 cp rust/parity/factory-skill-originals.rs rust/app/src/units/factory_skill_originals.rs
@@ -603,6 +604,16 @@ bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$c
 ```
 
 The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
+
+### Local session repository
+
+In the isolated lab with the original stopped and `project-storage-fixtures.sql` loaded:
+
+```bash
+bash rust/parity/replay-session-repository.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay covers board-card identity, origin metadata, Linear mapping, duplicate links, selecting the first environment repository for a card that names none, and refusing conflicting providers. Legacy cards that need migration, ties with unspecified storage order, and nonlocal requests still delegate.
 
 ### Local project creation
 

@@ -72,6 +72,7 @@ mod factory_sandbox_env_routes;
 mod factory_sandbox_env_store;
 mod factory_session_cards;
 mod factory_session_reads;
+mod factory_session_repository;
 mod factory_session_rows;
 mod factory_skill_catalog;
 mod factory_skill_originals;
@@ -961,6 +962,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/filter-options",
             any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/{work_item_id}/session-repository",
+            any(factory_session_repository::handle),
         )
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
