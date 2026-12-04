@@ -75,9 +75,26 @@ printf '%s\n' "${manifests[@]/#/$pin:}" | git -C "$upstream" cat-file --batch > 
     done
 } > "$scratch/vendor"
 
+# These build families declare their entries as literal arrays and keep the src layout in dist.
+{
+    for file in "${manifests[@]}"; do
+        case $file in
+            stores/*/*/package.json|server-adapters/*/*/package.json) continue ;;
+            packages/core/package.json|stores/*/package.json|server-adapters/*/package.json) ;;
+            *) continue ;;
+        esac
+        config=${file%package.json}tsdown.config.ts
+        if git -C "$upstream" cat-file -e "$pin:$config" 2>/dev/null; then
+            contents=$(git -C "$upstream" show "$pin:$config")
+            printf '%s\0%s\0%s\0' "$file" "$config" "$contents"
+        fi
+    done
+} > "$scratch/tsdown"
+
 jq -n --arg revision "$pin" \
     --rawfile files "$scratch/files" --rawfile patterns "$scratch/workspaces" \
     --rawfile manifests "$scratch/manifests" --rawfile vendor "$scratch/vendor" \
+    --rawfile tsdown "$scratch/tsdown" \
     --slurpfile lock "$scarlett/package-lock.json" '
     def nul: split("\u0000")[:-1];
     def triples: nul | . as $fields | range(0;length;3) as $i | $fields[$i:$i+3];
@@ -85,14 +102,64 @@ jq -n --arg revision "$pin" \
         {name, version, private:(.private == true), type, main, "module":.module, browser, types, typings,
          typesVersions, exports, imports, bin, man, files, publishConfig, scripts}
         | with_entries(select(.value != null));
+    def tsdown_sources($config; $root; $paths; $tracked):
+        (capture("(?m)^[ ]+entry: \\[(?<items>[^\\]]*)\\],").items
+         // error("Expected a literal tsdown entry array in " + $config))
+        | [split(",")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)
+           | if test("^\u0027!?src/[A-Za-z0-9_./*-]+\\.ts\u0027$") then .[1:-1]
+             else error("Unsupported tsdown entry in " + $config + ": " + .) end] as $entries
+        | [ $entries[] | select(startswith("!") | not)
+            | if . == "src/*/index.ts" then
+                $paths[] | select(startswith($root + "src/"))
+                | ltrimstr($root) | select(test("^src/[^/]+/index\\.ts$"))
+              elif contains("*") then error("Unsupported tsdown glob in " + $config)
+              else . end
+            | . as $source
+            | select($entries | index("!" + $source) | not)
+            | if $tracked[$root + $source] then $source
+              else error("Missing tsdown source in " + $config + ": " + $source) end ]
+        | unique;
+    def export_leaves($selector):
+        if type == "object" or type == "array" then
+            to_entries[] | .key as $key | .value | export_leaves($selector + [$key])
+        else {selector:$selector, target:.} end;
+    def classify_export($root; $tracked; $outputs):
+        .target as $target
+        | if $target == null then .mapping = "blocked"
+          elif ($target | type) != "string" then .mapping = "invalid"
+          elif ($target | contains("*")) then .mapping = "pattern"
+          elif ($target | startswith("./") | not) then .mapping = "unresolved"
+          else ($target | ltrimstr("./")) as $relative
+          | ($relative | sub("\\.(d\\.)?([cm]?js|[cm]?ts)$"; "")) as $stem
+          | if $tracked[$root + $relative] then . + {mapping:"tracked", source:($root + $relative)}
+            elif $relative != $stem and $outputs[$stem] then
+                . + {mapping:"tsdown-entry", source:$outputs[$stem]}
+            else .mapping = "unresolved" end
+          end;
     ($vendor | [triples | {path:.[0], sha256:.[1], interface:(.[2] | fromjson | interface)}]) as $bundles
-    | ($manifests | [triples | . as $fields | ($fields[2] | fromjson)
-        | {path:$fields[0], membership:$fields[1]}
-          + (if type == "object" then {interface:interface} else {manifestType:type} end)]) as $packages
+    | ($files | nul) as $paths
+    | (reduce $paths[] as $path ({}; .[$path] = true)) as $tracked
+    | ($tsdown | [triples | {key:.[0], value:{config:.[1], contents:.[2]}}] | from_entries) as $configs
+    | ($manifests | [triples | . as $fields | ($fields[2] | fromjson) as $manifest
+        | $fields[0] as $path | ($path | rtrimstr("package.json")) as $root
+        | {path:$path, membership:$fields[1]}
+          + (if ($manifest | type) == "object" then
+              $configs[$path] as $config
+              | (if $config then
+                  $config.contents | tsdown_sources($config.config; $root; $paths; $tracked)
+                  | map({source:($root + .), outputStem:(sub("^src/"; "dist/") | rtrimstr(".ts"))})
+                 else [] end) as $entries
+              | ($entries | map({key:.outputStem, value:.source}) | from_entries) as $outputs
+              | {interface:($manifest | interface)}
+              + (if $config then {tsdown:{config:$config.config, entries:$entries}} else {} end)
+              + (if ($manifest | has("exports")) then
+                  {exportTargets:[$manifest.exports | export_leaves([]) | classify_export($root; $tracked; $outputs)]}
+                 else {} end)
+             else {manifestType:($manifest | type)} end)]) as $packages
     | {
         revision: $revision,
         workspacePatterns: ($patterns | split("\n")[:-1]),
-        upstreamFiles: ($files | nul),
+        upstreamFiles: $paths,
         upstreamPackages: $packages,
         scarlett: {
             archives: $bundles,
