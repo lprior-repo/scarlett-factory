@@ -1,12 +1,11 @@
 //! Local `GET /work-items/starters` over migrated Work and split cards.
 
-use std::collections::HashSet;
-
 use chrono::Utc;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use super::factory_board_reads::work_starter_counts;
+use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_intake_registry::{RegistryError, load_work_board};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
@@ -27,18 +26,6 @@ pub(super) enum Read {
     ProjectNotFound,
     Delegate,
 }
-
-// Apply the same bounded project page before ignoring proposals or picking each card's newest
-// effective decision. Sorting a filtered page instead would resurrect older failures.
-const FAILED_CARDS: &str = "SELECT work_item_id FROM ( \
-    SELECT DISTINCT ON (work_item_id) work_item_id, status FROM ( \
-        SELECT work_item_id, status, created_at, id FROM factory_deferred_decisions \
-        WHERE org_id = $1 AND factory_project_id = $2 \
-          AND status IN ('pending', 'proposed', 'leased', 'retry', 'failed') \
-        ORDER BY created_at DESC, id DESC LIMIT 50 \
-    ) AS page WHERE work_item_id IS NOT NULL AND status <> 'proposed' \
-    ORDER BY work_item_id, created_at DESC, id DESC \
-) AS latest WHERE status = 'failed'";
 
 pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read, ReadError> {
     if !is_uuid(project) {
@@ -68,13 +55,7 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
     let Some(cards) = project_cards(&mut tx, org, project).await? else {
         return Ok(Read::Delegate);
     };
-    let failed = sqlx::query_scalar::<_, String>(FAILED_CARDS)
-        .bind(org)
-        .bind(project)
-        .fetch_all(&mut *tx)
-        .await?
-        .into_iter()
-        .collect::<HashSet<_>>();
+    let failed = waiting_cards(&mut tx, org, project, CardDecision::Failed).await?;
     tx.commit().await?;
     Ok(
         work_starter_counts(board, &cards, &failed, Utc::now().timestamp_millis())

@@ -20,6 +20,7 @@ mod factory_board_replace;
 mod factory_boards;
 mod factory_build_history;
 mod factory_card_activity_read;
+mod factory_card_decisions;
 mod factory_card_search;
 mod factory_decision_actions;
 mod factory_decision_attention;
@@ -592,15 +593,19 @@ async fn session_rows_or_original(
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(id)), Some(query)) = (
-        storage.cold_session_integrations,
-        path,
-        query_pairs(&request),
-    ) else {
+    let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
         return original::proxy(State(original), request).await;
     };
+    let snapshot = if request.uri().path().ends_with("/session-activity") {
+        factory_session_rows::activity(&storage.pool, &id, integrations).await
+    } else {
+        let Some(query) = query_pairs(&request) else {
+            return original::proxy(State(original), request).await;
+        };
+        factory_session_rows::get(&storage.pool, &id, &query, integrations).await
+    };
     let headers = request.headers();
-    match factory_session_rows::get(&storage.pool, &id, &query, integrations).await {
+    match snapshot {
         Ok(Read::Native(body)) => match factory_http_snapshot::hashed(body, headers) {
             Ok(response) => return response,
             Err(error) => eprintln!("Native session rows snapshot fallback: {error}"),
@@ -1026,6 +1031,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/session-rows",
+            any(session_rows_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/session-activity",
             any(session_rows_or_original),
         )
         .route(

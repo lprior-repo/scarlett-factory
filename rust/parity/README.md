@@ -142,6 +142,7 @@ cp rust/parity/factory-board-replace.rs rust/app/src/units/factory_board_replace
 cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
+cp rust/parity/factory-card-decisions.rs rust/app/src/units/factory_card_decisions.rs
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
 cp rust/parity/factory-decision-actions.rs rust/app/src/units/factory_decision_actions.rs
 cp rust/parity/factory-decision-attention.rs rust/app/src/units/factory_decision_attention.rs
@@ -634,6 +635,8 @@ bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$c
 ```
 
 The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
+
+For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
 
 ### Local session repository
 

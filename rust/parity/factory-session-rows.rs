@@ -1,15 +1,18 @@
-//! Project sidebar for the quiescent, unattached sessions in the disposable lab.
-//! Active runs and parked sessions live in the Node controller, not PostgreSQL.
+//! Project sidebar and card activity for the explicitly quiescent Factory lab.
+//! Active runs and parked sessions live in the controller, not PostgreSQL.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike as _, SecondsFormat, Utc};
 use serde::Serialize;
-use sqlx::PgPool;
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
 
+use super::factory_card_decisions::{CardDecision, waiting_cards};
 use super::factory_metrics_storage::{MetricsStorageError, require_seeded_work};
 use super::factory_projects::is_uuid;
+use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 
 const LOCAL: &str = "local";
 const MAX_SESSIONS: i64 = 4_096;
@@ -57,6 +60,8 @@ pub(super) enum Read {
 pub(super) enum ReadError {
     #[error(transparent)]
     Storage(#[from] sqlx::Error),
+    #[error(transparent)]
+    Cards(#[from] WorkItemReadError),
     #[error(transparent)]
     Wire(#[from] serde_json::Error),
 }
@@ -245,13 +250,7 @@ pub(super) async fn get(
         Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
         Err(_) => return Ok(Read::Delegate),
     }
-    let sessions = sqlx::query_as::<_, Session>(SESSIONS)
-        .bind(LOCAL)
-        .bind(project_id)
-        .bind(integrations)
-        .bind(MAX_SESSIONS + 1)
-        .fetch_all(&mut *tx)
-        .await?;
+    let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     tx.commit().await?;
     if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
     {
@@ -261,6 +260,122 @@ pub(super) async fn get(
     Ok(Read::Native(serde_json::to_string(&project_view(
         &sessions, &view, now,
     ))?))
+}
+
+pub(super) async fn activity(
+    pool: &PgPool,
+    project_id: &str,
+    integrations: &[&str],
+) -> Result<Read, ReadError> {
+    if !is_uuid(project_id) {
+        return Ok(Read::ProjectNotFound);
+    }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase())
+        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
+    {
+        return Ok(Read::Delegate);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let exists: bool = sqlx::query_scalar(PROJECT_EXISTS)
+        .bind(LOCAL)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !exists {
+        return Ok(Read::ProjectNotFound);
+    }
+    match require_seeded_work(&mut *tx, LOCAL, project_id).await {
+        Ok(()) => {}
+        Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+        Err(_) => return Ok(Read::Delegate),
+    }
+    let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
+    if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.ready) {
+        return Ok(Read::Delegate);
+    }
+    let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
+        return Ok(Read::Delegate);
+    };
+    let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
+    tx.commit().await?;
+    let Some(activity) = cold_activity(&sessions, &cards, &awaiting) else {
+        return Ok(Read::Delegate);
+    };
+    Ok(Read::Native(serde_json::to_string(&activity)?))
+}
+
+async fn visible_sessions(
+    connection: &mut PgConnection,
+    project_id: &str,
+    integrations: &[&str],
+) -> Result<Vec<Session>, sqlx::Error> {
+    sqlx::query_as(SESSIONS)
+        .bind(LOCAL)
+        .bind(project_id)
+        .bind(integrations)
+        .bind(MAX_SESSIONS + 1)
+        .fetch_all(connection)
+        .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ColdActivity<'a> {
+    running_session_ids: [&'a str; 0],
+    parked_session_ids: [&'a str; 0],
+    card_statuses: BTreeMap<&'a str, &'static str>,
+    session_held_card_ids: [&'a str; 0],
+    cards: ActivityCounts,
+}
+
+#[derive(Serialize)]
+struct ActivityCounts {
+    working: usize,
+    waiting: usize,
+}
+
+fn cold_activity<'a>(
+    sessions: &[Session],
+    cards: &'a [Value],
+    awaiting: &HashSet<String>,
+) -> Option<ColdActivity<'a>> {
+    // The original indexes newest-first and replaces double attachments with the last card.
+    // Index even cards without a decision before filtering, since one can own that session.
+    let placements = cards.iter().try_fold(HashMap::new(), |mut index, card| {
+        let id = card.get("id")?.as_str()?;
+        let refs = card.get("sessions")?.as_object()?;
+        if refs.values().any(Value::is_null) {
+            return None;
+        }
+        index.extend(
+            refs.values()
+                .filter_map(|reference| reference.get("sessionId")?.as_str())
+                .map(|session| (session, id)),
+        );
+        Some(index)
+    })?;
+    let card_statuses: BTreeMap<_, _> = sessions
+        .iter()
+        .filter(|session| session.source() == "board:work")
+        .filter_map(|session| placements.get(session.session_id.as_str()).copied())
+        .filter(|card| awaiting.contains(*card))
+        .map(|card| (card, "waiting"))
+        .collect();
+    // In a quiescent controller only a waiting decision can surface a card.
+    // A decision awaiting a person does not itself hold a session.
+    Some(ColdActivity {
+        running_session_ids: [],
+        parked_session_ids: [],
+        session_held_card_ids: [],
+        cards: ActivityCounts {
+            working: 0,
+            waiting: card_statuses.len(),
+        },
+        card_statuses,
+    })
 }
 
 impl Session {

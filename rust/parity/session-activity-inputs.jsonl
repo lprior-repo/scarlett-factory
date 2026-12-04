@@ -1,0 +1,5 @@
+{"name":"activity-project-q-cold","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-activity","headers":{"accept":"application/json"}}
+{"name":"activity-project-q-ignores-query","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/session-activity?window=not-a-window","headers":{"accept":"application/json"}}
+{"name":"activity-empty","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000011/session-activity","headers":{"accept":"application/json"}}
+{"name":"activity-project-not-found","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000099/session-activity","headers":{"accept":"application/json"}}
+{"name":"activity-invalid-project","method":"GET","path":"/web/factory/projects/not-a-uuid/session-activity","headers":{"accept":"application/json"}}

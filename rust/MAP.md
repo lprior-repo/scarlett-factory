@@ -64,12 +64,12 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Metrics and thresholds | 2 | 2 | 0 |
 | Boards | 7 | 7 | 0 |
 | Intake | 15 | 14 | 1 |
-| Work items and sessions | 12 | 9 | 3 |
+| Work items and sessions | 12 | 10 | 2 |
 | Runs and automations | 2 | 0 | 2 |
 | Decisions and run queue | 5 | 5 | 0 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **60** | **6** |
+| **Total** | **66** | **61** | **5** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
 
@@ -82,6 +82,8 @@ The [local work-item DELETE replay](parity/README.md#local-work-item-deletion) c
 The [working pull request replay](parity/README.md#local-working-pull-request-selection) matched 12 refusal responses without fallback and compared successful selection, repetition without a revision change, and a stale concurrent writer against the original. It covers local split cards; legacy placements and hosted authorization still require the original.
 
 The [session repository replay](parity/README.md#local-session-repository) covers selection from persisted GitHub and GitLab links, explicit card and Linear settings, and unlinked results without fallback. It does not start or retire sessions.
+
+The [project session activity replay](parity/README.md#project-session-sidebar) compares cards awaiting a person in the quiescent profile, including session visibility, decision precedence, and the cache validator. Live runs and parked sessions remain on the original controller.
 
 The [work-item starters replay](parity/README.md#factory-work-item-starters) covers starter counts for migrated Work projects without fallback, including the latest decision page and current-head review verdicts. Work board migrations and nonlocal authorization still require the original.
 
