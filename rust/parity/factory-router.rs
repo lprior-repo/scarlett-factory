@@ -55,6 +55,7 @@ mod factory_intake_order_routes;
 mod factory_intake_order_store;
 mod factory_intake_registry;
 mod factory_intake_reroute_store;
+mod factory_intake_route_again;
 mod factory_intake_route_edit;
 mod factory_intake_route_edit_input;
 mod factory_intake_route_reorder;
@@ -1142,6 +1143,10 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}/intake/not-routed",
             any(factory_intake_history_routes::read),
+        )
+        .route(
+            "/web/factory/projects/{id}/intake/not-routed/{decision_id}/route-again",
+            any(factory_intake_route_again::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake/skipped",

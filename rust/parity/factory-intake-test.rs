@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_dry_run::apply_draft;
 use super::factory_intake_order_compare::{
-    ArrivalBoard, ArrivalRule, arrival_kind_failure, failed_conditions, landing_phase, order_for,
-    placement_takes, places_new,
+    ArrivalBoard, ArrivalRule, arrival_kind_failure, failed_conditions, landing_phase,
+    no_match_reason, order_for, placement_takes, places_new,
 };
 use super::factory_intake_order_routes::{OrderError, routes, split_pending};
 use super::factory_intake_order_store::{forced_evaluator, read_order};
@@ -256,15 +256,6 @@ fn trace_arrival(
         }
         traces.push(json!({"boardKey":key,"name":name,"rules":rules}));
     }
-    let reason = winner.is_none().then(|| {
-        if checked.is_empty() {
-            "The project has no board to take it.".into()
-        } else {
-            format!(
-                "No board's intake rules match it (checked {}).",
-                checked.join(", ")
-            )
-        }
-    });
+    let reason = winner.is_none().then(|| no_match_reason(&checked));
     (placement, reason, traces)
 }

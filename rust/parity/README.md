@@ -206,6 +206,7 @@ cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_
 cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
 cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
 cp rust/parity/factory-intake-reroute-store.rs rust/app/src/units/factory_intake_reroute_store.rs
+cp rust/parity/factory-intake-route-again.rs rust/app/src/units/factory_intake_route_again.rs
 cp rust/parity/factory-intake-route-edit.rs rust/app/src/units/factory_intake_route_edit.rs
 cp rust/parity/factory-intake-route-edit-input.rs rust/app/src/units/factory_intake_route_edit_input.rs
 cp rust/parity/factory-intake-route-reorder.rs rust/app/src/units/factory_intake_route_reorder.rs
@@ -486,7 +487,15 @@ With the project fixture loaded and the original stopped, run inside the isolate
 bash rust/parity/replay-factory-intake-history.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The loopback routes show unresolved arrivals oldest first and summarize card-move rules skipped in the last 30 days. The replay checks cursor paging, request refusals, tenant and project isolation, and rule counts across the database page boundary, with Node absent from the candidate's `PATH`. Routing an item again and nonlocal authorization are not covered.
+The loopback routes show unresolved arrivals oldest first and summarize card-move rules skipped in the last 30 days. The replay checks cursor paging, request refusals, tenant and project isolation, and rule counts across the database page boundary, with Node absent from the candidate's `PATH`. Nonlocal authorization is not covered.
+
+To check **Route Again** refusals in the same lab:
+
+```bash
+bash rust/parity/replay-factory-intake-route-again.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native loopback route rejects a missing or already-filed decision and reports the boards checked when no current rule takes the arrival, even with route-list forced. A matched arrival still needs the original dispatcher; this candidate does not claim it was queued or filed.
 
 ### Factory intake order
 

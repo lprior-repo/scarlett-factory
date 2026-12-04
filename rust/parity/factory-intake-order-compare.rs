@@ -232,6 +232,17 @@ pub(super) fn order_for<'a>(
     }
 }
 
+pub(super) fn no_match_reason(checked: &[&str]) -> String {
+    if checked.is_empty() {
+        "The project has no board to take it.".into()
+    } else {
+        format!(
+            "No board's intake rules match it (checked {}).",
+            checked.join(", ")
+        )
+    }
+}
+
 fn derive_order<'a>(routes: &'a [ArrivalRule], boards: &'a [ArrivalBoard]) -> Vec<&'a str> {
     let keys = routes
         .iter()
