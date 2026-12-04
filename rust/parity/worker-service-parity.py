@@ -187,6 +187,11 @@ def active_merge(command, coord, env, state):
     result = {'gateAliveAfterWorker': gate_alive, 'childAliveAfterWorker': child_alive,
               'stdoutReachedWorkerOutput': 'gate stdout marker' in output,
               'stderrReachedWorkerOutput': 'gate stderr marker' in output}
+    if FLAVOR == 'typescript':
+        expected = {'gateAliveAfterWorker': True, 'childAliveAfterWorker': True,
+                    'stdoutReachedWorkerOutput': False, 'stderrReachedWorkerOutput': False}
+        if result != expected:
+            raise AssertionError(f'shipped active-gate behavior changed: {result}')
     (HOME / 'active-gate.json').write_text(json.dumps(result, sort_keys=True) + '\n')
     print(f'{FLAVOR} active merge: SIGTERM=reaped remote_unchanged=yes no_state_write=yes {result}')
 
