@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Compare explicit local Work filing against the shipped handler and its durable effects.
+set -euo pipefail
+if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2; exit 2; fi
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+    printf 'Refusing a database not explicitly marked disposable.\n' >&2; exit 2
+fi
+while IFS=: read -r interface _; do
+    [[ $interface != *'|'* ]] || continue
+    [[ ${interface//[[:space:]]/} == lo ]] || { printf 'Refusing non-loopback network.\n' >&2; exit 2; }
+done </proc/net/dev
+lab=$(realpath -e -- "$1") recorder=$(realpath -e -- "$2") candidate=$(realpath -e -- "$3")
+for env_file in "$lab"/.env*; do
+    [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
+done
+cd "$lab"
+root=$(mktemp -d "$lab/work-item-create-replay.XXXXXX")
+printf 'Work-item creation replay: %s\n' "$root"
+mkdir "$root/home" "$root/recording"
+export HOME="$root/home" TZ=UTC MASTRA_TELEMETRY_DISABLED=1
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+export FACTORY_STATE_SECRET=work-item-creation-parity-only
+unset GH_TOKEN GITHUB_TOKEN GITHUB_ACCESS_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY
+base=http://127.0.0.1:43893
+projects=/web/factory/projects
+pid=
+sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
+stop() {
+    if [[ -n $pid ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; fi
+}
+trap stop EXIT
+native=$root/run-without-node
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$native"
+chmod +x "$native"
+
+# The stock project-storage fixture is present only as a project to reject against.
+fixture=a1000000-0000-4000-8000-000000000004
+jq -cn --arg path "$projects/$fixture/work-items" --arg projects "$projects" '
+  def post($name;$path;$body): {name:$name,method:"POST",path:$path,body:$body,headers:{"Content-Type":"application/json"}};
+  post("malformed-project-precedes-json";($projects+"/not-a-uuid/work-items");"{"),
+  post("nested-tenant-precedes-json";($projects+"/a1000000-0000-4000-8000-ffffffffffff/work-items");"{"),
+  post("malformed-json";$path;"{"),
+  post("missing-title";$path;({board:"work"}|tojson)),
+  post("invalid-external-source";$path;({title:"New",board:"work",externalSource:{type:"issue"}}|tojson)),
+  post("title-over-500-astral";$path;({title:("😀"*501),board:"work"}|tojson)),
+  post("unknown-board";$path;({title:"New",board:"unknown"}|tojson)),
+  post("noninitial-stage";$path;({title:"New",board:"work",stages:["execute"]}|tojson))
+' > "$root/refusals.jsonl"
+PORT=${base##*:} "$recorder" app record "$root/recording" --name work-item-create-refusals --http --no-traps \
+    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+"$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
+    jq '{total,passed,fallback,groups}' "$root/refusal-replay.json"; exit 1;
+}
+jq -e '.total == 8 and .passed == .total and .fallback.names == []' "$root/refusal-replay.json"
+
+start() {
+    local mode=$1; shift
+    setsid env HOST=127.0.0.1 PORT="${base##*:}" RUST_ANYTHING_FALLBACK_JOURNAL="$root/$mode.journal" \
+        "$@" > "$root/$mode.log" 2>&1 &
+    pid=$!
+    for ((i=0; i<180; i++)); do
+        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .2
+    done
+    cat "$root/$mode.log" >&2; return 1
+}
+post() {
+    local mode=$1 label=$2 path=$3 status=$4 body=$5 observed
+    observed=$(curl -sS --max-time 8 -H 'Content-Type: application/json' -H "User-Agent: scarlett-create/$label" \
+        -H 'X-Forwarded-For: 192.0.2.90, 192.0.2.91' --data-binary "$body" \
+        -o "$root/$mode.$label.json" -w '%{http_code}' "$base$path")
+    if [[ $observed != "$status" ]]; then
+        printf '%s %s: expected HTTP %s, received %s\n' "$mode" "$label" "$status" "$observed" >&2
+        cat "$root/$mode.$label.json" >&2; return 1
+    fi
+}
+version() {
+    sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$1'"
+}
+snapshot() {
+    local project=$1
+    sql <<SQL
+WITH cards AS (
+    SELECT b.id::text AS card_id, b.work_item_id, (b.metadata::jsonb->>'cardNumber')::int AS number,
+        to_jsonb(b) - ARRAY['created_at','updated_at','changed_at','stage_history'] AS card,
+        to_jsonb(w) - ARRAY['created_at','updated_at'] AS work,
+        b.created_at = w.created_at AND b.created_at = b.updated_at AND w.created_at = w.updated_at
+          AND b.changed_at >= b.created_at AND (b.stage_history::jsonb->0->>'enteredAt')::timestamptz = b.created_at AS same_filing
+    FROM factory_board_items b JOIN factory_work_items w ON w.id::text=b.work_item_id
+    WHERE b.org_id='local' AND b.factory_project_id='$project'
+), ledger AS (
+    SELECT c.number, c.card_id, i.identity, i.result::jsonb - 'transitionId' AS result,
+        e.id IS NOT NULL AND e.created_at=i.created_at AS evaluated,
+        (SELECT count(*) FROM factory_deferred_decisions d WHERE d.evaluation_id=e.id::text) AS deferred
+    FROM cards c LEFT JOIN factory_rule_ingress i ON i.org_id='local' AND i.factory_project_id='$project'
+         AND i.identity='work-item:' || c.card_id || ':initial-entry'
+    LEFT JOIN factory_rule_evaluations e ON e.ingress_id=i.id::text
+)
+SELECT jsonb_build_object(
+    'cards',(SELECT jsonb_agg(to_jsonb(c) ORDER BY number) FROM cards c),
+    'ledger',(SELECT jsonb_agg(to_jsonb(l) ORDER BY number) FROM ledger l),
+    'sourceCount',(SELECT count(*) FROM factory_work_item_sources s WHERE s.org_id='local' AND s.factory_project_id='$project'),
+    'audit',(SELECT jsonb_agg(to_jsonb(a) - ARRAY['id','occurred_at'] ORDER BY a.context::jsonb->>'userAgent') FROM audit_events a
+        WHERE a.org_id='local' AND a.factory_project_id='$project' AND a.action LIKE 'factory.work_item.%')
+);
+SQL
+}
+inspect() {
+    local mode=$1 project url first second first_work second_work before again ids part
+    post "$mode" project "$projects" 201 '{"name":"Explicit Work creation parity"}'
+    project=$(jq -er '.project.id' "$root/$mode.project.json")
+    url="$projects/$project/work-items"
+    before=$(version "$project")
+    post "$mode" first "$url" 200 '{"title":"  File first  ","description":"  exact words\n ","board":"work","externalSource":null,"metadata":{"cardNumber":500,"tag":"hello","factoryRuleMaterializationKey":"withheld"},"sessions":{"work":{"sessionId":"synthetic-session","branch":"fixture/first","threadId":"fixture-thread","startedBy":"not the actor"}},"ignored":"field"}'
+    first=$(jq -er '.workItem.id' "$root/$mode.first.json")
+    first_work=$(jq -er '.workItem.workItemId' "$root/$mode.first.json")
+    [[ $first != "$first_work" ]]
+    again=$(version "$project"); [[ -n $again && $again != "$before" ]]
+    post "$mode" second "$url" 200 "$(jq -cn --arg parent "$first" '{title:"Second",description:"  ",board:"work",stages:["intake"],parentWorkItemId:$parent}')"
+    second=$(jq -er '.workItem.id' "$root/$mode.second.json")
+    second_work=$(jq -er '.workItem.workItemId' "$root/$mode.second.json")
+    [[ $second != "$second_work" && $(version "$project") != "$again" ]]
+    post "$mode" portable-is-not-parent "$url" 400 "$(jq -cn --arg id "$first_work" '{title:"Refused",board:"work",parentWorkItemId:$id}')"
+    jq -e '. == {error:"invalid_work_item_relation",message:"Related work item not found in this project."}' "$root/$mode.portable-is-not-parent.json"
+    curl -fsS --max-time 8 "$base$url" > "$root/$mode.read.json"
+    jq -e --arg first "$first" --arg second "$second" '[.workItems[].id]|sort == ([$first,$second]|sort)' "$root/$mode.read.json"
+    jq -e '.workItem | .title == "File first" and .description == "exact words" and .revision == 1 and
+        .stageHistory == [{stage:"intake", enteredAt:.createdAt, by:"local"}] and .externalSource == null and
+        .sessions == {work:{sessionId:"synthetic-session",branch:"fixture/first",threadId:"fixture-thread",startedBy:"local"}} and
+        .metadata == {cardNumber:1,tag:"hello"}' "$root/$mode.first.json"
+    jq -e --arg first "$first" '.workItem | .metadata.cardNumber == 2 and .parentWorkItemId == $first
+        and .parentBoardItemId == $first and .workItem.parentWorkItemId == null and .description == null' "$root/$mode.second.json"
+    snapshot "$project" > "$root/$mode.storage.json"
+    jq -e '.sourceCount == 0 and (.cards|length) == 2 and ([.cards[].same_filing] == [true,true]) and
+        ([.ledger[].evaluated] == [true,true]) and ([.ledger[].deferred] == [0,0]) and
+        (all(.ledger[]; .result == {status:"accepted", itemId:.card_id, revision:1, stage:"intake", decisions:[]})) and
+        (all(.audit[]; .actor_type == "human" and .actor_id == "local" and .action == "factory.work_item.created" and
+                       .metadata.stages == ["intake"] and .metadata.externalSource == null and
+                       .context.location == "192.0.2.90")) and (.audit|length) == 2' "$root/$mode.storage.json"
+    ids=$(jq -cn --arg card1 "$first" --arg card2 "$second" --arg work1 "$first_work" --arg work2 "$second_work" \
+        --arg project "$project" '{($card1):"card-1",($card2):"card-2",($work1):"work-1",($work2):"work-2",($project):"project"}')
+    for part in first second storage; do
+        jq -S --argjson ids "$ids" 'walk(
+            if type == "object" then del(.createdAt,.updatedAt,.changedAt,.enteredAt)
+            elif type == "string" then ($ids[.] // (if startswith("work-item:") then (split(":") | "work-item:" + $ids[.[1]] + ":" + .[2]) else . end))
+            else . end)' "$root/$mode.$part.json" > "$root/$mode.$part.normalized"
+    done
+}
+start original npm --prefix "$lab" run dev
+inspect original
+stop
+start native "$native"
+inspect native
+stop
+for part in first second storage; do diff -u "$root/original.$part.normalized" "$root/native.$part.normalized"; done
+[[ ! -s $root/native.journal ]]
+printf 'HTTP refusal, split-card, parent relation, entry receipt, audit, and immediate-read comparisons matched. Evidence: %s\n' "$root"

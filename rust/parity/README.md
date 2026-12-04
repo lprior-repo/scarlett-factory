@@ -214,6 +214,8 @@ cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
 cp rust/parity/factory-starter-counts.rs rust/app/src/units/factory_starter_counts.rs
+cp rust/parity/factory-work-item-create-route.rs rust/app/src/units/factory_work_item_create_route.rs
+cp rust/parity/factory-work-item-create-store.rs rust/app/src/units/factory_work_item_create_store.rs
 cp rust/parity/factory-work-item-delete.rs rust/app/src/units/factory_work_item_delete.rs
 cp rust/parity/factory-work-item-delete-store.rs rust/app/src/units/factory_work_item_delete_store.rs
 cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
@@ -349,6 +351,16 @@ a fresh ETag per read. Versioned boards keep their validator until a write or ca
 reads send changed cards, deleted IDs, and a checksum of the current board. The runner checks
 ordering, conditional requests, decoded gzip, cursor boundaries, and stored changes. Legacy split
 storage, Review projections, and unported card writes still use Node.
+
+### Local Work card creation
+
+With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-work-item-create.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only candidate files source-less cards explicitly sent to Work's resting Intake phase. The replay compares refusals and successful responses, card numbering, parent links, and session ownership. It also compares the split rows, governed entry receipt and evaluation, board version changes, audit, and immediate board reads. Automatic filing, external sources, and other board entry behavior still require the original.
 
 ### Local work-item edits
 

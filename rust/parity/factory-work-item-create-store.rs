@@ -1,0 +1,155 @@
+//! Persist a source-less Work card, then commit its governed Intake entry.
+
+use chrono::{SecondsFormat, SubsecRound as _, Utc};
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, types::Json};
+use thiserror::Error;
+
+use super::factory_work_item_parent::{self, Relation};
+use super::factory_work_item_wire::{CardWireError, card_wire};
+
+#[derive(Debug, Error)]
+pub(super) enum Error {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Projection(#[from] CardWireError),
+}
+
+pub(super) enum Placement {
+    Filed(String),
+    InvalidParent(&'static str),
+    LegacyParent,
+}
+
+pub(super) async fn file_work_card(
+    pool: &PgPool,
+    org: &str,
+    user: &str,
+    project: &str,
+    mut input: Map<String, Value>,
+) -> Result<Placement, sqlx::Error> {
+    // Joined origin metadata wins even when the origin's value is null.
+    let (id, highest): (String, f64) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, COALESCE(max(CASE WHEN jsonb_typeof(n.value) = 'number' \
+             THEN (n.value #>> '{}')::double precision END), 0) \
+         FROM factory_board_items b \
+         LEFT JOIN LATERAL (SELECT metadata FROM factory_work_item_sources \
+             WHERE work_item_id = b.work_item_id \
+             ORDER BY role IS NOT DISTINCT FROM 'attached', created_at, id LIMIT 1) s ON true \
+         CROSS JOIN LATERAL (SELECT COALESCE(s.metadata::jsonb->'cardNumber', \
+             b.metadata::jsonb->'cardNumber') AS value) n \
+         WHERE b.org_id = $1 AND b.factory_project_id = $2",
+    )
+    .bind(org)
+    .bind(project)
+    .fetch_one(pool)
+    .await?;
+    let number = highest.max(0.0) + 1.0;
+    let number = if number.fract() == 0.0 && number <= 9_007_199_254_740_991.0 {
+        json!(number as u64)
+    } else {
+        json!(number)
+    };
+    let mut metadata = take_object(input.shift_remove("metadata"));
+    let mut sessions = take_object(input.shift_remove("sessions"));
+    let parent = input.get("parentWorkItemId").and_then(Value::as_str);
+    let (_guard, mut tx) = if parent.is_some() {
+        let (guard, tx) = factory_work_item_parent::begin(pool, org, project).await?;
+        (Some(guard), tx)
+    } else {
+        (None, pool.begin().await?)
+    };
+    if let Some(parent) = parent {
+        match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
+            Relation::Valid => {}
+            Relation::Legacy => return Ok(Placement::LegacyParent),
+            Relation::Invalid(message) => return Ok(Placement::InvalidParent(message)),
+        }
+    }
+    // The original assigns split metadata into a plain JavaScript object.
+    metadata.shift_remove("__proto__");
+    metadata.insert("cardNumber".into(), number);
+    for session in sessions.values_mut() {
+        session["startedBy"] = json!(user);
+    }
+    let now = Utc::now().trunc_subsecs(3);
+    let work_id: String = sqlx::query_scalar(
+        "INSERT INTO factory_work_items \
+           (id, org_id, factory_project_id, title, description, revision, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 1, $5, $5) RETURNING id::text",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(input.get("title").and_then(Value::as_str))
+    .bind(input.get("description").and_then(Value::as_str))
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items \
+           (id, org_id, factory_project_id, work_item_id, board, parent_board_item_id, stages, \
+            stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at) \
+         VALUES ($1::uuid, $2, $3, $4, 'work', $5, '[\"intake\"]', $6, $7, $8, 1, $9, $10, $10, \
+            date_trunc('milliseconds', clock_timestamp()))",
+    )
+    .bind(&id)
+    .bind(org)
+    .bind(project)
+    .bind(&work_id)
+    .bind(parent)
+    .bind(Json(json!([{"stage":"intake", "enteredAt":now.to_rfc3339_opts(SecondsFormat::Millis, true), "by":user}])))
+    .bind(Json(sessions))
+    .bind(Json(metadata))
+    .bind(user)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Placement::Filed(id))
+}
+
+fn take_object(value: Option<Value>) -> Map<String, Value> {
+    match value {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    }
+}
+
+/// Entry to the already-selected resting phase records a receipt and evaluation
+/// without moving the card or creating any dispatchable decisions.
+pub(super) async fn enter_work_intake(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    id: &str,
+) -> Result<Option<Value>, Error> {
+    let rows: Option<(Value, Value)> = sqlx::query_as(
+        "WITH card AS (\
+             SELECT b.id, b.revision, to_jsonb(b) AS board, to_jsonb(w) AS work \
+             FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id \
+                 AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
+             WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $4::uuid \
+                 AND b.board = 'work' AND b.stages::jsonb = '[\"intake\"]'::jsonb \
+             FOR UPDATE OF b\
+         ), ingress AS (\
+             INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at) \
+             SELECT gen_random_uuid(), $1, $2, $3, jsonb_build_object(\
+                 'status', 'accepted', 'transitionId', gen_random_uuid()::text, \
+                 'itemId', id::text, 'revision', revision, 'stage', 'intake', 'decisions', '[]'::jsonb), \
+                 date_trunc('milliseconds', statement_timestamp()) FROM card RETURNING id, created_at\
+         ), evaluated AS (\
+             INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
+             SELECT gen_random_uuid(), id::text, created_at FROM ingress\
+         ) SELECT board, work FROM card",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(format!("work-item:{id}:initial-entry"))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    rows.map(|(board, work)| card_wire(&board, &work, &[]))
+        .transpose()
+        .map_err(Error::from)
+}

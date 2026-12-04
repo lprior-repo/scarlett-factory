@@ -1,4 +1,4 @@
-//! Request-boundary parser for `updateWorkItemBodySchema` in the installed Factory routes.
+//! Request parsing shared by Factory work-item creation and edits.
 
 use std::collections::HashSet;
 
@@ -21,11 +21,23 @@ pub(super) const FIELDS: [&str; 7] = [
 
 /// Validates the shipped patch fields, strips unknown properties, and emits normalized values.
 pub(super) fn parse(body: &Value) -> Option<Map<String, Value>> {
+    let output = parse_fields(body, false)?;
+    (!output.is_empty()).then_some(output)
+}
+
+/// Validates a create body, including the external-source input omitted by PATCH.
+pub(super) fn parse_create(body: &Value) -> Option<Map<String, Value>> {
+    parse_fields(body, true)
+}
+
+fn parse_fields(body: &Value, create: bool) -> Option<Map<String, Value>> {
     let input = body.as_object()?;
     let mut output = Map::new();
 
     if let Some(value) = input.get("title") {
         output.insert("title".into(), Value::String(parse_title(value)?));
+    } else if create {
+        return None;
     }
     if let Some(value) = input.get("description") {
         output.insert("description".into(), parse_description(value)?);
@@ -35,6 +47,9 @@ pub(super) fn parse(body: &Value) -> Option<Map<String, Value>> {
             "board".into(),
             Value::String(parse_board(value)?.to_owned()),
         );
+    }
+    if create && let Some(value) = input.get("externalSource") {
+        output.insert("externalSource".into(), parse_external_source(value)?);
     }
     if let Some(value) = input.get("parentWorkItemId") {
         output.insert("parentWorkItemId".into(), parse_parent_work_item_id(value)?);
@@ -49,7 +64,30 @@ pub(super) fn parse(body: &Value) -> Option<Map<String, Value>> {
         output.insert("metadata".into(), parse_metadata(value)?);
     }
 
-    (!output.is_empty()).then_some(output)
+    Some(output)
+}
+
+fn parse_external_source(value: &Value) -> Option<Value> {
+    if value.is_null() {
+        return Some(Value::Null);
+    }
+    let source = value.as_object()?;
+    let mut input = Map::new();
+    for (key, max) in [("integrationId", 128), ("type", 128), ("externalId", 512)] {
+        let text = source.get(key)?.as_str()?;
+        if text.is_empty() || !within_code_points(text, max) {
+            return None;
+        }
+        input.insert(key.into(), Value::String(text.to_owned()));
+    }
+    if let Some(url) = source.get("url") {
+        let url = url.as_str()?;
+        if !within_code_points(url, 2048) {
+            return None;
+        }
+        input.insert("url".into(), Value::String(url.to_owned()));
+    }
+    Some(Value::Object(input))
 }
 
 fn parse_title(value: &Value) -> Option<String> {
@@ -174,7 +212,7 @@ fn within_code_points(value: &str, max: usize) -> bool {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::parse;
+    use super::{parse, parse_create};
 
     #[test]
     fn parses_normalized_fields_and_drops_unknown_and_nested_unknown_properties()
@@ -260,5 +298,30 @@ mod tests {
             parse(&json!({"stages":["Needs-Review"]})).and_then(|p| p.get("stages").cloned()),
             Some(json!(["Needs-Review"]))
         );
+    }
+
+    #[test]
+    fn create_requires_title_and_valid_source_fields() -> Result<(), &'static str> {
+        assert!(parse_create(&json!({"board":"work"})).is_none());
+        let parsed = parse_create(&json!({
+            "title":"  New card ",
+            "externalSource": {
+                "integrationId": "github",
+                "type": "issue",
+                "externalId": "23",
+                "url": "",
+                "workspaceId": "not a public create field"
+            }
+        }))
+        .ok_or("valid source was rejected")?;
+        assert_eq!(
+            parsed["externalSource"],
+            json!({"integrationId":"github", "type":"issue", "externalId":"23", "url":""})
+        );
+        assert!(parse_create(&json!({"title":"native", "externalSource":null})).is_some());
+        assert!(
+            parse_create(&json!({"title":"invalid", "externalSource":{"type":"issue"}})).is_none()
+        );
+        Ok(())
     }
 }

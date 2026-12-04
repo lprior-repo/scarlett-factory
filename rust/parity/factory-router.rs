@@ -90,6 +90,8 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 mod factory_skill_yaml;
 mod factory_starter_counts;
+mod factory_work_item_create_route;
+mod factory_work_item_create_store;
 mod factory_work_item_delete;
 mod factory_work_item_delete_store;
 mod factory_work_item_parent;
@@ -1005,7 +1007,7 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         )
         .route(
             "/web/factory/projects/{id}/work-items",
-            any(work_items_or_original),
+            any(work_items_or_original).post(factory_work_item_create_route::handle),
         )
         .route(
             "/web/factory/projects/{id}/work-items/activity",
