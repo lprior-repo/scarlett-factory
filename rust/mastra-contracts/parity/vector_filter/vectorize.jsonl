@@ -1,0 +1,30 @@
+{"fn":"translate","args":[0],"ok":{"$eq":0},"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"ok":{"a.b":{"$eq":"c"}},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":{"a":{"$eq":"b"}},"post":true}
+{"fn":"translate","args":[["a",1]],"ok":{"$in":["a",1]},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":["x"],"ok":{"$eq":"x"},"post":true}
+{"fn":"translate","args":[true],"ok":{"$eq":true},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":null,"post":true}
+{"fn":"translate","args":[{}],"ok":{},"post":true}
+{"fn":"translate","args":[{"state":"ready","score":{"$gt":2,"$lte":9}}],"ok":{"state":{"$eq":"ready"},"score":{"$gt":2,"$lte":9}},"post":true}
+{"fn":"translate","args":[{"tags":["a",2,true,null]}],"ok":{"tags":{"$in":["a",2,true,null]}},"post":true}
+{"fn":"translate","args":[{"user":{"profile":{"age":{"$gte":18},"settings":{"active":true}}}}],"ok":{"user.profile.age":{"$gte":18},"user.profile.settings.active":{"$eq":true}},"post":true}
+{"fn":"translate","args":[{"$and":[{"resource_id":"r1"},{"project":{"stage":"alpha"}}]}],"ok":{"resource_id":{"$eq":"r1"},"project.stage":{"$eq":"alpha"}},"post":true}
+{"fn":"translate","args":[{"$and":[{"score":{"$gte":1}},{"score":{"$lte":5}}]}],"ok":{"score":{"$gte":1,"$lte":5}},"post":true}
+{"fn":"translate","args":[{"$and":[{"a":1},{"$and":[{"b":2},{"c":3}]}]}],"ok":{"a":{"$eq":1},"b":{"$eq":2},"c":{"$eq":3}},"post":true}
+{"fn":"translate","args":[{"$and":[{"same":"x"},{"same":"y"}]}],"error":"Vectorize $and clauses on same set $eq to different values","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":[{"a":1},5]}],"error":"Vectorize $and clause must be a filter object","error_type":"Error","post":true}
+{"fn":"translate","args":[{"field":{"$regex":"x"}}],"error":"Unsupported operator: $regex","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$gt":4}],"error":"Invalid top-level operator: $gt","error_type":"Error","post":true}
+{"fn":"translate","args":[{"foo":{"$and":[{"bar":1}]}}],"error":"Unsupported operator: $and","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":[],"other":1}],"error":"Unsupported operator: $and","error_type":"Error","post":true}
+{"fn":"translate","args":[{"constructor":"yes","toString":{"$eq":"x"}}],"ok":{"constructor":{"$eq":"yes"},"toString":{"$eq":"x"}},"post":true}
+{"fn":"translate","args":[["x",1]],"ok":{"$in":["x",1]},"post":true}
+{"fn":"translate","args":[{"n":0,"v":{"$in":[]}}],"ok":{"n":{"$eq":0},"v":{"$in":[]}},"post":true}
+{"fn":"translate","args":[{"$and":[{},null,{"x":1}]}],"ok":{"x":{"$eq":1}},"post":true}
+{"fn":"translate","args":[{"x":{"$gte":1,"$gt":2}}],"ok":{"x":{"$gte":1,"$gt":2}},"post":true}

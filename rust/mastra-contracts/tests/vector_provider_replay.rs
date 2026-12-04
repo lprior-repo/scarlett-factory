@@ -1,6 +1,6 @@
 use mastra_contracts::vector_filter::{
-    astra, chroma, elastic, mongodb, opensearch, pinecone, qdrant, s3_vectors, turbopuffer,
-    weaviate,
+    astra, azure_search, chroma, elastic, libsql, mongodb, opensearch, oracle, pgvector, pinecone,
+    qdrant, s3_vectors, turbopuffer, vectorize, weaviate,
 };
 use serde_json::{Value, json};
 use std::{error::Error, io};
@@ -11,7 +11,8 @@ type Translate = fn(Option<&Value>) -> Result<Option<Value>, String>;
 #[derive(Clone, Copy)]
 enum Wire {
     Direct,
-    JsonString,
+    JsonInput,
+    JsonInputAndOutput,
 }
 
 fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Error>> {
@@ -23,7 +24,9 @@ fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Er
             .ok_or_else(|| io::Error::other("recording has no argument array"))?;
         let input = args.first().filter(|input| !undefined(input));
         let parsed;
-        let input = if let (Wire::JsonString, Some(value)) = (wire, input.and_then(Value::as_str)) {
+        let input = if let (Wire::JsonInput | Wire::JsonInputAndOutput, Some(value)) =
+            (wire, input.and_then(Value::as_str))
+        {
             parsed = serde_json::from_str(value)?;
             Some(&parsed)
         } else {
@@ -34,12 +37,13 @@ fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Er
             Ok(Some(actual)) => {
                 let expected = record.get("ok").ok_or_else(|| io::Error::other(line))?;
                 let parsed;
-                let expected = if let (Wire::JsonString, Some(value)) = (wire, expected.as_str()) {
-                    parsed = serde_json::from_str(value)?;
-                    &parsed
-                } else {
-                    expected
-                };
+                let expected =
+                    if let (Wire::JsonInputAndOutput, Some(value)) = (wire, expected.as_str()) {
+                        parsed = serde_json::from_str(value)?;
+                        &parsed
+                    } else {
+                        expected
+                    };
                 assert!(equivalent(&actual, expected), "{line}\nactual: {actual}");
             }
             Err(actual) => {
@@ -91,6 +95,17 @@ fn equivalent(actual: &Value, expected: &Value) -> bool {
                     return false;
                 }
             }
+            (Value::Number(actual), Value::Object(expected))
+                if expected.len() == 1
+                    && expected.get("$num").and_then(Value::as_str) == Some("-0") =>
+            {
+                if !actual
+                    .as_f64()
+                    .is_some_and(|n| n == 0.0 && n.is_sign_negative())
+                {
+                    return false;
+                }
+            }
             _ if actual == expected => {}
             _ => return false,
         }
@@ -105,7 +120,27 @@ fn elastic_matches_original_json() -> Result<(), Box<dyn Error>> {
     replay(
         include_str!("../parity/vector_filter/elastic.jsonl"),
         elastic::translate,
-        Wire::JsonString,
+        Wire::JsonInputAndOutput,
+    )
+}
+
+// Keep the source text of each input until it reaches the Rust JSON parser,
+// because the capture tool's JSON argument log otherwise erases negative zero.
+#[test]
+fn libsql_preserves_original_values_including_signed_zero() -> Result<(), Box<dyn Error>> {
+    replay(
+        include_str!("../parity/vector_filter/libsql.jsonl"),
+        libsql::translate,
+        Wire::JsonInput,
+    )
+}
+
+#[test]
+fn pgvector_preserves_original_values_including_signed_zero() -> Result<(), Box<dyn Error>> {
+    replay(
+        include_str!("../parity/vector_filter/pgvector.jsonl"),
+        pgvector::translate,
+        Wire::JsonInput,
     )
 }
 
@@ -124,13 +159,16 @@ macro_rules! provider_replays {
 
 provider_replays!(
     astra,
+    azure_search,
     chroma,
     mongodb,
     opensearch,
+    oracle,
     pinecone,
     qdrant,
     s3_vectors,
     turbopuffer,
+    vectorize,
     weaviate
 );
 

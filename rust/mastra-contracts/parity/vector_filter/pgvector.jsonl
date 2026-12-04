@@ -1,0 +1,30 @@
+{"fn":"translate","args":["{}"],"ok":{},"post":true}
+{"fn":"translate","args":["null"],"ok":null,"post":true}
+{"fn":"translate","args":["{\"field\":3,\"name\":\"x\",\"flag\":true}"],"ok":{"field":{"$eq":3},"name":{"$eq":"x"},"flag":{"$eq":true}},"post":true}
+{"fn":"translate","args":["[\"a\",2,null]"],"ok":{"$in":["a",2,null]},"post":true}
+{"fn":"translate","args":["{\"$and\":[{\"age\":{\"$gt\":1}},{\"active\":true}]}"],"ok":{"$and":[{"age":{"$gt":1}},{"active":{"$eq":true}}]},"post":true}
+{"fn":"translate","args":["{\"items\":{\"$in\":\"x\",\"$nin\":3,\"$all\":\"a\"}}"],"ok":{"items":{"$in":["x"],"$nin":[3],"$all":["a"]}},"post":true}
+{"fn":"translate","args":["{\"$or\":{\"a\":1,\"b\":{\"$lt\":4}}}"],"ok":{"$or":{"a":{"$eq":1},"b":{"$lt":4}}},"post":true}
+{"fn":"translate","args":["{\"profile\":{\"name\":\"Ada\",\"geo\":{\"city\":\"Oslo\"}}}"],"ok":{"profile.name":{"$eq":"Ada"},"profile.geo.city":{"$eq":"Oslo"}},"post":true}
+{"fn":"translate","args":["{\"profile\":{\"$eq\":{\"name\":\"Ada\",\"tags\":[1,2]}}}"],"ok":{"profile":{"$eq":{"name":"Ada","tags":[1,2]}}},"post":true}
+{"fn":"translate","args":["{\"value\":{\"$regex\":\"a.*b\",\"$options\":\"imsuxg\"}}"],"ok":{"value":{"$regex":"(?imsux)a.*b"}},"post":true}
+{"fn":"translate","args":["{\"value\":{\"$regex\":\"hello\",\"$options\":\"q\"}}"],"ok":{"value":{"$regex":"hello"}},"post":true}
+{"fn":"translate","args":["{\"value\":{\"$options\":\"i\"}}"],"error":"$options is not valid without $regex","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"value\":{\"$regex\":5}}"],"ok":{"value":{"$regex":5}},"post":true}
+{"fn":"translate","args":["{\"value\":{\"$size\":2}}"],"ok":{"value":{"$size":2}},"post":true}
+{"fn":"translate","args":["{\"value\":{\"$contains\":{\"a\":1}}}"],"ok":{"value":{"$contains":{"a":1}}},"post":true}
+{"fn":"translate","args":["{\"$bogus\":1}"],"error":"Unsupported operator: $bogus","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$eq\":1}"],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"arr\":{\"$elemMatch\":{\"x\":{\"$gte\":2}}}}"],"ok":{"arr":{"$elemMatch":{"x":{"$gte":2}}}},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$and\":[{\"x\":1}]}}"],"error":"Logical operator $and cannot be used at field level: a.$and","error_type":"Error","post":true}
+{"fn":"translate","args":["{\"$not\":{\"x\":{\"$ne\":0}}}"],"ok":{"$not":{"x":{"$ne":0}}},"post":true}
+{"fn":"translate","args":["{\"arr\":{\"$in\":[1,2]}}"],"ok":{"arr":{"$in":[1,2]}},"post":true}
+{"fn":"translate","args":["{\"arr\":{\"$in\":null}}"],"ok":{"arr":{"$in":[null]}},"post":true}
+{"fn":"translate","args":["{\"nested\":{\"deep\":null}}"],"ok":{"nested.deep":{"$eq":null}},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$eq\":[1,2]}}"],"ok":{"a":{"$eq":[1,2]}},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$eq\":{\"x\":1}}}"],"ok":{"a":{"$eq":{"x":1}}},"post":true}
+{"fn":"translate","args":["{\"$nor\":[{\"a\":1},{\"b\":2}]}"],"ok":{"$nor":[{"a":{"$eq":1}},{"b":{"$eq":2}}]},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$size\":0},\"b\":{\"$contains\":\"x\"}}"],"ok":{"a":{"$size":0},"b":{"$contains":"x"}},"post":true}
+{"fn":"translate","args":["{\"z\":{\"$in\":[]}}"],"ok":{"z":{"$in":[]}},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$gt\":-0}}"],"ok":{"a":{"$gt":{"$num":"-0"}}},"post":true}
+{"fn":"translate","args":["{\"a\":{\"$options\":\"i\",\"$regex\":\"a\"}}"],"ok":{"a":{"$regex":"(?i)a"}},"post":true}

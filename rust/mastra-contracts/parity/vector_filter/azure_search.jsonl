@@ -1,0 +1,41 @@
+{"fn":"translate","args":[0],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":{"b":"c"}}],"error":"Unsupported filter operator 'b' on field 'a'. Azure AI Search supports $eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $exists, $not.","error_type":"Error","post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"$undefined":true}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"a":"b"}],"ok":"a eq 'b'","post":true}
+{"fn":"translate","args":[["a",1]],"error":"Invalid field name for OData filter: '0'","error_type":"Error","post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":["x"],"error":"Invalid field name for OData filter: '0'","error_type":"Error","post":true}
+{"fn":"translate","args":[true],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[[]],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[null],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"category":"books","author":"Jane Doe"}],"ok":"category eq 'books' and author eq 'Jane Doe'","post":true}
+{"fn":"translate","args":[{"price":{"$gt":10},"rating":{"$lt":5},"year":{"$gte":2020},"pages":{"$lte":300}}],"ok":"price gt 10 and rating lt 5 and year ge 2020 and pages le 300","post":true}
+{"fn":"translate","args":[{"$and":[{"category":"books"},{"$or":[{"price":{"$gt":20}},{"author":"Famous Author"}]}]}],"ok":"(category eq 'books' and (price gt 20 or author eq 'Famous Author'))","post":true}
+{"fn":"translate","args":[{"title":"Book's Title"}],"ok":"title eq 'Book''s Title'","post":true}
+{"fn":"translate","args":[{"$or":[]}],"ok":"(id eq '__mastra_none__' and id ne '__mastra_none__')","post":true}
+{"fn":"translate","args":[{"$and":[]}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"category":{"$in":[]}}],"ok":"(id eq '__mastra_none__' and id ne '__mastra_none__')","post":true}
+{"fn":"translate","args":[{"category":{"$nin":[]}}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"category":["a","b",3,null,true]}],"ok":"(category eq 'a' or category eq 'b' or category eq 3 or category eq null or category eq true)","post":true}
+{"fn":"translate","args":[{"category":{"$in":["a","b"]},"tag":{"$nin":["x","y"]}}],"ok":"(category eq 'a' or category eq 'b') and not (tag eq 'x' or tag eq 'y')","post":true}
+{"fn":"translate","args":[{"$not":{"category":"books"}}],"ok":"not (category eq 'books')","post":true}
+{"fn":"translate","args":[{"category":{"$not":{"$eq":"books","$ne":"audio"}}}],"ok":"not (category eq 'books' and category ne 'audio')","post":true}
+{"fn":"translate","args":[{"and":"retail","or":{"$gt":1},"eq":true,"not":null}],"ok":"and eq 'retail' and or gt 1 and eq eq true and not eq null","post":true}
+{"fn":"translate","args":[{"$filter":"category eq 'books'"}],"error":"Unsupported filter operator '$filter'. Azure AI Search supports $and, $or, and $not.","error_type":"Error","post":true}
+{"fn":"translate","args":[{"category":{"$regex":"x"}}],"error":"Unsupported filter operator '$regex' on field 'category'. Azure AI Search supports $eq, $ne, $gt, $gte, $lt, $lte, $in, $nin, $exists, $not.","error_type":"Error","post":true}
+{"fn":"translate","args":[{"id eq 'x' or 1":1}],"error":"Invalid field name for OData filter: 'id eq 'x' or 1'","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":"not-an-array"}],"error":"Unsupported filter operator '$and'. Azure AI Search supports $and, $or, and $not.","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$or":[{},{"x":1}]}],"ok":"(x eq 1)","post":true}
+{"fn":"translate","args":[{"$not":{}}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"x":{"$in":"not-an-array"}}],"error":"$in on field 'x' requires an array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$nin":"not-an-array"}}],"error":"$nin on field 'x' requires an array","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$exists":false}}],"ok":"x eq null","post":true}
+{"fn":"translate","args":[{"x":{"$exists":true}}],"ok":"x ne null","post":true}
+{"fn":"translate","args":[{"$or":[null]}],"error":"Cannot convert undefined or null to object","error_type":"TypeError","post":true}
+{"fn":"translate","args":[{"x":{}}],"ok":{"$undefined":true},"post":true}
+{"fn":"translate","args":[{"nested/field_2":{"$eq":"O'Neil"}}],"ok":"nested/field_2 eq 'O''Neil'","post":true}
+{"fn":"translate","args":[{"$foo":1}],"error":"Unsupported filter operator '$foo'. Azure AI Search supports $and, $or, and $not.","error_type":"Error","post":true}
