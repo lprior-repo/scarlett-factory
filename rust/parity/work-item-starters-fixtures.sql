@@ -1,5 +1,5 @@
--- Synthetic GET /work-items/starters coverage; load after project-storage-fixtures.sql
--- and one request has warmed the disposable Factory schema/default Work board.
+-- Synthetic GET /work-items/starters coverage. This replay has its own projects
+-- so its cards cannot change the population counted by the scoped-list replay.
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-work-item-starters-%';
@@ -7,12 +7,20 @@ DELETE FROM factory_work_item_sources WHERE work_item_id::text LIKE 'd5100000-00
 DELETE FROM factory_board_items WHERE id::text LIKE 'd5200000-0000-4000-8000-%';
 DELETE FROM factory_work_items WHERE id::text LIKE 'd5100000-0000-4000-8000-%';
 
+INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+VALUES
+ ('d5000000-0000-4000-8000-000000000001','local','local','Starter counts',now(),now()),
+ ('d5000000-0000-4000-8000-000000000002','local','local','Other starter project',now(),now()),
+ ('d5000000-0000-4000-8000-000000000004','local','local','Empty starter project',now(),now()),
+ ('d5000000-0000-4000-8000-000000000007','other-org','other-org','Foreign starter project',now(),now())
+ON CONFLICT (id) DO NOTHING;
+
 -- Intake is the resting phase of Work. The open pull requests exercise source state,
 -- draft, review verdict/head freshness, and the 30-day review horizon.
 INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
 SELECT ('d5100000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
  CASE WHEN n=15 THEN 'other-org' ELSE 'local' END,
- 'a1000000-0000-4000-8000-'||CASE n WHEN 15 THEN '000000000007' WHEN 16 THEN '000000000002' ELSE '000000000001' END,
+ 'd5000000-0000-4000-8000-'||CASE n WHEN 15 THEN '000000000007' WHEN 16 THEN '000000000002' ELSE '000000000001' END,
  title,now()-age,now()
 FROM (VALUES
  (1,'Open old PR',interval '60 days'), (2,'Open recent PR',interval '4 days'),
@@ -60,14 +68,14 @@ FROM factory_work_items w WHERE w.id::text LIKE 'd5100000-0000-4000-8000-%';
 -- 50 newest visible rows fill the fixed page. Proposals do not supersede the
 -- newest effect; pending/leased do. The 51st row is an intentionally hidden failure.
 INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,work_item_id,idempotency_key,causal_chain,decision,status,attempts,available_at,created_at,updated_at)
-SELECT ('d5400000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'local','a1000000-0000-4000-8000-000000000001','starter-page',
+SELECT ('d5400000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'local','d5000000-0000-4000-8000-000000000001','starter-page',
  NULL,'parity-work-item-starters-'||n,'[]'::jsonb,'{"type":"transition","board":"work","stage":"planning"}'::jsonb,
  'proposed',0,now()+interval '1 day',now()-interval '10 minutes'-n*interval '1 second',now()-interval '10 minutes'-n*interval '1 second'
 FROM generate_series(1,44) AS n;
 INSERT INTO factory_deferred_decisions (id,org_id,factory_project_id,evaluation_id,work_item_id,idempotency_key,causal_chain,decision,status,attempts,failure_occurrence,failure_code,available_at,created_at,updated_at)
 SELECT ('d5400000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,
  CASE WHEN n=58 THEN 'other-org' ELSE 'local' END,
- 'a1000000-0000-4000-8000-'||CASE n WHEN 59 THEN '000000000002' ELSE '000000000001' END,
+ 'd5000000-0000-4000-8000-'||CASE n WHEN 59 THEN '000000000002' ELSE '000000000001' END,
  'starter-'||n,'d5200000-0000-4000-8000-'||lpad(card::text,12,'0'),
  'parity-work-item-starters-'||n,'[]','{"type":"transition","board":"work","stage":"planning"}',status,
  CASE WHEN status='failed' OR status='leased' THEN 1 ELSE 0 END,

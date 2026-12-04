@@ -1,6 +1,6 @@
-{"name":"starters-default-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/starters"}
-{"name":"starters-empty-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/work-items/starters"}
-{"name":"starters-ignored-query","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/starters?limit=1&cursor=ignored&board=missing"}
-{"name":"starters-missing-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000099/work-items/starters"}
+{"name":"starters-default-work","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000001/work-items/starters"}
+{"name":"starters-empty-work","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000004/work-items/starters"}
+{"name":"starters-ignored-query","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000001/work-items/starters?limit=1&cursor=ignored&board=missing"}
+{"name":"starters-missing-project","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000099/work-items/starters"}
 {"name":"starters-invalid-project","method":"GET","path":"/web/factory/projects/not-a-uuid/work-items/starters"}
-{"name":"starters-foreign-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/work-items/starters"}
+{"name":"starters-foreign-project","method":"GET","path":"/web/factory/projects/d5000000-0000-4000-8000-000000000007/work-items/starters"}

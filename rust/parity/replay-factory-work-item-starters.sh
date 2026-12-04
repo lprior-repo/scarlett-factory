@@ -26,11 +26,11 @@ export FACTORY_STATE_SECRET=work-item-starters-private-oracle HOME="$root/home"
 export PORT=4128 HOST=127.0.0.1
 unset FACTORY_API_KEY FACTORY_ACCESS_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY
 url=http://127.0.0.1:4128
-project=a1000000-0000-4000-8000-000000000001
+project=d5000000-0000-4000-8000-000000000001
 base="$url/web/factory/projects/$project/work-items/starters"
 printf 'Private work-item starters oracle: %s\n' "$root"
 
-# Warm installed routes/schema and the default board before inserting rich rows.
+# Warm the installed schema before loading the dedicated starter projects.
 cd "$lab"
 env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PORT=4128 HOST=127.0.0.1 setsid npm run dev >"$root/original.log" 2>&1 &
 server=$!
@@ -43,12 +43,10 @@ for ((attempt=0; attempt<100; attempt++)); do
   sleep .2
 done
 [[ $ready == yes ]] || { cat "$root/original.log" >&2; printf 'Original did not become ready.\n' >&2; exit 1; }
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/project-storage-fixtures.sql"
-curl -fsS --max-time 5 "$base" >"$root/warm.json"
-empty="$url/web/factory/projects/a1000000-0000-4000-8000-000000000004/work-items/starters"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-starters-fixtures.sql"
+empty="$url/web/factory/projects/d5000000-0000-4000-8000-000000000004/work-items/starters"
 curl -fsS --max-time 5 "$empty" >"$root/empty.json"
 jq -e '. == {failed:0,changesRequested:0,review:{count:0},undecided:0,untriaged:0,unplannedBugs:0,stale:0}' "$root/empty.json" >/dev/null
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-starters-fixtures.sql"
 curl -fsS --max-time 5 "$base" >"$root/oracle.json"
 curl -fsS --max-time 5 "$base?limit=1&cursor=ignored&board=missing" >"$root/ignored-query.json"
 cmp -- "$root/oracle.json" "$root/ignored-query.json"
@@ -56,7 +54,7 @@ oldest=$(psql "$DATABASE_URL" -XAqt -v ON_ERROR_STOP=1 -c "
   SELECT to_char((metadata->>'sourceCreatedAt')::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
   FROM factory_work_item_sources WHERE id='d5300000-0000-4000-8000-000000000002'")
 jq -e --arg oldest "$oldest" '. == {failed:1,changesRequested:1,review:{count:3,oldestOpenedAt:$oldest},undecided:1,untriaged:6,unplannedBugs:1,stale:1,sweep:{area:"Aardvark",count:1}}' "$root/oracle.json" >/dev/null
-for entry in 'a1000000-0000-4000-8000-000000000099:404' 'not-a-uuid:404' 'a1000000-0000-4000-8000-000000000007:404'; do
+for entry in 'd5000000-0000-4000-8000-000000000099:404' 'not-a-uuid:404' 'd5000000-0000-4000-8000-000000000007:404'; do
   id=${entry%:*}; expected=${entry##*:}
   status=$(curl -sS --max-time 5 -o "$root/error-$id.json" -w '%{http_code}' "$url/web/factory/projects/$id/work-items/starters")
   [[ $status == "$expected" ]] || { printf 'Project %s returned HTTP %s, expected %s.\n' "$id" "$status" "$expected" >&2; exit 1; }
