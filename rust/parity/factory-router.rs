@@ -13,6 +13,8 @@ mod factory_audit_write;
 mod factory_board_create;
 mod factory_board_cursors;
 mod factory_board_delete;
+mod factory_board_phase_related;
+mod factory_board_phases;
 mod factory_board_reads;
 mod factory_board_replace;
 mod factory_boards;
@@ -419,6 +421,55 @@ async fn boards_or_original(
         Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native board read fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+async fn board_phases_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<BoardPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_board_phases::BoardPhasesRead as Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (
+        Ok(Path(BoardPath {
+            id,
+            board_key: Some(key),
+        })),
+        Some(query),
+    ) = (path, query_pairs(&request))
+    else {
+        return original::proxy(State(original), request).await;
+    };
+    let headers = request.headers();
+    match factory_board_phases::get(&storage.pool, "local", &id, &key, "local", &query, headers)
+        .await
+    {
+        Ok(Read::Native(response)) => response,
+        Ok(Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            headers,
+        ),
+        Ok(Read::BoardNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"board_not_found"}),
+            headers,
+        ),
+        Ok(Read::InvalidQuery) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_phases_query"}),
+            headers,
+        ),
+        Ok(Read::Delegate) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native board phases fallback: {error}");
             original::proxy(State(original), request).await
         }
     }
@@ -889,6 +940,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/boards/{board_key}/reset",
             any(original::proxy).post(factory_board_replace::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/boards/{board_key}/phases",
+            any(board_phases_or_original),
         )
         .route(
             "/web/factory/projects/{id}/work-items",

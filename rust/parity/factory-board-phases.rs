@@ -1,0 +1,447 @@
+//! Native projection of a project's per-phase board view.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use axum::http::HeaderMap;
+use axum::response::Response;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+
+use super::factory_board_reads::{self, BoardRead};
+use super::factory_boards::valid_board_key;
+use super::factory_http_snapshot;
+use super::factory_js_text::is_whitespace;
+use super::factory_projects::is_uuid;
+use super::factory_sandbox_env_read::project_exists;
+use super::factory_work_item_reads::{self, BoardPhaseCards, WorkItemReadError};
+
+pub(super) enum BoardPhasesRead {
+    Native(Response),
+    ProjectNotFound,
+    BoardNotFound,
+    InvalidQuery,
+    Delegate,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum BoardPhasesError {
+    #[error(transparent)]
+    Board(#[from] factory_board_reads::BoardCatalogError),
+    #[error(transparent)]
+    Cards(#[from] WorkItemReadError),
+    #[error(transparent)]
+    Storage(#[from] sqlx::Error),
+    #[error("response serialization: {0}")]
+    Response(#[from] std::io::Error),
+}
+
+#[derive(Clone, Copy)]
+enum Sort {
+    Recent,
+    RecentMine,
+    CreatedNewest,
+    CreatedOldest,
+}
+
+struct View<'a> {
+    sort: Sort,
+    limit: usize,
+    windows: HashMap<&'a str, usize>,
+    item: Option<&'a str>,
+    cards: bool,
+    delegate: bool,
+}
+pub(super) async fn get(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+    board_key: &str,
+    user_id: &str,
+    query: &[(Cow<'_, str>, Cow<'_, str>)],
+    headers: &HeaderMap,
+) -> Result<BoardPhasesRead, BoardPhasesError> {
+    if !is_uuid(project_id) || !project_exists(pool, org_id, project_id).await? {
+        return Ok(BoardPhasesRead::ProjectNotFound);
+    }
+    if !valid_board_key(board_key) {
+        return Ok(BoardPhasesRead::BoardNotFound);
+    }
+    let Some(view) = parse_view(query) else {
+        return Ok(BoardPhasesRead::InvalidQuery);
+    };
+    if view.delegate {
+        return Ok(BoardPhasesRead::Delegate);
+    }
+    match factory_board_reads::get(pool, org_id, project_id, Some(board_key)).await? {
+        BoardRead::ProjectNotFound => Ok(BoardPhasesRead::ProjectNotFound),
+        BoardRead::BoardNotFound(_) => Ok(BoardPhasesRead::BoardNotFound),
+        BoardRead::Delegate(_) => Ok(BoardPhasesRead::Delegate),
+        BoardRead::Native(body) => {
+            let mut phases = body
+                .pointer("/board/phases")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(phase_key).collect::<Vec<_>>());
+            if let Some(keys) = phases.as_mut() {
+                keys.sort_by(
+                    |left, right| match (array_index(left), array_index(right)) {
+                        (Some(a), Some(b)) => a.cmp(&b),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    },
+                );
+            }
+            let Some(phases) = phases.filter(|phases| !phases.is_empty()) else {
+                return Ok(BoardPhasesRead::Delegate);
+            };
+            let cards =
+                match factory_work_item_reads::cards_for_board_phases(pool, org_id, project_id)
+                    .await?
+                {
+                    BoardPhaseCards::Cards(cards) => cards,
+                    BoardPhaseCards::ProjectNotFound => {
+                        return Ok(BoardPhasesRead::ProjectNotFound);
+                    }
+                    BoardPhaseCards::Delegate => return Ok(BoardPhasesRead::Delegate),
+                };
+            Ok(BoardPhasesRead::Native(
+                snapshot(&cards, board_key, &phases, &view, user_id).respond(headers)?,
+            ))
+        }
+    }
+}
+
+fn phase_key(value: &Value) -> Option<String> {
+    value.get("key")?.as_str().map(str::to_owned)
+}
+
+fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>> {
+    let mut sort = None;
+    let mut limit = None;
+    let mut item = None;
+    let mut windows = Vec::new();
+    let mut unsupported = false;
+    let mut q_seen = false;
+    let mut cards_seen = false;
+    for (key, value) in query {
+        let key = key.as_ref();
+        let value = value.as_ref();
+        match key {
+            "sort" => {
+                sort.get_or_insert(value);
+                continue;
+            }
+            "limit" => {
+                limit.get_or_insert(value);
+                continue;
+            }
+            "item" => {
+                item.get_or_insert(value);
+                continue;
+            }
+            "window" => {
+                windows.push(parse_window(value)?);
+                if windows.len() > 64 {
+                    return None;
+                }
+                continue;
+            }
+            "cards" => {
+                if !cards_seen {
+                    if value != "true" {
+                        return None;
+                    }
+                    cards_seen = true;
+                }
+                continue;
+            }
+            "q" => {
+                if !q_seen {
+                    if value.encode_utf16().take(201).count() > 200 {
+                        return None;
+                    }
+                    q_seen = true;
+                    unsupported = true;
+                }
+                continue;
+            }
+            "source" | "linearProject" | "label" | "pullRequest" | "trust" | "teammate"
+            | "author" | "assignee" | "reviewer" | "worked" => {
+                if !valid_picked_values(query, key) {
+                    return None;
+                }
+                unsupported = true;
+                continue;
+            }
+            _ => continue,
+        }
+    }
+    let sort = match sort {
+        None | Some("recent") => Sort::Recent,
+        Some("recent-mine") => Sort::RecentMine,
+        Some("created-newest") => Sort::CreatedNewest,
+        Some("created-oldest") => Sort::CreatedOldest,
+        Some(_) => return None,
+    };
+    let item = match item {
+        Some(value) if is_uuid(value) => Some(value),
+        Some(_) => return None,
+        None => None,
+    };
+    let window_keys = windows
+        .iter()
+        .map(|(phase, _)| *phase)
+        .collect::<HashSet<_>>();
+    if window_keys.len() != windows.len() {
+        return None;
+    }
+    let windows = windows.into_iter().collect::<HashMap<_, _>>();
+    Some(View {
+        sort,
+        limit: phase_limit(limit),
+        windows,
+        item,
+        cards: cards_seen,
+        delegate: unsupported,
+    })
+}
+
+fn valid_picked_values(query: &[(Cow<'_, str>, Cow<'_, str>)], key: &str) -> bool {
+    let values = query.iter().filter(|(candidate, _)| candidate == key);
+    let count = values.clone().count();
+    count <= 100
+        && values.into_iter().all(|(_, value)| {
+            let value = value.as_ref();
+            !value.is_empty() && value.encode_utf16().take(513).count() <= 512
+        })
+}
+
+fn parse_window(value: &str) -> Option<(&str, usize)> {
+    let (phase, count) = value.rsplit_once(':')?;
+    let bytes = phase.as_bytes();
+    let valid_key = !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    if !valid_key
+        || count.is_empty()
+        || count.len() > 6
+        || count.starts_with('0')
+        || !count.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((phase, count.parse().ok()?))
+}
+
+fn phase_limit(value: Option<&str>) -> usize {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return 50;
+    };
+    let text = value.trim_start_matches(is_whitespace);
+    let digits = text.strip_prefix(['+', '-']).map_or(text, |rest| rest);
+    let count = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let prefix = &text[..text.len() - digits.len() + count];
+    match prefix.parse::<f64>() {
+        Ok(parsed) if parsed.is_finite() => parsed.clamp(1.0, 200.0) as usize,
+        _ => 50,
+    }
+}
+
+fn snapshot(
+    cards: &[Value],
+    board: &str,
+    phases: &[String],
+    view: &View<'_>,
+    user_id: &str,
+) -> factory_http_snapshot::Snapshot {
+    let board_indices = cards
+        .iter()
+        .enumerate()
+        .filter_map(|(index, card)| {
+            (card["board"].as_str().unwrap_or("work") == board).then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let item = view.item.and_then(|id| {
+        board_indices
+            .iter()
+            .copied()
+            .find(|&index| cards[index]["id"].as_str() == Some(id))
+    });
+    let mut versions = vec![None; cards.len()];
+    let mut stamp = |index: usize| {
+        let card = &cards[index];
+        let version = versions[index].get_or_insert_with(|| card_version(card));
+        json!({"id": card["id"], "version": version})
+    };
+    let mut listed = Vec::new();
+    let mut seen = HashSet::new();
+    let mut places = Vec::new();
+    let mut phase_values = Vec::with_capacity(phases.len());
+    for (phase_index, phase) in phases.iter().enumerate() {
+        let entries = phase_entries(
+            cards,
+            &board_indices,
+            phases,
+            phase_index,
+            view.sort,
+            user_id,
+        );
+        let limit = view
+            .windows
+            .get(phase.as_str())
+            .copied()
+            .unwrap_or(view.limit);
+        if let Some(item) = item
+            && let Some(position) = entries.iter().position(|entry| entry.index == item)
+        {
+            places.push(json!({"phase": phase, "position": position}));
+        }
+        let phase_cards = entries
+            .iter()
+            .take(limit)
+            .map(|entry| {
+                if seen.insert(entry.index) {
+                    listed.push(entry.index);
+                }
+                stamp(entry.index)
+            })
+            .collect::<Vec<_>>();
+        phase_values.push(json!({"phase": phase, "total": entries.len(), "cards": phase_cards}));
+    }
+    let mut body = Map::new();
+    body.insert("phases".into(), Value::Array(phase_values));
+    if let Some(index) = item {
+        if seen.insert(index) {
+            listed.push(index);
+        }
+        let mut item = stamp(index);
+        item["places"] = Value::Array(places);
+        body.insert("item".into(), item);
+    }
+    let (related, related_total) =
+        super::factory_board_phase_related::related_cards(cards, &listed, view.limit);
+    let related_stamps = related.iter().map(|&index| stamp(index)).collect();
+    body.insert("related".into(), Value::Array(related_stamps));
+    body.insert("relatedTotal".into(), json!(related_total));
+    body.insert("boardTotal".into(), json!(board_indices.len()));
+    body.insert("matchingTotal".into(), json!(board_indices.len()));
+    let mut names = String::new();
+    factory_http_snapshot::write_js_object(&body, &mut names);
+    if !view.cards {
+        return factory_http_snapshot::hashed_snapshot(names);
+    }
+    let bodies = listed
+        .into_iter()
+        .chain(related)
+        .map(|index| {
+            let mut card = cards[index].clone();
+            card["version"] = json!(versions[index]);
+            card
+        })
+        .collect();
+    body.insert("workItems".into(), Value::Array(bodies));
+    let mut serialized = String::new();
+    factory_http_snapshot::write_js_object(&body, &mut serialized);
+    factory_http_snapshot::named_snapshot(serialized, &names)
+}
+
+fn card_is_in_phase(card: &Value, phases: &[String], phase_index: usize) -> bool {
+    let Some(stages) = card["stages"].as_array() else {
+        return phase_index == 0;
+    };
+    if stages.iter().any(|stage| stage == &phases[phase_index]) {
+        return true;
+    }
+    phase_index == 0
+        && !phases[1..]
+            .iter()
+            .any(|phase| stages.iter().any(|stage| stage == phase))
+}
+
+struct Entry<'a> {
+    index: usize,
+    at: &'a str,
+    mine: bool,
+}
+
+fn phase_entries<'a>(
+    cards: &'a [Value],
+    board_indices: &[usize],
+    phases: &[String],
+    phase_index: usize,
+    sort: Sort,
+    user_id: &str,
+) -> Vec<Entry<'a>> {
+    let phase = &phases[phase_index];
+    let mut entries = board_indices
+        .iter()
+        .copied()
+        .filter_map(|index| {
+            let card = &cards[index];
+            if !card_is_in_phase(card, phases, phase_index) {
+                return None;
+            }
+            let created = card["createdAt"].as_str().unwrap_or_default();
+            let (at, mine) = match sort {
+                Sort::Recent | Sort::RecentMine => {
+                    let latest = latest_entry(card, phase);
+                    (
+                        latest
+                            .and_then(|entry| entry["enteredAt"].as_str())
+                            .unwrap_or(created),
+                        matches!(sort, Sort::RecentMine)
+                            && latest.and_then(|entry| entry["by"].as_str()) == Some(user_id),
+                    )
+                }
+                Sort::CreatedOldest | Sort::CreatedNewest => (created, false),
+            };
+            Some(Entry { index, at, mine })
+        })
+        .collect::<Vec<_>>();
+    entries.sort_unstable_by(|left, right| {
+        let time = match sort {
+            Sort::CreatedOldest => left.at.cmp(right.at),
+            _ => right.at.cmp(left.at),
+        };
+        right.mine.cmp(&left.mine).then(time).then_with(|| {
+            cards[right.index]["id"]
+                .as_str()
+                .cmp(&cards[left.index]["id"].as_str())
+        })
+    });
+    entries
+}
+
+fn latest_entry<'a>(card: &'a Value, phase: &str) -> Option<&'a Value> {
+    card["stageHistory"]
+        .as_array()?
+        .iter()
+        .filter(|entry| entry["stage"].as_str() == Some(phase))
+        .filter_map(|entry| entry["enteredAt"].as_str().map(|at| (at, entry)))
+        .fold(None, |latest, candidate| {
+            if latest.is_none_or(|old: (&str, &Value)| candidate.0 > old.0) {
+                Some(candidate)
+            } else {
+                latest
+            }
+        })
+        .map(|(_, entry)| entry)
+}
+
+fn card_version(card: &Value) -> String {
+    let mut serialized = String::new();
+    factory_http_snapshot::write_js_value(card, &mut serialized);
+    factory_http_snapshot::digest(serialized.as_bytes())
+}
+
+fn array_index(key: &str) -> Option<u32> {
+    if key.is_empty() || key.len() > 10 || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    let value = key.parse::<u32>().ok()?;
+    (value != u32::MAX && value.to_string() == key).then_some(value)
+}

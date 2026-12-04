@@ -1,0 +1,15 @@
+{"name":"phase-default-sort-all-counts","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases"}
+{"name":"phase-cursor-is-not-supported-no-cursor-pagination","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?cursor=synthetic-unbound"}
+{"name":"phase-limit-one-per-phase-still-full-counts","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?limit=1"}
+{"name":"phase-independent-window-counts-and-item-position","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?window=todo%3A1&window=doing%3A1&limit=2&item=e3320000-0000-4000-8000-000000000001"}
+{"name":"phase-created-oldest-sort","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?sort=created-oldest&limit=1"}
+{"name":"phase-created-newest-sort","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?sort=created-newest&limit=1"}
+{"name":"phase-recent-mine-sort","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?sort=recent-mine&limit=1&item=e3320000-0000-4000-8000-000000000001"}
+{"name":"phase-unknown-board","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/missing/phases"}
+{"name":"phase-unknown-project","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000099/boards/oracle/phases"}
+{"name":"phase-invalid-sort","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?sort=earliest"}
+{"name":"phase-invalid-window-zero","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?window=todo%3A0"}
+{"name":"phase-invalid-item","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?item=not-a-uuid"}
+{"name":"phase-invalid-cards-option","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?cards=false"}
+{"name":"phase-cards-true-adds-versioned-bodies","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?cards=true"}
+{"name":"phase-invalid-project-precedes-invalid-query","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000099/boards/oracle/phases?sort=earliest"}

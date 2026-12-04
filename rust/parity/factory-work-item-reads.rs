@@ -678,3 +678,56 @@ fn from_sources(card: &Value, wanted: &[&str]) -> bool {
                     .any(|key| wanted.contains(&key))
             })
 }
+/// Result of assembling the scoped board cards for the board-phases collection.
+pub(super) enum BoardPhaseCards {
+    Cards(Vec<Value>),
+    ProjectNotFound,
+    Delegate,
+}
+
+/// Assemble the scoped project card wires used for phase placement and cross-board relations.
+/// The phase envelope selects its board from this full, stable list.
+pub(super) async fn cards_for_board_phases(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<BoardPhaseCards, WorkItemReadError> {
+    if !is_uuid(project_id) {
+        return Ok(BoardPhaseCards::ProjectNotFound);
+    }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Ok(BoardPhaseCards::Delegate);
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let exists: bool = sqlx::query_scalar(PROJECT_EXISTS)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !exists {
+        return Ok(BoardPhaseCards::ProjectNotFound);
+    }
+    let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
+        .fetch_one(&mut *tx)
+        .await?;
+    if legacy || requires_oracle(&mut tx, (org_id, project_id)).await? {
+        return Ok(BoardPhaseCards::Delegate);
+    }
+    let rows = board_query((org_id, project_id), false)
+        .push(" ORDER BY ")
+        .push(BOARD_ORDER)
+        .build()
+        .fetch_all(&mut *tx)
+        .await?;
+    let cards = rows
+        .iter()
+        .map(|row| wire_row(row, (org_id, project_id)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .collect::<Option<Vec<_>>>();
+    tx.commit().await?;
+    Ok(cards.map_or(BoardPhaseCards::Delegate, BoardPhaseCards::Cards))
+}

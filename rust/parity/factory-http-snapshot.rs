@@ -147,6 +147,11 @@ pub(super) fn hashed_snapshot(body: String) -> Snapshot {
     Snapshot::new(body, format!("W/\"{hash}\""))
 }
 
+/// The phase route names its body by the base object; `cards=true` adds a versioned-body variant.
+pub(super) fn named_snapshot(body: String, names: &str) -> Snapshot {
+    Snapshot::new(body, format!("W/\"{}.bodies\"", digest(names.as_bytes())))
+}
+
 pub(super) fn hashed_plain(body: String, headers: &HeaderMap) -> io::Result<Response> {
     let hash = digest(body.as_bytes());
     Snapshot::new(body, format!("W/\"{hash}\"")).respond_with(headers, false)

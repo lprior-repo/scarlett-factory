@@ -1,0 +1,39 @@
+-- Synthetic-only fixture for the board phases parity oracle. Run only in the disposable parity DB.
+BEGIN;
+DELETE FROM factory_board_items WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
+DELETE FROM factory_work_items WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
+DELETE FROM factory_board_phases WHERE org_id = 'local' AND factory_project_id = 'e3300000-0000-4000-8000-000000000001' AND board_key = 'oracle';
+DELETE FROM factory_boards WHERE org_id = 'local' AND factory_project_id = 'e3300000-0000-4000-8000-000000000001' AND board_key = 'oracle';
+DELETE FROM factory_board_definition_versions WHERE org_id = 'local' AND factory_project_id = 'e3300000-0000-4000-8000-000000000001';
+DELETE FROM factory_projects WHERE id = 'e3300000-0000-4000-8000-000000000001';
+INSERT INTO factory_projects (id, org_id, created_by, name, auto_run_enabled, self_review_enabled, created_at, updated_at)
+VALUES ('e3300000-0000-4000-8000-000000000001', 'local', 'local', 'Synthetic board phases oracle', false, true,
+        '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z');
+INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
+VALUES ('e3300000-0000-4000-8000-000000000011', 'local', 'e3300000-0000-4000-8000-000000000001', 'oracle', 'Oracle fixture', 0, 1,
+        'local', '2026-02-01T00:00:00Z', 'local', '2026-02-01T00:00:00Z');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, tools)
+VALUES
+ ('e3300000-0000-4000-8000-000000000021', 'local', 'e3300000-0000-4000-8000-000000000001', 'oracle', 'todo', 0, 'To do', 'resting', NULL, '["doing"]', false, NULL),
+ ('e3300000-0000-4000-8000-000000000022', 'local', 'e3300000-0000-4000-8000-000000000001', 'oracle', 'doing', 1, 'Doing', 'working', NULL, '["done"]', false, NULL),
+ ('e3300000-0000-4000-8000-000000000023', 'local', 'e3300000-0000-4000-8000-000000000001', 'oracle', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL);
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+VALUES
+ ('e3310000-0000-4000-8000-000000000001', 'local', 'e3300000-0000-4000-8000-000000000001', 'Synthetic multi-stage', '2026-02-01T00:00:01Z', '2026-02-01T00:00:01Z'),
+ ('e3310000-0000-4000-8000-000000000002', 'local', 'e3300000-0000-4000-8000-000000000001', 'Synthetic todo newer', '2026-02-01T00:00:02Z', '2026-02-01T00:00:02Z'),
+ ('e3310000-0000-4000-8000-000000000003', 'local', 'e3300000-0000-4000-8000-000000000001', 'Synthetic doing only', '2026-02-01T00:00:03Z', '2026-02-01T00:00:03Z'),
+ ('e3310000-0000-4000-8000-000000000004', 'local', 'e3300000-0000-4000-8000-000000000001', 'Synthetic done only', '2026-02-01T00:00:04Z', '2026-02-01T00:00:04Z'),
+ ('e3310000-0000-4000-8000-000000000005', 'local', 'e3300000-0000-4000-8000-000000000001', 'Synthetic related outside board', '2026-02-01T00:00:05Z', '2026-02-01T00:00:05Z');
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at, parent_board_item_id)
+VALUES
+ ('e3320000-0000-4000-8000-000000000001', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000001', 'oracle', '["todo","doing"]',
+  '[{"stage":"todo","enteredAt":"2026-02-02T00:00:00.000Z","by":"local"},{"stage":"doing","enteredAt":"2026-02-02T00:00:01.000Z","by":"local"}]', '{}', 'local', '2026-02-01T00:00:01Z', '2026-02-02T00:00:01Z', NULL),
+ ('e3320000-0000-4000-8000-000000000002', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000002', 'oracle', '["todo"]',
+  '[{"stage":"todo","enteredAt":"2026-02-02T00:00:02.000Z","by":"other-user"}]', '{}', 'local', '2026-02-01T00:00:02Z', '2026-02-02T00:00:02Z', NULL),
+ ('e3320000-0000-4000-8000-000000000003', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000003', 'oracle', '["doing"]',
+  '[{"stage":"doing","enteredAt":"2026-02-02T00:00:03.000Z","by":"local"}]', '{}', 'local', '2026-02-01T00:00:03Z', '2026-02-02T00:00:03Z', NULL),
+ ('e3320000-0000-4000-8000-000000000004', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000004', 'oracle', '["done"]',
+  '[{"stage":"done","enteredAt":"2026-02-02T00:00:04.000Z","by":"oracle-user"}]', '{}', 'local', '2026-02-01T00:00:04Z', '2026-02-02T00:00:04Z', NULL),
+ ('e3320000-0000-4000-8000-000000000005', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000005', NULL, '[]',
+  '[]', '{}', 'local', '2026-02-01T00:00:05Z', '2026-02-01T00:00:05Z', 'e3320000-0000-4000-8000-000000000002');
+COMMIT;

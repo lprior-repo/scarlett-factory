@@ -313,6 +313,11 @@ projects, and revision and audit changes even when the definition is identical. 
 also checks occupied phases, including cards implicitly on Work, and verifies that a
 late storage failure preserves the board, phases, version, and audit history.
 
+`replay-board-phases.sh` matched 18 requests with no Node fallback. It covers all four
+sort orders, per-phase limits and windows, anchored positions, and related cards across
+boards. It also checks conditional requests for both the default view and `cards=true`.
+Search and filters, legacy placements, and nonlocal authorization still use the original.
+
 ### Whole-board and scoped work-item reads
 
 With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
