@@ -5,14 +5,16 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+use super::factory_intake_registry::RegistryError;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
-use super::factory_session_repository::{self, RunRejection};
+use super::factory_run_review_scope::is_pull_request_review;
+use super::factory_session_repository::{RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::{ProjectReads, local_mutation_request, native_json};
@@ -63,6 +65,21 @@ struct SourceCheck {
     link: Option<String>,
 }
 
+struct Start<'a> {
+    session: &'a str,
+    card: &'a str,
+    role: &'a str,
+    input: Map<String, Value>,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum PreflightError {
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Board(#[from] RegistryError),
+}
+
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -109,23 +126,14 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    let Some((session, card, input)) = parse_start(&body) else {
+    let Some(start) = parse_start(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_factory_start",
             &parts.headers,
         );
     };
-    match check_repository(
-        &storage.pool,
-        &project,
-        session,
-        card,
-        input,
-        storage.integrations,
-    )
-    .await
-    {
+    match check_run(&storage.pool, &project, start, storage.integrations).await {
         Ok(Some((status, rejection))) => {
             return native_json(
                 status,
@@ -133,7 +141,7 @@ pub(super) async fn handle(
                 &parts.headers,
             );
         }
-        Err(failure) => eprintln!("Native run start repository lookup failed: {failure}"),
+        Err(failure) => eprintln!("Native run start preflight lookup failed: {failure}"),
         Ok(None) => {}
     }
     original::proxy(
@@ -143,44 +151,94 @@ pub(super) async fn handle(
     .await
 }
 
-async fn check_repository(
+async fn check_run(
     pool: &PgPool,
     project: &str,
-    session: &str,
-    card: &str,
-    mut input: serde_json::Map<String, Value>,
+    mut start: Start<'_>,
     integrations: &[&str],
-) -> Result<Option<(StatusCode, RunRejection)>, sqlx::Error> {
+) -> Result<Option<(StatusCode, RunRejection)>, PreflightError> {
     let mut conn = pool.acquire().await?;
     let source = sqlx::query_as::<_, SourceCheck>(SOURCE_CHECK)
         .bind(LOCAL)
         .bind(project)
-        .bind(session)
+        .bind(start.session)
         .bind(integrations)
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
-        return Ok(Some((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            RunRejection {
-                code: "internal_error",
-                message,
-            },
-        )));
+        return Ok(Some(internal_refusal(message)));
     }
     let (Some(provider), Some(link)) = (source.provider, source.link) else {
         return Ok(None);
     };
-    Ok(factory_session_repository::run_rejection(
-        &mut conn,
-        project,
-        &provider,
-        &link,
-        card,
-        input.remove("metadata"),
+    let source = start.input.remove("externalSource");
+    let source = source.as_ref();
+    let metadata = start.input.remove("metadata");
+    let draft_is_external = externally_authored(source, metadata.as_ref());
+    let card = match run_target(&mut conn, project, &provider, &link, start.card, metadata).await? {
+        RunTarget::Ready(card) => card,
+        RunTarget::Conflict(error) => return Ok(Some((StatusCode::CONFLICT, error))),
+        RunTarget::BoundRepositoryMissing => {
+            return Ok(Some(internal_refusal(
+                "Factory session repository not found".to_owned(),
+            )));
+        }
+        RunTarget::Delegate => return Ok(None),
+    };
+
+    let mut untrusted = source.and_then(|source| source["type"].as_str()) == Some("pull-request");
+    if let Some(card) = card {
+        if start.role == "review" && card.has_pull_request {
+            let Some(review) = is_pull_request_review(&mut conn, LOCAL, project, &card).await?
+            else {
+                return Ok(None);
+            };
+            untrusted |= review;
+        }
+        untrusted |= card.externally_authored;
+    } else {
+        untrusted |= draft_is_external;
+    }
+    if untrusted
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM mastra_threads \
+             WHERE id = $1 AND \"resourceId\" IS DISTINCT FROM $1)",
+        )
+        .bind(start.session)
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        return Ok(Some(internal_refusal(format!(
+            "Session {} already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session.",
+            start.session
+        ))));
+    }
+    Ok(None)
+}
+
+fn externally_authored(source: Option<&Value>, metadata: Option<&Value>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    let external = match source["integrationId"].as_str() {
+        Some("gitlab") => true,
+        Some("github") => source["type"] != "dependabot-alert",
+        _ => false,
+    };
+    external
+        && !metadata.is_some_and(|metadata| {
+            metadata["authorTrusted"] == true || metadata["factoryAuthored"] == true
+        })
+}
+
+fn internal_refusal(message: String) -> (StatusCode, RunRejection) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        RunRejection {
+            code: "internal_error",
+            message,
+        },
     )
-    .await?
-    .map(|rejection| (StatusCode::CONFLICT, rejection)))
 }
 
 async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
@@ -191,14 +249,19 @@ async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Erro
     scoped_project_exists(&mut connection, LOCAL, project).await
 }
 
-fn parse_start(body: &Value) -> Option<(&str, &str, serde_json::Map<String, Value>)> {
+fn parse_start(body: &Value) -> Option<Start<'_>> {
     let session = trimmed_uuid(body.get("sessionId")?)?;
     bounded_trimmed(body.get("threadTitle")?, 512)?;
     trimmed_uuid(body.get("kickoffKey")?)?;
     let work_item = body.get("workItem")?;
     let card = trimmed_uuid(work_item.get("id")?)?;
-    bounded_trimmed(work_item.get("role")?, 32)?;
-    Some((session, card, parse_create(work_item.get("input")?)?))
+    let role = bounded_trimmed(work_item.get("role")?, 32)?;
+    Some(Start {
+        session,
+        card,
+        role,
+        input: parse_create(work_item.get("input")?)?,
+    })
 }
 
 fn trimmed_uuid(value: &Value) -> Option<&str> {
@@ -206,9 +269,9 @@ fn trimmed_uuid(value: &Value) -> Option<&str> {
     is_uuid(value).then_some(value)
 }
 
-fn bounded_trimmed(value: &Value, max: usize) -> Option<()> {
+fn bounded_trimmed(value: &Value, max: usize) -> Option<&str> {
     let value = value.as_str()?.trim_matches(is_whitespace);
-    (!value.is_empty() && value.chars().take(max + 1).count() <= max).then_some(())
+    (!value.is_empty() && value.chars().take(max + 1).count() <= max).then_some(value)
 }
 
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {

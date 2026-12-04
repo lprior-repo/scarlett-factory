@@ -294,11 +294,37 @@ pub(super) async fn registry_snapshot(
         }
         connection = pool.acquire().await?;
     }
-    let mut boards = load_boards(&mut connection, scope, None).await?;
+    snapshot(&mut connection, scope, split, prepared).await
+}
+
+/// A run refusal may read an already prepared registry but may not migrate it.
+pub(super) async fn ready_registry_snapshot(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<Option<RegistrySnapshot>, RegistryError> {
+    let scope = Scope { org, project };
+    if !version_row(connection, scope)
+        .await?
+        .is_some_and(|current| current.work_known() && current.complete())
+    {
+        return Ok(None);
+    }
+    let split = Split::status(connection).await?;
+    snapshot(connection, scope, split, true).await.map(Some)
+}
+
+async fn snapshot(
+    connection: &mut PgConnection,
+    scope: Scope<'_>,
+    split: Split,
+    prepared: bool,
+) -> Result<RegistrySnapshot, RegistryError> {
+    let mut boards = load_boards(connection, scope, None).await?;
     let own_review = boards
         .iter()
         .any(|board| board.key == REVIEW && !board.untouched_review());
-    let retired_review_in_use = !own_review && split.review_in_use(&mut connection, scope).await?;
+    let retired_review_in_use = !own_review && split.review_in_use(connection, scope).await?;
     let work = boards
         .iter()
         .position(|board| board.key == WORK)

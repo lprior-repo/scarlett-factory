@@ -25,12 +25,25 @@ const PROJECT_EXISTS: &str =
 const CARD: &str = "\
     SELECT w.id IS NOT NULL AS joined, b.metadata::jsonb -> 'repository' AS repository,
            b.metadata::jsonb -> 'repositoryChoice' AS repository_choice,
-           s.metadata::jsonb AS source_metadata, s.url AS source_url
+           s.metadata::jsonb AS source_metadata, s.url AS source_url,
+           b.factory_project_id AS stored_project, b.board, b.stages ->> 0 AS stage,
+           coalesce(s.source_type = 'pull-request', false) AS primary_pull_request,
+           coalesce(s.integration_id = 'gitlab' OR
+                    (s.integration_id = 'github' AND s.source_type <> 'dependabot-alert'), false)
+               AS external_author,
+           ($2::text IS NULL AND EXISTS (
+               SELECT 1 FROM factory_work_item_sources a
+               WHERE a.work_item_id = w.id::text AND a.source_type = 'pull-request'
+           )) AS has_pull_request,
+           (coalesce(s.metadata::jsonb -> 'authorTrusted', b.metadata::jsonb -> 'authorTrusted')
+                IS NOT DISTINCT FROM 'true'::jsonb
+            OR coalesce(s.metadata::jsonb -> 'factoryAuthored', b.metadata::jsonb -> 'factoryAuthored')
+                IS NOT DISTINCT FROM 'true'::jsonb) AS trusted_author
     FROM factory_board_items b
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id
         AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
     LEFT JOIN LATERAL (
-        SELECT metadata, url FROM factory_work_item_sources
+        SELECT metadata, url, integration_id, source_type FROM factory_work_item_sources
         WHERE work_item_id = w.id::text
         ORDER BY (role IS NOT DISTINCT FROM 'attached'), created_at, id LIMIT 1
     ) s ON true
@@ -56,13 +69,20 @@ const LINKS: &str = "\
     WHERE c.factory_project_id = $2
         AND (c.integration_id = 'github' OR c.integration_id = ANY($3::text[]))";
 
-#[derive(sqlx::FromRow)]
+#[derive(Default, sqlx::FromRow)]
 struct Card {
     joined: bool,
     repository: Option<Value>,
     repository_choice: Option<Value>,
     source_metadata: Option<Value>,
     source_url: Option<String>,
+    stored_project: Option<String>,
+    board: Option<String>,
+    stage: Option<String>,
+    primary_pull_request: bool,
+    external_author: bool,
+    has_pull_request: bool,
+    trusted_author: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -199,16 +219,32 @@ pub(super) struct RunRejection {
     pub(super) message: String,
 }
 
+pub(super) enum RunTarget {
+    Ready(Option<StoredRunCard>),
+    Conflict(RunRejection),
+    BoundRepositoryMissing,
+    Delegate,
+}
+
+pub(super) struct StoredRunCard {
+    pub(super) project: String,
+    pub(super) board: Option<String>,
+    pub(super) stage: Option<String>,
+    pub(super) primary_pull_request: bool,
+    pub(super) has_pull_request: bool,
+    pub(super) externally_authored: bool,
+}
+
 // A manually started run is already filed under a source session. Unlike the
 // picker, ambiguity keeps that link rather than choosing the environment's first.
-pub(super) async fn run_rejection(
+pub(super) async fn run_target(
     conn: &mut PgConnection,
     project: &str,
     provider: &str,
     bound_link: &str,
     card_id: &str,
     new_card_metadata: Option<Value>,
-) -> Result<Option<RunRejection>, sqlx::Error> {
+) -> Result<RunTarget, sqlx::Error> {
     let card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
@@ -217,14 +253,11 @@ pub(super) async fn run_rejection(
         .await?;
     let card = match card {
         Some(card) if card.joined => card,
-        Some(_) => return Ok(None),
-        None if needs_legacy_card(conn, LOCAL, card_id).await? => return Ok(None),
+        Some(_) => return Ok(RunTarget::Delegate),
+        None if needs_legacy_card(conn, LOCAL, card_id).await? => return Ok(RunTarget::Delegate),
         None => Card {
-            joined: false,
-            repository: None,
-            repository_choice: None,
             source_metadata: new_card_metadata,
-            source_url: None,
+            ..Card::default()
         },
     };
     let links = sqlx::query_as::<_, Link>(LINKS)
@@ -233,27 +266,48 @@ pub(super) async fn run_rejection(
         .bind(&[provider][..])
         .fetch_all(&mut *conn)
         .await?;
-    Ok(match resolve(conn, &card, &links, provider).await? {
-        Resolution::Unlinked(message) => Some(RunRejection {
-            code: "repository_unlinked",
-            message,
-        }),
-        Resolution::Ambiguous
-            if !links.iter().any(|link| {
-                link.id == bound_link
-                    && link.integration_id == provider
-                    && link.owned_connection
-                    && link.slug.is_some()
-            }) =>
-        {
-            Some(RunRejection {
+    let bound_repository_exists = || {
+        links.iter().any(|link| {
+            link.id == bound_link
+                && link.integration_id == provider
+                && link.owned_connection
+                && link.slug.is_some()
+        })
+    };
+    match resolve(conn, &card, &links, provider).await? {
+        Resolution::Unlinked(message) => {
+            return Ok(RunTarget::Conflict(RunRejection {
+                code: "repository_unlinked",
+                message,
+            }));
+        }
+        Resolution::Ambiguous if !bound_repository_exists() => {
+            return Ok(RunTarget::Conflict(RunRejection {
                 code: "repository_unlinked",
                 message: "The existing session repository is not linked to this Factory.".into(),
-            })
+            }));
         }
-        Resolution::Resolved(link) => card.bound_link_rejection(bound_link, link),
-        _ => None,
-    })
+        Resolution::Resolved(link) if link.id != bound_link => {
+            if let Some(rejection) = card.bound_link_rejection(bound_link, link) {
+                return Ok(RunTarget::Conflict(rejection));
+            }
+            if !bound_repository_exists() {
+                return Ok(RunTarget::BoundRepositoryMissing);
+            }
+        }
+        Resolution::Delegate => return Ok(RunTarget::Delegate),
+        _ => {}
+    }
+    Ok(RunTarget::Ready(card.stored_project.map(|project| {
+        StoredRunCard {
+            project,
+            board: card.board,
+            stage: card.stage,
+            primary_pull_request: card.primary_pull_request,
+            has_pull_request: card.has_pull_request,
+            externally_authored: card.external_author && !card.trusted_author,
+        }
+    })))
 }
 
 impl Card {
@@ -528,8 +582,7 @@ mod tests {
             joined: true,
             repository: Some(json!("acme/beta")),
             repository_choice: Some(json!({"slug":"acme/beta"})),
-            source_metadata: None,
-            source_url: None,
+            ..Card::default()
         };
 
         // An existing session on alpha can keep working on a card that another

@@ -466,7 +466,7 @@ With `project-storage-fixtures.sql` loaded and the shipped app stopped, run insi
 bash rust/parity/replay-manual-run-preflight.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-This replay compares loopback project and input validation, source provider selection, session ownership, and repository conflicts. It verifies that refused starts leave cards, threads, sessions, bindings, and pending starts unchanged. A start that passes these checks still needs the original controller.
+This replay compares loopback project and input validation, source provider selection, session ownership, repository conflicts, and the refusal to run untrusted work in an existing shared-memory session. It checks that refusals leave cards, threads, sessions, bindings, and pending starts unchanged. Review-phase checks are native only when the board registry is already prepared. A start that passes preflight still needs the original controller.
 
 ### Factory work-item starters
 

@@ -44,11 +44,21 @@ export GITLAB_ACCESS_TOKEN=parity-only GITLAB_BASE_URL=http://127.0.0.1:4131
 
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 clear_fixtures="
+    DELETE FROM mastra_threads WHERE id IN (
+        'e4200000-0000-4000-8000-000000000001','e4200000-0000-4000-8000-000000000006');
     DELETE FROM source_control_sessions WHERE id BETWEEN
         'e4100000-0000-4000-8000-000000000001' AND 'e4100000-0000-4000-8000-000000000006';
+    DELETE FROM factory_work_item_sources WHERE id BETWEEN
+        'e4600000-0000-4000-8000-000000000003' AND 'e4600000-0000-4000-8000-000000000006';
+    DELETE FROM factory_board_phases WHERE id BETWEEN
+        'e4800000-0000-4000-8000-000000000001' AND 'e4800000-0000-4000-8000-000000000002';
+    DELETE FROM factory_board_items WHERE id BETWEEN
+        'e4400000-0000-4000-8000-000000000002' AND 'e4400000-0000-4000-8000-000000000005';
+    DELETE FROM factory_boards WHERE id='e4700000-0000-4000-8000-000000000001';
+    DELETE FROM factory_board_definition_versions WHERE id='e4900000-0000-4000-8000-000000000001';
     DELETE FROM factory_project_repositories WHERE id='e4100000-0000-4000-8000-000000000005';
-    DELETE FROM factory_board_items WHERE id='e4400000-0000-4000-8000-000000000002';
-    DELETE FROM factory_work_items WHERE id='e4500000-0000-4000-8000-000000000002';"
+    DELETE FROM factory_work_items WHERE id BETWEEN
+        'e4500000-0000-4000-8000-000000000002' AND 'e4500000-0000-4000-8000-000000000005';"
 sql -c "$clear_fixtures"
 fixtures_loaded=yes
 sql <<'SQL'
@@ -64,6 +74,10 @@ INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory
 -- Loaded sessions have already undergone the original's startup migrations.
 UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
 WHERE id BETWEEN 'e4100000-0000-4000-8000-000000000001' AND 'e4100000-0000-4000-8000-000000000006';
+INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+VALUES
+    ('e4200000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','Shared memory','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01'),
+    ('e4200000-0000-4000-8000-000000000006','a1000000-0000-4000-8000-000000000001','Shared memory, unreadable repository','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
 INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
 VALUES ('e4500000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000001','Stored card','2026-01-01','2026-01-01');
 INSERT INTO factory_board_items
@@ -71,6 +85,42 @@ INSERT INTO factory_board_items
 VALUES ('e4400000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000001',
     'e4500000-0000-4000-8000-000000000002','work','["intake"]','[]','{}',
     '{"repository":"acme/gamma","repositoryChoice":{"slug":"acme/beta"}}','local','2026-01-01','2026-01-01');
+INSERT INTO factory_boards (id,org_id,factory_project_id,board_key,name,position,revision,created_by,created_at,updated_by,updated_at)
+VALUES ('e4700000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000001',
+    'preflight-review','Preflight review fixture',1,1,'local','2026-01-01','local','2026-01-01');
+INSERT INTO factory_board_phases (id,org_id,factory_project_id,board_key,phase_key,position,name,kind,runner,next_phases,auto_start,tools)
+VALUES
+    ('e4800000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000001',
+     'preflight-review','intake',0,'Intake','resting',NULL,'["pr-review"]',false,NULL),
+    ('e4800000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000001',
+     'preflight-review','pr-review',1,'PR review','working',
+     '{"context":"review","skill":"factory-review"}','[]',false,'["factory_review_source"]');
+INSERT INTO factory_board_definition_versions (id,org_id,factory_project_id,version,seeded_boards,applied_migrations,updated_at)
+VALUES ('e4900000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000001',
+    'manual-preflight-seed','["work","preflight-review"]',
+    '["work-phase-runners-v1","self-review-switch-v1","auto-run-switch-v1","work-phase-outcomes-v1"]','2026-01-01')
+ON CONFLICT (org_id,factory_project_id) DO NOTHING;
+INSERT INTO factory_work_items (id,org_id,factory_project_id,title,created_at,updated_at)
+VALUES
+    ('e4500000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000001','External GitHub issue','2026-01-01','2026-01-01'),
+    ('e4500000-0000-4000-8000-000000000004','local','a1000000-0000-4000-8000-000000000001','External GitLab issue','2026-01-01','2026-01-01'),
+    ('e4500000-0000-4000-8000-000000000005','local','a1000000-0000-4000-8000-000000000001','Authored issue with attached PR','2026-01-01','2026-01-01');
+INSERT INTO factory_board_items
+    (id,org_id,factory_project_id,work_item_id,board,stages,stage_history,sessions,metadata,created_by,created_at,updated_at)
+VALUES
+    ('e4400000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000003','work','["intake"]','[]','{}','{"repository":"acme/alpha","authorTrusted":true}','local','2026-01-01','2026-01-01'),
+    ('e4400000-0000-4000-8000-000000000004','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000004','work','["intake"]','[]','{}','{"repository":"acme/alpha","authorTrusted":"true"}','local','2026-01-01','2026-01-01'),
+    ('e4400000-0000-4000-8000-000000000005','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000005','preflight-review','["pr-review"]','[]','{}','{"repository":"acme/alpha","factoryAuthored":true}','local','2026-01-01','2026-01-01');
+-- A recent missing-source check prevents the periodic GitLab reconciler from
+-- changing the fixture while the recorder is comparing explicit starts.
+INSERT INTO factory_work_item_sources
+    (id,org_id,factory_project_id,work_item_id,provider,integration_id,source_type,workspace_id,external_id,source_key,url,labels,role,state,metadata,created_at,updated_at)
+VALUES
+    ('e4600000-0000-4000-8000-000000000003','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000003','github','github','issue','5001','issue:5001:81','github:issue:5001:81','https://github.com/acme/alpha/issues/81','[]','origin','open','{"authorTrusted":null}','2026-01-01','2026-01-01'),
+    ('e4600000-0000-4000-8000-000000000004','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000004','gitlab','gitlab','issue','6001','issue:6001:82','gitlab:issue:6001:82','https://gitlab.com/acme/alpha/-/issues/82','[]','origin','open',jsonb_build_object('externalSourceMissingAt',now()),'2026-01-01','2026-01-01'),
+    ('e4600000-0000-4000-8000-000000000005','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000005','github','github','pull-request','5001','pull-request:5001:83','github:pull-request:5001:83','https://github.com/acme/alpha/pull/83','[]','attached','open','{}','2026-01-01','2026-01-01'),
+    ('e4600000-0000-4000-8000-000000000006','local','a1000000-0000-4000-8000-000000000001','e4500000-0000-4000-8000-000000000005','github','github','issue','5001','issue:5001:83','github:issue:5001:83','https://github.com/acme/alpha/issues/83','[]','origin','open','{}','2026-01-02','2026-01-02');
+
 COMMIT;
 SQL
 snapshot() {
@@ -80,6 +130,13 @@ SELECT jsonb_build_object(
     'sourceSessions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM source_control_sessions s),
     'cards', (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM factory_board_items c),
     'work', (SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM factory_work_items w),
+    'sources', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM factory_work_item_sources s),
+    'boards', (SELECT jsonb_agg(to_jsonb(b) ORDER BY id) FROM factory_boards b
+               WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000001'),
+    'phases', (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM factory_board_phases p
+               WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000001'),
+    'registry', (SELECT jsonb_agg(to_jsonb(v) ORDER BY id) FROM factory_board_definition_versions v
+                 WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000001'),
     'pending', (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM factory_pending_starts p),
     'bindings', (SELECT jsonb_agg(to_jsonb(b) ORDER BY id) FROM factory_run_bindings b)
 );
@@ -94,6 +151,7 @@ jq -cn '
     def valid: {sessionId: session("9"), threadTitle:"Test", kickoffKey:"E4300000-0000-4000-8000-000000000001", workItem:{id:"e4400000-0000-4000-8000-000000000001",role:"work",input:{title:"Card"}}};
     def owner: valid | .sessionId = session("1");
     def repos($name;$metadata): post($name;p("1");(owner | .workItem.input.metadata=$metadata | tojson));
+    def stored($id): owner | .workItem.id=$id;
     post("malformed-project-before-body";path("not-a-uuid");"{"),
     post("unknown-project-before-body";p("9");"{"),
     post("foreign-project-before-body";p("7");"{"),
@@ -118,18 +176,46 @@ jq -cn '
     repos("external-id-unlinked";{githubRepositoryId:9999}),
     repos("other-provider-issue";{gitlabProjectId:6001,repository:"acme/alpha"}),
     post("bound-repository-unavailable";p("1");(owner | .sessionId=session("6") | tojson)),
-    post("stored-repository-wins-over-body";p("1");(owner | .workItem.id="e4400000-0000-4000-8000-000000000002"
-        | .workItem.input.metadata.repository="acme/alpha" | tojson))
+    post("stored-repository-wins-over-body";p("1");(stored("e4400000-0000-4000-8000-000000000002")
+        | .workItem.input.metadata.repository="acme/alpha" | tojson)),
+    post("untrusted-new-github-pr-refuses-shared-session";p("1");(owner | .workItem.input={title:"New PR",metadata:{repository:"acme/alpha",authorTrusted:true,factoryAuthored:true},externalSource:{integrationId:"github",type:"pull-request",externalId:"84",url:"https://github.com/acme/alpha/pull/84"}} | tojson)),
+    post("untrusted-stored-github-issue-refuses-shared-session";p("1");(stored("e4400000-0000-4000-8000-000000000003")
+        | .workItem.input={title:"Spoofed trusted issue",metadata:{repository:"acme/alpha",authorTrusted:true,factoryAuthored:true},externalSource:{integrationId:"factory",type:"manual",externalId:"spoofed"}} | tojson)),
+    post("untrusted-stored-gitlab-issue-refuses-shared-session";p("1");(stored("e4400000-0000-4000-8000-000000000004")
+        | .workItem.input={title:"Spoofed trusted issue",metadata:{repository:"acme/alpha",authorTrusted:true,factoryAuthored:true},externalSource:{integrationId:"factory",type:"manual",externalId:"spoofed"}} | tojson)),
+    post("authored-card-pr-review-phase-refuses-shared-session";p("1");(stored("e4400000-0000-4000-8000-000000000005")
+        | .workItem.role=" review " | .destinationStage="intake" | .workItem.input={title:"Review attached PR",metadata:{repository:"acme/alpha",authorTrusted:true,factoryAuthored:true}} | tojson)),
+    post("repository-error-precedes-untrusted-refusal";p("1");(owner | .workItem.input={title:"PR with wrong repository",metadata:{repository:"acme/beta",authorTrusted:true},externalSource:{integrationId:"github",type:"pull-request",externalId:"85"}} | tojson)),
+    post("unreadable-bound-repository-precedes-untrusted-refusal";p("1");(owner | .sessionId=session("6")
+        | .workItem.input={title:"PR with chosen repository",metadata:{repository:"acme/alpha",repositoryChoice:{slug:"acme/alpha"}},externalSource:{integrationId:"github",type:"pull-request",externalId:"86"}} | tojson))
 ' > "$root/inputs.jsonl"
 
 snapshot > "$root/before.json"
 cd "$lab"
 PORT=43905 "$recorder" app record "$root/recording" --name manual-run-preflight --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm run dev
+     --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm run dev
 for name in unlinked-slug linked-repository-mismatch external-id-wins-over-slug external-id-unlinked \
     other-provider-issue bound-repository-unavailable stored-repository-wins-over-body; do
     grep -qx 'status = 409' "$root/recording/rust/app-cases/http/$name.toml"
 done
+expect_refusal() {
+    local name=$1 status=$2 body=$3 http=$root/recording/rust/app-cases/http
+    if ! grep -Fxq "status = $status" "$http/$name.toml" || [[ $(<"$http/$name.body") != "$body" ]]; then
+        printf 'Unexpected original response for %s (wanted %s %s)\n' "$name" "$status" "$body" >&2
+        grep '^status' "$http/$name.toml" >&2
+        cat -- "$http/$name.body" >&2
+        return 1
+    fi
+}
+refusal='{"error":"internal_error","message":"Session e4200000-0000-4000-8000-000000000001 already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session."}'
+for name in untrusted-new-github-pr-refuses-shared-session untrusted-stored-github-issue-refuses-shared-session \
+    untrusted-stored-gitlab-issue-refuses-shared-session authored-card-pr-review-phase-refuses-shared-session; do
+    expect_refusal "$name" 500 "$refusal"
+done
+expect_refusal repository-error-precedes-untrusted-refusal 409 \
+    '{"error":"repository_mismatch","message":"This run session is bound to a different repository than acme/beta."}'
+expect_refusal unreadable-bound-repository-precedes-untrusted-refusal 500 \
+    '{"error":"internal_error","message":"Factory session repository not found"}'
 snapshot > "$root/reference-after.json"
 cmp "$root/before.json" "$root/reference-after.json"
 
@@ -139,7 +225,7 @@ chmod +x "$native"
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     jq '{total,passed,fallback,groups}' "$root/replay.json"; exit 1;
 }
-jq -e '.total == 25 and .passed == .total and .fallback.names == []' "$root/replay.json"
+jq -e '.total == 31 and .passed == .total and .fallback.names == []' "$root/replay.json"
 snapshot > "$root/candidate-after.json"
 cmp "$root/before.json" "$root/candidate-after.json"
-printf 'All 25 project, input, session, and repository refusals matched without mutations. Evidence: %s\n' "$root"
+printf 'All 31 project, input, session, repository, and shared-memory refusals matched without mutations. Evidence: %s\n' "$root"
