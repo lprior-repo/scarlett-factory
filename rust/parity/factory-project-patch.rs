@@ -1,10 +1,51 @@
-//! The request boundary of `PATCH /web/factory/projects/:id`.
+//! Request validation shared by project creation and settings edits.
 
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use super::factory_js_text::is_whitespace as js_space;
 use super::factory_projects::{PackSet, THINKING_LEVELS};
+
+pub(super) struct NewProject<'a> {
+    pub(super) name: &'a str,
+    pub(super) description: Option<&'a str>,
+    pub(super) default_model_id: Option<&'a str>,
+    pub(super) model_scope: &'a str,
+}
+
+impl<'a> NewProject<'a> {
+    pub(super) fn parse(value: &'a Value) -> Option<Self> {
+        let name = bounded_text(value.get("name")?, 200)?;
+        if name.is_empty() {
+            return None;
+        }
+        let description = match value.get("description") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let text = bounded_text(value, 2000)?;
+                (!text.is_empty()).then_some(text)
+            }
+        };
+        let default_model_id = match value.get("defaultModelId") {
+            Some(value) => Some(model_id(value)?),
+            None => None,
+        };
+        let model_scope = match value.get("modelScope") {
+            None => "hybrid",
+            Some(value) => match value.as_str()? {
+                scope @ ("factory" | "user" | "hybrid") => scope,
+                _ => return None,
+            },
+        };
+        Some(Self {
+            name,
+            description,
+            default_model_id,
+            model_scope,
+        })
+    }
+}
 
 pub(super) struct ProjectPatch {
     pub name: Option<String>,
@@ -152,11 +193,4 @@ fn model_id(value: &Value) -> Option<&str> {
         return None;
     }
     Some(id)
-}
-
-fn js_space(ch: char) -> bool {
-    matches!(ch,
-        '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
-        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
 }

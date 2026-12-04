@@ -61,6 +61,7 @@ mod factory_js_text;
 mod factory_metrics;
 mod factory_metrics_route;
 mod factory_metrics_storage;
+mod factory_project_create;
 mod factory_project_patch;
 mod factory_projects;
 mod factory_queue_health;
@@ -907,7 +908,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route("/web/intake/bindings", any(intake_or_original))
         .route("/web/intake/config", any(intake_or_original))
         .route("/web/factory/skills", any(factory_skill_catalog::handle))
-        .route("/web/factory/projects", any(projects_or_original))
+        .route(
+            "/web/factory/projects",
+            any(projects_or_original).post(factory_project_create::handle),
+        )
         .route("/web/factory/projects/{id}", any(project_or_original))
         .route(
             "/web/factory/projects/{id}/feed-events",

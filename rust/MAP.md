@@ -58,7 +58,7 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 
 | Family | Contract keys | At least one native branch | No native branch |
 | --- | ---: | ---: | ---: |
-| Projects | 5 | 3 | 2 |
+| Projects | 5 | 4 | 1 |
 | Environment and builds | 5 | 3 | 2 |
 | Sandbox environment variables | 4 | 4 | 0 |
 | Metrics and thresholds | 2 | 2 | 0 |
@@ -69,9 +69,11 @@ Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contra
 | Decisions and run queue | 5 | 3 | 2 |
 | Attention | 5 | 5 | 0 |
 | Skills | 4 | 4 | 0 |
-| **Total** | **66** | **52** | **14** |
+| **Total** | **66** | **53** | **13** |
 
 The 66-key total excludes separately registered routes, including auth, OAuth, provider webhooks, MCP, feed and agent-controller transport, audit, and organization intake. It also excludes the browser's routes and background behavior. The latest focused work-item replay matched 103 of 103 cases with 1 fallback. For activity and filter options, direct checks also compared exact JSON and conditional responses. The existing broad replay at 128 cases is neither a fresh fallback measurement nor the full route contract.
+
+The [local project creation replay](parity/README.md#local-project-creation) covers the creation response, immediate project and board reads, today's Work phases, and the project's explicit intake order. Project deletion and hosted creation are separate.
 
 The [local work-item PATCH replay](parity/README.md#local-work-item-edits) matches 14 refusal recordings without fallback and compares successful edits, audit targets, concurrent requests, and rollback against PostgreSQL. It includes source metadata across the shipped provider adapters and custom providers, scoped parent links, cycle prevention, and first assignment to an installed Work or custom board. It also verifies the local feed stream and board-cache invalidation for native card edits. Legacy Review placements still require the original.
 

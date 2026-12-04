@@ -18,7 +18,9 @@ use super::factory_boards::{
     stored_next_phases, valid_board_key,
 };
 use super::factory_intake_board_compile::{compile, phase_order_key, valid_create_input};
-use super::factory_intake_board_migrations::work_seed;
+use super::factory_intake_board_migrations::{
+    NEW_PROJECT_SEED_ACTOR, new_project_work_seed, work_seed,
+};
 use super::factory_intake_registry::{
     RegistryError, lock_board_definition, registry_snapshot, replace_locked_board,
 };
@@ -287,7 +289,21 @@ async fn replace(
             json!({"error":"board_not_found","message":format!("Board \"{key}\" does not exist.")}),
         ));
     };
-    let (mut board, expected, reset) = match edit {
+    let (board, expected, reset) = match edit {
+        Edit::Reset(expected) if key == WORK_BOARD_KEY => {
+            let seed = if stored.created_by == NEW_PROJECT_SEED_ACTOR {
+                new_project_work_seed()
+            } else {
+                work_seed()
+            };
+            let board = serde_json::from_value::<BoardDefinition>(seed).map_err(|error| {
+                RegistryError::StoredBoard {
+                    board: key.to_owned(),
+                    message: error.to_string(),
+                }
+            })?;
+            (board, expected, true)
+        }
         Edit::Replace(board, expected) => {
             let unknown = stored_skill_problems(&mut *tx, LOCAL, project, &board)
                 .await?
@@ -302,16 +318,6 @@ async fn replace(
             }
             (board, expected, false)
         }
-        Edit::Reset(expected) if key == WORK_BOARD_KEY => {
-            let board =
-                serde_json::from_value::<BoardDefinition>(work_seed()).map_err(|error| {
-                    RegistryError::StoredBoard {
-                        board: key.to_owned(),
-                        message: error.to_string(),
-                    }
-                })?;
-            (board, expected, true)
-        }
         Edit::Reset(_) => {
             return Ok(Replacement::Refuse(
                 StatusCode::CONFLICT,
@@ -319,14 +325,6 @@ async fn replace(
             ));
         }
     };
-    if reset && stored.created_by == "factory:new-project" {
-        board.phases.retain_mut(|phase| {
-            if let Some(next) = &mut phase.next_phases {
-                next.retain(|key| key != "triage");
-            }
-            phase.key != "triage"
-        });
-    }
     let revision = i64::from(stored.revision);
     if !reset && revision == expected && compile(&stored.definition).is_none() {
         return Ok(Replacement::Delegate);

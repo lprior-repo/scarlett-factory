@@ -11,7 +11,9 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use super::factory_boards::{BoardDefinition, current_exit_tool, current_rule_group};
 use super::factory_intake_board_compile::compile;
-use super::factory_intake_board_migrations::{RetiredSettings, migrate, work_seed};
+use super::factory_intake_board_migrations::{
+    NEW_PROJECT_SEED_ACTOR, RetiredSettings, migrate, new_project_work_seed, work_seed,
+};
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 
 const WORK: &str = "work";
@@ -469,19 +471,10 @@ async fn prepare(
     before: Option<Version>,
 ) -> Result<(), RegistryError> {
     if before.is_none() {
-        sqlx::query(
-            "INSERT INTO factory_board_definition_versions \
-            (id, org_id, factory_project_id, version, updated_at) \
-            VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, now()) \
-            ON CONFLICT (org_id, factory_project_id) DO NOTHING",
-        )
-        .bind(scope.org)
-        .bind(scope.project)
-        .execute(pool)
-        .await?;
+        ensure_version_row(pool, scope).await?;
     }
     if !before.as_ref().is_some_and(Version::work_known) {
-        retry_concurrent(|| seed_work(pool, scope)).await?;
+        retry_concurrent(|| seed_work(pool, scope, false)).await?;
     }
     if !before.as_ref().is_some_and(Version::complete) {
         // Old rows without a marker get the Work rewrites; a previously kept marker that
@@ -492,6 +485,35 @@ async fn prepare(
         retry_concurrent(|| apply_migrations(pool, scope, split, migrate_work)).await?;
     }
     Ok(())
+}
+
+async fn ensure_version_row(pool: &PgPool, scope: Scope<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO factory_board_definition_versions \
+         (id, org_id, factory_project_id, version, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text, now()) \
+         ON CONFLICT (org_id, factory_project_id) DO NOTHING",
+    )
+    .bind(scope.org)
+    .bind(scope.project)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn seed_new_project(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<(), RegistryError> {
+    let scope = Scope { org, project };
+    ensure_version_row(pool, scope).await?;
+    retry_concurrent(|| seed_work(pool, scope, true)).await?;
+    let split = {
+        let mut connection = pool.acquire().await?;
+        Split::status(&mut connection).await?
+    };
+    retry_concurrent(|| apply_migrations(pool, scope, split, true)).await
 }
 
 async fn retry_concurrent<Fut: Future<Output = Result<(), RegistryError>>>(
@@ -528,7 +550,11 @@ pub(super) async fn work_definition_ready(
         .is_some_and(|marker| marker.work_known() && marker.complete()))
 }
 
-async fn seed_work(pool: &PgPool, scope: Scope<'_>) -> Result<(), RegistryError> {
+async fn seed_work(
+    pool: &PgPool,
+    scope: Scope<'_>,
+    new_project: bool,
+) -> Result<(), RegistryError> {
     let mut transaction = pool.begin().await?;
     let marker = version_row(&mut transaction, scope)
         .await?
@@ -542,13 +568,17 @@ async fn seed_work(pool: &PgPool, scope: Scope<'_>) -> Result<(), RegistryError>
         .fetch_all(&mut *transaction)
         .await?;
         if present.is_empty() {
-            let seed = work_seed();
+            let (seed, actor) = if new_project {
+                (new_project_work_seed(), NEW_PROJECT_SEED_ACTOR)
+            } else {
+                (work_seed(), FACTORY)
+            };
             let inserted = sqlx::query("INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, \
                     description, position, revision, created_by, created_at, updated_by, updated_at) \
-                    VALUES (gen_random_uuid(), $1, $2, 'work', $3, $4, 0, 1, 'factory', now(), 'factory', now()) \
+                    VALUES (gen_random_uuid(), $1, $2, 'work', $3, $4, 0, 1, $5, now(), $5, now()) \
                     ON CONFLICT (org_id, factory_project_id, board_key) DO NOTHING")
                 .bind(scope.org).bind(scope.project)
-                .bind(seed["name"].as_str()).bind(seed["description"].as_str())
+                .bind(seed["name"].as_str()).bind(seed["description"].as_str()).bind(actor)
                 .execute(&mut *transaction).await?;
             if inserted.rows_affected() != 1 {
                 return Err(RegistryError::ConcurrentWrite);

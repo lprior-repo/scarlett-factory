@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, QueryBuilder};
 
-use super::factory_project_patch::ProjectPatch;
+use super::factory_project_patch::{NewProject, ProjectPatch};
 
 const LEGACY_MODEL_PACK_ID: &str = "default";
 const LEGACY_MODEL_PACK_NAME: &str = "Default";
@@ -154,6 +154,46 @@ pub(super) async fn get(
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|row| json!({ "project": project_dto(row) })))
+}
+
+pub(super) async fn create(
+    pool: &PgPool,
+    org: &str,
+    user: &str,
+    input: NewProject<'_>,
+) -> Result<(String, Value), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let row: ProjectRow = sqlx::query_as(concat!(
+        "INSERT INTO factory_projects \
+         (id, org_id, created_by, name, description, default_model_id, model_scope, \
+          build_push_debounce_minutes, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 30, \
+                 date_trunc('milliseconds', statement_timestamp()), \
+                 date_trunc('milliseconds', statement_timestamp())) RETURNING ",
+        project_columns!(),
+    ))
+    .bind(org)
+    .bind(user)
+    .bind(input.name)
+    .bind(input.description)
+    .bind(input.default_model_id)
+    .bind(input.model_scope)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_intake_route_locks \
+         (id, org_id, factory_project_id, locked_at, seeded_defaults, intake_order, \
+          intake_order_origin, intake_evaluator) \
+         VALUES (gen_random_uuid(), $1, $2, date_trunc('milliseconds', statement_timestamp()), \
+                 '[]'::jsonb, '[]'::jsonb, 'explicit', 'intake-order')",
+    )
+    .bind(org)
+    .bind(&row.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let id = row.id.clone();
+    Ok((id, json!({"project":project_dto(row)})))
 }
 
 pub(super) async fn update(

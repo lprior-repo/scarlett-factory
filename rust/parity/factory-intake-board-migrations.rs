@@ -5,6 +5,7 @@ const RUNNERS: &str = "work-phase-runners-v1";
 const SELF_REVIEW: &str = "self-review-switch-v1";
 const AUTO_RUN: &str = "auto-run-switch-v1";
 const OUTCOMES: &str = "work-phase-outcomes-v1";
+pub(super) const NEW_PROJECT_SEED_ACTOR: &str = "factory:new-project";
 const CODE_WORK_PHASES: [&str; 6] = [
     "intake",
     "planning",
@@ -44,6 +45,19 @@ pub(super) fn work_seed() -> Value {
             {"key":"canceled","name":"Canceled","kind":"terminal","nextPhases":["intake","pr-review"]}
         ]
     })
+}
+
+pub(super) fn new_project_work_seed() -> Value {
+    let mut seed = work_seed();
+    if let Some(phases) = seed["phases"].as_array_mut() {
+        phases.retain_mut(|phase| {
+            if let Some(next) = phase["nextPhases"].as_array_mut() {
+                next.retain(|key| key != "triage");
+            }
+            phase["key"] != "triage"
+        });
+    }
+    seed
 }
 
 fn planning_outcomes() -> Value {

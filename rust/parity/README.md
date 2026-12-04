@@ -152,6 +152,7 @@ cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disab
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
 cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
+cp rust/parity/factory-project-create.rs rust/app/src/units/factory_project_create.rs
 cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
 cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
 cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
@@ -602,6 +603,16 @@ bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$c
 ```
 
 The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
+
+### Local project creation
+
+With the original stopped and `project-storage-fixtures.sql` loaded in the isolated lab:
+
+```bash
+bash rust/parity/replay-project-create.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay matched 12 refusal responses without fallback and compared project creation, immediate reads, and PostgreSQL state against the original. A new project starts with Work without Triage and explicit intake ordering. If the intake setting fails to save, creation rolls back. If a Work phase fails to save, the project stays created without a partial board.
 
 ### Project settings writes
 
