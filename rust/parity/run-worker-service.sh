@@ -19,7 +19,9 @@ trap 'rm -rf "$lab"' EXIT
 mkdir -p "$lab/source" "$lab/homes" "$lab/work"
 install -D "$root/scripts/velvet-merge.ts" "$lab/source/scripts/velvet-merge.ts"
 install -D "$root/scripts/velvet-factory.ts" "$lab/source/scripts/velvet-factory.ts"
-install -D "$root/src/mastra/work-models.ts" "$lab/source/src/mastra/work-models.ts"
+if [[ -f $root/src/mastra/work-models.ts ]]; then
+  install -D "$root/src/mastra/work-models.ts" "$lab/source/src/mastra/work-models.ts"
+fi
 install -D "$root/scripts/review-approval/eligibility.ts" "$lab/source/scripts/review-approval/eligibility.ts"
 printf 'merge source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-merge.ts" | cut -d' ' -f1)"
 printf 'feeder source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-factory.ts" | cut -d' ' -f1)"
@@ -62,9 +64,9 @@ run_case() {
     '
 }
 
-for mode in merge feeder; do
+for mode in merge merge-active feeder; do
   for flavor in typescript native; do
-    if [[ $mode == merge ]]; then binary=$merge_bin; else binary=$feeder_bin; fi
+    if [[ $mode == feeder ]]; then binary=$feeder_bin; else binary=$merge_bin; fi
     home="$lab/homes/$mode-$flavor"
     mkdir -p "$home"
     if [[ $flavor == typescript ]]; then
@@ -74,3 +76,4 @@ for mode in merge feeder; do
     fi
   done
 done
+cmp "$lab/homes/merge-active-typescript/active-gate.json" "$lab/homes/merge-active-native/active-gate.json"

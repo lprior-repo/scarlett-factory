@@ -75,7 +75,7 @@ bash rust/parity/run-worker-service.sh /path/to/node \
   rust/velvet-feeder-rs/target/debug/velvet-feeder
 ```
 
-This checks immediate execution and idle SIGTERM/reaping with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. The two-second observation checks for immediate repeated passes, not the full two- or five-minute cadence, active child cancellation, or live provider behavior.
+This checks immediate execution and idle SIGTERM/reaping with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. The active-gate check sends SIGTERM to the worker itself after the gate starts: both workers exit without changing remote `main` or saving state, and both leave gate descendants alive until the fixture cleans them up. Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. The full two- or five-minute cadence, service-manager group cancellation, and live provider behavior are not covered.
 
 ## HTTP baseline
 

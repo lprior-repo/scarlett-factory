@@ -98,7 +98,20 @@ def merge_repo(env):
     gh.write_text('#!/bin/sh\nset -eu\nprintf "view %s\\n" "$3" >> "$FIXTURE_ROOT/effects"\nprintf \'{"state":"OPEN","headRefOid":"%s","headRefName":"lane-1","baseRefName":"main"}\\n\' "$FIXTURE_HEAD"\n')
     gh.chmod(0o700)
     moon = HOME / 'bin/moon'
-    moon.write_text('#!/bin/sh\nset -eu\nprintf "gate start\\n" >> "$FIXTURE_ROOT/effects"\nsleep 1\nprintf "gate end\\n" >> "$FIXTURE_ROOT/effects"\necho "fixture gate failed" >&2\nexit 1\n')
+    script = '#!/bin/sh\nset -eu\nprintf "gate start\\n" >> "$FIXTURE_ROOT/effects"\n'
+    if MODE == 'merge-active':
+        script += (
+            'sleep 60 &\n'
+            'child=$!\n'
+            'printf "gate stdout marker\\n"\n'
+            'printf "gate stderr marker\\n" >&2\n'
+            'printf "%s %s\\n" "$$" "$child" > "$FIXTURE_ROOT/gate.pids.tmp"\n'
+            'mv "$FIXTURE_ROOT/gate.pids.tmp" "$FIXTURE_ROOT/gate.pids"\n'
+            'wait "$child"\n'
+        )
+    else:
+        script += 'sleep 1\nprintf "gate end\\n" >> "$FIXTURE_ROOT/effects"\necho "fixture gate failed" >&2\nexit 1\n'
+    moon.write_text(script)
     moon.chmod(0o700)
     return coord, head
 
@@ -139,6 +152,45 @@ def wait_for(predicate, label):
     raise AssertionError(f'timed out waiting for {label}')
 
 
+def active_merge(command, coord, env, state):
+    remote = ['/usr/bin/git', '--git-dir', str(HOME / 'origin.git'), 'rev-parse', 'main']
+    before = run(remote, HOME, env)
+    proc = start(command, cwd=coord, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                 text=True, start_new_session=True)
+    pid_file = HOME / 'gate.pids'
+    gate_pids = []
+    try:
+        wait_for(pid_file.exists, f'{FLAVOR} active merge gate')
+        gate_pids = [int(pid) for pid in pid_file.read_text().split()]
+        if len(gate_pids) != 2 or proc.poll() is not None:
+            raise AssertionError(f'{FLAVOR} worker not running with the expected gate tree')
+        proc.send_signal(signal.SIGTERM)
+        if proc.wait(timeout=5) != -signal.SIGTERM:
+            raise AssertionError(f'{FLAVOR} SIGTERM status={proc.returncode}')
+        gate_alive, child_alive = (pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids)
+        effects = (HOME / 'effects').read_text().splitlines()
+        if effects != ['view 1', 'gate start'] or state.exists() or run(remote, HOME, env) != before:
+            raise AssertionError(f'{FLAVOR} active gate changed remote/state or ran extra work: {effects}')
+        parents = run(['/usr/bin/git', 'rev-list', '--parents', '-n', '1', 'HEAD'], WORK, env).split()
+        if len(parents) != 3 or parents[1:] != [before, env['FIXTURE_HEAD']]:
+            raise AssertionError(f'{FLAVOR} gate did not see the unpushed merge: {parents}')
+    finally:
+        # Only the fixture group started above; never leave its children running.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        output, _ = proc.communicate(timeout=5)
+        PROCESSES.remove(proc)
+        wait_for(lambda: all(not pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids),
+                 f'{FLAVOR} gate fixture cleanup')
+    result = {'gateAliveAfterWorker': gate_alive, 'childAliveAfterWorker': child_alive,
+              'stdoutReachedWorkerOutput': 'gate stdout marker' in output,
+              'stderrReachedWorkerOutput': 'gate stderr marker' in output}
+    (HOME / 'active-gate.json').write_text(json.dumps(result, sort_keys=True) + '\n')
+    print(f'{FLAVOR} active merge: SIGTERM=reaped remote_unchanged=yes no_state_write=yes {result}')
+
+
 def merge(env):
     coord, head = merge_repo(env)
     fixture = Fixture(('127.0.0.1', 0), Handler)
@@ -151,6 +203,9 @@ def merge(env):
                if FLAVOR == 'typescript' else ['/runtime/worker', 'merge'])
     state = HOME / '.local/state/scarlett/velvet-merge.json'
     try:
+        if MODE == 'merge-active':
+            active_merge(command, coord, env, state)
+            return
         started = time.monotonic()
         proc = start(command, cwd=coord, env=env, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -252,12 +307,12 @@ def feeder(env):
 
 
 def main():
-    source_name = 'scripts/velvet-merge.ts' if MODE == 'merge' else 'scripts/velvet-factory.ts'
+    source_name = 'scripts/velvet-factory.ts' if MODE == 'feeder' else 'scripts/velvet-merge.ts'
     digest = hashlib.sha256((SOURCE / source_name).read_bytes()).hexdigest()
     print(f'{FLAVOR} {MODE}: staged_source_sha256={digest}', flush=True)
     try:
         env = environment()
-        if MODE == 'merge':
+        if MODE in ('merge', 'merge-active'):
             merge(env)
         elif MODE == 'feeder':
             feeder(env)
