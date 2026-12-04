@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Serialize, Serializer};
@@ -27,6 +28,7 @@ const CARDS: &str = "SELECT b.id::text, b.stage_history, w.id IS NOT NULL AS has
         WHERE b.board IS NULL AND s.work_item_id = b.work_item_id \
         ORDER BY (s.role IS NOT DISTINCT FROM 'attached'), s.created_at, s.id LIMIT 1) source ON true \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = ANY($3::uuid[])";
+static RETRY_CARD: LazyLock<String> = LazyLock::new(|| format!("{CARDS} FOR SHARE OF b"));
 const TRANSITIONS: &str = "SELECT evaluation_id, decision->>'stage' AS stage \
     FROM factory_deferred_decisions WHERE org_id = $1 AND factory_project_id = $2 \
     AND evaluation_id = ANY($3) AND decision->>'type' = 'transition' \
@@ -60,11 +62,11 @@ pub(super) struct Decision {
     decision: Value,
     status: String,
     attempts: i32,
-    failure_occurrence: i32,
+    pub(super) failure_occurrence: i32,
     failure_code: Option<String>,
     last_error: Option<String>,
     created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    pub(super) updated_at: DateTime<Utc>,
     completed_at: Option<DateTime<Utc>>,
 }
 
@@ -398,6 +400,49 @@ impl Decision {
             completed_at: self.completed_at.map(iso),
         }
     }
+    pub(super) fn retryable_failure(&self) -> bool {
+        self.status == "failed"
+            && failure(self.failure_code.as_deref()).is_none_or(|(_, can_retry)| can_retry)
+    }
+}
+
+/// Return `None` when native Work-board data cannot establish applicability.
+pub(super) async fn retry_phase_overtaken(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+    row: &Decision,
+) -> Result<Option<bool>, sqlx::Error> {
+    let Some((work_item_id, role)) = row.skill_card() else {
+        return Ok(Some(false));
+    };
+    let card = sqlx::query_as::<_, Card>(&RETRY_CARD)
+        .bind(org)
+        .bind(project)
+        .bind(vec![work_item_id])
+        .fetch_optional(&mut *connection)
+        .await?;
+    let Some(card) = card else {
+        return Ok(Some(true));
+    };
+    if !card.has_work || !card.built_in_work {
+        return Ok(None);
+    }
+    let roles = work_roles(connection, org, project).await?;
+    let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
+        .bind(org)
+        .bind(project)
+        .bind(vec![row.evaluation_id.clone()])
+        .fetch_all(&mut *connection)
+        .await?;
+    let sibling_stages: HashSet<&str> = siblings.iter().map(|(_, stage)| stage.as_str()).collect();
+    Ok(Some(overtaken(
+        row,
+        role,
+        &card,
+        &roles,
+        Some(&sibling_stages),
+    )))
 }
 
 fn overtaken(
@@ -459,7 +504,7 @@ fn stage_of(entry: &Value, alias_review: bool) -> Option<&str> {
     })
 }
 
-fn failure(code: Option<&str>) -> Option<(&str, bool)> {
+pub(super) fn failure(code: Option<&str>) -> Option<(&str, bool)> {
     let code = code?;
     let can_retry = match code {
         "session_unavailable"

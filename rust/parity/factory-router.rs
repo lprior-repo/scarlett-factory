@@ -21,11 +21,12 @@ mod factory_boards;
 mod factory_build_history;
 mod factory_card_activity_read;
 mod factory_card_search;
+mod factory_decision_actions;
 mod factory_decision_attention;
 mod factory_decision_attention_sql;
-mod factory_decision_dismiss;
 mod factory_decision_list;
 mod factory_decision_query;
+mod factory_decision_retry;
 mod factory_disabled_integrations;
 mod factory_environment;
 mod factory_environment_patch_input;
@@ -997,8 +998,19 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
             any(decisions_or_original),
         )
         .route(
+            "/web/factory/projects/{id}/decisions/{decision_id}/approve",
+            any(factory_decision_actions::handle)
+                .layer(Extension(factory_decision_actions::Action::Approve)),
+        )
+        .route(
             "/web/factory/projects/{id}/decisions/{decision_id}/dismiss",
-            any(factory_decision_dismiss::handle),
+            any(factory_decision_actions::handle)
+                .layer(Extension(factory_decision_actions::Action::Dismiss)),
+        )
+        .route(
+            "/web/factory/projects/{id}/decisions/{decision_id}/retry",
+            any(factory_decision_actions::handle)
+                .layer(Extension(factory_decision_actions::Action::Retry)),
         )
         .route(
             "/web/factory/projects/{id}/attention",

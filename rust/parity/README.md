@@ -143,11 +143,12 @@ cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
 cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
 cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
 cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
+cp rust/parity/factory-decision-actions.rs rust/app/src/units/factory_decision_actions.rs
 cp rust/parity/factory-decision-attention.rs rust/app/src/units/factory_decision_attention.rs
 cp rust/parity/factory-decision-attention-sql.rs rust/app/src/units/factory_decision_attention_sql.rs
-cp rust/parity/factory-decision-dismiss.rs rust/app/src/units/factory_decision_dismiss.rs
 cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
 cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
+cp rust/parity/factory-decision-retry.rs rust/app/src/units/factory_decision_retry.rs
 cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
 cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
 cp rust/parity/factory-environment-patch-input.rs rust/app/src/units/factory_environment_patch_input.rs
@@ -404,7 +405,17 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-decision-dismiss.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native-only candidate matched six refusal recordings without fallback. The ordered replay also compared linked and unlinked decision responses, repeated dismissals, concurrent requests with one winner, and audit and receipt rows in PostgreSQL. Forced receipt deletion failure rolled back the dismissal. This covers persisted proposals in migrated Work projects under loopback auth; approval, retry, and live runner behavior are separate.
+The native-only candidate matched six refusal recordings without fallback. The ordered replay also compared linked and unlinked decision responses, repeated dismissals, concurrent requests with one winner, and audit and receipt rows in PostgreSQL. Forced receipt deletion failure rolled back the dismissal. This covers persisted proposals in migrated Work projects under loopback auth.
+
+### Factory decision approval and retry
+
+With the same disposable database and the shipped app stopped, run inside the isolated lab:
+
+```bash
+bash rust/parity/replay-factory-decision-actions.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only replay compares 11 refusals, including attempts to retry stale or missing cards. Live requests compare linked and unlinked approvals, card arming, valid retries, a same-evaluation transition that keeps a retry eligible, and rollback if a receipt or card write fails. A fixture blocks dispatcher claims: the replay covers the HTTP and persisted decision changes, not execution of an approved run.
 
 ### Factory intake history
 

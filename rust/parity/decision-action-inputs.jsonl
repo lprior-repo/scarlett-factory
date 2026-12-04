@@ -1,0 +1,11 @@
+{"name":"approve-malformed-project-precedes-invalid-decision","method":"POST","path":"/web/factory/projects/malformed/decisions/malformed/approve"}
+{"name":"retry-missing-project-precedes-invalid-decision","method":"POST","path":"/web/factory/projects/78100000-0000-4000-8000-000000009999/decisions/malformed/retry"}
+{"name":"approve-invalid-decision-id","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/malformed/approve"}
+{"name":"retry-invalid-decision-id","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/malformed/retry"}
+{"name":"approve-missing-decision","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000099/approve"}
+{"name":"retry-missing-decision","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000099/retry"}
+{"name":"approve-foreign-decision","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000005/approve"}
+{"name":"approve-wrong-status","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000002/approve"}
+{"name":"retry-nonretryable-terminal-failure","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000003/retry"}
+{"name":"retry-stale-invoke-skill","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000004/retry"}
+{"name":"retry-missing-card","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/78100000-0000-4000-8000-000000000007/retry"}
