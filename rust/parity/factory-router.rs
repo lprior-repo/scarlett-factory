@@ -83,6 +83,8 @@ mod factory_session_cards;
 mod factory_session_reads;
 mod factory_session_repository;
 mod factory_session_rows;
+mod factory_session_title;
+mod factory_session_title_threads;
 mod factory_skill_catalog;
 mod factory_skill_originals;
 mod factory_skill_overrides_read;
@@ -1103,6 +1105,10 @@ pub fn router(
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/title",
+            any(factory_session_title::handle),
         )
         .route(
             "/web/factory/projects/{id}/intake-routes",

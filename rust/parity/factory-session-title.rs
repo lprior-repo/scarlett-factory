@@ -1,0 +1,184 @@
+//! Manual naming for persisted source-control sessions. Live naming stays with the controller.
+
+use axum::Extension;
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::http::{Method, StatusCode};
+use axum::response::Response;
+use serde_json::{Value, json};
+use sqlx::{Acquire, PgPool};
+
+use crate::original::{self, Original};
+
+use super::factory_js_text::is_whitespace;
+use super::factory_session_title_threads::{Session, newest_namable_thread};
+use super::{ProjectReads, local_mutation_request, native_json};
+
+const LOCAL: &str = "local";
+const BODY_LIMIT: usize = 4_718_592;
+const TITLE_LIMIT: usize = 80;
+
+#[derive(sqlx::FromRow)]
+struct Ownership {
+    factory_project_id: Option<String>,
+    branch: Option<String>,
+    origin_session_id: Option<String>,
+    visibility: String,
+}
+
+const OWNED_SESSION: &str = "SELECT s.factory_project_id, s.branch, s.origin_session_id, \
+    CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility \
+    FROM source_control_sessions s \
+    JOIN factory_project_repositories l ON l.id = s.project_repository_id::uuid \
+    JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3 AND s.user_id = $3 \
+    FOR UPDATE OF s";
+
+// The PostgreSQL memory store merges object metadata and replaces other JSON types.
+// A single UPDATE merges against the locked row, including concurrent metadata edits.
+const PIN_THREAD: &str = r#"UPDATE mastra_threads SET title = $2,
+    metadata = (CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' THEN metadata::jsonb
+                    ELSE '{}'::jsonb END) || '{"titlePinned":true}'::jsonb,
+    "updatedAt" = stamp.now, "updatedAtZ" = stamp.now
+    FROM (SELECT date_trunc('milliseconds', clock_timestamp()) AS now) stamp
+    WHERE id = $1"#;
+
+const RENAME_SESSION: &str = "UPDATE source_control_sessions SET title = $2, \
+    updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE session_id = $1";
+
+enum Rename {
+    Done,
+    NotOwned,
+    NoConversation,
+}
+
+async fn rename(
+    pool: &PgPool,
+    session_id: &str,
+    title: &str,
+    integrations: &[&str],
+) -> Result<Rename, sqlx::Error> {
+    // The row lock serializes renames by session without holding a second pool connection.
+    let mut tx = pool.begin().await?;
+    let Some(row) = sqlx::query_as::<_, Ownership>(OWNED_SESSION)
+        .bind(session_id)
+        .bind(integrations)
+        .bind(LOCAL)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Rename::NotOwned);
+    };
+    let session = Session {
+        id: session_id,
+        org: LOCAL,
+        user: LOCAL,
+        project: row.factory_project_id.as_deref(),
+        branch: row.branch.as_deref(),
+        origin_session: row.origin_session_id.as_deref(),
+        visibility: &row.visibility,
+    };
+    let Some(thread_id) = newest_namable_thread(&mut tx, &session).await? else {
+        return Ok(Rename::NoConversation);
+    };
+    if sqlx::query(PIN_THREAD)
+        .bind(&thread_id)
+        .bind(title)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        == 0
+    {
+        return Err(sqlx::Error::RowNotFound);
+    }
+
+    // Mastra pins the thread first. A failure writing the sidebar title does not undo it.
+    let mut sidebar = tx.begin().await?;
+    let outcome = sqlx::query(RENAME_SESSION)
+        .bind(session_id)
+        .bind(title)
+        .execute(&mut *sidebar)
+        .await;
+    if outcome.is_ok() {
+        sidebar.commit().await?;
+    } else {
+        sidebar.rollback().await?;
+    }
+    tx.commit().await?;
+    outcome?;
+    Ok(Rename::Done)
+}
+
+fn read_title(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let body: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()?;
+    let title = body.get("title")?.as_str()?;
+    let mut normalized = String::with_capacity(title.len().min(TITLE_LIMIT * 4));
+    let mut size = 0;
+    let mut gap = false;
+    for c in title.chars() {
+        if is_whitespace(c) {
+            gap = true;
+            continue;
+        }
+        if gap && size != 0 {
+            // A separator as the 80th character is trimmed after truncation.
+            if size == TITLE_LIMIT - 1 {
+                break;
+            }
+            normalized.push(' ');
+            size += 1;
+        }
+        normalized.push(c);
+        size += 1;
+        if size == TITLE_LIMIT {
+            break;
+        }
+        gap = false;
+    }
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::PUT
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
+        return original::proxy(State(original), request).await;
+    };
+    let (parts, body) = request.into_parts();
+    let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return reply(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
+    };
+    let Some(title) = read_title(&bytes) else {
+        return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
+    };
+    match rename(&storage.pool, &id, &title, integrations).await {
+        Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
+        Ok(Rename::NotOwned) => reply(StatusCode::NOT_FOUND, "Session not found"),
+        Ok(Rename::NoConversation) => reply(
+            StatusCode::CONFLICT,
+            "This session has no conversation to name yet.",
+        ),
+        Err(error) => {
+            eprintln!("Native session rename failed: {error}");
+            let message = error
+                .as_database_error()
+                .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": message}),
+                &parts.headers,
+            )
+        }
+    }
+}

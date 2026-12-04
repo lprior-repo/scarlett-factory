@@ -1,0 +1,91 @@
+-- Synthetic local session-title fixtures; load after project-storage and session-row fixtures.
+-- The guarded replay is the only intended caller. Fixed rows are safely replaceable.
+BEGIN;
+SET LOCAL TIME ZONE 'UTC';
+DO $$
+BEGIN
+  IF current_database() <> 'scarlett_rust_parity'
+     OR to_regclass('source_control_sessions') IS NULL
+     OR to_regclass('mastra_threads') IS NULL
+     OR to_regclass('factory_run_bindings') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000014') THEN
+    RAISE EXCEPTION 'load the disposable project-storage and session-row fixtures first';
+  END IF;
+END $$;
+
+DROP TRIGGER IF EXISTS parity_title_fail_session_update ON source_control_sessions;
+DROP FUNCTION IF EXISTS parity_title_fail_session_update();
+DELETE FROM factory_run_bindings WHERE id BETWEEN
+  '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000002';
+DELETE FROM mastra_threads WHERE id LIKE 'parity-title-%';
+DELETE FROM source_control_sessions WHERE id BETWEEN
+  '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000009';
+
+INSERT INTO source_control_sessions (
+  id, session_id, project_repository_id, factory_project_id, org_id, user_id,
+  branch, base_branch, title, visibility, created_at, updated_at
+) VALUES
+  ('76500000-0000-4000-8000-000000000001','parity-title-main','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-main','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000002','parity-title-wide','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-wide','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000003','parity-title-private','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-private','main','Fixture title','private','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000004','parity-title-legacy','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-legacy','main','Fixture title','private','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000005','parity-title-other-user','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','peer-user','fixture/title-other-user','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000006','parity-title-other-org','e1000000-0000-4000-8000-000000000012','a1000000-0000-4000-8000-000000000011','other-org','local','fixture/title-other-org','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000007','parity-title-no-thread','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-no-thread','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000008','parity-title-late-failure','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-late-failure','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000009','parity-title-trim','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-trim','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+
+UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
+WHERE id BETWEEN '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000009';
+
+-- The newest eligible stamped thread for main wins. The own thread, older stamp,
+-- unstamped peer, and newest wrong-resource stamp must not be changed.
+INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
+  ('parity-title-main','a1000000-0000-4000-8000-000000000012','Original own title','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:02Z'),
+  ('parity-title-main-old','a1000000-0000-4000-8000-000000000012','Original old stamp','{"factorySessionId":"parity-title-main"}','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z'),
+  ('parity-title-main-newest','a1000000-0000-4000-8000-000000000012','Original newest stamp','{"factorySessionId":"parity-title-main","keep":"thread-metadata-preserved"}','2026-01-01T00:00:00Z','2026-01-01T00:00:04Z'),
+  ('parity-title-main-fork','a1000000-0000-4000-8000-000000000012','Forked-session decoy','{"factorySessionId":"parity-title-main","forkedSubagent":true}','2026-01-01T00:00:00Z','2026-01-01T00:00:50Z'),
+  ('parity-title-main-wrong-resource','peer-user','Wrong resource decoy','{"factorySessionId":"parity-title-main"}','2026-01-01T00:00:00Z','2026-01-01T00:00:30Z'),
+  ('parity-title-main-unstamped','a1000000-0000-4000-8000-000000000012','Unstamped decoy','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:20Z'),
+  ('parity-title-wide','a1000000-0000-4000-8000-000000000012','Wide before','["not","object","metadata"]','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
+  ('parity-title-private','a1000000-0000-4000-8000-000000000012','Private own before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
+  ('parity-title-private-project-stamp','a1000000-0000-4000-8000-000000000012','Private project stamp decoy','{"factorySessionId":"parity-title-private"}','2026-01-01T00:00:00Z','2026-01-01T00:00:30Z'),
+  ('parity-title-private-legacy','parity-title-private','Private legacy before','{"factorySessionId":"parity-title-private","keep":"legacy-metadata"}','2026-01-01T00:00:00Z','2026-01-01T00:00:40Z'),
+  ('parity-title-legacy','a1000000-0000-4000-8000-000000000012','Historical run before','{"keep":"historical-metadata"}','2026-01-01T00:00:00Z','2026-01-01T00:00:10Z'),
+  ('parity-title-late-failure','a1000000-0000-4000-8000-000000000012','Late failure before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
+  -- JavaScript Date sees these as a tie; the own thread entered the list first.
+  ('parity-title-trim','a1000000-0000-4000-8000-000000000012','Trim before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000100Z'),
+  ('parity-title-trim-stamp','a1000000-0000-4000-8000-000000000012','Same millisecond decoy','{"factorySessionId":"parity-title-trim"}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000600Z');
+
+-- Shim columns default to the current clock when omitted on insert. Deliberately
+-- seed both mirrors with the same values so the oracle really exercises recency.
+UPDATE mastra_threads
+SET "createdAtZ" = "createdAt" AT TIME ZONE 'UTC', "updatedAtZ" = "updatedAt" AT TIME ZONE 'UTC'
+WHERE id LIKE 'parity-title-%';
+INSERT INTO factory_run_bindings (
+  id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id,
+  session_id, branch, status, created_at
+) VALUES (
+  '76600000-0000-4000-8000-000000000001','local','a1000000-0000-4000-8000-000000000012',
+  '72100000-0000-4000-8000-000000000001','builder','parity-title-private',
+  'a1000000-0000-4000-8000-000000000012','parity-title-private','fixture/private-run',
+  'revoked','2026-01-01T00:00:00Z'
+), (
+  '76600000-0000-4000-8000-000000000002','local','a1000000-0000-4000-8000-000000000012',
+  '72100000-0000-4000-8000-000000000001','builder','parity-title-legacy',
+  'a1000000-0000-4000-8000-000000000012','parity-title-legacy','fixture/legacy-revoked-run',
+  'revoked','2026-01-01T00:00:00Z'
+);
+CREATE OR REPLACE FUNCTION parity_title_fail_session_update() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.session_id = 'parity-title-late-failure' THEN
+    RAISE EXCEPTION 'fixture sidebar rename failed';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER parity_title_fail_session_update
+BEFORE UPDATE ON source_control_sessions
+FOR EACH ROW EXECUTE FUNCTION parity_title_fail_session_update();
+COMMIT;

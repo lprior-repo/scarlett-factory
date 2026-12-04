@@ -93,6 +93,8 @@ The [session repository replay](parity/README.md#local-session-repository) cover
 
 The [project session activity replay](parity/README.md#project-session-sidebar) compares cards awaiting a person in the quiescent profile, including session visibility, decision precedence, and the cache validator. Live runs and parked sessions remain on the original controller.
 
+The [manual session title replay](parity/README.md#manual-session-titles) covers persisted conversation selection, normalization, ownership, and pinning in the quiescent native-only profile. Model-generated titles and live session behavior are separate.
+
 The [work-item starters replay](parity/README.md#factory-work-item-starters) covers starter counts for migrated Work projects without fallback, including the latest decision page and current-head review verdicts. Work board migrations and nonlocal authorization still require the original.
 
 The [run queue replay](parity/README.md#factory-run-queue) matched all eight cases without normalization or fallback. The launcher ran the candidate in native-only mode with Node off `PATH`; it did not establish that Node was unavailable by absolute path. It verifies the queue read against quiescent fixtures, not live dispatcher slot accounting.

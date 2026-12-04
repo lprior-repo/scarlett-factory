@@ -173,6 +173,8 @@ cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards
 cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
 cp rust/parity/factory-session-repository.rs rust/app/src/units/factory_session_repository.rs
 cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
+cp rust/parity/factory-session-title.rs rust/app/src/units/factory_session_title.rs
+cp rust/parity/factory-session-title-threads.rs rust/app/src/units/factory_session_title_threads.rs
 cp rust/parity/factory-skill-catalog.rs rust/app/src/units/factory_skill_catalog.rs
 cp rust/parity/factory-skill-originals.rs rust/app/src/units/factory_skill_originals.rs
 cp rust/parity/factory-skill-overrides-read.rs rust/app/src/units/factory_skill_overrides_read.rs
@@ -683,6 +685,16 @@ bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$c
 The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
 
 For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
+
+### Manual session titles
+
+With the original stopped and the disposable database warmed and loaded with `project-storage-fixtures.sql`, run inside the isolated namespace:
+
+```bash
+bash rust/parity/replay-session-title.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The replay compares manual title responses and checks that the selected conversation keeps its metadata, is pinned against automatic renaming, and gets the same title as the session sidebar. Rust accepts these writes only with the cold-session opt-in in native-only mode. Live sessions, hosted authorization, and model-generated titles still use the original.
 
 ### Factory automation-run ingress
 
