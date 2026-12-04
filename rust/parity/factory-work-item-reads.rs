@@ -269,12 +269,7 @@ async fn read(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let exists: bool = sqlx::query_scalar(PROJECT_EXISTS)
-        .bind(org_id)
-        .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !exists {
+    if !scoped_project_exists(&mut tx, org_id, project_id).await? {
         return Ok(WorkItemRead::ProjectNotFound);
     }
     let filter = match filter {
@@ -702,32 +697,45 @@ pub(super) async fn cards_for_board_phases(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let exists: bool = sqlx::query_scalar(PROJECT_EXISTS)
-        .bind(org_id)
-        .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if !exists {
+    if !scoped_project_exists(&mut tx, org_id, project_id).await? {
         return Ok(BoardPhaseCards::ProjectNotFound);
     }
+    let cards = project_cards(&mut tx, org_id, project_id).await?;
+    tx.commit().await?;
+    Ok(cards.map_or(BoardPhaseCards::Delegate, BoardPhaseCards::Cards))
+}
+
+pub(super) async fn scoped_project_exists(
+    connection: &mut PgConnection,
+    org_id: &str,
+    project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(PROJECT_EXISTS)
+        .bind(org_id)
+        .bind(project_id)
+        .fetch_one(connection)
+        .await
+}
+
+/// Read a project's complete split-card snapshot in the caller's transaction.
+pub(super) async fn project_cards(
+    connection: &mut PgConnection,
+    org_id: &str,
+    project_id: &str,
+) -> Result<Option<Vec<Value>>, WorkItemReadError> {
     let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *connection)
         .await?;
-    if legacy || requires_oracle(&mut tx, (org_id, project_id)).await? {
-        return Ok(BoardPhaseCards::Delegate);
+    if legacy || requires_oracle(connection, (org_id, project_id)).await? {
+        return Ok(None);
     }
     let rows = board_query((org_id, project_id), false)
         .push(" ORDER BY ")
         .push(BOARD_ORDER)
         .build()
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut *connection)
         .await?;
-    let cards = rows
-        .iter()
+    rows.iter()
         .map(|row| wire_row(row, (org_id, project_id)))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .collect::<Option<Vec<_>>>();
-    tx.commit().await?;
-    Ok(cards.map_or(BoardPhaseCards::Delegate, BoardPhaseCards::Cards))
+        .collect()
 }

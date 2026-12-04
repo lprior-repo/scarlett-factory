@@ -86,6 +86,7 @@ mod factory_skill_overrides_write;
 mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 mod factory_skill_yaml;
+mod factory_starter_counts;
 mod factory_work_item_delete;
 mod factory_work_item_delete_store;
 mod factory_work_item_parent;
@@ -94,6 +95,7 @@ mod factory_work_item_patch_route;
 mod factory_work_item_patch_source;
 mod factory_work_item_patch_store;
 mod factory_work_item_reads;
+mod factory_work_item_starters;
 mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 
@@ -550,6 +552,35 @@ async fn work_items_or_original(
     original::proxy(State(original), request).await
 }
 
+async fn work_item_starters_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_work_item_starters::Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_work_item_starters::read(&storage.pool, "local", &id).await {
+        Ok(Read::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        ),
+        Ok(Read::Delegate) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native work item starters fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
 async fn session_rows_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -976,6 +1007,10 @@ pub fn router(projects: ProjectReads) -> Router<Original> {
         .route(
             "/web/factory/projects/{id}/work-items/filter-options",
             any(work_items_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/work-items/starters",
+            any(work_item_starters_or_original),
         )
         .route(
             "/web/factory/projects/{id}/work-items/{work_item_id}/session-repository",

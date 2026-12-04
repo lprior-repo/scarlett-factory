@@ -308,6 +308,17 @@ pub(super) async fn registry_snapshot(
     })
 }
 
+/// Reads Work without seeding or migrating; the caller has checked the project is ready.
+pub(super) async fn load_work_board(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<Option<StoredBoard>, RegistryError> {
+    Ok(load_boards(connection, Scope { org, project }, Some(WORK))
+        .await?
+        .pop())
+}
+
 /// Insert an ordinary custom definition after registry preparation. Only the scoped board-key
 /// conflict is a duplicate; a later phase or version failure rolls the entire write back.
 pub(super) async fn create_custom_board(

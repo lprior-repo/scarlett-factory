@@ -1,6 +1,6 @@
 //! Project board catalog and stored definition reads.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
@@ -19,6 +19,7 @@ use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_skill_originals::resolve_local_root;
+use super::factory_starter_counts::{self, Board, Phase};
 
 /// Work's `sourceClosed` (boards/work.js): a completed source moves to `done`, a closed one to
 /// `canceled`.
@@ -406,22 +407,9 @@ fn catalog_entry(
         .phases
         .first()
         .ok_or_else(|| unsupported("the board has no phases"))?;
-    let mut ordered: Vec<_> = board.phases.iter().collect();
-    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
-    let declared: Vec<Vec<&str>> = ordered
-        .iter()
-        .map(|phase| {
-            let mut phases = stored_next_phases(phase, &board.phases);
-            let mut seen = BTreeSet::new();
-            phases.retain(|phase| seen.insert(*phase));
-            phases
-        })
-        .collect();
-    let flow_phases = ordered
-        .iter()
-        .zip(&declared)
-        .map(|(phase, next)| FlowPhase::new(phase, next.as_slice()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let ordered = ordered_phases(board);
+    let declared = declared_moves(board, &ordered);
+    let flow_phases = flow_phases(&ordered, &declared)?;
     let flow = board_flow(&flow_phases);
     let closed = source == CatalogSource::Work
         && [WORK_COMPLETED, WORK_CANCELED].iter().all(|key| {
@@ -469,6 +457,74 @@ fn catalog_entry(
     entry.insert("flow".to_owned(), flow_json);
     entry.insert("phases".to_owned(), Value::Array(phase_entries));
     Ok(Value::Object(entry))
+}
+
+pub(super) fn work_starter_counts(
+    stored: StoredBoard,
+    cards: &[Value],
+    failed_cards: &HashSet<String>,
+    now_ms: i64,
+) -> Option<Value> {
+    let board = BoardDefinition::from_stored(stored).ok()?;
+    let initial = &board.phases.first()?.key;
+    let ordered = ordered_phases(&board);
+    let declared = declared_moves(&board, &ordered);
+    let flow_phases = flow_phases(&ordered, &declared).ok()?;
+    let flow = board_flow(&flow_phases);
+    let phases = ordered
+        .iter()
+        .zip(&flow_phases)
+        .map(|(phase, flow)| Phase {
+            key: flow.key,
+            kind: &phase.kind,
+            role: flow.working.then_some(flow.context),
+            next: flow.next,
+        })
+        .collect::<Vec<_>>();
+    factory_starter_counts::count(
+        Board {
+            key: &board.key,
+            initial,
+            phases: &phases,
+            triage: flow.triage.map(|index| phases[index].key),
+            build: flow.build.map(|index| phases[index].key),
+        },
+        cards,
+        failed_cards,
+        now_ms,
+    )
+}
+
+fn ordered_phases(board: &BoardDefinition) -> Vec<&PhaseProjection> {
+    let mut ordered: Vec<_> = board.phases.iter().collect();
+    ordered.sort_by_key(|phase| phase_order_key(&phase.key));
+    ordered
+}
+
+fn declared_moves<'a>(
+    board: &'a BoardDefinition,
+    ordered: &[&'a PhaseProjection],
+) -> Vec<Vec<&'a str>> {
+    ordered
+        .iter()
+        .map(|phase| {
+            let mut phases = stored_next_phases(phase, &board.phases);
+            let mut seen = BTreeSet::new();
+            phases.retain(|phase| seen.insert(*phase));
+            phases
+        })
+        .collect()
+}
+
+fn flow_phases<'a>(
+    ordered: &[&'a PhaseProjection],
+    declared: &'a [Vec<&'a str>],
+) -> Result<Vec<FlowPhase<'a>>, DelegateReason> {
+    ordered
+        .iter()
+        .zip(declared)
+        .map(|(phase, next)| FlowPhase::new(phase, next.as_slice()))
+        .collect()
 }
 
 /// A phase as the vendor's `boardFlow` reads it. `next` is the declared move list, already

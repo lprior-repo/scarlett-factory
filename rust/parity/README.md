@@ -210,6 +210,7 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-starter-counts.rs rust/app/src/units/factory_starter_counts.rs
 cp rust/parity/factory-work-item-delete.rs rust/app/src/units/factory_work_item_delete.rs
 cp rust/parity/factory-work-item-delete-store.rs rust/app/src/units/factory_work_item_delete_store.rs
 cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
@@ -218,6 +219,7 @@ cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_
 cp rust/parity/factory-work-item-patch-source.rs rust/app/src/units/factory_work_item_patch_source.rs
 cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
 cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
+cp rust/parity/factory-work-item-starters.rs rust/app/src/units/factory_work_item_starters.rs
 cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
 cp rust/parity/factory-work-item-working-pr.rs rust/app/src/units/factory_work_item_working_pr.rs
 cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
@@ -416,6 +418,16 @@ bash rust/parity/replay-factory-decision-actions.sh "$lab" /path/to/native-rust-
 ```
 
 The native-only replay compares 11 refusals, including attempts to retry stale or missing cards. Live requests compare linked and unlinked approvals, card arming, valid retries, a same-evaluation transition that keeps a retry eligible, and rollback if a receipt or card write fails. A fixture blocks dispatcher claims: the replay covers the HTTP and persisted decision changes, not execution of an approved run.
+
+### Factory work-item starters
+
+With the disposable project fixture loaded and the shipped app stopped:
+
+```bash
+bash rust/parity/replay-factory-work-item-starters.sh "$lab" /path/to/native-rust-anything "$candidate"
+```
+
+The native-only replay compares starter counts for migrated Work projects, including cards waiting for triage or a decision, the age of the oldest review, stale reviews, current-head verdicts, bug labels, sweep ties, and failures inside the newest 50 decisions. It also checks project scoping and ignored query parameters. Unmigrated boards and nonlocal authorization still use the original.
 
 ### Factory intake history
 
