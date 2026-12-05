@@ -1,0 +1,15 @@
+{"name":"catalog-unscoped","method":"GET","path":"/web/config/models","headers":{"accept":"application/json"}}
+{"name":"catalog-org-scope","method":"GET","path":"/web/config/models?scope=org","headers":{"accept":"application/json"}}
+{"name":"catalog-user-scope","method":"GET","path":"/web/config/models?scope=user","headers":{"accept":"application/json"}}
+{"name":"catalog-local-missing-factory","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000001","headers":{"accept":"application/json"}}
+{"name":"catalog-empty-scope","method":"GET","path":"/web/config/models?scope=","headers":{"accept":"application/json"}}
+{"name":"catalog-case-sensitive-scope","method":"GET","path":"/web/config/models?scope=ORG","headers":{"accept":"application/json"}}
+{"name":"catalog-first-valid-scope","method":"GET","path":"/web/config/models?scope=%6Frg&scope=invalid","headers":{"accept":"application/json"}}
+{"name":"catalog-first-invalid-scope","method":"GET","path":"/web/config/models?scope=invalid&scope=org","headers":{"accept":"application/json"}}
+{"name":"catalog-session-id-alone","method":"GET","path":"/web/config/models?sessionId=session&scope=org","headers":{"accept":"application/json"}}
+{"name":"catalog-resource-id-alone","method":"GET","path":"/web/config/models?resourceId=resource","headers":{"accept":"application/json"}}
+{"name":"catalog-thread-id-alone","method":"GET","path":"/web/config/models?threadId=thread","headers":{"accept":"application/json"}}
+{"name":"catalog-empty-thread-precedes-scope","method":"GET","path":"/web/config/models?resourceId=resource&threadId=&scope=invalid","headers":{"accept":"application/json"}}
+{"name":"catalog-empty-explicit-session-id","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread&sessionId=","headers":{"accept":"application/json"}}
+{"name":"catalog-defaulted-session-address","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread","headers":{"accept":"application/json"}}
+{"name":"catalog-valid-session-precedes-scope","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread&sessionId=session&scope=invalid&factoryId=00000000-0000-4000-8000-000000000001","headers":{"accept":"application/json"}}
