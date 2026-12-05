@@ -114,7 +114,7 @@ pub fn materialize_workflow_run(
     Ok(Value::Object(run))
 }
 
-fn js_property_order(properties: Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn js_property_order(properties: Map<String, Value>) -> Map<String, Value> {
     let already_ordered = properties
         .keys()
         .map(|key| array_index(key).map_or(u32::MAX, |index| index))

@@ -78,7 +78,7 @@ pub enum StateDraft {
 }
 
 impl WorkflowRunEntry {
-    fn seq(&self) -> u64 {
+    pub(crate) fn seq(&self) -> u64 {
         match self {
             Self::Step { seq, .. }
             | Self::StepPatch { seq, .. }

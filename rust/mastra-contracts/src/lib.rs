@@ -10,11 +10,13 @@ pub mod pg_observability;
 pub mod reasoning_identity;
 pub mod vector_filter;
 pub mod workflow_checkpoint;
+pub mod workflow_foreach;
 pub mod workflow_journal;
 pub mod workflow_projection;
 pub mod workflow_retention;
 pub mod workflow_state;
 pub mod workflow_steps;
+pub mod workflow_stored_steps;
 pub mod workspace;
 
 /// Mastra Platform's EU region aliases.

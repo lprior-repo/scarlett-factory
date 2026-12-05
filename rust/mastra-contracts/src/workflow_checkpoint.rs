@@ -151,7 +151,7 @@ fn path_json_length(path: &[OwnedSegment]) -> u64 {
         + path.len().saturating_sub(1) as u64
 }
 
-fn json_length(value: &Value) -> u64 {
+pub(crate) fn json_length(value: &Value) -> u64 {
     match value {
         Value::Null => 4,
         Value::Bool(true) => 4,

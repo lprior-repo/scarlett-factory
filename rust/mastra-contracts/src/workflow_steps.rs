@@ -48,16 +48,25 @@ pub fn latest_step_results<'a>(
     entries: &'a [WorkflowRunEntry],
     step_ids: Option<&HashSet<String>>,
 ) -> Result<Vec<(&'a str, Cow<'a, Value>)>, WorkflowStepsError> {
+    latest_step_results_from(entries.iter(), |step_id| {
+        step_ids.is_none_or(|ids| ids.contains(step_id))
+    })
+}
+
+pub(crate) fn latest_step_results_from<'a>(
+    entries: impl IntoIterator<Item = &'a WorkflowRunEntry>,
+    mut include_step: impl FnMut(&str) -> bool,
+) -> Result<Vec<(&'a str, Cow<'a, Value>)>, WorkflowStepsError> {
     let mut positions: HashMap<&str, usize> = HashMap::new();
     let mut latest: Vec<LatestStep<'_>> = Vec::new();
-    entries.iter().for_each(|entry| match entry {
+    entries.into_iter().for_each(|entry| match entry {
         WorkflowRunEntry::Step {
             step_id,
             result,
             first_seq,
             seq,
         } => {
-            if step_ids.is_some_and(|ids| !ids.contains(step_id)) {
+            if !include_step(step_id) {
                 return;
             }
             let initial_seq = first_seq.unwrap_or(*seq);
