@@ -21,7 +21,7 @@ use super::factory_intake_order_routes::{OrderError, routes, split_pending};
 use super::factory_intake_order_store::read_order;
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
 use super::factory_intake_route_again_arrival::normalize;
-use super::factory_intake_route_again_file::source_type;
+use super::factory_intake_route_again_file::{CanonicalJiraOrigin, source_type};
 use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
@@ -122,14 +122,18 @@ async fn check(
     let Some(source) = Source::from_arrival(arrival.value()) else {
         return Ok(None);
     };
-    match source
-        .ownership(&mut *pool.acquire().await?, project)
-        .await?
-    {
+    let mut connection = pool.acquire().await?;
+    match source.ownership(&mut connection, project).await? {
         SourceOwnership::Unlinked => {}
         SourceOwnership::JiraAlias if retains_jira_alias(arrival.value()) => {}
+        SourceOwnership::Linked
+            if source
+                .canonical_jira_origin(&mut connection, project, &placement, arrival.value())
+                .await?
+                .is_some() => {}
         SourceOwnership::JiraAlias | SourceOwnership::Linked => return Ok(None),
     }
+    drop(connection);
     enqueue(pool, project, id, arrival.value()).await?;
     wake.0.notify_one();
     let event = Event {
@@ -307,6 +311,62 @@ impl<'a> Source<'a> {
             Some(true) => SourceOwnership::JiraAlias,
             Some(false) => SourceOwnership::Linked,
         })
+    }
+
+    /// An existing origin can stay in place when the original arrival already names Work's
+    /// initial resting stage. A rule's HTTP placement alone is not the dispatched placement.
+    pub(super) async fn canonical_jira_origin(
+        &self,
+        connection: &mut PgConnection,
+        project: &str,
+        site: &Placement,
+        arrival: &Value,
+    ) -> Result<Option<CanonicalJiraOrigin>, sqlx::Error> {
+        if (self.integration, self.kind) != ("jira", "issue")
+            || site.board != "work"
+            || !site.cold
+            || site.destination != site.initial
+            || arrival["board"].as_str() != Some(site.board.as_str())
+            || arrival["stage"].as_str() != Some(site.initial.as_str())
+        {
+            return Ok(None);
+        }
+        // Board-owned facts would require a different write and can change card revision.
+        if arrival["metadata"].as_object().is_some_and(|metadata| {
+            metadata
+                .keys()
+                .any(|key| !super::factory_work_item_wire::owns_provider_key("jira", "issue", key))
+        }) {
+            return Ok(None);
+        }
+        sqlx::query_as(
+            "SELECT s.id::text AS source, b.id::text AS card, s.metadata
+             FROM factory_work_item_sources s
+             JOIN factory_board_items b ON b.org_id = s.org_id
+                AND b.factory_project_id = s.factory_project_id AND b.work_item_id = s.work_item_id
+             JOIN factory_work_items w ON w.id::text = b.work_item_id AND w.org_id = b.org_id
+                AND w.factory_project_id = b.factory_project_id
+             WHERE s.org_id = $1 AND s.factory_project_id = $2
+                AND s.provider = 'jira' AND s.integration_id = 'jira' AND s.source_type = 'issue'
+                AND s.workspace_id IS NULL AND s.role IS DISTINCT FROM 'attached'
+                AND s.external_id = 'issue:' || $3 AND s.source_key = 'jira:issue:' || $3
+                AND b.board = 'work' AND b.stages = jsonb_build_array($4::text)
+                AND b.metadata->>'factoryRuleMaterializationKey' IS NULL
+                AND s.metadata->>'factoryRuleMaterializationKey' IS NULL
+                AND (s.metadata IS NULL OR jsonb_typeof(s.metadata) = 'object')
+                AND NOT EXISTS (
+                    SELECT FROM factory_work_item_sources other WHERE other.work_item_id = s.work_item_id
+                      AND other.role IS DISTINCT FROM 'attached'
+                      AND (other.created_at, other.id) < (s.created_at, s.id)
+                )
+             FOR NO KEY UPDATE OF b, s",
+        )
+        .bind(LOCAL)
+        .bind(project)
+        .bind(self.key)
+        .bind(&site.initial)
+        .fetch_optional(connection)
+        .await
     }
 
     pub(super) async fn lock(

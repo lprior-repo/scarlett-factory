@@ -209,6 +209,78 @@ async fn insert_receipt(
     .await?;
     Ok(transition)
 }
+#[derive(sqlx::FromRow)]
+pub(super) struct CanonicalJiraOrigin {
+    source: String,
+    card: String,
+    metadata: Option<Json<Map<String, Value>>>,
+}
+
+impl CanonicalJiraOrigin {
+    /// Backfill missing facts without replacing the title, moving the card, or writing history.
+    pub(super) async fn refresh(
+        self,
+        connection: &mut PgConnection,
+        arrival: &Value,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(incoming) = arrival["metadata"].as_object() else {
+            return Ok(false);
+        };
+        let mut merged = self
+            .metadata
+            .map_or_else(Map::new, |Json(metadata)| metadata);
+        let before = merged.len();
+        for (key, value) in incoming {
+            if !merged.contains_key(key) {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        if merged.len() == before {
+            return Ok(false);
+        }
+        // The provider's normalized facts also become metadata defaults only when absent.
+        let LinkedDisplay { key, state, author } = linked_display("jira", "issue", "", &merged);
+        let labels = jira_labels(merged.get("labels"));
+        sqlx::query(
+            "WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at),
+             refreshed AS (
+                UPDATE factory_work_item_sources s SET key = $3, state = $4, labels = $5,
+                    author = $6, url = nullif(s.url, ''), revision = revision + 1,
+                    metadata = jsonb_build_object(
+                        'identifier', $3::text, 'state', $4::text, 'labels', $5::jsonb,
+                        'author', $6::text) || $7::jsonb,
+                    synced_at = stamp.at, updated_at = stamp.at
+                FROM stamp WHERE s.id = $1::text::uuid RETURNING s.id
+             )
+             UPDATE factory_board_items b SET changed_at = stamp.at
+             FROM stamp, refreshed WHERE b.id = $2::text::uuid",
+        )
+        .bind(self.source)
+        .bind(self.card)
+        .bind(key)
+        .bind(state)
+        .bind(Json(labels))
+        .bind(author)
+        .bind(Json(&merged))
+        .execute(connection)
+        .await?;
+        Ok(true)
+    }
+}
+
+fn jira_labels(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry.get("name").and_then(Value::as_str))
+                .map(str::to_owned)
+        })
+        .collect()
+}
 
 fn split_metadata<'a>(
     metadata: &'a Map<String, Value>,

@@ -89,9 +89,19 @@ async fn settle(
     } else {
         SourceOwnership::Unlinked
     };
+    let origin = match (&ownership, &resolution) {
+        (SourceOwnership::Linked, Some(Resolution::Placed(site))) => {
+            source
+                .canonical_jira_origin(&mut tx, project, site, arrival)
+                .await?
+        }
+        _ => None,
+    };
     match ownership {
         SourceOwnership::JiraAlias if !retains_jira_alias(arrival) => return Ok(false),
-        SourceOwnership::Linked if !same_filing(&mut tx, receipt, arrival).await? => {
+        SourceOwnership::Linked
+            if origin.is_none() && !same_filing(&mut tx, receipt, arrival).await? =>
+        {
             return Ok(false);
         }
         SourceOwnership::Unlinked if matches!(&resolution, Some(Resolution::Placed(site)) if !site.cold) =>
@@ -106,6 +116,11 @@ async fn settle(
         return Ok(false);
     }
     let mut movement = None;
+    if let Some(origin) = origin
+        && origin.refresh(&mut tx, arrival).await?
+    {
+        bump_board_version(&mut *tx, LOCAL, project).await?;
+    }
     match resolution {
         _ if ownership == SourceOwnership::Linked => {
             queue::resolve_source(&mut tx, project, source.key, now).await?;

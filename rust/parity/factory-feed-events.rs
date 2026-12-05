@@ -13,7 +13,7 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::PgExecutor;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
@@ -59,9 +59,9 @@ impl Feed {
     }
 }
 
-// Card writes invalidate cached board projections only after their transaction commits.
-pub(super) async fn bump_board_version(
-    pool: &PgPool,
+// Invalidate cached board projections when a card or source changes.
+pub(super) async fn bump_board_version<'e>(
+    executor: impl PgExecutor<'e>,
     org: &str,
     project: &str,
 ) -> Result<(), sqlx::Error> {
@@ -74,7 +74,7 @@ pub(super) async fn bump_board_version(
     )
     .bind(org)
     .bind(project)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
