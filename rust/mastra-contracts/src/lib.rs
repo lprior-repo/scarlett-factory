@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 
 pub mod audit;
 pub mod clickhouse_observability;
+pub mod controller_catalog_cache;
 pub mod factory;
 pub mod factory_board_run;
 pub mod factory_phase_outcomes;
