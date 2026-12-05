@@ -17,6 +17,8 @@ use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_work_item_reads::{self, BoardPhaseCards, WorkItemReadError};
+#[path = "factory-board-people.rs"]
+mod factory_board_people;
 
 pub(super) enum BoardPhasesRead {
     Native(Response),
@@ -99,10 +101,10 @@ struct View<'a> {
     labels: Vec<&'a str>,
     sources: Vec<&'a str>,
     linear_projects: Vec<&'a str>,
+    people: factory_board_people::PersonPicks<'a>,
     pull_requests: FactFilter,
     trust: FactFilter,
     cards: bool,
-    delegate: bool,
 }
 pub(super) async fn get(
     pool: &PgPool,
@@ -122,9 +124,6 @@ pub(super) async fn get(
     let Some(view) = parse_view(query) else {
         return Ok(BoardPhasesRead::InvalidQuery);
     };
-    if view.delegate {
-        return Ok(BoardPhasesRead::Delegate);
-    }
     match factory_board_reads::get(pool, org_id, project_id, Some(board_key)).await? {
         BoardRead::ProjectNotFound => Ok(BoardPhasesRead::ProjectNotFound),
         BoardRead::BoardNotFound(_) => Ok(BoardPhasesRead::BoardNotFound),
@@ -173,11 +172,11 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut limit = None;
     let mut item = None;
     let mut windows = Vec::new();
-    let mut unsupported = false;
     let mut q = None;
     let mut labels = Vec::new();
     let mut sources = Vec::new();
     let mut linear_projects = Vec::new();
+    let mut people = factory_board_people::PersonPicks::default();
     let mut pull_requests = FactPicks::default();
     let mut trust = FactPicks::default();
     let mut cards_seen = false;
@@ -237,10 +236,7 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
             "pullRequest" => pull_requests.add(value, "with", "without")?,
             "trust" => trust.add(value, "trusted", "untrusted")?,
             "teammate" | "author" | "assignee" | "reviewer" | "worked" => {
-                if !valid_picked_values(query, key) {
-                    return None;
-                }
-                unsupported = true;
+                people.add(key, value)?;
                 continue;
             }
             _ => {}
@@ -275,21 +271,13 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         labels,
         sources,
         linear_projects,
+        people,
         pull_requests: pull_requests.filter(),
         trust: trust.filter(),
         cards: cards_seen,
-        delegate: unsupported,
     })
 }
 
-fn valid_picked_values(query: &[(Cow<'_, str>, Cow<'_, str>)], key: &str) -> bool {
-    let values = query.iter().filter(|(candidate, _)| candidate == key);
-    let count = values.clone().count();
-    count <= 100
-        && values
-            .into_iter()
-            .all(|(_, value)| valid_picked_value(value))
-}
 fn valid_picked_value(value: &str) -> bool {
     !value.is_empty() && value.chars().take(513).count() <= 512
 }
@@ -448,6 +436,7 @@ fn snapshot(
             || !view.labels.is_empty()
             || !view.sources.is_empty()
             || !view.linear_projects.is_empty()
+            || !view.people.is_empty()
             || view.pull_requests != FactFilter::All
             || view.trust != FactFilter::All
         {
@@ -467,6 +456,7 @@ fn snapshot(
                             .pull_requests
                             .accepts(|| card_has_pull_request(card, relations.as_ref()))
                         && view.trust.accepts(|| card_is_trusted(card))
+                        && view.people.matches(card)
                         && search.as_ref().is_none_or(|search| {
                             let sources = relations
                                 .as_ref()
@@ -675,14 +665,18 @@ mod tests {
     }
 
     #[test]
-    fn search_uses_first_q_and_keeps_person_filter_delegated() {
-        let pairs = query(&[("q", "first"), ("q", "ignored"), ("teammate", "trusted")]);
+    fn search_uses_first_q_and_parses_person_filter_natively() {
+        let pairs = query(&[
+            ("q", "first"),
+            ("q", "ignored"),
+            ("teammate", "github:trusted"),
+        ]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
             panic!("valid search query was rejected");
         };
         assert_eq!(view.search, Some("first"));
-        assert!(view.delegate);
+        assert!(!view.people.is_empty());
     }
 
     #[test]
@@ -701,7 +695,7 @@ mod tests {
             panic!("valid label and search query was rejected");
         };
         assert_eq!(view.labels, ["Bug", "café"]);
-        assert!(!view.delegate);
+        assert!(view.people.is_empty());
         let card = json!({
             "workItem": {"provider":"github", "labels":["Bug","café"]},
             "metadata": {"labels":["unrelated"]}
@@ -712,22 +706,22 @@ mod tests {
     }
 
     #[test]
-    fn person_filters_remain_delegated_while_phase_picks_are_native() {
+    fn person_filters_are_native_alongside_other_phase_picks() {
         let pairs = query(&[
             ("label", "Bug"),
             ("pullRequest", "with"),
             ("trust", "trusted"),
-            ("teammate", "lewis"),
+            ("teammate", "github:lewis"),
         ]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
             panic!("valid mixed filter query was rejected");
         };
-        assert!(view.delegate);
+        assert!(!view.people.is_empty());
         assert_eq!(view.pull_requests, FactFilter::Require(true));
         assert_eq!(view.trust, FactFilter::Require(true));
         let supported = query(&[("pullRequest", "unknown"), ("trust", "unknown")]);
-        assert!(parse_view(&supported).is_some_and(|view| !view.delegate));
+        assert!(parse_view(&supported).is_some_and(|view| view.people.is_empty()));
     }
 
     #[test]

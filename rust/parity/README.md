@@ -219,10 +219,10 @@ late storage failure preserves the board, phases, version, and audit history.
 
 `replay-board-phases.sh` compares native responses with the original for all four sort
 orders, per-phase limits and windows, anchored positions, and related cards across boards.
-It also covers text search, labels, source and Linear project picks, and filters for
-pull-request presence and author trust. Conditional requests cover the default view,
-`cards=true`, and search. Person filters, legacy placements, and nonlocal authorization
-still use the original.
+It also covers text search, labels, source and Linear project picks, pull-request presence,
+author trust, and person filters for involvement, authors, assignees, reviewers, and people
+who worked on a card. Conditional requests cover the default view, `cards=true`, and search.
+Legacy placements and nonlocal authorization still use the original.
 
 ### Whole-board and scoped work-item reads
 

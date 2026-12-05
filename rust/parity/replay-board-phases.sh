@@ -118,6 +118,83 @@ curl -fsS --max-time 5 "$trust_base?trust=untrusted" >"$recording/trust-false-or
 jq -e '.boardTotal == 3 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000008","e3320000-0000-4000-8000-000000000007"]' "$recording/trust-false-or-missing.json"
 curl -fsS --max-time 5 "$trust_base?pullRequest=with&trust=untrusted&source=github&q=fixture" >"$recording/trust-pr-source-search.json"
 jq -e '.matchingTotal == 1 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000007"]' "$recording/trust-pr-source-search.json"
+people_base="${base%/oracle/phases}/people-oracle/phases"
+curl -fsS --max-time 5 "$people_base?author=github%3Aalice" >"$recording/people-author-case.json"
+jq -e '.matchingTotal == 2 and ([.phases[].cards[].id] | sort) == ["e3350000-0000-4000-8000-000000000001","e3350000-0000-4000-8000-000000000002"]' "$recording/people-author-case.json"
+curl -fsS --max-time 5 "$people_base?author=github%3AAlice" >"$recording/people-provider-pick-case.json"
+jq -e '.matchingTotal == 0' "$recording/people-provider-pick-case.json"
+curl -fsS --max-time 5 "$people_base?author=factory%3ALocalUser" >"$recording/people-manual-author.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000004"]' "$recording/people-manual-author.json"
+curl -fsS --max-time 5 "$people_base?assignee=github%3Abob&assignee=github%3Acasey" >"$recording/people-assignee-or.json"
+jq -e '.matchingTotal == 2 and ([.phases[].cards[].id] | sort) == ["e3350000-0000-4000-8000-000000000001","e3350000-0000-4000-8000-000000000002"]' "$recording/people-assignee-or.json"
+curl -fsS --max-time 5 "$people_base?assignee=linear%3Alin%20assignee" >"$recording/people-linear-assignee.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000003"]' "$recording/people-linear-assignee.json"
+curl -fsS --max-time 5 "$people_base?assignee=linear%3Aignored%20assignee" >"$recording/people-linear-assignee-fallback.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-linear-assignee-fallback.json"
+curl -fsS --max-time 5 "$people_base?reviewer=github%3Adana" >"$recording/people-reviewer.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000001"]' "$recording/people-reviewer.json"
+curl -fsS --max-time 5 "$people_base?reviewer=github%3Aghost" >"$recording/people-attached-reviewer.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-attached-reviewer.json"
+curl -fsS --max-time 5 "$people_base?teammate=github%3Aalice&teammate=github%3Adana" >"$recording/people-teammate-or.json"
+jq -e '.matchingTotal == 2 and ([.phases[].cards[].id] | sort) == ["e3350000-0000-4000-8000-000000000001","e3350000-0000-4000-8000-000000000002"]' "$recording/people-teammate-or.json"
+curl -fsS --max-time 5 "$people_base?author=github%3Aalice&reviewer=github%3Adana" >"$recording/people-fields-and.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000001"]' "$recording/people-fields-and.json"
+curl -fsS --max-time 5 "$people_base?author=github%3Aalice&reviewer=github%3Aghost" >"$recording/people-fields-and-empty.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-fields-and-empty.json"
+curl -fsS --max-time 5 "$people_base?worked=factory%3AEve" >"$recording/people-stage-exited-by.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000001"]' "$recording/people-stage-exited-by.json"
+curl -fsS --max-time 5 "$people_base?worked=factory%3AFrank" >"$recording/people-session-started-by.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000001"]' "$recording/people-session-started-by.json"
+index=0
+for actor in system automation factory factory-rule-dispatcher factory-tool-result-rule agent%3Aworker github%3Abot factory-project%3Abot; do
+  index=$((index + 1))
+  response="$recording/people-automation-$index.json"
+  curl -fsS --max-time 5 "$people_base?worked=factory%3A$actor" >"$response"
+  jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$response"
+done
+curl -fsS --max-time 5 "$people_base?worked=factory%3ALocalUser" >"$recording/people-factory-case-exact.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000004"]' "$recording/people-factory-case-exact.json"
+curl -fsS --max-time 5 "$people_base?worked=factory%3Alocaluser" >"$recording/people-factory-case-mismatch.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-factory-case-mismatch.json"
+curl -fsS --max-time 5 "$people_base?author=linear%3Alin%20creator" >"$recording/people-linear-creator.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000003"]' "$recording/people-linear-creator.json"
+curl -fsS --max-time 5 "$people_base?author=linear%3Aignored%20creator" >"$recording/people-linear-creator-fallback.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-linear-creator-fallback.json"
+curl -fsS --max-time 5 "$people_base?teammate=github%3Adana&source=github&label=People&pullRequest=with&trust=trusted&q=primary&window=todo%3A1&item=e3350000-0000-4000-8000-000000000001" >"$recording/people-mixed-pinned.json"
+jq -e '.matchingTotal == 1 and [.phases[].cards[].id] == ["e3350000-0000-4000-8000-000000000001"] and .item.id == "e3350000-0000-4000-8000-000000000001" and [.item.places[].phase] == ["todo"]' "$recording/people-mixed-pinned.json"
+curl -fsS --max-time 5 "$people_base?teammate=github%3Aghost" >"$recording/people-teammate-empty.json"
+jq -e '.matchingTotal == 0 and [.phases[].total] == [0,0]' "$recording/people-teammate-empty.json"
+for field in teammate author assignee reviewer worked; do
+  status=$(curl -sS -o /dev/null -w '%{http_code}' "$people_base?$field=")
+  [[ $status == 400 ]] || { echo "empty $field returned $status, expected 400" >&2; exit 1; }
+done
+record_people_input() {
+  local name=$1 query=$2
+  jq -nc --arg name "$name" --arg path "${people_base#http://127.0.0.1:4128}?$query" \
+    '{name:$name,method:"GET",path:$path}' >>"$recording/dynamic-inputs.jsonl"
+}
+people_512=$(printf '%512s' '' | tr ' ' x)
+people_513="${people_512}x"
+for field in teammate author assignee reviewer worked; do
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "$field=$people_512" "$people_base")
+  [[ $status == 200 ]] || { echo "512-code-point $field returned $status, expected 200" >&2; exit 1; }
+  record_people_input "people-$field-512-code-points" "$field=$people_512"
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "$field=$people_513" "$people_base")
+  [[ $status == 400 ]] || { echo "513-code-point $field returned $status, expected 400" >&2; exit 1; }
+  record_people_input "people-$field-513-code-points" "$field=$people_513"
+  for count in 100 101; do
+    query=
+    for ((index=0; index<count; index++)); do
+      [[ -z $query ]] || query+='&'
+      query+="$field=github%3Amissing"
+    done
+    status=$(curl -sS -o /dev/null -w '%{http_code}' "$people_base?$query")
+    expected=200
+    [[ $count == 100 ]] || expected=400
+    [[ $status == "$expected" ]] || { echo "$count-value $field returned $status, expected $expected" >&2; exit 1; }
+    record_people_input "people-$field-$count-repeated-values" "$query"
+  done
+done
 q_100=$(printf '😀%.0s' {1..100})
 q_101=$(printf '😀%.0s' {1..101})
 q_200=$(printf '😀%.0s' {1..200})
@@ -203,5 +280,5 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-[[ $(jq -e '.passed == 64 and .total == 64 and .fallback.names == []' "$recording/replay.json") == true ]]
-printf 'PASS: 64 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+[[ $(jq -e '.passed == 116 and .total == 116 and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: 116 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
