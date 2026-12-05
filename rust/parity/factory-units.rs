@@ -198,6 +198,8 @@ mod factory_skill_yaml;
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]

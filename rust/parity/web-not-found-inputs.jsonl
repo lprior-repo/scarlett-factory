@@ -1,0 +1,14 @@
+{"name":"missing-web-root","method":"GET","path":"/web","headers":{"accept":"application/json"}}
+{"name":"missing-empty-project-id","method":"GET","path":"/web/factory/projects//boards/work","headers":{"accept":"application/json"}}
+{"name":"missing-case-sensitive-route","method":"GET","path":"/web/config/Models","headers":{"accept":"application/json"}}
+{"name":"missing-encoded-separator","method":"GET","path":"/web/factory%2Fprojects","headers":{"accept":"application/json"}}
+{"name":"missing-json-with-quality","method":"GET","path":"/web/config/absent","headers":{"accept":"text/html, APPLICATION/JSON; q=0.2"}}
+{"name":"missing-json-with-quoted-parameter","method":"GET","path":"/web/config/absent","headers":{"accept":"application/json; detail=\"a,b;c\"; q=0.1"}}
+{"name":"missing-query-is-not-a-path","method":"GET","path":"/web/config/absent?route=/web/config/models","headers":{"accept":"application/json"}}
+{"name":"registered-config-models","method":"GET","path":"/web/config/models","headers":{"accept":"application/json"}}
+{"name":"registered-encoded-config-models","method":"GET","path":"/web/config/%6dodels","headers":{"accept":"application/json"}}
+{"name":"registered-source-control-project-sessions","method":"GET","path":"/web/source-control/projects/00000000-0000-4000-8000-000000000001/sessions","headers":{"accept":"application/json"}}
+{"name":"registered-model-packs-via-defaults","method":"GET","path":"/web/config/default-model","headers":{"accept":"application/json"}}
+{"name":"spa-zero-json-quality","method":"GET","path":"/web/config/absent","headers":{"accept":"application/json;q=0, text/html"}}
+{"name":"spa-json-substring-in-parameter","method":"GET","path":"/web/config/absent","headers":{"accept":"text/html; detail=\"x, application/json\""}}
+{"name":"spa-wildcard-accept","method":"GET","path":"/web/config/absent","headers":{"accept":"*/*"}}

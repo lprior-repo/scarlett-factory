@@ -865,10 +865,10 @@ pub fn router(
             "/web/factory/projects/{id}/metrics",
             any(metrics_or_original),
         )
+        .fallback(factory_web_not_found::handle)
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))
-        .fallback(original::proxy)
         .with_state(original)
 }
