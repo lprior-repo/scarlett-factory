@@ -25,15 +25,25 @@ pub struct StateRef {
     pub run_id: String,
 }
 
-/// The JSON-relevant workflow journal entries. Step contents do not affect state replay.
+/// The JSON-relevant workflow journal entries.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
 pub enum WorkflowRunEntry {
     Step {
         seq: u64,
+        step_id: String,
+        result: Value,
+        #[serde(default)]
+        first_seq: Option<u64>,
     },
     StepPatch {
         seq: u64,
+        step_id: String,
+        ops: Vec<OwnedPatchOp>,
     },
     State {
         seq: u64,
@@ -70,8 +80,8 @@ pub enum StateDraft {
 impl WorkflowRunEntry {
     fn seq(&self) -> u64 {
         match self {
-            Self::Step { seq }
-            | Self::StepPatch { seq }
+            Self::Step { seq, .. }
+            | Self::StepPatch { seq, .. }
             | Self::State { seq, .. }
             | Self::StatePatch { seq, .. }
             | Self::StateBase { seq, .. }
