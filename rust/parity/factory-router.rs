@@ -204,7 +204,7 @@ async fn work_items_or_original(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    use factory_work_item_reads::WorkItemRead;
+    use factory_work_item_reads::{WorkItemRead, WorkItemReadError};
 
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
@@ -253,6 +253,13 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
+        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": error.to_string()}),
+                request.headers(),
+            );
+        }
         Err(error) => eprintln!("Native work item lookup fallback: {error}"),
     }
     original::proxy(State(original), request).await
