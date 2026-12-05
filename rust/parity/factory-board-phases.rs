@@ -8,7 +8,7 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::factory_board_phase_related::RelationIndex;
+use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_board_reads::{self, BoardRead};
 use super::factory_boards::valid_board_key;
 use super::factory_card_search::CardSearch;
@@ -53,6 +53,8 @@ struct View<'a> {
     item: Option<&'a str>,
     search: Option<&'a str>,
     labels: Vec<&'a str>,
+    sources: Vec<&'a str>,
+    linear_projects: Vec<&'a str>,
     cards: bool,
     delegate: bool,
 }
@@ -128,6 +130,8 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut unsupported = false;
     let mut q = None;
     let mut labels = Vec::new();
+    let mut sources = Vec::new();
+    let mut linear_projects = Vec::new();
     let mut cards_seen = false;
     for (key, value) in query {
         let key = key.as_ref();
@@ -170,18 +174,20 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
                 }
                 continue;
             }
-            "label" => {
-                if !valid_picked_value(value) {
+            "label" | "source" | "linearProject" => {
+                let picked = match key {
+                    "label" => &mut labels,
+                    "source" => &mut sources,
+                    _ => &mut linear_projects,
+                };
+                if picked.len() == 100 || !valid_picked_value(value) {
                     return None;
                 }
-                labels.push(value);
-                if labels.len() > 100 {
-                    return None;
-                }
+                picked.push(value);
                 continue;
             }
-            "source" | "linearProject" | "pullRequest" | "trust" | "teammate" | "author"
-            | "assignee" | "reviewer" | "worked" => {
+            "pullRequest" | "trust" | "teammate" | "author" | "assignee" | "reviewer"
+            | "worked" => {
                 if !valid_picked_values(query, key) {
                     return None;
                 }
@@ -218,6 +224,8 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         item,
         search: q,
         labels,
+        sources,
+        linear_projects,
         cards: cards_seen,
         delegate: unsupported,
     })
@@ -241,10 +249,7 @@ fn card_matches_labels(card: &Value, picked: &[&str]) -> bool {
     }
     let work_item = &card["workItem"];
     let labels = if work_item["provider"].as_str() == Some("factory") {
-        card["metadata"]
-            .get("labels")
-            .or_else(|| work_item["metadata"].get("labels"))
-            .and_then(Value::as_array)
+        source_metadata(card, "labels").as_array()
     } else {
         work_item["labels"].as_array()
     };
@@ -257,6 +262,66 @@ fn card_matches_labels(card: &Value, picked: &[&str]) -> bool {
             .filter_map(Value::as_str)
             .any(|label| label == *picked)
     })
+}
+
+fn source_metadata<'a>(card: &'a Value, key: &str) -> &'a Value {
+    let item = &card["workItem"];
+    if item["provider"].as_str() == Some("factory")
+        && let Some(value) = card["metadata"].get(key)
+    {
+        return value;
+    }
+    &item["metadata"][key]
+}
+
+fn card_matches_source(
+    card: &Value,
+    relations: Option<&RelationIndex<'_>>,
+    picked_sources: &[&str],
+    picked_projects: &[&str],
+) -> bool {
+    if picked_sources.is_empty() && picked_projects.is_empty() {
+        return true;
+    }
+    let source = card_board_source(card);
+    let accepted = if picked_sources.is_empty() {
+        picked_projects.is_empty() || source == "linear"
+    } else {
+        picked_sources.contains(&source)
+            || (picked_sources.contains(&"pull-request") && card_has_pull_request(card, relations))
+    };
+    if !accepted || source != "linear" || picked_projects.is_empty() {
+        return accepted;
+    }
+    source_metadata(card, "linearProjectId")
+        .as_str()
+        .is_some_and(|project| picked_projects.contains(&project))
+}
+
+fn card_board_source(card: &Value) -> &str {
+    // The shipped provider source names collapse to these board filter names,
+    // including incidentio-follow-up and Slack's board-only slack-thread.
+    match card["externalSource"]["integrationId"].as_str() {
+        Some(
+            source @ ("github" | "gitlab" | "linear" | "jira" | "incidentio" | "vanta" | "detail"
+            | "slack"),
+        ) => source,
+        _ => "manual",
+    }
+}
+
+fn card_has_pull_request(card: &Value, relations: Option<&RelationIndex<'_>>) -> bool {
+    is_pull_request(card)
+        || card["workItem"]["sources"]
+            .as_array()
+            .is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|source| source["sourceType"].as_str() == Some("pull-request"))
+            })
+        || relations
+            .zip(card["id"].as_str())
+            .is_some_and(|(index, id)| index.has_closing_pull_request(id))
 }
 
 fn parse_window(value: &str) -> Option<(&str, usize)> {
@@ -314,13 +379,23 @@ fn snapshot(
     let relations =
         (!board_indices.is_empty()).then(|| RelationIndex::new(cards, search.is_some()));
     let matched;
-    let matching_indices = if search.is_some() || !view.labels.is_empty() {
+    let matching_indices = if search.is_some()
+        || !view.labels.is_empty()
+        || !view.sources.is_empty()
+        || !view.linear_projects.is_empty()
+    {
         matched = board_indices
             .iter()
             .copied()
             .filter(|index| {
                 let card = &cards[*index];
                 card_matches_labels(card, &view.labels)
+                    && card_matches_source(
+                        card,
+                        relations.as_ref(),
+                        &view.sources,
+                        &view.linear_projects,
+                    )
                     && search.as_ref().is_none_or(|search| {
                         let sources = relations
                             .as_ref()
@@ -530,7 +605,7 @@ mod tests {
 
     #[test]
     fn search_uses_first_q_and_keeps_unsupported_filter_delegated() {
-        let pairs = query(&[("q", "first"), ("q", "ignored"), ("source", "manual")]);
+        let pairs = query(&[("q", "first"), ("q", "ignored"), ("trust", "trusted")]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
             panic!("valid search query was rejected");
@@ -567,11 +642,93 @@ mod tests {
 
     #[test]
     fn other_valid_picked_filters_still_delegate_with_labels() {
-        let pairs = query(&[("label", "Bug"), ("source", "manual")]);
+        let pairs = query(&[("label", "Bug"), ("pullRequest", "with")]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
             panic!("valid delegated filter was rejected");
         };
         assert!(view.delegate);
+    }
+
+    #[test]
+    fn source_and_linear_project_filters_use_card_facts() {
+        let cards = [
+            json!({
+                "id":"linear-alpha", "externalSource":{"integrationId":"linear","type":"issue"},
+                "workItem":{"metadata":{"linearProjectId":"alpha"},"sources":[]}
+            }),
+            json!({
+                "id":"linear-beta", "externalSource":{"integrationId":"linear","type":"issue"},
+                "workItem":{"metadata":{"linearProjectId":"beta"},"sources":[]}
+            }),
+            json!({
+                "id":"manual-pr", "externalSource":null,
+                "workItem":{"metadata":{},"sources":[]}
+            }),
+            json!({
+                "id":"pull-holder", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"metadata":{},"sources":[
+                    {"sourceType":"pull-request","metadata":{"closesWorkItemIds":["manual-pr"]}}
+                ]}
+            }),
+        ];
+        let relations = RelationIndex::new(&cards, false);
+        assert!(card_matches_source(&cards[0], None, &[], &["alpha"]));
+        assert!(!card_matches_source(&cards[1], None, &[], &["alpha"]));
+        assert!(!card_matches_source(
+            &cards[1],
+            None,
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        assert!(card_matches_source(
+            &cards[0],
+            None,
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        let github = json!({
+            "id":"github-issue", "externalSource":{"integrationId":"github","type":"issue"},
+            "workItem":{"metadata":{},"sources":[]}
+        });
+        assert!(card_matches_source(
+            &github,
+            Some(&relations),
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        assert!(!card_matches_source(
+            &github,
+            Some(&relations),
+            &["pull-request"],
+            &[]
+        ));
+        assert!(!card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["linear"],
+            &[]
+        ));
+        assert!(card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["pull-request"],
+            &[]
+        ));
+        assert!(!card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["unknown"],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn board_sources_keep_incidentio_and_slack_filters() {
+        for (integration, kind) in [("incidentio", "issue"), ("slack", "slack-thread")] {
+            let card = json!({"externalSource":{"integrationId":integration,"type":kind}});
+            assert!(card_matches_source(&card, None, &[integration], &[]));
+            assert!(!card_matches_source(&card, None, &["manual"], &[]));
+        }
     }
 }

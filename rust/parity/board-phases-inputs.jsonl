@@ -28,3 +28,13 @@
 {"name":"phase-label-nonmatching-is-empty","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=bug"}
 {"name":"phase-label-unicode-on-manual-card","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=caf%C3%A9"}
 {"name":"phase-label-explicit-empty-is-invalid","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label="}
+{"name":"phase-source-known-linear","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=linear"}
+{"name":"phase-source-unknown","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=unknown"}
+{"name":"phase-linear-project-only-identity","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?linearProject=linear-project-alpha"}
+{"name":"phase-linear-project-does-not-use-delivery-context","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?linearProject=delivery-context-alpha"}
+{"name":"phase-mixed-source-pick-and-linear-project","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=github&source=linear&linearProject=linear-project-alpha"}
+{"name":"phase-linear-project-label-and-search","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=linear&linearProject=linear-project-alpha&label=Linear&q=multi-stage"}
+{"name":"phase-manual-source-label-and-search","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=manual&label=Bug&q=Synthetic%20todo"}
+{"name":"phase-pull-request-source-includes-linked-issue","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=pull-request"}
+{"name":"phase-source-incidentio-special-name","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=incidentio"}
+{"name":"phase-pull-request-pseudo-source-and-github-peer","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=pull-request&source=github"}

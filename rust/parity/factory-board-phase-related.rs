@@ -73,6 +73,10 @@ impl<'a> RelationIndex<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    pub(super) fn has_closing_pull_request(&self, id: &str) -> bool {
+        self.closing_holders.contains_key(id)
+    }
+
     fn add(&mut self, card: &'a Value, position: usize) {
         if let Some(parent) = card["parentWorkItemId"].as_str() {
             self.children.entry(parent).or_default().push(position);
@@ -186,17 +190,10 @@ fn head_branch(card: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-fn is_pull_request(card: &Value) -> bool {
-    matches!(
-        card.pointer("/externalSource/integrationId")
-            .and_then(Value::as_str),
-        Some("github")
-    ) && card.pointer("/externalSource/type").and_then(Value::as_str) == Some("pull-request")
-        || matches!(
-            card.pointer("/externalSource/integrationId")
-                .and_then(Value::as_str),
-            Some("gitlab")
-        ) && card.pointer("/externalSource/type").and_then(Value::as_str) == Some("pull-request")
+pub(super) fn is_pull_request(card: &Value) -> bool {
+    let source = &card["externalSource"];
+    matches!(source["integrationId"].as_str(), Some("github" | "gitlab"))
+        && source["type"].as_str() == Some("pull-request")
 }
 
 #[cfg(test)]

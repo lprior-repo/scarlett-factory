@@ -59,6 +59,28 @@ VALUES
   'issue:fixture/board#1', 'fixture/board#1', 'fixture/board#1',
   'https://github.com/fixture/board/issues/1', '["Bug","Urgent"]', '{}',
   'attached', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z');
+INSERT INTO factory_work_item_sources (
+    id, org_id, factory_project_id, work_item_id, provider, integration_id, source_type,
+    external_id, source_key, key, url, labels, metadata, role, created_at, updated_at
+)
+VALUES
+ ('e3330000-0000-4000-8000-000000000003', 'local', 'e3300000-0000-4000-8000-000000000001',
+  'e3310000-0000-4000-8000-000000000001', 'linear', 'linear', 'issue',
+  'issue:team/linear-1', 'team/linear-1', 'TEAM-1',
+  'https://linear.app/team/issue/TEAM-1', '["Bug","Urgent","Linear"]',
+  '{"linearProjectId":"linear-project-alpha","project":"delivery-context-alpha"}',
+  'origin', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z'),
+ ('e3330000-0000-4000-8000-000000000004', 'local', 'e3300000-0000-4000-8000-000000000001',
+  'e3310000-0000-4000-8000-000000000003', 'github', 'github', 'issue',
+  'issue:fixture/board#3', 'fixture/board#3', 'fixture/board#3',
+  'https://github.com/fixture/board/issues/3', '[]', '{}',
+  'origin', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z'),
+ ('e3330000-0000-4000-8000-000000000005', 'local', 'e3300000-0000-4000-8000-000000000001',
+  'e3310000-0000-4000-8000-000000000004', 'incidentio', 'incidentio', 'issue',
+  'issue:incidentio/incident-1', 'incident-1', 'INC-1',
+  'https://app.incident.io/incidents/incident-1', '[]',
+  '{"incidentioIncidentId":"incident-1"}',
+  'origin', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z');
 
 UPDATE factory_board_items SET metadata = '{"labels":["Bug","café"]}'
 WHERE id = 'e3320000-0000-4000-8000-000000000002';

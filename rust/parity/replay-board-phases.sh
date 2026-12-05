@@ -69,8 +69,8 @@ curl -fsS --max-time 5 "$base?q=synthetic%20multi-stage&sort=created-oldest&wind
 jq -e '[.phases[].total] == [1,1,0] and [.phases[].cards | length] == [1,1,0] and .matchingTotal == 1 and .item.places == [{"phase":"todo","position":0},{"phase":"doing","position":0}] and .workItems[0].id == "e3320000-0000-4000-8000-000000000001"' "$recording/search-view.json"
 curl -fsS --max-time 5 "$base?q=synthetic%20todo&q=missing-term&limit=1" >"$recording/search-repeated.json"
 jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-repeated.json"
-curl -fsS --max-time 5 "$base?q=synthetic%20todo&source=manual" >"$recording/search-unsupported-filter.json"
-jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-unsupported-filter.json"
+curl -fsS --max-time 5 "$base?q=synthetic%20todo&source=manual" >"$recording/search-manual-source.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-manual-source.json"
 curl -fsS --max-time 5 "$base?q=todo%20fixture%2Fboard%2342&cards=true" >"$recording/search-linked-title.json"
 jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .workItems[0].id == "e3320000-0000-4000-8000-000000000002" and .workItems[0].workItem.sources == [] and [.related[].id] == ["e3320000-0000-4000-8000-000000000005"]' "$recording/search-linked-title.json"
 curl -fsS --max-time 5 "$base?q=https%3A%2F%2Fgithub.com%2Ffixture%2Fboard%2Fpull%2F42" >"$recording/search-linked-url.json"
@@ -87,6 +87,26 @@ curl -fsS --max-time 5 "$base?label=caf%C3%A9" >"$recording/label-unicode.json"
 jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/label-unicode.json"
 curl -fsS --max-time 5 "$base?label=bug" >"$recording/label-case-mismatch.json"
 jq -e '[.phases[].total] == [0,0,0] and .matchingTotal == 0 and .boardTotal == 4 and .related == [] and .relatedTotal == 0' "$recording/label-case-mismatch.json"
+curl -fsS --max-time 5 "$base?source=linear" >"$recording/source-linear.json"
+jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-linear.json"
+curl -fsS --max-time 5 "$base?source=incidentio" >"$recording/source-incidentio.json"
+jq -e '[.phases[].total] == [0,0,1] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-incidentio.json"
+curl -fsS --max-time 5 "$base?source=unknown" >"$recording/source-unknown.json"
+jq -e '[.phases[].total] == [0,0,0] and .matchingTotal == 0 and .boardTotal == 4' "$recording/source-unknown.json"
+curl -fsS --max-time 5 "$base?linearProject=linear-project-alpha" >"$recording/project-alpha.json"
+jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/project-alpha.json"
+curl -fsS --max-time 5 "$base?linearProject=delivery-context-alpha" >"$recording/project-delivery-context.json"
+jq -e '[.phases[].total] == [0,0,0] and .matchingTotal == 0 and .boardTotal == 4' "$recording/project-delivery-context.json"
+curl -fsS --max-time 5 "$base?source=github&source=linear&linearProject=linear-project-alpha" >"$recording/source-project-mixed.json"
+jq -e '[.phases[].total] == [1,2,0] and .matchingTotal == 2 and .boardTotal == 4' "$recording/source-project-mixed.json"
+curl -fsS --max-time 5 "$base?source=linear&linearProject=linear-project-alpha&label=Linear&q=multi-stage" >"$recording/source-project-label-search.json"
+jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-project-label-search.json"
+curl -fsS --max-time 5 "$base?source=manual&label=Bug&q=Synthetic%20todo" >"$recording/source-label-search.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-label-search.json"
+curl -fsS --max-time 5 "$base?source=pull-request" >"$recording/source-pull-request.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-pull-request.json"
+curl -fsS --max-time 5 "$base?source=pull-request&source=github" >"$recording/source-pull-request-github-peer.json"
+jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 2 and .boardTotal == 4' "$recording/source-pull-request-github-peer.json"
 q_100=$(printf '😀%.0s' {1..100})
 q_101=$(printf '😀%.0s' {1..101})
 q_200=$(printf '😀%.0s' {1..200})
@@ -172,5 +192,5 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-[[ $(jq -e '.passed == 43 and .total == 43 and .fallback.names == []' "$recording/replay.json") == true ]]
-printf 'PASS: 43 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+[[ $(jq -e '.passed == 53 and .total == 53 and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: 53 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
