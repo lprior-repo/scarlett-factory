@@ -4,6 +4,7 @@
 //! Mutations use browser controls except for fixtures created via HTTP and SQL.
 //!
 //! Usage: `browser-parity <port> [screenshot.png]` or `browser-parity <port> --repositories-fixture`.
+//! Native-only settings: `browser-parity <port> --native-settings-fixture`.
 //! Requires `SCARLETT_PARITY_DISPOSABLE_DB=yes` and the exact parity `DATABASE_URL`.
 
 use base64::Engine as _;
@@ -274,14 +275,7 @@ fn is_wasm(url: &str) -> bool {
         .is_some_and(|p| p.ends_with(".wasm"))
 }
 
-fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> Res<()> {
-    s.cmd(
-        Method::POST,
-        "/timeouts",
-        Some(json!({ "pageLoad": 15000, "script": 10000 })),
-    )?;
-    s.navigate(base)?;
-
+fn verify_wasm(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     // WASM asset: URL from the real performance entries, content type over HTTP.
     let wasm_url = until("WASM resource entry", || {
         let names = s.exec("return performance.getEntriesByType('resource').map(e => e.name);")?;
@@ -305,6 +299,17 @@ fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> R
         )
         .into());
     }
+    Ok(())
+}
+
+fn scenario(http: &Client, s: &Session<'_>, base: &str, shot: Option<&str>) -> Res<()> {
+    s.cmd(
+        Method::POST,
+        "/timeouts",
+        Some(json!({ "pageLoad": 15000, "script": 10000 })),
+    )?;
+    s.navigate(base)?;
+    verify_wasm(http, s, base)?;
 
     // Given a fresh Factory, the WASM client creates it and opens the Work board.
     s.fill(&field("Factory name"), "Browser parity factory")?;
@@ -867,6 +872,7 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
             .json()?;
         Ok(response["project"].clone())
     };
+    let before = persisted()?;
     s.click(&link(settings, "Factory details"))?;
     s.fill(&name, " ")?;
     s.wait_text("Enter a factory name.")?;
@@ -875,8 +881,11 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     s.wait_text("Factory names can be at most 200 characters.")?;
     s.find(&format!("{save}[@disabled]"))?;
     s.click(&button("Cancel changes"))?;
-    if persisted()?["name"] != "Browser parity factory" {
-        return Err("cancel changed the factory name on the server".into());
+    let after_cancel = persisted()?;
+    if after_cancel["name"] != before["name"]
+        || after_cancel["description"] != before["description"]
+    {
+        return Err("cancel changed the factory details on the server".into());
     }
     s.fill(&name, "  Renamed parity factory  ")?;
     s.fill(&description, " Description persisted from browser ")?;
@@ -907,6 +916,41 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
     if record["name"] != "Renamed parity factory" || !record["description"].is_null() {
         return Err(format!("clearing the description did not preserve the name: {record}").into());
     }
+    Ok(())
+}
+
+fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
+    let project = "a1000000-0000-4000-8000-000000000002";
+    s.navigate(&format!("{base}/factories/{project}/settings/preferences"))?;
+    verify_wasm(http, s, base)?;
+    s.find("//h1[@id='settings-preferences']")?;
+    s.click("//select[@id='settings-theme']/option[@value='dark']")?;
+    until("dark theme applied by the control", || {
+        let applied = s.exec("return document.documentElement.classList.contains('dark');")?;
+        Ok((applied.as_bool() == Some(true)).then_some(()))
+    })?;
+    s.cmd(Method::POST, "/refresh", Some(json!({})))?;
+    until("saved dark theme after deep-link reload", || {
+        let applied = s.exec(
+            "return document.documentElement.classList.contains('dark') && document.querySelector('#settings-theme')?.value === 'dark';",
+        )?;
+        Ok((applied.as_bool() == Some(true)).then_some(()))
+    })?;
+    verify_factory_details(http, s, base, project)?;
+    let errors = s.browser_errors()?;
+    if !errors.is_empty() {
+        return Err(format!("page errors: {errors:?}").into());
+    }
+    let image = s.cmd(Method::GET, "/screenshot", None)?;
+    let png = base64::engine::general_purpose::STANDARD.decode(
+        image
+            .as_str()
+            .ok_or("Chromium did not return a screenshot")?,
+    )?;
+    std::fs::write("native-settings.png", png)?;
+    println!(
+        "PASS: release Wasm deep link, theme reload, and persisted Factory details edit and clear"
+    );
     Ok(())
 }
 
@@ -1005,10 +1049,10 @@ fn main() -> Res<()> {
         id,
     };
 
-    let result = if shot.as_deref() == Some("--repositories-fixture") {
-        verify_repository_inventory(&session, &base)
-    } else {
-        scenario(&http, &session, &base, shot.as_deref())
+    let result = match shot.as_deref() {
+        Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
+        Some("--native-settings-fixture") => verify_native_settings(&http, &session, &base),
+        path => scenario(&http, &session, &base, path),
     };
     if result.is_err() {
         eprintln!("Page URL: {:?}", session.current_url());
