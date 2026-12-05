@@ -170,6 +170,8 @@ mod factory_sandbox_env_routes;
 mod factory_sandbox_env_store;
 #[path = "factory-session-cards.rs"]
 mod factory_session_cards;
+#[path = "factory-session-model-policy.rs"]
+mod factory_session_model_policy;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-repository.rs"]

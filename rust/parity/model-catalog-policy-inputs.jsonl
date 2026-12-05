@@ -7,3 +7,11 @@
 {"name":"catalog-linked-owner-session","method":"GET","path":"/web/config/models?resourceId=local&threadId=scarlett-session-linked-owner&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
 {"name":"catalog-foreign-private-session","method":"GET","path":"/web/config/models?resourceId=peer-user&threadId=scarlett-session-github-private-peer&sessionId=scarlett-session-github-private-peer","headers":{"accept":"application/json"}}
 {"name":"catalog-factory-project-session","method":"GET","path":"/web/config/models?resourceId=a1000000-0000-4000-8000-000000000003&threadId=project&scope=user","headers":{"accept":"application/json"}}
+{"name":"catalog-channel-session","method":"GET","path":"/web/config/models?resourceId=channel%3Afixture&threadId=channel-session&scope=org","headers":{"accept":"application/json"}}
+{"name":"catalog-shared-peer-session","method":"GET","path":"/web/config/models?resourceId=local&threadId=scarlett-session-local-project&sessionId=scarlett-session-local-project","headers":{"accept":"application/json"}}
+{"name":"catalog-hybrid-historical-run","method":"GET","path":"/web/config/models?resourceId=local&threadId=catalog-run&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
+{"name":"catalog-mismatched-binding-resource","method":"GET","path":"/web/config/models?resourceId=channel%3Afixture&threadId=catalog-run&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
+{"name":"catalog-binding-project-override","method":"GET","path":"/web/config/models?resourceId=local&threadId=catalog-override&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
+{"name":"catalog-ambiguous-binding","method":"GET","path":"/web/config/models?resourceId=local&threadId=catalog-ambiguous&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
+{"name":"catalog-orphaned-binding","method":"GET","path":"/web/config/models?resourceId=local&threadId=catalog-orphan&sessionId=catalog-orphan","headers":{"accept":"application/json"}}
+{"name":"catalog-foreign-project-session","method":"GET","path":"/web/config/models?resourceId=a1000000-0000-4000-8000-000000000007&threadId=foreign","headers":{"accept":"application/json"}}

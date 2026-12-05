@@ -1,4 +1,4 @@
-//! Sessionless model catalog for the disconnected local parity profile.
+//! Model catalog and session billing policy for the disconnected local parity profile.
 
 use std::sync::OnceLock;
 
@@ -9,11 +9,13 @@ use axum::response::Response;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use indexmap::IndexMap;
+use mastra_contracts::model_selection::CredentialScope;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::types::Json;
 
 use super::factory_sandbox_env_input::{DecryptError, SecretKey};
+use super::factory_session_model_policy::{self, Address};
 use super::{
     Original, ProjectReads, QueryPairs, factory_projects, native_json, original,
     plain_loopback_request, query_pairs,
@@ -31,7 +33,7 @@ enum CatalogQuery<'a> {
     Unscoped,
     Scoped(Scope),
     Project(&'a str),
-    Session,
+    Session(Address<'a>),
 }
 
 pub(super) async fn handle(
@@ -44,7 +46,8 @@ pub(super) async fn handle(
         && plain_loopback_request(&request)
         && let Some(pairs) = query_pairs(&request)
     {
-        match sessionless_catalog(&storage.pool, classify(&pairs)).await {
+        let cold_session = matches!(original, Original::Disabled).then_some(storage.integrations);
+        match catalog(&storage.pool, classify(&pairs), cold_session).await {
             Ok(Some((status, body))) => return native_json(status, body, request.headers()),
             Ok(None) => {}
             Err(error) => eprintln!("Native model catalog storage error: {error}"),
@@ -64,7 +67,7 @@ pub(super) async fn provider_inventory(
         && let Some(key) = storage.sandbox_env_key.as_ref()
         && let Some(collation) = collation()
     {
-        match has_visible_credentials(&storage.pool).await {
+        match has_visible_credentials(&storage.pool, OWNER).await {
             Ok(false) => {
                 let providers = inventory(&storage.pool, key, collation).await;
                 return native_json(
@@ -173,13 +176,20 @@ fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static 
     };
     let (resource, thread, session) = (first("resourceId"), first("threadId"), first("sessionId"));
     if resource.is_some() || thread.is_some() || session.is_some() {
-        if resource.is_some_and(|id| !id.is_empty())
-            && thread.is_some_and(|id| !id.is_empty())
-            && session.is_none_or(|id| !id.is_empty())
-        {
-            return Ok(CatalogQuery::Session);
-        }
-        return Err("invalid_session_context");
+        return match (resource, thread, session) {
+            (Some(resource), Some(thread), session)
+                if !resource.is_empty()
+                    && !thread.is_empty()
+                    && session.is_none_or(|id| !id.is_empty()) =>
+            {
+                Ok(CatalogQuery::Session(Address {
+                    resource,
+                    thread,
+                    session: session.unwrap_or(resource),
+                }))
+            }
+            _ => Err("invalid_session_context"),
+        };
     }
     match first("scope") {
         Some("org") => Ok(CatalogQuery::Scoped(Scope::Organization)),
@@ -192,15 +202,43 @@ fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static 
     }
 }
 
-async fn sessionless_catalog(
+async fn catalog(
     pool: &PgPool,
     query: Result<CatalogQuery<'_>, &'static str>,
+    cold_session: Option<&[&str]>,
 ) -> Result<Option<(StatusCode, Value)>, sqlx::Error> {
-    if matches!(query, Ok(CatalogQuery::Session)) || has_visible_credentials(pool).await? {
+    if has_visible_credentials(pool, OWNER).await? {
         return Ok(None);
     }
+    let Some(collation) = collation() else {
+        return Ok(None);
+    };
     let scope = match query {
-        Ok(CatalogQuery::Session) => return Ok(None),
+        Ok(CatalogQuery::Session(address)) => {
+            let Some(integrations) = cold_session else {
+                return Ok(None);
+            };
+            let Some(policy) =
+                factory_session_model_policy::resolve(pool, OWNER, address, integrations).await?
+            else {
+                return Ok(Some((
+                    StatusCode::FORBIDDEN,
+                    json!({"error": "session_model_policy_unavailable"}),
+                )));
+            };
+            let (scope, user) = match policy.scope() {
+                CredentialScope::Factory => (Scope::Organization, OWNER),
+                CredentialScope::User => (Scope::Personal, policy.owner()),
+            };
+            if user != OWNER && has_visible_credentials(pool, user).await? {
+                return Ok(None);
+            }
+            let providers = list_providers(pool, Some(scope), user).await?;
+            return Ok(Some((
+                StatusCode::OK,
+                policy.catalog(models(&providers, collation)),
+            )));
+        }
         Ok(CatalogQuery::Unscoped) => None,
         Ok(CatalogQuery::Scoped(scope)) => Some(scope),
         Ok(CatalogQuery::Project(id)) => {
@@ -219,10 +257,7 @@ async fn sessionless_catalog(
         }
         Err(error) => return Ok(Some((StatusCode::BAD_REQUEST, json!({"error": error})))),
     };
-    let Some(collation) = collation() else {
-        return Ok(None);
-    };
-    let providers = list_providers(pool, scope).await?;
+    let providers = list_providers(pool, scope, OWNER).await?;
     let models = models(&providers, collation);
     let body = if scope.is_some() {
         json!({"fallbackModelId": null, "models": models})
@@ -232,13 +267,13 @@ async fn sessionless_catalog(
     Ok(Some((StatusCode::OK, body)))
 }
 
-async fn has_visible_credentials(pool: &PgPool) -> Result<bool, sqlx::Error> {
+async fn has_visible_credentials(pool: &PgPool, user: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM model_provider_credentials \
          WHERE org_id = $1 AND (user_id = $2 OR user_id IS NULL))",
     )
     .bind(OWNER)
-    .bind(OWNER)
+    .bind(user)
     .fetch_one(pool)
     .await
 }
@@ -273,6 +308,7 @@ struct ProviderModels {
 async fn list_providers(
     pool: &PgPool,
     scope: Option<Scope>,
+    user: &str,
 ) -> Result<Vec<ProviderModels>, sqlx::Error> {
     sqlx::query_as(
         "SELECT provider_id, models, personal FROM ( \
@@ -284,7 +320,7 @@ async fn list_providers(
          ) scoped ORDER BY personal DESC, name ASC",
     )
     .bind(OWNER)
-    .bind(OWNER)
+    .bind(user)
     .bind(!matches!(scope, Some(Scope::Organization)))
     .bind(!matches!(scope, Some(Scope::Personal)))
     .fetch_all(pool)

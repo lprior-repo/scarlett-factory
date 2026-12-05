@@ -63,22 +63,11 @@ record() {
 }
 
 replay_native() {
-    local profile=$1 expected=$2
+    local profile=$1 expected
     [[ -x $root/run-native ]] || return 0
-    local source=$root/$profile/rust/app-cases selected=$root/$profile-native/rust/app-cases name
-    mkdir -p "$selected/http"
-    jq '
-        .recorded -= [
-            "catalog-defaulted-session-address", "catalog-valid-session-precedes-scope",
-            "catalog-local-personal-session", "catalog-linked-owner-session",
-            "catalog-foreign-private-session", "catalog-factory-project-session"
-        ]
-    ' "$source/rust-anything.json" >"$selected/rust-anything.json"
-    while IFS= read -r name; do
-        cp "$source/http/$name.toml" "$source/http/$name.body" "$selected/http/"
-    done < <(jq -r '.recorded[]' "$selected/rust-anything.json")
-    local report=$root/$profile-native/replay.json
-    if ! "${clean_env[@]}" "$recorder" app replay "$root/$profile-native" \
+    expected=$(jq '.recorded | length' "$root/$profile/rust/app-cases/rust-anything.json")
+    local report=$root/$profile/native-replay.json
+    if ! "${clean_env[@]}" "$recorder" app replay "$root/$profile" \
         --build "$root/run-native" --json >"$report"; then
         jq '{total, passed, fallback, failures}' "$report" >&2
         return 1
@@ -91,7 +80,7 @@ record empty "$inputs"
 empty=$root/empty/rust/app-cases/http
 populated=$root/populated/rust/app-cases/http
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
-replay_native empty 16
+replay_native empty
 
 # Seed through the shipped API. Saving with check:false does not call the provider.
 "${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
@@ -136,8 +125,9 @@ trap - EXIT
 for fixture in project-storage transcript session-storage; do
     "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/$fixture-fixtures.sql"
 done
+"${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/model-catalog-session-fixtures.sql"
 record populated "$populated_inputs"
-replay_native populated 21
+replay_native populated
 jq -e '.fallbackModelId == null
     and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
     and all(.models[]; .hasApiKey == true and .credentialHolder == "personal"
@@ -154,7 +144,8 @@ for name in catalog-scope-precedes-factory catalog-user-project; do
     grep -Fxq 'status = 200' "$populated/$name.toml"
     cmp "$populated/$name.body" "$populated/catalog-user-scope.body"
 done
-for name in catalog-local-personal-session catalog-linked-owner-session; do
+for name in catalog-local-personal-session catalog-linked-owner-session catalog-channel-session \
+    catalog-mismatched-binding-resource; do
     grep -Fxq 'status = 200' "$populated/$name.toml"
     jq -se '.[2] == {modelPacks:.[0].modelPacks,defaultModelPackId:.[0].defaultModelPackId,
         modelSelection:{kind:"model"},modelScope:"user",defaultModelId:.[0].modelId,
@@ -165,8 +156,24 @@ grep -Fxq 'status = 200' "$populated/catalog-factory-project-session.toml"
 jq -se '.[1] == {modelPacks:[],defaultModelPackId:null,modelSelection:{kind:"model"},
     modelScope:"factory",defaultModelId:null,personalThinkingLevel:null,models:.[0].models}' \
     "$populated/catalog-org-scope.body" "$populated/catalog-factory-project-session.body"
-grep -Fxq 'status = 403' "$populated/catalog-foreign-private-session.toml"
-jq -e '. == {error:"session_model_policy_unavailable"}' "$populated/catalog-foreign-private-session.body"
+for name in catalog-foreign-private-session catalog-ambiguous-binding catalog-orphaned-binding \
+    catalog-foreign-project-session; do
+    grep -Fxq 'status = 403' "$populated/$name.toml"
+    jq -e '. == {error:"session_model_policy_unavailable"}' "$populated/$name.body"
+done
+grep -Fxq 'status = 200' "$populated/catalog-shared-peer-session.toml"
+jq -e '. == {modelPacks:[{id:"default",name:"Default",models:[{modelId:"peer/legacy",thinkingLevel:"medium"}]}],
+    defaultModelPackId:"default",modelSelection:{kind:"model"},modelScope:"user",
+    defaultModelId:"peer/legacy",personalThinkingLevel:"medium",models:[]}' \
+    "$populated/catalog-shared-peer-session.body"
+grep -Fxq 'status = 200' "$populated/catalog-hybrid-historical-run.toml"
+jq -se '.[1] == {modelPacks:[{id:"default",name:"Default",
+    models:[{modelId:"anthropic/claude-x",thinkingLevel:"high"}]}],
+    defaultModelPackId:"default",modelSelection:{kind:"model"},modelScope:"factory",
+    defaultModelId:"anthropic/claude-x",personalThinkingLevel:null,models:.[0].models}' \
+    "$populated/catalog-org-scope.body" "$populated/catalog-hybrid-historical-run.body"
+grep -Fxq 'status = 200' "$populated/catalog-binding-project-override.toml"
+cmp "$populated/catalog-factory-project-session.body" "$populated/catalog-binding-project-override.body"
 grep -Fxq 'status = 404' "$populated/catalog-foreign-project.toml"
 cmp "$populated/catalog-foreign-project.body" "$empty/catalog-local-missing-factory.body"
 while IFS= read -r name; do

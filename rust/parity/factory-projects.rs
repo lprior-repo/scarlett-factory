@@ -11,7 +11,7 @@ use sqlx::{PgPool, QueryBuilder};
 
 use super::factory_project_patch::{NewProject, ProjectPatch};
 
-const LEGACY_MODEL_PACK_ID: &str = "default";
+pub(super) const LEGACY_MODEL_PACK_ID: &str = "default";
 const LEGACY_MODEL_PACK_NAME: &str = "Default";
 const DEFAULT_THINKING_LEVEL: &str = "medium";
 pub(super) const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
@@ -369,7 +369,16 @@ pub(super) struct PackSet {
     pub default_id: Value,
 }
 
-fn column_thinking_level(level: Option<&str>) -> &str {
+impl PackSet {
+    pub(super) const fn empty() -> Self {
+        Self {
+            packs: Value::Array(Vec::new()),
+            default_id: Value::Null,
+        }
+    }
+}
+
+pub(super) fn column_thinking_level(level: Option<&str>) -> &str {
     level
         .filter(|level| THINKING_LEVELS.contains(level))
         .unwrap_or(DEFAULT_THINKING_LEVEL)
@@ -424,7 +433,7 @@ fn project_dto(row: ProjectRow) -> Value {
 
 // Mirrors `toFactoryProject`: a truthy `model_packs` wins; otherwise the legacy
 // `default_model_id` column yields a single "default" pack when it is non-empty.
-fn pack_set(
+pub(super) fn pack_set(
     model_packs: Option<Value>,
     default_pack_id: Option<String>,
     default_model_id: Option<String>,
@@ -435,20 +444,21 @@ fn pack_set(
             packs,
             default_id: default_pack_id.map_or(Value::Null, Value::String),
         },
-        None => match default_model_id.filter(|id| !id.is_empty()) {
-            Some(model_id) => PackSet {
-                packs: json!([{
-                    "id": LEGACY_MODEL_PACK_ID,
-                    "name": LEGACY_MODEL_PACK_NAME,
-                    "models": [{ "modelId": model_id, "thinkingLevel": column_level }],
-                }]),
-                default_id: json!(LEGACY_MODEL_PACK_ID),
-            },
-            None => PackSet {
-                packs: json!([]),
-                default_id: Value::Null,
-            },
+        None => legacy_pack_set(default_model_id.as_deref(), column_level),
+    }
+}
+
+pub(super) fn legacy_pack_set(model_id: Option<&str>, thinking_level: &str) -> PackSet {
+    match model_id.filter(|id| !id.is_empty()) {
+        Some(model_id) => PackSet {
+            packs: json!([{
+                "id": LEGACY_MODEL_PACK_ID,
+                "name": LEGACY_MODEL_PACK_NAME,
+                "models": [{ "modelId": model_id, "thinkingLevel": thinking_level }],
+            }]),
+            default_id: json!(LEGACY_MODEL_PACK_ID),
         },
+        None => PackSet::empty(),
     }
 }
 
@@ -463,7 +473,7 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn default_model(set: &PackSet) -> Option<&Value> {
+pub(super) fn default_model(set: &PackSet) -> Option<&Value> {
     let pack = resolve_model_selection(
         set.packs.as_array()?,
         set.default_id.as_str(),

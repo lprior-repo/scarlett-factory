@@ -124,9 +124,9 @@ The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_
 
 ### Disconnected local model catalog
 
-On a fresh database in the same isolated lab, `bash rust/parity/record-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` records model and provider reads from the shipped server with empty and populated settings. It then replays the provider inventory, sessionless cases, and invalid session-address cases using the native-only candidate. The populated database includes personal and organization custom models and projects with each model scope.
+On a fresh database in the same isolated lab, `bash rust/parity/record-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` records model and provider reads from the shipped server with empty and populated settings, then replays them using the native-only candidate. The populated database includes personal and organization custom models, projects with each model scope, and linked sessions with historical or ambiguous bindings.
 
-`SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Visible stored built-in credentials or valid session context still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
+`SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Session billing policy and model packs are available with `SCARLETT_PARITY_NATIVE_ONLY=yes`, when no live controller can override model selection. Visible stored built-in credentials and live sessions still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
 
 ### Populated Factory read comparison
 
