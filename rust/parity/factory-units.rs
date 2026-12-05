@@ -238,6 +238,8 @@ mod factory_work_item_transition_store;
 mod factory_work_item_wire;
 #[path = "factory-work-item-working-pr.rs"]
 mod factory_work_item_working_pr;
+#[path = "factory-gitlab-status.rs"]
+pub(crate) mod gitlab_status;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -274,6 +276,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
     pub provider_check_client: Option<reqwest::Client>,
+    pub(crate) gitlab_status: Option<Arc<gitlab_status::LoopbackStatus>>,
     pub cold_sandbox_env_writes: bool,
 }
 

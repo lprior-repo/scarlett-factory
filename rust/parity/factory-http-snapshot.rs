@@ -9,7 +9,8 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use flate2::{Compression, write::GzEncoder};
-use serde_json::{Map, Value};
+use mastra_contracts::js_json::{write_js_string, write_js_value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::add_cors;
@@ -228,88 +229,4 @@ fn accepts_gzip(value: &[u8]) -> bool {
     value
         .split(|byte| !(byte.is_ascii_alphanumeric() || *byte == b'_'))
         .any(|word| word == b"gzip")
-}
-
-/// `JSON.stringify` order: canonical array-index keys first, then ordinary insertion order.
-pub(super) fn write_js_object(map: &Map<String, Value>, out: &mut String) {
-    let mut indices: Vec<_> = map
-        .iter()
-        .filter_map(|(key, value)| array_index(key).map(|index| (index, key, value)))
-        .collect();
-    indices.sort_unstable_by_key(|&(index, _, _)| index);
-    out.push('{');
-    let mut first = true;
-    for (key, value) in indices
-        .into_iter()
-        .map(|(_, key, value)| (key, value))
-        .chain(map.iter().filter(|(key, _)| array_index(key).is_none()))
-    {
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        write_js_string(key, out);
-        out.push(':');
-        write_js_value(value, out);
-    }
-    out.push('}');
-}
-
-fn array_index(key: &str) -> Option<u32> {
-    let first = *key.as_bytes().first()?;
-    if key == "0" {
-        return Some(0);
-    }
-    if !matches!(first, b'1'..=b'9') || key.len() > 10 {
-        return None;
-    }
-    key.parse().ok().filter(|index| *index != u32::MAX)
-}
-
-// Input nesting is bounded by the JSON deserializer; these projections add fixed envelopes.
-pub(super) fn write_js_value(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => match number.as_f64().filter(|value| value.is_finite()) {
-            Some(value) => out.push_str(ryu_js::Buffer::new().format_finite(value)),
-            None => out.push_str("null"),
-        },
-        Value::String(text) => write_js_string(text, out),
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_js_value(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => write_js_object(map, out),
-    }
-}
-
-fn write_js_string(text: &str, out: &mut String) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if ch < ' ' => {
-                let byte = ch as usize;
-                out.push_str("\\u00");
-                out.push(char::from(HEX[byte >> 4]));
-                out.push(char::from(HEX[byte & 0xf]));
-            }
-            ch => out.push(ch),
-        }
-    }
-    out.push('"');
 }

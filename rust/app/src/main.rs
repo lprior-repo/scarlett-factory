@@ -183,6 +183,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    let gitlab_status = (native_only
+        && native_features
+        && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+        && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
+    .then(|| {
+        let base_url = std::env::var("GITLAB_BASE_URL")?;
+        let token = std::env::var("GITLAB_ACCESS_TOKEN")?;
+        units::gitlab_status::LoopbackStatus::new(&base_url, &token).map(Arc::new)
+    })
+    .transpose()?;
     let original = if native_only {
         original::Original::Disabled
     } else {
@@ -228,6 +238,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
             default_model_catalog,
+            gitlab_status,
             provider_check_client: (native_only
                 && native_features
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()

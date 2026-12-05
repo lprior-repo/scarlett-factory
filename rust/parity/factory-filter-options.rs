@@ -11,10 +11,11 @@ use std::sync::{Arc, OnceLock};
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use indexmap::{IndexMap, IndexSet};
+use mastra_contracts::js_json::write_js_object;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use super::factory_http_snapshot::{self, Snapshot, write_js_object};
+use super::factory_http_snapshot::{self, Snapshot};
 use super::factory_js_text::is_whitespace;
 
 /// Why the filter options cannot be served natively. Every variant delegates to the Node route.

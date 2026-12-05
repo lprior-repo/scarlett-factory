@@ -1,0 +1,24 @@
+{"fn":"fixAISDKNullableUnionTypes","args":[{"type":["string","null"],"description":"optional"}],"ok":{"type":"string","description":"optional","nullable":true}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"type":["null","integer","number"],"nullable":true}],"ok":{}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"enum":["a",1,"b"],"const":7}],"ok":{}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"anyOf":[{"type":"null"},{"type":"string","description":"specific"}],"description":"outer"}],"ok":{"description":"specific","type":"string","nullable":true}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"anyOf":[{"type":"null"},{"type":"string"},{"type":"integer"}],"description":"union"}],"ok":{"description":"union"}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"properties":{"name":{"type":["string","null"]},"count":{"enum":[1,2]}}}],"ok":{"properties":{"name":{"type":"string","nullable":true},"count":{}}}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"items":[{"type":["boolean","null"]},{"anyOf":[{"type":"null"},{"type":"number"}]}]}],"ok":{"items":[{"type":"boolean","nullable":true},{"type":"number","nullable":true}]}}
+{"fn":"fixAISDKNullableUnionTypes","args":[{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Root","description":"root desc","required":["x"]}],"ok":{"title":"Root","description":"root desc","required":["x"],"type":"string","nullable":true}}
+{"fn":"toGeminiEnum","args":[{"enum":["red","blue",null],"description":"Color"}],"ok":{"enum":["red","blue"],"description":"Color","type":"string","nullable":true},"noted":false}
+{"fn":"toGeminiEnum","args":[{"enum":[1,2,9007199254740992]}],"ok":{"type":"integer","description":"Must be one of: 1, 2, 9007199254740992."},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":[true,1,false]}],"ok":{"anyOf":[{"type":"boolean"},{"type":"integer"}],"description":"Must be one of: true, 1, false."},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":[1,true,2,false]}],"ok":{"anyOf":[{"type":"integer"},{"type":"boolean"}],"description":"Must be one of: 1, true, 2, false."},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":[1.5,9007199254740992]}],"ok":{"type":"number","description":"Must be one of: 1.5, 9007199254740992."},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":["",null],"type":"string","description":"empty allowed?"}],"ok":{"type":"string","description":"empty allowed? Must be one of: \"\", null.","nullable":true},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":[null]}],"ok":{"nullable":true,"description":"Must be null."},"noted":true}
+{"fn":"toGeminiEnum","args":[{"enum":[1],"type":"number","description":"A number"}],"ok":{"type":"number","description":"A number Must be 1."},"noted":true}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"item":{"$ref":"#/definitions/Item"}},"definitions":{"Item":{"type":"string","description":"from def"}}}],"ok":{"type":"object","properties":{"item":{"type":"string","description":"from def"}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"item":{"$ref":"#/$defs/Item"}},"$defs":{"Item":{"type":"integer","minimum":0}}}],"ok":{"type":"object","properties":{"item":{"type":"integer","minimum":0}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"self":{"$ref":"#"}}}],"ok":{"type":"object","properties":{"self":{"type":"object","properties":{"self":{"type":"object"}}}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"child":{"type":"object","properties":{"parent":{"$ref":"#"}}}}}],"ok":{"type":"object","properties":{"child":{"type":"object","properties":{"parent":{"type":"object","properties":{"child":{"type":"object","properties":{"parent":{"type":"object"}}}}}}}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"missing":{"$ref":"#/definitions/Missing"}},"definitions":{"Unused":{"type":"string"}}}],"ok":{"type":"object","properties":{"missing":{"type":"object"}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"first":{"$ref":"#/definitions/Node"}},"definitions":{"Node":{"type":"object","properties":{"next":{"$ref":"#/definitions/Node"},"name":{"type":"string"}}}}}],"ok":{"type":"object","properties":{"first":{"type":"object","properties":{"next":{"type":"object"},"name":{"type":"string"}}}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"a":{"$ref":"#/definitions/A"},"b":{"$ref":"#/definitions/B"}},"definitions":{"A":{"type":"string"},"B":{"type":"boolean"}}}],"ok":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"boolean"}}}}
+{"fn":"inlineRefsAndDropDefinitions","args":[{"type":"object","properties":{"literal":{"description":"contains \"$ref\" phrase","type":"string"}}}],"ok":{"type":"object","properties":{"literal":{"description":"contains \"$ref\" phrase","type":"string"}}}}

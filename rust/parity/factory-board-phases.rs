@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
 use axum::response::Response;
+use mastra_contracts::js_json::{write_js_object, write_js_value};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
@@ -330,7 +331,7 @@ fn snapshot(
     body.insert("boardTotal".into(), json!(board_indices.len()));
     body.insert("matchingTotal".into(), json!(board_indices.len()));
     let mut names = String::new();
-    factory_http_snapshot::write_js_object(&body, &mut names);
+    write_js_object(&body, &mut names);
     if !view.cards {
         return factory_http_snapshot::hashed_snapshot(names);
     }
@@ -345,7 +346,7 @@ fn snapshot(
         .collect();
     body.insert("workItems".into(), Value::Array(bodies));
     let mut serialized = String::new();
-    factory_http_snapshot::write_js_object(&body, &mut serialized);
+    write_js_object(&body, &mut serialized);
     factory_http_snapshot::named_snapshot(serialized, &names)
 }
 
@@ -434,7 +435,7 @@ fn latest_entry<'a>(card: &'a Value, phase: &str) -> Option<&'a Value> {
 
 fn card_version(card: &Value) -> String {
     let mut serialized = String::new();
-    factory_http_snapshot::write_js_value(card, &mut serialized);
+    write_js_value(card, &mut serialized);
     factory_http_snapshot::digest(serialized.as_bytes())
 }
 
