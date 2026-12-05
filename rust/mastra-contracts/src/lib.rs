@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 pub mod audit;
 pub mod clickhouse_observability;
 pub mod factory;
+pub mod factory_board_run;
+pub mod factory_phase_outcomes;
 pub mod pg_observability;
 pub mod reasoning_identity;
 pub mod vector_filter;
