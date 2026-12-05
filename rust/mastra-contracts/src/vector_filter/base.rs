@@ -29,7 +29,7 @@ fn operator(key: &str) -> bool {
     key.starts_with('$')
 }
 
-fn array_index(key: &str) -> Option<u32> {
+pub(super) fn array_index(key: &str) -> Option<u32> {
     let bytes = key.as_bytes();
     if bytes.is_empty() || (bytes.len() > 1 && bytes.first() == Some(&b'0')) {
         return None;

@@ -5,6 +5,7 @@ pub mod azure_search;
 pub mod chroma;
 pub mod duckdb;
 pub mod elastic;
+pub mod lance;
 pub mod libsql;
 pub mod mongodb;
 pub mod opensearch;
@@ -14,6 +15,7 @@ pub mod pinecone;
 pub mod qdrant;
 pub mod s3_vectors;
 pub mod turbopuffer;
+pub mod upstash;
 pub mod vectorize;
 pub mod weaviate;
 

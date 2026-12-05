@@ -1,0 +1,25 @@
+{"fn":"translate","args":[],"ok":"","post":true}
+{"fn":"translate","args":[null],"ok":"","post":true}
+{"fn":"translate","args":[{}],"ok":"","post":true}
+{"fn":"translate","args":[{"name":"Ada","age":37,"active":true}],"ok":"name = 'Ada' AND age = 37 AND active = true","post":true}
+{"fn":"translate","args":[{"$and":[{"age":{"$gte":18}},{"status":"active"}]}],"ok":"age >= 18 AND status = 'active'","post":true}
+{"fn":"translate","args":[{"$or":[{"x":1},{"y":2}]}],"ok":"x = 1 OR y = 2","post":true}
+{"fn":"translate","args":[{"$and":[]}],"ok":"true","post":true}
+{"fn":"translate","args":[{"$or":[]}],"ok":"false","post":true}
+{"fn":"translate","args":[{"tags":[]}],"ok":"false","post":true}
+{"fn":"translate","args":[{"tags":["red",2,null,true]}],"ok":"tags IN ('red', 2, NULL, true)","post":true}
+{"fn":"translate","args":[{"title":{"$like":"%O'Reilly%","$notLike":"x%"}}],"ok":"title LIKE '%O''Reilly%' AND title NOT LIKE 'x%'","post":true}
+{"fn":"translate","args":[{"score":{"$gt":3,"$lte":9,"$ne":5}}],"ok":"score > 3 AND score <= 9 AND score != 5","post":true}
+{"fn":"translate","args":[{"metadata":{"region":"us-east","owner":{"name":"Ada"}}}],"ok":"metadata.region = 'us-east' AND metadata.owner.name = 'Ada'","post":true}
+{"fn":"translate","args":[{"metadata":{}}],"ok":"metadata = {}","post":true}
+{"fn":"translate","args":[{"metadata":{"$eq":{"a":1}}}],"ok":"metadata = {\"a\":1}","post":true}
+{"fn":"translate","args":[{"a.b":1}],"ok":"a.b = 1","post":true}
+{"fn":"translate","args":[{"a..b":1}],"error":"Field names containing periods (.) are not supported: a..b","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$eq":1}],"error":"Invalid top-level operator: $eq","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$not":{"x":1}}],"error":"Unsupported operator: $not","error_type":"Error","post":true}
+{"fn":"translate","args":[{"x":{"$in":"bad"}}],"error":"$in operator requires array value for field: x","error_type":"Error","post":true}
+{"fn":"translate","args":[{"$and":[1]}],"error":"Logical operators must contain field conditions, not direct operators: $and","error_type":"Error","post":true}
+{"fn":"translate","args":[{"first":1,"second":2,"third":3}],"ok":"first = 1 AND second = 2 AND third = 3","post":true}
+{"fn":"translate","args":[{"SELECT":{"$eq":2},"x-y":"quoted"}],"ok":"`SELECT` = 2 AND `x-y` = 'quoted'","post":true}
+{"fn":"translate","args":[{"dot.field":{"sub.key":3}}],"ok":"dot.field.sub.key = 3","post":true}
+{"fn":"translate","args":[{"pattern":{"$regex":"^foo.*bar$"}}],"ok":"regexp_match(pattern, '^foo.*bar$')","post":true}
