@@ -176,8 +176,7 @@ async fn append_guarded_in_transaction(
     )
     .await?;
     let decision = decide_guard(
-        step_id,
-        &stored,
+        stored.get(step_id),
         request.start_guard,
         request.completion_guard,
     );
@@ -236,8 +235,7 @@ fn check_missing_guard(
 
 /// Pure upstream guard decision, shared with v1 snapshot writers.
 pub(crate) fn decide_guard(
-    step_id: &str,
-    stored_steps: &Map<String, Value>,
+    stored: Option<&Value>,
     start_guard: Option<WorkflowStepStartGuard<'_>>,
     completion_guard: Option<WorkflowStepCompletionGuard<'_>>,
 ) -> Result<(), Box<WorkflowStepConflictError>> {
@@ -247,7 +245,6 @@ pub(crate) fn decide_guard(
     else {
         return Ok(());
     };
-    let stored = stored_steps.get(step_id);
     let started_by = stored.and_then(|result| result.pointer("/metadata/startedBy"));
     let has_result = stored.is_some_and(js_truthy);
     if has_result && !started_by.is_some_and(js_truthy) {
@@ -346,7 +343,7 @@ pub(crate) fn prepare_steps(
     steps
 }
 
-fn predecessor_can_be_pruned(stored: Option<&Value>, event_id: &str) -> bool {
+pub(crate) fn predecessor_can_be_pruned(stored: Option<&Value>, event_id: &str) -> bool {
     stored.is_some_and(|result| {
         result.get("status").and_then(Value::as_str) == Some("success")
             && result
@@ -380,7 +377,7 @@ fn matches_expected_status(status: Option<&Value>, expected: Option<&[String]>) 
 }
 
 impl WorkflowStepConflictError {
-    fn new(reason: WorkflowStepConflictReason, stored_result: Option<Value>) -> Self {
+    pub(crate) fn new(reason: WorkflowStepConflictReason, stored_result: Option<Value>) -> Self {
         Self {
             code: "WORKFLOW_STEP_CONFLICT",
             reason,
