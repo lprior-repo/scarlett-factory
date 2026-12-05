@@ -33,13 +33,12 @@ const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
 
 // The original assembles the project before applying read filters. Prefer the
-// first orphan in board order to delegation for a Review placement.
+// first genuinely missing work row in board order to delegation for a Review placement.
 const SPECIAL_CARD: &str = "SELECT b.id::text, b.work_item_id, w.id IS NULL \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND (w.id IS NULL OR b.board = 'review' OR w.org_id <> b.org_id \
-             OR w.factory_project_id <> b.factory_project_id) \
+        AND (w.id IS NULL OR b.board = 'review') \
         AND ($3::timestamptz IS NULL OR b.changed_at > $3) \
     ORDER BY (w.id IS NULL) DESC, \
         CASE WHEN $3 IS NOT NULL THEN b.changed_at END ASC, \
@@ -49,8 +48,7 @@ const CARD_COLUMNS: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
     (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources";
 const CARD_TABLES: &str = " FROM factory_board_items b \
-    JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id WHERE b.org_id = ";
+    JOIN factory_work_items w ON w.id::text = b.work_item_id WHERE b.org_id = ";
 const SOURCE_FILTER: &str = " AND EXISTS (SELECT 1 FROM factory_work_item_sources s \
     CROSS JOIN LATERAL (SELECT s.source_type || ':' || \
         COALESCE(NULLIF(s.workspace_id, '') || ':', '') AS prefix) scope \
@@ -524,27 +522,6 @@ fn activity_orphan_error(orphan: Option<(String, String)>) -> Result<(), WorkIte
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{WorkItemReadError, activity_orphan_error};
-
-    #[test]
-    fn activity_orphan_keeps_original_missing_work_item_error() {
-        let result = activity_orphan_error(Some((
-            "72000000-0000-4000-8000-000000000123".to_owned(),
-            "72000000-0000-4000-8000-000000000321".to_owned(),
-        )));
-        assert!(matches!(
-            result,
-            Err(WorkItemReadError::MissingWorkItem {
-                board_id,
-                work_item_id,
-            }) if board_id == "72000000-0000-4000-8000-000000000123"
-                && work_item_id == "72000000-0000-4000-8000-000000000321"
-        ));
-    }
-}
-
 async fn snapshot_id(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
     sqlx::query_scalar("SELECT gen_random_uuid()::text")
         .fetch_one(tx)
@@ -807,4 +784,66 @@ pub(super) async fn project_cards(
     rows.iter()
         .map(|row| wire_row(row, (org_id, project_id)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WorkItemReadError, activity_orphan_error};
+
+    #[test]
+    fn activity_orphan_keeps_original_missing_work_item_error() {
+        let result = activity_orphan_error(Some((
+            "72000000-0000-4000-8000-000000000123".to_owned(),
+            "72000000-0000-4000-8000-000000000321".to_owned(),
+        )));
+        assert!(matches!(
+            result,
+            Err(WorkItemReadError::MissingWorkItem {
+                board_id,
+                work_item_id,
+            }) if board_id == "72000000-0000-4000-8000-000000000123"
+                && work_item_id == "72000000-0000-4000-8000-000000000321"
+        ));
+    }
+    #[test]
+    fn split_card_wire_preserves_existing_work_rows_outside_board_scope() {
+        let board = serde_json::json!({
+            "id": "board-id",
+            "org_id": "local",
+            "factory_project_id": "board-project",
+            "parent_board_item_id": null,
+            "board": "work",
+            "metadata": null,
+            "stages": [],
+            "stage_history": [],
+            "sessions": {},
+            "triage_type": null,
+            "autonomy_armed_at": null,
+            "accepted_at": null,
+            "revision": 1,
+            "created_by": "test",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "changed_at": "2026-01-01T00:00:00Z"
+        });
+        let work = serde_json::json!({
+            "id": "work-id",
+            "org_id": "other",
+            "factory_project_id": "foreign-project",
+            "title": "cross-scope work item",
+            "description": null,
+            "parent_work_item_id": null,
+            "revision": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        });
+
+        let wire = super::card_wire(&board, &work, &[])
+            .expect("a present split work row can be serialized across scopes");
+
+        assert_eq!(wire["workItem"]["orgId"], "other");
+        assert_eq!(wire["workItem"]["factoryProjectId"], "foreign-project");
+        assert_eq!(wire["id"], "board-id");
+        assert_eq!(wire["factoryProjectId"], "board-project");
+    }
 }

@@ -17,7 +17,8 @@ const DECISIONS: &str = "SELECT id::text, work_item_id, actor, causal_chain, dec
     available_at, lease_expires_at, created_at, updated_at \
     FROM factory_deferred_decisions WHERE org_id = $1 AND factory_project_id = $2 \
     AND status IN ('pending', 'retry', 'leased') ORDER BY created_at ASC";
-const CARDS: &str = "SELECT b.id::text, b.board, b.stages, w.title, source.key, source.source_type, \
+const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id IS NOT NULL AS work_item_exists, \
+    w.title, source.key, source.source_type, \
     CASE WHEN b.board = 'review' THEN EXISTS ( \
         SELECT 1 FROM factory_board_items r WHERE r.org_id = $1 AND r.factory_project_id = $2 \
         AND r.board = 'review' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.stages::jsonb) s(stage) \
@@ -26,7 +27,8 @@ const CARDS: &str = "SELECT b.id::text, b.board, b.stages, w.title, source.key, 
     LEFT JOIN LATERAL (SELECT s.key, s.source_type FROM factory_work_item_sources s \
         WHERE s.work_item_id = b.work_item_id ORDER BY (s.role IS NOT DISTINCT FROM 'attached'), \
         s.created_at, s.id LIMIT 1) source ON true \
-    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3)";
+    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
+    ORDER BY b.created_at ASC, b.id ASC";
 const NEEDS_LEGACY_COPY: &str = "SELECT EXISTS (SELECT 1 FROM work_items l \
     WHERE l.org_id = $1 AND l.factory_project_id = $2 AND l.id::text = ANY($3) \
     AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = l.id) \
@@ -62,8 +64,10 @@ struct Decision {
 #[derive(sqlx::FromRow)]
 struct Card {
     id: String,
+    work_item_id: String,
     board: Option<String>,
     stages: Value,
+    work_item_exists: bool,
     title: Option<String>,
     key: Option<String>,
     source_type: Option<String>,
@@ -257,6 +261,10 @@ impl<'a> Queue<'a> {
 pub(super) enum Read {
     Found(Value),
     ProjectNotFound,
+    CorruptLinkage {
+        board_id: String,
+        work_item_id: String,
+    },
     NeedsMigration,
 }
 
@@ -293,6 +301,12 @@ pub(super) async fn read(
             .await?;
         let missing = rows.len() < ids.len();
         for row in rows {
+            if !row.work_item_exists {
+                return Ok(Read::CorruptLinkage {
+                    board_id: row.id,
+                    work_item_id: row.work_item_id,
+                });
+            }
             let Some((id, card)) = row.projection() else {
                 return Ok(Read::NeedsMigration);
             };

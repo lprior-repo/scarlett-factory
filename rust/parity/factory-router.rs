@@ -482,6 +482,19 @@ async fn run_queue_or_original(
             json!({ "error": "Project not found" }),
             request.headers(),
         ),
+        Ok(factory_run_queue::Read::CorruptLinkage {
+            board_id,
+            work_item_id,
+        }) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!(
+                    "Board item {board_id} has no work item {work_item_id}."
+                ),
+            }),
+            request.headers(),
+        ),
         Ok(factory_run_queue::Read::NeedsMigration) => {
             original::proxy(State(original), request).await
         }

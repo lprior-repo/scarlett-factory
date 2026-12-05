@@ -338,7 +338,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-run-queue.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The installed Factory and Rust matched all eight cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all eight without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
+The installed Factory and Rust matched all nine cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all nine without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals; the extra case preserves the original 500 response for a corrupt board-to-work-item link. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
 
 The run queue route uses the quiescent fixture's server-local capacity. This does not replace live dispatcher slot accounting. Setting `SCARLETT_PARITY_NATIVE_ONLY=yes` prevents the lab front door from launching the original and returns `501` for a request that would otherwise fall back.
 

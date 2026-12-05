@@ -78,6 +78,9 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[cfg(test)]
+#[path = "factory-fresh-schema.rs"]
+mod factory_fresh_schema;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
 #[path = "factory-http-snapshot.rs"]
