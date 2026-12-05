@@ -101,7 +101,7 @@ def merge_repo(env):
     gh.chmod(0o700)
     moon = HOME / 'bin/moon'
     script = '#!/bin/sh\nset -eu\nprintf "gate start\\n" >> "$FIXTURE_ROOT/effects"\n'
-    if MODE == 'merge-active':
+    if MODE in ('merge-active', 'merge-group-active'):
         script += (
             'sleep 60 &\n'
             'child=$!\n'
@@ -159,7 +159,10 @@ def wait_for(predicate, label):
 
 def active_merge(command, coord, env, state):
     remote = ['/usr/bin/git', '--git-dir', str(HOME / 'origin.git'), 'rev-parse', 'main']
+    remote_refs = ['/usr/bin/git', '--git-dir', str(HOME / 'origin.git'), 'for-each-ref',
+                   '--format=%(refname) %(objectname)']
     before = run(remote, HOME, env)
+    refs_before = run(remote_refs, HOME, env)
     proc = start(command, cwd=coord, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                  text=True, start_new_session=True)
     pid_file = HOME / 'gate.pids'
@@ -169,12 +172,21 @@ def active_merge(command, coord, env, state):
         gate_pids = [int(pid) for pid in pid_file.read_text().split()]
         if len(gate_pids) != 2 or proc.poll() is not None:
             raise AssertionError(f'{FLAVOR} worker not running with the expected gate tree')
-        proc.send_signal(signal.SIGTERM)
+        if MODE == 'merge-group-active' and any(os.getpgid(pid) != proc.pid for pid in gate_pids):
+            raise AssertionError(f'{FLAVOR} active gate is outside the worker process group')
+        if MODE == 'merge-group-active':
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.send_signal(signal.SIGTERM)
         if proc.wait(timeout=5) != -signal.SIGTERM:
             raise AssertionError(f'{FLAVOR} SIGTERM status={proc.returncode}')
+        if MODE == 'merge-group-active':
+            wait_for(lambda: all(not pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids),
+                     f'{FLAVOR} gate group termination and reaping')
         gate_alive, child_alive = (pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids)
         effects = (HOME / 'effects').read_text().splitlines()
-        if effects != ['view 1', 'gate start'] or state.exists() or run(remote, HOME, env) != before:
+        if (effects != ['view 1', 'gate start'] or state.exists()
+                or run(remote, HOME, env) != before or run(remote_refs, HOME, env) != refs_before):
             raise AssertionError(f'{FLAVOR} active gate changed remote/state or ran extra work: {effects}')
         parents = run(['/usr/bin/git', 'rev-list', '--parents', '-n', '1', 'HEAD'], WORK, env).split()
         if len(parents) != 3 or parents[1:] != [before, env['FIXTURE_HEAD']]:
@@ -189,16 +201,18 @@ def active_merge(command, coord, env, state):
         PROCESSES.remove(proc)
         wait_for(lambda: all(not pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids),
                  f'{FLAVOR} gate fixture cleanup')
-    result = {'gateAliveAfterWorker': gate_alive, 'childAliveAfterWorker': child_alive,
+    result = {'gateAliveAfterSignal': gate_alive, 'childAliveAfterSignal': child_alive,
               'stdoutReachedWorkerOutput': 'gate stdout marker' in output,
               'stderrReachedWorkerOutput': 'gate stderr marker' in output}
     if FLAVOR == 'typescript':
-        expected = {'gateAliveAfterWorker': True, 'childAliveAfterWorker': True,
+        expected_alive = MODE != 'merge-group-active'
+        expected = {'gateAliveAfterSignal': expected_alive, 'childAliveAfterSignal': expected_alive,
                     'stdoutReachedWorkerOutput': False, 'stderrReachedWorkerOutput': False}
         if result != expected:
             raise AssertionError(f'shipped active-gate behavior changed: {result}')
     (HOME / 'active-gate.json').write_text(json.dumps(result, sort_keys=True) + '\n')
-    print(f'{FLAVOR} active merge: SIGTERM=reaped remote_unchanged=yes no_state_write=yes {result}')
+    print(f'{FLAVOR} {MODE}: SIGTERM=reaped remote_refs_unchanged=yes no_state_write=yes '
+          f'no_spurious_completion=yes {result}')
 
 
 def merge(env):
@@ -215,7 +229,7 @@ def merge(env):
                if FLAVOR == 'typescript' else ['/runtime/worker', 'merge'])
     state = HOME / '.local/state/scarlett/velvet-merge.json'
     try:
-        if MODE == 'merge-active':
+        if MODE in ('merge-active', 'merge-group-active'):
             active_merge(command, coord, env, state)
             return
         started = time.monotonic()
@@ -338,7 +352,7 @@ def main():
     print(f'{FLAVOR} {MODE}: staged_source_sha256={digest}', flush=True)
     try:
         env = environment()
-        if MODE in ('merge', 'merge-default', 'merge-active'):
+        if MODE in ('merge', 'merge-default', 'merge-active', 'merge-group-active'):
             merge(env)
         elif IS_FEEDER:
             feeder(env)
