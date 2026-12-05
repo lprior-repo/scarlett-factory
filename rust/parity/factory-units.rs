@@ -78,8 +78,6 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
-#[path = "factory-health.rs"]
-mod factory_health;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -246,10 +244,10 @@ use sqlx::PgPool;
 use crate::original::{self, Original};
 
 pub(crate) use factory_feed_events::Feed;
-pub(crate) use factory_health::add_cors;
 pub(crate) use factory_router::router;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
+pub(crate) use scarlett_health_rs::add_cors;
 
 #[derive(Clone)]
 pub struct ProjectReads {
@@ -310,7 +308,7 @@ fn local_mutation_request(request: &Request) -> bool {
 
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
+    add_cors(headers, response.headers_mut());
     response
 }
 
@@ -321,7 +319,7 @@ fn native_raw_json(
 ) -> Response {
     let body = body.into();
     let mut response = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
+    add_cors(headers, response.headers_mut());
     response
 }
 

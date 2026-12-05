@@ -353,6 +353,7 @@ dependencies = [
  "ryu-js",
  "saphyr",
  "saphyr-parser",
+ "scarlett-health-rs",
  "serde",
  "serde_json",
  "sha2",
@@ -1467,6 +1468,13 @@ checksum = "4fb771b59f6b1985d1406325ec28f97cfb14256abcec4fdfb37b36a1766d6af7"
 dependencies = [
  "arraydeque",
  "hashlink",
+]
+
+[[package]]
+name = "scarlett-health-rs"
+version = "0.1.0"
+dependencies = [
+ "axum",
 ]
 
 [[package]]

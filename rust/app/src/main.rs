@@ -6,6 +6,8 @@ mod factory_spa;
 mod generated_original;
 #[path = "../../parity/factory-units.rs"]
 mod units;
+#[path = "units/mod.rs"]
+mod wired;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};

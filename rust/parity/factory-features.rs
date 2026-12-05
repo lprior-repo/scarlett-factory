@@ -8,7 +8,7 @@
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 
-use super::factory_health::add_cors;
+use super::add_cors;
 
 pub(super) fn get(request: &HeaderMap) -> Response {
     let mut response = (

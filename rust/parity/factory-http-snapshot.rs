@@ -12,7 +12,7 @@ use flate2::{Compression, write::GzEncoder};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::factory_health::add_cors;
+use super::add_cors;
 
 pub(super) fn digest(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))

@@ -20,6 +20,8 @@
     "factory-ui",
     "missing-factory-board",
     "missing-factory-project",
+    "native-health-bare-options",
+    "native-health-preflight",
     "trap-001-get-rust-anything-missin",
     "trap-002-get-web",
     "trap-003-get-web",

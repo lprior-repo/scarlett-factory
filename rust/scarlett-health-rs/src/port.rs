@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 const EXPOSED: HeaderValue =
     HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate");
 
-pub(crate) fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
+pub fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
     if let Some(origin) = origin
         .get(header::ORIGIN)
         .filter(|origin| !origin.is_empty())
@@ -19,7 +19,7 @@ pub(crate) fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
     response.insert(header::VARY, HeaderValue::from_static("Origin"));
 }
 
-pub(super) fn get(request: &HeaderMap) -> Response {
+pub fn get(request: &HeaderMap) -> Response {
     // The deployed endpoint reports that the HTTP process answered, not database readiness.
     let mut response = (
         [(header::CONTENT_TYPE, "application/json")],
@@ -30,7 +30,7 @@ pub(super) fn get(request: &HeaderMap) -> Response {
     response
 }
 
-pub(super) fn options(request: &HeaderMap) -> Response {
+pub fn options(request: &HeaderMap) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers = response.headers_mut();
     add_cors(request, headers);

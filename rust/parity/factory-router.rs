@@ -8,20 +8,15 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use axum::{Router, routing::any};
+use axum::{
+    Router,
+    routing::{MethodFilter, any},
+};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
-
-async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
-    match *request.method() {
-        Method::GET => factory_health::get(request.headers()),
-        Method::OPTIONS => factory_health::options(request.headers()),
-        _ => original::proxy(State(original), request).await,
-    }
-}
 
 async fn projects_or_original(
     State(original): State<Original>,
@@ -663,8 +658,17 @@ pub fn router(
 ) -> Router {
     let boards = factory_board_routes::router(original.clone());
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
+    // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
-        .route("/health", any(health_or_original))
+        .route(
+            "/health",
+            any(original::proxy)
+                .on_service(
+                    MethodFilter::GET.or(MethodFilter::OPTIONS),
+                    crate::wired::router().with_state(original.clone()),
+                )
+                .head(original::proxy),
+        )
         .route("/web/config/features", any(features_or_original))
         .route(
             "/web/config/custom-providers",
