@@ -214,6 +214,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
                 && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
+            provider_check_client: (native_only
+                && native_features
+                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+                && std::env::var("SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS").as_deref() == Ok("yes"))
+            .then(|| {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .build()
+            })
+            .transpose()?,
             local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
             cold_sandbox_env_writes: native_only

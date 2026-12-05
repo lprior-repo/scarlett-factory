@@ -1,4 +1,4 @@
-//! Settings for Scarlett's local Factory. Never contacts a provider.
+//! Scoped settings and connection checks for Scarlett's local Factory.
 
 use std::borrow::Cow;
 
@@ -7,6 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
@@ -14,12 +15,20 @@ use super::{
     Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
 };
 
+#[path = "factory-custom-provider-check-client.rs"]
+mod check_client;
+#[path = "factory-custom-provider-check-route.rs"]
+mod check_route;
+#[path = "factory-custom-provider-diagnostics.rs"]
+mod diagnostics;
 #[path = "factory-custom-provider-draft.rs"]
 mod draft;
 #[path = "factory-custom-provider-save.rs"]
 mod persist;
 
-use draft::{AuthScheme, Header, Refusal};
+pub(super) use check_route::check;
+
+use draft::{AuthScheme, Header, Refusal, Saved};
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -93,15 +102,35 @@ pub(super) async fn save(
             }),
         );
     }
-    if draft.check {
-        // The save-only profile never attempts an outbound provider request.
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
-    }
-    match persist::write(&storage.pool, key, draft).await {
+    let verified = if draft.check {
+        let Some(client) = storage.provider_check_client.as_ref() else {
+            return original::proxy(
+                State(original),
+                Request::from_parts(parts, Body::from(bytes)),
+            )
+            .await;
+        };
+        match check_route::verify_save(client, &storage.pool, key, &draft).await {
+            Ok(verified) => Some(verified),
+            Err(error) => return error.response(&parts.headers),
+        }
+    } else {
+        None
+    };
+    write_response(
+        persist::write(&storage.pool, key, draft, verified).await,
+        key,
+        &parts.headers,
+    )
+}
+
+fn write_response(
+    result: Result<ProviderRow, persist::SaveError>,
+    key: &SecretKey,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let reply = |status, value| native_json(status, value, headers);
+    match result {
         Ok(saved) => match saved.settings(key) {
             Ok(provider) => reply(StatusCode::OK, json!({"ok": true, "provider": provider})),
             Err(error) => reply(
@@ -109,16 +138,20 @@ pub(super) async fn save(
                 json!({"error": error.to_string()}),
             ),
         },
-        Err(persist::SaveError::Refused(refusal)) => {
-            let (status, value) = refusal.body();
-            reply(status, value)
-        }
-        Err(persist::SaveError::Secret(error)) => reply(
+        Err(error) => save_error(error, headers),
+    }
+}
+
+fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Response {
+    let (status, value) = match error {
+        persist::SaveError::Refused(refusal) => refusal.body(),
+        persist::SaveError::Secret(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": error.to_string()}),
         ),
-        Err(persist::SaveError::Storage(error)) => storage_error(&error, &parts.headers),
-    }
+        persist::SaveError::Storage(error) => return storage_error(&error, headers),
+    };
+    native_json(status, value, headers)
 }
 
 pub(super) async fn handle(
@@ -139,10 +172,10 @@ pub(super) async fn handle(
     // LocalFactoryAuth selects the local organization and member; request inputs
     // cannot supply an owner. Keep member rows first, each scope sorted by name.
     let rows = sqlx::query_as::<_, ProviderRow>(
-        "SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, true AS personal \
+        "SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, id::text AS row_id, updated_at, true AS personal \
          FROM user_custom_providers WHERE org_id = $1 AND user_id = $2 \
          UNION ALL \
-         SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, false AS personal \
+         SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, id::text AS row_id, updated_at, false AS personal \
          FROM custom_providers WHERE org_id = $1 \
          ORDER BY personal DESC, name ASC",
     )
@@ -242,9 +275,33 @@ struct ProviderRow {
     last_check: Option<Value>,
     models: Value,
     personal: bool,
+    row_id: String,
+    updated_at: DateTime<Utc>,
 }
 
+struct Decoded<'a> {
+    api_key: Option<Cow<'a, str>>,
+    headers: Option<Value>,
+}
+
+impl Decoded<'_> {
+    fn saved<'a>(&'a self, row: &'a ProviderRow) -> Saved<'a> {
+        Saved {
+            url: &row.url,
+            api_key: self.api_key.as_deref(),
+            auth: row.auth_scheme.as_deref().and_then(AuthScheme::parse),
+            headers: saved_headers(self.headers.as_ref()).collect(),
+        }
+    }
+}
 impl ProviderRow {
+    fn decode(&self, key: &SecretKey) -> Result<Decoded<'_>, DecryptError> {
+        Ok(Decoded {
+            api_key: self.decoded_key(key)?,
+            headers: self.decoded_headers(key)?,
+        })
+    }
+
     fn decoded_key(&self, key: &SecretKey) -> Result<Option<Cow<'_, str>>, DecryptError> {
         self.api_key
             .as_deref()

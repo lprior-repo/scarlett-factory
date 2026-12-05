@@ -676,7 +676,9 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers/{id}",
-            any(factory_web_not_found::handle).delete(factory_custom_providers::remove),
+            any(factory_web_not_found::handle)
+                .delete(factory_custom_providers::remove)
+                .post(factory_custom_providers::check),
         )
         .route(
             "/web/config/default-model",

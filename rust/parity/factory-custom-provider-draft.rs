@@ -42,7 +42,7 @@ impl AuthScheme {
         }
     }
 
-    fn header(self) -> &'static str {
+    pub(super) fn header(self) -> &'static str {
         match self {
             Self::Bearer => "authorization",
             Self::ApiKey => "x-api-key",
@@ -67,11 +67,7 @@ impl InputError {
 pub(super) struct Draft<'a> {
     pub(super) id: String,
     pub(super) name: &'a str,
-    pub(super) url: &'a str,
-    endpoint: Url,
-    pub(super) api_key: Option<&'a str>,
-    auth: Option<AuthScheme>,
-    headers: Option<&'a [Value]>,
+    pub(super) connection: ConnectionDraft<'a>,
     pub(super) models: Vec<&'a str>,
     pub(super) previous_id: Option<&'a str>,
     pub(super) personal: bool,
@@ -85,18 +81,7 @@ pub(super) fn parse(body: &Value) -> Result<Draft<'_>, InputError> {
     }
     let name = text(body.get("name")).ok_or(Field("Missing required field: name"))?;
     let url = text(body.get("url")).ok_or(Field("Missing required field: url"))?;
-    let endpoint = Url::parse(url).map_err(|_| Field("url must be a valid URL"))?;
-    if !matches!(endpoint.scheme(), "http" | "https") {
-        return Err(Field("url must be an http(s) URL"));
-    }
-    if url.contains(['?', '#']) {
-        return Err(Field("url must not have a query string or fragment"));
-    }
-    let auth = body.get("authScheme").map(parse_auth).transpose()?;
-    let headers = body
-        .get("headers")
-        .map(|v| parse_headers(v, auth))
-        .transpose()?;
+    let connection = ConnectionDraft::parse(url, body)?;
     let check = match body.get("check") {
         Some(value) => value
             .as_bool()
@@ -106,12 +91,8 @@ pub(super) fn parse(body: &Value) -> Result<Draft<'_>, InputError> {
     Ok(Draft {
         id: provider_id(name),
         name,
-        url,
-        endpoint,
-        auth,
-        headers,
+        connection,
         check,
-        api_key: text(body.get("apiKey")),
         models: body
             .get("models")
             .and_then(Value::as_array)
@@ -124,6 +105,93 @@ pub(super) fn parse(body: &Value) -> Result<Draft<'_>, InputError> {
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty()),
         personal: body.get("scope").and_then(Value::as_str) != Some("org"),
+    })
+}
+
+pub(super) struct ConnectionDraft<'a> {
+    pub(super) url: &'a str,
+    pub(super) api_key: Option<&'a str>,
+    endpoint: Option<Url>,
+    auth: Option<AuthScheme>,
+    headers: Option<&'a [Value]>,
+}
+
+impl<'a> ConnectionDraft<'a> {
+    fn parse(url: &'a str, body: &'a Value) -> Result<Self, InputError> {
+        use InputError::Field;
+        let endpoint = Url::parse(url).map_err(|_| Field("url must be a valid URL"))?;
+        if !matches!(endpoint.scheme(), "http" | "https") {
+            return Err(Field("url must be an http(s) URL"));
+        }
+        refuse_query(url)?;
+        let auth = body.get("authScheme").map(parse_auth).transpose()?;
+        let headers = body
+            .get("headers")
+            .map(|v| parse_headers(v, auth))
+            .transpose()?;
+        Ok(Self {
+            url,
+            api_key: text(body.get("apiKey")),
+            endpoint: Some(endpoint),
+            auth,
+            headers,
+        })
+    }
+
+    pub(super) fn stored(url: &'a str) -> Result<Self, InputError> {
+        refuse_query(url)?;
+        Ok(Self {
+            url,
+            api_key: None,
+            endpoint: Url::parse(url).ok(),
+            auth: None,
+            headers: None,
+        })
+    }
+}
+
+fn refuse_query(url: &str) -> Result<(), InputError> {
+    if url.contains(['?', '#']) {
+        return Err(InputError::Field(
+            "url must not have a query string or fragment",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) struct CheckRequest<'a> {
+    pub(super) connection: Option<ConnectionDraft<'a>>,
+    pub(super) previous_id: Option<&'a str>,
+    pub(super) personal: bool,
+    pub(super) model: Option<&'a str>,
+}
+
+pub(super) fn parse_check(body: &Value) -> Result<CheckRequest<'_>, InputError> {
+    use InputError::Field;
+    if !body.is_object() && !body.is_array() {
+        return Err(Field("Invalid JSON body"));
+    }
+    let previous_id = body
+        .get("previousId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    if body.get("model").is_some_and(|model| !model.is_string()) {
+        return Err(Field("model must be a string"));
+    }
+    let connection = if let Some(url) = body.get("url") {
+        let url = text(Some(url)).ok_or(Field("Missing required field: url"))?;
+        Some(ConnectionDraft::parse(url, body)?)
+    } else {
+        if previous_id.is_none() {
+            return Err(Field("Missing required field: url or previousId"));
+        }
+        None
+    };
+    Ok(CheckRequest {
+        connection,
+        previous_id,
+        personal: body.get("scope").and_then(Value::as_str) != Some("org"),
+        model: text(body.get("model")),
     })
 }
 
@@ -143,9 +211,13 @@ fn text(value: Option<&Value>) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-fn js_trim(raw: &str) -> &str {
-    raw.trim_matches(|c| matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}'
-        | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
+pub(super) fn js_trim(raw: &str) -> &str {
+    raw.trim_matches(js_whitespace)
+}
+
+pub(super) fn js_whitespace(c: char) -> bool {
+    matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}'
+        | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 
 fn provider_id(name: &str) -> String {
@@ -328,6 +400,7 @@ pub(super) struct Saved<'a> {
 }
 
 pub(super) struct Resolved<'a> {
+    pub(super) api_key: Option<&'a str>,
     pub(super) auth: Option<AuthScheme>,
     pub(super) headers: Vec<Header<'a>>,
     pub(super) keep_check: bool,
@@ -335,6 +408,7 @@ pub(super) struct Resolved<'a> {
 
 pub(super) enum Refusal {
     NameTaken,
+    Changed,
     NotFound,
     KeyRequired,
     HeaderValueRequired,
@@ -349,6 +423,11 @@ impl Refusal {
                 Status::CONFLICT,
                 "provider_name_taken",
                 "A provider with this name already exists here. Choose another name.",
+            ),
+            Self::Changed => (
+                Status::CONFLICT,
+                "custom_provider_changed",
+                "This provider changed while it was being tested. Try again.",
             ),
             Self::NotFound => (
                 Status::NOT_FOUND,
@@ -371,14 +450,15 @@ impl Refusal {
     }
 }
 
-impl Draft<'_> {
+impl ConnectionDraft<'_> {
     pub(super) fn resolve<'a>(
         &'a self,
         saved: Option<&'a Saved<'a>>,
     ) -> Result<Resolved<'a>, Refusal> {
         let same_origin = saved
             .and_then(|row| Url::parse(row.url).ok())
-            .is_some_and(|prior| prior.origin() == self.endpoint.origin());
+            .zip(self.endpoint.as_ref())
+            .is_some_and(|(prior, next)| prior.origin() == next.origin());
         let saved_key = saved.and_then(|row| row.api_key);
         if self.api_key.is_none() && saved_key.is_some_and(|key| !key.is_empty()) && !same_origin {
             return Err(Refusal::KeyRequired);
@@ -403,6 +483,7 @@ impl Draft<'_> {
                 && row.headers == headers
         });
         Ok(Resolved {
+            api_key: self.api_key.or(saved_key),
             auth,
             headers,
             keep_check,

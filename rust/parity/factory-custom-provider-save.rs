@@ -1,10 +1,12 @@
 //! Writes are scoped to Scarlett's single loopback owner, never a request field.
 
+use chrono::Utc;
+use serde_json::{Value, json};
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 
-use super::draft::{AuthScheme, Draft, Refusal, Resolved, Saved};
-use super::{DecryptError, EncryptError, ProviderRow, SecretKey, saved_headers};
+use super::draft::{AuthScheme, Draft, Refusal, Resolved};
+use super::{DecryptError, EncryptError, ProviderRow, SecretKey};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SecretError {
@@ -53,6 +55,7 @@ fn encrypt(
 ) -> Result<Encrypted, SaveError> {
     let encrypt_error = |error: EncryptError| SaveError::Secret(error.into());
     let api_key = draft
+        .connection
         .api_key
         .map(|s| key.encrypt(s))
         .transpose()
@@ -71,18 +74,96 @@ fn encrypt(
 
 macro_rules! columns {
     () => {
-        "provider_id, name, url, api_key, auth_scheme, headers, last_check, models"
+        "provider_id, name, url, api_key, auth_scheme, headers, last_check, models, id::text AS row_id, updated_at"
     };
+}
+
+pub(super) struct VerifiedSave {
+    pub(super) snapshot: Option<ProviderRow>,
+    pub(super) last_check: Value,
+}
+
+pub(super) async fn lookup(
+    pool: &PgPool,
+    personal: bool,
+    id: &str,
+) -> Result<Option<ProviderRow>, SaveError> {
+    Ok(sqlx::query_as(select_row(personal))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?)
+}
+
+fn select_row(personal: bool) -> &'static str {
+    if personal {
+        concat!(
+            "SELECT ",
+            columns!(),
+            ", true AS personal FROM user_custom_providers ",
+            "WHERE org_id = 'local' AND user_id = 'local' AND provider_id = $1"
+        )
+    } else {
+        concat!(
+            "SELECT ",
+            columns!(),
+            ", false AS personal FROM custom_providers ",
+            "WHERE org_id = 'local' AND provider_id = $1"
+        )
+    }
+}
+
+pub(super) fn last_check(failure: Option<&str>) -> Value {
+    let at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    match failure {
+        Some(message) => json!({"at": at, "ok": false, "message": message}),
+        None => json!({"at": at, "ok": true}),
+    }
+}
+
+pub(super) async fn record_check(
+    pool: &PgPool,
+    snapshot: &ProviderRow,
+    failure: Option<&str>,
+) -> Result<Option<ProviderRow>, SaveError> {
+    macro_rules! record {
+        () => { " SET last_check = $5 WHERE org_id = 'local' AND provider_id = $1 AND id::text = $2 AND url = $3 AND updated_at = $4 " };
+    }
+    let sql = if snapshot.personal {
+        concat!(
+            "UPDATE user_custom_providers",
+            record!(),
+            "AND user_id = 'local' RETURNING ",
+            columns!(),
+            ", true AS personal"
+        )
+    } else {
+        concat!(
+            "UPDATE custom_providers",
+            record!(),
+            "RETURNING ",
+            columns!(),
+            ", false AS personal"
+        )
+    };
+    Ok(sqlx::query_as(sql)
+        .bind(&snapshot.provider_id)
+        .bind(&snapshot.row_id)
+        .bind(&snapshot.url)
+        .bind(snapshot.updated_at)
+        .bind(Json(last_check(failure)))
+        .fetch_optional(pool)
+        .await?)
 }
 
 pub(super) async fn write(
     pool: &PgPool,
     key: &SecretKey,
     draft: Draft<'_>,
+    verified: Option<VerifiedSave>,
 ) -> Result<ProviderRow, SaveError> {
     match draft.previous_id {
-        None => insert(pool, key, &draft).await,
-        Some(previous_id) => update(pool, key, &draft, previous_id).await,
+        None => insert(pool, key, &draft, verified.as_ref().map(|v| &v.last_check)).await,
+        Some(previous_id) => update(pool, key, &draft, previous_id, verified.as_ref()).await,
     }
 }
 
@@ -90,21 +171,22 @@ async fn insert(
     pool: &PgPool,
     key: &SecretKey,
     draft: &Draft<'_>,
+    last_check: Option<&Value>,
 ) -> Result<ProviderRow, SaveError> {
-    let encrypted = encrypt(key, draft, draft.resolve(None)?)?;
+    let encrypted = encrypt(key, draft, draft.connection.resolve(None)?)?;
     // A create never overwrites a peer, an organization row, or an existing name.
     let sql = if draft.personal {
         concat!(
-            "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, created_at, updated_at) ",
-            "VALUES (gen_random_uuid(), 'local', 'local', 'local', $1, $2, $3, $4, $5, $6, $7, date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp())) ",
+            "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, last_check, created_at, updated_at) ",
+            "VALUES (gen_random_uuid(), 'local', 'local', 'local', $1, $2, $3, $4, $5, $6, $7, $8, date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp())) ",
             "RETURNING ",
             columns!(),
             ", true AS personal"
         )
     } else {
         concat!(
-            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, created_at, updated_at) ",
-            "VALUES (gen_random_uuid(), 'local', 'local', $1, $2, $3, $4, $5, $6, $7, date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp())) ",
+            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, auth_scheme, headers, models, last_check, created_at, updated_at) ",
+            "VALUES (gen_random_uuid(), 'local', 'local', $1, $2, $3, $4, $5, $6, $7, $8, date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', statement_timestamp())) ",
             "RETURNING ",
             columns!(),
             ", false AS personal"
@@ -113,11 +195,12 @@ async fn insert(
     Ok(sqlx::query_as(sql)
         .bind(&draft.id)
         .bind(draft.name)
-        .bind(draft.url)
+        .bind(draft.connection.url)
         .bind(encrypted.api_key)
         .bind(encrypted.auth)
         .bind(encrypted.headers)
         .bind(Json(&draft.models))
+        .bind(last_check.map(Json))
         .fetch_one(pool)
         .await?)
 }
@@ -127,22 +210,8 @@ async fn lock_row(
     personal: bool,
     id: &str,
 ) -> Result<ProviderRow, SaveError> {
-    let sql = if personal {
-        concat!(
-            "SELECT ",
-            columns!(),
-            ", true AS personal FROM user_custom_providers ",
-            "WHERE org_id = 'local' AND user_id = 'local' AND provider_id = $1 FOR UPDATE"
-        )
-    } else {
-        concat!(
-            "SELECT ",
-            columns!(),
-            ", false AS personal FROM custom_providers ",
-            "WHERE org_id = 'local' AND provider_id = $1 FOR UPDATE"
-        )
-    };
-    sqlx::query_as(sql)
+    let sql = format!("{} FOR UPDATE", select_row(personal));
+    sqlx::query_as(&sql)
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?
@@ -154,26 +223,30 @@ async fn update(
     key: &SecretKey,
     draft: &Draft<'_>,
     previous_id: &str,
+    verified: Option<&VerifiedSave>,
 ) -> Result<ProviderRow, SaveError> {
     // The locked row supplies the prior settings, even when another edit won the race.
     let mut tx = pool.begin().await?;
     let current = lock_row(&mut tx, draft.personal, previous_id).await?;
-    let saved_key = current
-        .decoded_key(key)
+    if let Some(snapshot) = verified.and_then(|v| v.snapshot.as_ref())
+        && (snapshot.row_id != current.row_id || snapshot.updated_at != current.updated_at)
+    {
+        return Err(Refusal::Changed.into());
+    }
+    let decoded = current
+        .decode(key)
         .map_err(SecretError::from)
         .map_err(SaveError::Secret)?;
-    let decoded_headers = current
-        .decoded_headers(key)
-        .map_err(SecretError::from)
-        .map_err(SaveError::Secret)?;
-    let saved = Saved {
-        url: &current.url,
-        api_key: saved_key.as_deref(),
-        auth: current.auth_scheme.as_deref().and_then(AuthScheme::parse),
-        headers: saved_headers(decoded_headers.as_ref()).collect(),
-    };
-    let encrypted = encrypt(key, draft, draft.resolve(Some(&saved))?)?;
-    commit_update(tx, draft, previous_id, encrypted).await
+    let saved = decoded.saved(&current);
+    let encrypted = encrypt(key, draft, draft.connection.resolve(Some(&saved))?)?;
+    commit_update(
+        tx,
+        draft,
+        previous_id,
+        encrypted,
+        verified.map(|v| &v.last_check),
+    )
+    .await
 }
 
 async fn commit_update(
@@ -181,9 +254,10 @@ async fn commit_update(
     draft: &Draft<'_>,
     previous_id: &str,
     encrypted: Encrypted,
+    last_check: Option<&Value>,
 ) -> Result<ProviderRow, SaveError> {
     macro_rules! changes {
-        () => { " SET provider_id = $2, name = $3, url = $4, api_key = COALESCE($5, api_key), auth_scheme = $6, headers = $7, last_check = CASE WHEN $8 THEN last_check ELSE NULL END, models = $9, updated_at = GREATEST(date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', updated_at) + interval '1 millisecond') " };
+        () => { " SET provider_id = $2, name = $3, url = $4, api_key = COALESCE($5, api_key), auth_scheme = $6, headers = $7, last_check = COALESCE($10, CASE WHEN $8 THEN last_check ELSE NULL END), models = $9, updated_at = GREATEST(date_trunc('milliseconds', statement_timestamp()), date_trunc('milliseconds', updated_at) + interval '1 millisecond') " };
     }
     let sql = if draft.personal {
         concat!(
@@ -206,12 +280,13 @@ async fn commit_update(
         .bind(previous_id)
         .bind(&draft.id)
         .bind(draft.name)
-        .bind(draft.url)
+        .bind(draft.connection.url)
         .bind(encrypted.api_key)
         .bind(encrypted.auth)
         .bind(encrypted.headers)
         .bind(encrypted.keep_check)
         .bind(Json(&draft.models))
+        .bind(last_check.map(Json))
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
