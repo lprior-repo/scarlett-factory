@@ -212,8 +212,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         },
         feed,
         stage_wake,
-    )
-    .with_state(original.clone());
+        original.clone(),
+    );
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
         None => app,

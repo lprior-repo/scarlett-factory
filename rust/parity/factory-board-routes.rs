@@ -1,0 +1,244 @@
+//! Board routing and the original matcher boundary, before storage or body parsing.
+
+use axum::Extension;
+use axum::Router;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::Method;
+use axum::middleware::{Next, from_fn_with_state};
+use axum::routing::any;
+use serde_json::json;
+
+use super::*;
+
+pub(super) fn router(original: Original) -> Router<Original> {
+    Router::new()
+        .route(
+            "/web/factory/projects/{id}/boards",
+            any(boards_or_original).post(factory_board_create::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/boards/{board_key}",
+            any(boards_or_original).patch(factory_board_replace::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/boards/{board_key}/reset",
+            any(original::proxy).post(factory_board_replace::handle),
+        )
+        .route(
+            "/web/factory/projects/{id}/boards/{board_key}/phases",
+            any(board_phases_or_original),
+        )
+        .route_layer(from_fn_with_state(original, match_board_path))
+}
+
+async fn match_board_path(
+    State(original): State<Original>,
+    request: Request,
+    next: Next,
+) -> Response {
+    // Axum can capture an empty intermediate segment; Hono's route parameters cannot.
+    if !request
+        .uri()
+        .path()
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair == b"//")
+    {
+        return next.run(request).await;
+    }
+    let plain_miss = local_mutation_request(&request)
+        && match *request.method() {
+            Method::GET => explicitly_accepts_json(request.headers()),
+            Method::POST | Method::PATCH | Method::DELETE => true,
+            _ => false,
+        };
+    if !plain_miss {
+        return original::proxy(State(original), request).await;
+    }
+    let mut response = (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+        "404 Not Found",
+    )
+        .into_response();
+    add_cors(request.headers(), response.headers_mut());
+    response
+}
+
+// The Mastra dev server falls through to its HTML shell unless a /web GET explicitly accepts JSON.
+fn explicitly_accepts_json(headers: &HeaderMap) -> bool {
+    let mut values = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .map(|value| value.to_str());
+    let Some(Ok(first)) = values.next() else {
+        return false;
+    };
+    let Some(second) = values.next() else {
+        return accepts_json_media_range(first);
+    };
+    // Node combines repeated Accept fields before parsing media ranges.
+    let mut combined = first.to_owned();
+    for value in std::iter::once(second).chain(values) {
+        let Ok(value) = value else { return false };
+        combined.push(',');
+        combined.push_str(value);
+    }
+    accepts_json_media_range(&combined)
+}
+
+fn accepts_json_media_range(value: &str) -> bool {
+    split_unquoted(value, ',').any(|range| {
+        let mut parts = split_unquoted(range, ';');
+        parts.next().is_some_and(|media| {
+            media
+                .trim_matches(factory_js_text::is_whitespace)
+                .eq_ignore_ascii_case("application/json")
+        }) && parts
+            .find_map(|param| {
+                let param = param.trim_matches(factory_js_text::is_whitespace);
+                param
+                    .get(..2)
+                    .filter(|prefix| prefix.eq_ignore_ascii_case("q="))
+                    .map(|_| &param[2..])
+            })
+            .is_none_or(positive_or_unparseable_quality)
+    })
+}
+
+fn split_unquoted(text: &str, delimiter: char) -> impl Iterator<Item = &str> {
+    let (mut quoted, mut escaped) = (false, false);
+    text.split(move |ch| {
+        if std::mem::take(&mut escaped) {
+            return false;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ => {}
+        }
+        !quoted && ch == delimiter
+    })
+}
+
+fn positive_or_unparseable_quality(value: &str) -> bool {
+    // The deployer lowercases the q parameter, then uses parseFloat: only its numeric prefix counts.
+    let value = value.trim_start_matches(factory_js_text::is_whitespace);
+    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let digits = |ch: char| ch.is_ascii_digit();
+    let after_integer = unsigned.trim_start_matches(digits);
+    let after_mantissa = after_integer
+        .strip_prefix('.')
+        .map_or(after_integer, |fraction| {
+            fraction.trim_start_matches(digits)
+        });
+    let rest = after_mantissa
+        .strip_prefix(['e', 'E'])
+        .map_or(after_mantissa, |exponent| {
+            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            let tail = exponent.trim_start_matches(digits);
+            if exponent == tail {
+                after_mantissa
+            } else {
+                tail
+            }
+        });
+    value[..value.len() - rest.len()]
+        .parse::<f64>()
+        .map_or(true, |q| q > 0.0)
+}
+
+async fn boards_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<BoardPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    if (storage.cold_board_deletes
+        || (storage.native_features && matches!(original, Original::Disabled)))
+        && request.method() == Method::DELETE
+        && local_mutation_request(&request)
+    {
+        let Ok(Path(BoardPath {
+            id,
+            board_key: Some(key),
+        })) = path
+        else {
+            return original::proxy(State(original), request).await;
+        };
+        return factory_board_delete::handle(&storage.pool, &id, &key, original, request).await;
+    }
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(BoardPath { id, board_key })) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    use factory_board_reads::BoardRead;
+    match factory_board_reads::get(&storage.pool, "local", &id, board_key.as_deref()).await {
+        Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(BoardRead::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        ),
+        Ok(BoardRead::BoardNotFound(body)) => {
+            native_json(StatusCode::NOT_FOUND, body, request.headers())
+        }
+        Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native board read fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+async fn board_phases_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<BoardPath>, PathRejection>,
+    request: Request,
+) -> Response {
+    use factory_board_phases::BoardPhasesRead as Read;
+
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let (
+        Ok(Path(BoardPath {
+            id,
+            board_key: Some(key),
+        })),
+        Some(query),
+    ) = (path, query_pairs(&request))
+    else {
+        return original::proxy(State(original), request).await;
+    };
+    let headers = request.headers();
+    match factory_board_phases::get(&storage.pool, "local", &id, &key, "local", &query, headers)
+        .await
+    {
+        Ok(Read::Native(response)) => response,
+        Ok(Read::ProjectNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            headers,
+        ),
+        Ok(Read::BoardNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"board_not_found"}),
+            headers,
+        ),
+        Ok(Read::InvalidQuery) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_phases_query"}),
+            headers,
+        ),
+        Ok(Read::Delegate) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native board phases fallback: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
