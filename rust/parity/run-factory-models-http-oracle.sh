@@ -3,6 +3,8 @@ set -euo pipefail
 
 run_inner() {
   local server=''
+  local database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -14,9 +16,8 @@ run_inner() {
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
     env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-      DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity \
-      SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+      DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
       setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
     server=$!
@@ -59,6 +60,14 @@ run_inner() {
     done <"$input"
   }
 
+  if [[ $MODE == --authenticated ]]; then
+    start_app authenticated
+    SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
+      node "$ROOT/factory-catalog-authenticated-original.mjs" "$APP/node_modules" 4127
+    return
+  fi
+
   start_app cold
   replay_inputs "$ROOT/factory-models-cold-inputs.jsonl" cold
   stop_app
@@ -74,7 +83,9 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP}
+  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated]}
+  MODE=${2:-}
+  [[ -z $MODE || $MODE == --authenticated ]] || { echo "Unknown mode: $MODE" >&2; exit 2; }
   APP=$(realpath -e -- "$app")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for file in "$APP"/.env*; do
@@ -82,7 +93,7 @@ else
       echo "Refusing runtime env file: $file" >&2; exit 2;
     }
   done
-  for tool in bwrap initdb pg_ctl createdb psql curl jq npm; do
+  for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-models-oracle.XXXXXX")
@@ -96,5 +107,6 @@ else
     --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+    --setenv MODE "$MODE" \
     /bin/bash "$ROOT/run-factory-models-http-oracle.sh" --inner
 fi
