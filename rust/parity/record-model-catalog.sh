@@ -27,7 +27,7 @@ for env_file in "$lab"/.env*; do
     }
 done
 root=$(mktemp -d "$lab/model-catalog-oracle.XXXXXX")
-mkdir -p "$root/home" "$root/empty" "$root/populated"
+mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/preferences"
 if (($# == 3)); then
     candidate=$(realpath -e -- "$3")
     test -x "$candidate"
@@ -214,5 +214,29 @@ jq -e '. == {providers:[
     {provider:"org-oracle",source:"stored-org",custom:true,orgCredential:"api_key",orgKey:true},
     {provider:"zeta-oracle",source:"stored-user",custom:true,userCredential:"api_key"}
   ],orgKeyAdmin:true}' "$populated/providers-browser.body"
-printf 'Recorded and replayed %s empty and %s populated original requests.\n' \
-    "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")"
+
+preferences_inputs=$source_dir/personal-model-inputs.jsonl
+record preferences "$preferences_inputs"
+replay_native preferences
+preferences=$root/preferences/rust/app-cases/http
+jq -e '. == {modelId:null,thinkingLevel:null,modelPacks:[],defaultModelPackId:null}' \
+    "$preferences/02-personal-empty.body"
+cmp "$preferences/02-personal-empty.body" "$preferences/22-personal-absent-after-clear.body"
+cmp "$preferences/06-personal-default-legacy-pack.body" \
+    "$preferences/15-personal-default-unchanged-after-refusals.body"
+jq -e '. == {modelId:"alpha-oracle/omega",thinkingLevel:"medium",defaultModelPackId:"default",
+    modelPacks:[{id:"default",name:"Default",models:[{modelId:"alpha-oracle/omega",thinkingLevel:"medium"}]}]}' \
+    "$preferences/06-personal-default-legacy-pack.body"
+grep -Fxq 'status = 400' "$preferences/14-personal-packs-name-too-long.toml"
+jq -e '.defaultModelPackId == "astral" and (.modelPacks[0].name | length) == 21' \
+    "$preferences/16-personal-packs-astral-name.body"
+jq -se '.[1] == (.[0] | .modelId = "alpha-oracle/omega"
+    | .modelPacks[1].models |= ([{modelId:"alpha-oracle/omega",thinkingLevel:"high"}, .[2]]))' \
+    "$preferences/17-personal-packs-replace.body" "$preferences/19-personal-default-retains-tail.body"
+jq -se '.[0] as $defaults | .[1] | .modelScope == "user" and .defaultModelId == "alpha-oracle/omega"
+    and .personalThinkingLevel == "high" and .modelPacks == $defaults.modelPacks' \
+    "$preferences/19-personal-default-retains-tail.body" "$preferences/20-personal-session-reads-new-default.body"
+[[ $("${clean_env[@]}" psql -XAt "$expected_db" -c \
+    "SELECT user_id || ':' || model_id FROM user_default_models ORDER BY org_id, user_id") == peer-user:peer/legacy ]]
+printf 'Recorded and replayed %s empty, %s populated, and %s personal preference requests.\n' \
+    "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")" "$(jq -s length "$preferences_inputs")"

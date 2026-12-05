@@ -1,11 +1,10 @@
 //! Request validation shared by project creation and settings edits.
 
-use std::collections::HashSet;
-
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::factory_js_text::is_whitespace as js_space;
-use super::factory_projects::{PackSet, THINKING_LEVELS};
+use super::factory_model_pack_input::{model_id, parse_fields};
+use super::factory_projects::PackSet;
 
 pub(super) struct NewProject<'a> {
     pub(super) name: &'a str,
@@ -28,7 +27,7 @@ impl<'a> NewProject<'a> {
             }
         };
         let default_model_id = match value.get("defaultModelId") {
-            Some(value) => Some(model_id(value)?),
+            Some(value) => Some(model_id(Some(value)).ok()?),
             None => None,
         };
         let model_scope = match value.get("modelScope") {
@@ -79,13 +78,13 @@ impl ProjectPatch {
         });
         let default_model_id = fields
             .remove("defaultModelId")
-            .map(|value| model_id(&value).map(str::to_owned));
+            .map(|value| model_id(Some(&value)).ok().map(str::to_owned));
         let packs = match (
             fields.remove("modelPacks"),
             fields.remove("defaultModelPackId"),
         ) {
             (None, None) => None,
-            (Some(packs), Some(default)) => Some(parse_packs(packs, default)?),
+            (Some(packs), Some(default)) => Some(parse_fields(Some(&packs), Some(&default)).ok()?),
             _ => return None,
         };
 
@@ -128,69 +127,7 @@ fn supplied<T>(field: Option<Option<T>>) -> Option<Option<T>> {
     }
 }
 
-fn parse_packs(packs: Value, default_id: Value) -> Option<PackSet> {
-    let source = packs.as_array()?;
-    if source.len() > 8 || (source.is_empty() && !default_id.is_null()) {
-        return None;
-    }
-    let mut ids = HashSet::with_capacity(source.len());
-    let mut names = HashSet::with_capacity(source.len());
-    let mut sanitized = Vec::with_capacity(source.len());
-    for pack in source {
-        let id = pack.get("id")?.as_str()?;
-        if !(1..=64).contains(&id.len())
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            || !ids.insert(id)
-        {
-            return None;
-        }
-        let name = bounded_text(pack.get("name")?, 40)?;
-        if name.is_empty() || !names.insert(name.to_lowercase()) {
-            return None;
-        }
-        let models = pack.get("models")?.as_array()?;
-        if !(1..=4).contains(&models.len()) {
-            return None;
-        }
-        let mut model_ids = HashSet::with_capacity(models.len());
-        let mut normalized = Vec::with_capacity(models.len());
-        for model in models {
-            let id = model_id(model.get("modelId")?)?;
-            let level = model.get("thinkingLevel")?.as_str()?;
-            if !THINKING_LEVELS.contains(&level) || !model_ids.insert(id) {
-                return None;
-            }
-            normalized.push(json!({"modelId": id, "thinkingLevel": level}));
-        }
-        sanitized.push(json!({"id": id, "name": name, "models": normalized}));
-    }
-    if !source.is_empty() && !ids.contains(default_id.as_str()?) {
-        return None;
-    }
-    Some(PackSet {
-        packs: Value::Array(sanitized),
-        default_id,
-    })
-}
-
 fn bounded_text(value: &Value, max: usize) -> Option<&str> {
     let value = value.as_str()?.trim_matches(js_space);
     (value.len() <= max || value.chars().take(max + 1).count() <= max).then_some(value)
-}
-
-fn model_id(value: &Value) -> Option<&str> {
-    let id = bounded_text(value, 256)?;
-    let (provider, model) = id.split_once('/')?;
-    // The provider forbids JS whitespace; the model permits internal spaces and slash,
-    // but its first and last characters must be non-space, and `.` forbids line terminators.
-    if provider.is_empty()
-        || provider.contains(js_space)
-        || model.chars().next().is_none_or(js_space)
-        || model.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
-    {
-        return None;
-    }
-    Some(id)
 }

@@ -674,7 +674,15 @@ pub fn router(
             "/web/config/custom-providers",
             any(factory_custom_providers::handle),
         )
+        .route(
+            "/web/config/default-model",
+            any(super::factory_personal_models::handle),
+        )
         .route("/web/config/models", any(factory_model_catalog::handle))
+        .route(
+            "/web/config/model-packs",
+            any(super::factory_personal_models::handle),
+        )
         .route(
             "/web/config/providers",
             any(factory_model_catalog::provider_inventory),

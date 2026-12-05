@@ -1,0 +1,22 @@
+{"name":"01-personal-clear-before-sequence","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[],\"defaultModelPackId\":null}"}
+{"name":"02-personal-empty","method":"GET","path":"/web/config/default-model"}
+{"name":"03-personal-default-malformed","method":"PUT","path":"/web/config/default-model","body":"{bad"}
+{"name":"04-personal-default-invalid","method":"PUT","path":"/web/config/default-model","body":"{\"modelId\":\" missing provider \"}"}
+{"name":"05-personal-default-create","method":"PUT","path":"/web/config/default-model","body":"{\"modelId\":\"  alpha-oracle/omega  \",\"orgId\":\"other-org\",\"userId\":\"peer-user\"}"}
+{"name":"06-personal-default-legacy-pack","method":"GET","path":"/web/config/default-model"}
+{"name":"07-personal-packs-malformed","method":"PUT","path":"/web/config/model-packs","body":"{"}
+{"name":"08-personal-packs-missing","method":"PUT","path":"/web/config/model-packs","body":"{}"}
+{"name":"09-personal-packs-empty-default","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[],\"defaultModelPackId\":\"not-present\"}"}
+{"name":"10-personal-packs-bad-thinking","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"a\",\"name\":\"A\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"none\"}]}],\"defaultModelPackId\":\"a\"}"}
+{"name":"11-personal-packs-duplicate-model","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"a\",\"name\":\"A\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"low\"},{\"modelId\":\" a/b \",\"thinkingLevel\":\"high\"}]}],\"defaultModelPackId\":\"a\"}"}
+{"name":"12-personal-packs-duplicate-name","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"a\",\"name\":\"  Café\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"low\"}]},{\"id\":\"b\",\"name\":\"CAFÉ  \",\"models\":[{\"modelId\":\"a/c\",\"thinkingLevel\":\"off\"}]}],\"defaultModelPackId\":\"b\"}"}
+{"name":"13-personal-packs-missing-default","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"a\",\"name\":\"A\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"low\"}]}],\"defaultModelPackId\":null}"}
+{"name":"14-personal-packs-name-too-long","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"a\",\"name\":\"12345678901234567890123456789012345678901\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"low\"}]}],\"defaultModelPackId\":\"a\"}"}
+{"name":"15-personal-default-unchanged-after-refusals","method":"GET","path":"/web/config/default-model"}
+{"name":"16-personal-packs-astral-name","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"astral\",\"name\":\"𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀\",\"models\":[{\"modelId\":\"a/b\",\"thinkingLevel\":\"low\"}]}],\"defaultModelPackId\":\"astral\"}"}
+{"name":"17-personal-packs-replace","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[{\"id\":\"fast\",\"name\":\"Fast\",\"models\":[{\"modelId\":\"zeta-oracle/alpha\",\"thinkingLevel\":\"off\"}]},{\"id\":\"deep\",\"name\":\" Deep \" ,\"models\":[{\"modelId\":\"alpha-oracle/alpha\",\"thinkingLevel\":\"high\"},{\"modelId\":\" alpha-oracle/omega \",\"thinkingLevel\":\"low\"},{\"modelId\":\"zeta-oracle/beta\",\"thinkingLevel\":\"medium\"}]}],\"defaultModelPackId\":\"deep\",\"userId\":\"peer-user\"}"}
+{"name":"18-personal-default-replace-head","method":"PUT","path":"/web/config/default-model","body":"{\"modelId\":\"alpha-oracle/omega\"}"}
+{"name":"19-personal-default-retains-tail","method":"GET","path":"/web/config/default-model"}
+{"name":"20-personal-session-reads-new-default","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal-pack"}
+{"name":"21-personal-clear-after-writes","method":"PUT","path":"/web/config/model-packs","body":"{\"modelPacks\":[],\"defaultModelPackId\":null}"}
+{"name":"22-personal-absent-after-clear","method":"GET","path":"/web/config/default-model"}

@@ -214,7 +214,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
                 && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
-            local_custom_provider_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
+            local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
             cold_sandbox_env_writes: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),

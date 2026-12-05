@@ -15,7 +15,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Some(key) = storage.sandbox_env_key.as_ref().filter(|_| {
-        storage.local_custom_provider_settings
+        storage.local_factory_settings
             && request.method() == Method::GET
             && plain_loopback_request(&request)
     }) else {

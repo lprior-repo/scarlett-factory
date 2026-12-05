@@ -13,7 +13,7 @@ use super::factory_project_patch::{NewProject, ProjectPatch};
 
 pub(super) const LEGACY_MODEL_PACK_ID: &str = "default";
 const LEGACY_MODEL_PACK_NAME: &str = "Default";
-const DEFAULT_THINKING_LEVEL: &str = "medium";
+pub(super) const DEFAULT_THINKING_LEVEL: &str = "medium";
 pub(super) const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
 macro_rules! project_columns {
@@ -245,7 +245,7 @@ pub(super) async fn update(
             .to_owned();
         let mut next = patch.packs.unwrap_or(stored);
         if let Some(model_id) = patch.default_model_id {
-            replace_default_model(&mut next, model_id, &current_level)?;
+            replace_default_model(&mut next, &model_id, &current_level)?;
         }
         Some((next, current_level))
     } else {
@@ -281,9 +281,9 @@ pub(super) async fn update(
     Ok(Some(json!({ "project": project_dto(row) })))
 }
 
-fn replace_default_model(
+pub(super) fn replace_default_model(
     set: &mut PackSet,
-    model_id: String,
+    model_id: &str,
     thinking_level: &str,
 ) -> Result<(), sqlx::Error> {
     let packs = set
@@ -291,7 +291,7 @@ fn replace_default_model(
         .as_array_mut()
         .ok_or_else(|| sqlx::Error::Protocol("stored model packs are not an array".to_owned()))?;
     let Some(pack) = find_model_pack(packs.iter_mut(), set.default_id.as_str()) else {
-        *set = pack_set(None, None, Some(model_id), thinking_level);
+        *set = legacy_pack_set(Some(model_id), thinking_level);
         return Ok(());
     };
     let models = pack
@@ -308,7 +308,7 @@ fn replace_default_model(
         let mut index = 0;
         models.retain(|item| {
             index += 1;
-            index == 1 || item.get("modelId").and_then(Value::as_str) != Some(model_id.as_str())
+            index == 1 || item.get("modelId").and_then(Value::as_str) != Some(model_id)
         });
     } else {
         models.push(first);

@@ -8,10 +8,8 @@ use mastra_contracts::model_selection::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_projects::{
-    LEGACY_MODEL_PACK_ID, PackSet, column_thinking_level, default_model, is_uuid, legacy_pack_set,
-    pack_set,
-};
+use super::factory_personal_models;
+use super::factory_projects::{PackSet, column_thinking_level, default_model, is_uuid, pack_set};
 
 pub(super) struct Address<'a> {
     pub resource: &'a str,
@@ -83,14 +81,6 @@ struct Project {
     default_model_pack_id: Option<String>,
 }
 
-#[derive(sqlx::FromRow)]
-struct PersonalDefaults {
-    model_id: String,
-    thinking_level: Option<String>,
-    model_packs: Option<Value>,
-    default_model_pack_id: Option<String>,
-}
-
 enum Authority<'a> {
     Factory(Project),
     Personal(Cow<'a, str>),
@@ -126,32 +116,14 @@ pub(super) async fn resolve<'a>(
             )
         }
         Authority::Personal(owner) => {
-            let defaults: Option<PersonalDefaults> = sqlx::query_as(
-                "SELECT model_id, thinking_level, model_packs, default_model_pack_id \
-                 FROM user_default_models WHERE org_id = $1 AND user_id = $2",
+            let defaults = factory_personal_models::get(pool, principal, owner.as_ref()).await?;
+            (
+                owner,
+                CredentialScope::User,
+                defaults.packs,
+                json!(defaults.model_id),
+                defaults.thinking,
             )
-            .bind(principal)
-            .bind(owner.as_ref())
-            .fetch_optional(pool)
-            .await?;
-            let (packs, default, thinking) = defaults.map_or_else(
-                || (PackSet::empty(), Value::Null, None),
-                |row| {
-                    let level = column_thinking_level(row.thinking_level.as_deref());
-                    let packs = PackSet {
-                        packs: row
-                            .model_packs
-                            .filter(|packs| !packs.is_null())
-                            .unwrap_or_else(|| legacy_pack_set(Some(&row.model_id), level).packs),
-                        default_id: Value::String(
-                            row.default_model_pack_id
-                                .unwrap_or_else(|| LEGACY_MODEL_PACK_ID.into()),
-                        ),
-                    };
-                    (packs, Value::String(row.model_id), Some(level.to_owned()))
-                },
-            );
-            (owner, CredentialScope::User, packs, default, thinking)
         }
     };
     Ok(Some(Policy {
