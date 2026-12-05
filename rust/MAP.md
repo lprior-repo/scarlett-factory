@@ -58,6 +58,8 @@ Use the Scarlett obligation check alongside the shipped Factory registration inv
 
 [`workflow_state`](mastra-contracts/src/workflow_state.rs) computes ordered changes between JSON workflow states and replays journals with dense array writes. `cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test workflow_state_replay` checks recorded diffs and direct apply cases against the pinned Core implementation. Rust Anything also matched 20 recorded state transitions and 50 held-out inputs for diff followed by apply. Arbitrary JavaScript patch values, copy-on-write identity, and workflow execution are not covered.
 
+[`workflow_journal`](mastra-contracts/src/workflow_journal.rs) reconstructs the JSON state of an ordered run journal at its latest, historical, or draft version. It reports the referenced parent version but does not fetch its state from storage. `cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test workflow_journal_replay` checks 14 pinned Core cases. Step-result reconstruction and journal database adapters are not covered.
+
 ### Scarlett's central Factory HTTP contracts
 
 Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contracts.js` against `parity/factory-router.rs` and `parity/factory-board-routes.rs`. A key is a unique method and path. A native branch can still delegate based on request, auth mode, or storage state.

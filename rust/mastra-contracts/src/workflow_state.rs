@@ -229,6 +229,13 @@ fn empty_container(next: &OwnedSegment) -> Value {
 /// indices and may replace elements or append, but cannot introduce gaps. An
 /// array delete represents the resulting JavaScript hole as JSON `null`.
 pub fn apply_state_patch(root: Value, ops: Vec<OwnedPatchOp>) -> Result<Value, PatchApplyError> {
+    apply_owned_ops(root, ops)
+}
+
+pub(super) fn apply_owned_ops(
+    root: Value,
+    ops: impl IntoIterator<Item = OwnedPatchOp>,
+) -> Result<Value, PatchApplyError> {
     ops.into_iter().try_fold(root, |mut state, op| {
         apply_one(&mut state, op)?;
         Ok(state)
