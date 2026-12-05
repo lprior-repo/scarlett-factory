@@ -3,12 +3,12 @@
 //! Each public read is one SQL statement, so the run header and entries share a PostgreSQL
 //! statement snapshot. The selected-entry query mirrors Mastra PG's `#stepEntriesSql`.
 
-use std::{borrow::Cow, collections::HashSet};
+use std::collections::HashSet;
 
 use mastra_contracts::workflow_journal::WorkflowRunEntry;
 use mastra_contracts::workflow_steps::{WorkflowStepsError, latest_step_results};
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Row, types::Json};
+use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 
 const STEP_ENTRIES: &str = r#"
@@ -85,10 +85,7 @@ pub async fn load_workflow_run_steps(
     {
         return Ok(None);
     }
-    let Json(entries): Json<Vec<EntryRow>> = row.try_get("entries")?;
-    let (journal, absent_results) = decode_step_entries(entries)?;
-    let latest = latest_step_results(&journal, None)?;
-    Ok(Some(results_object(latest, &absent_results)))
+    project_step_entries(&row).map(Value::Object).map(Some)
 }
 
 /// Load one step result together with the workflow run header from one query snapshot.
@@ -117,11 +114,43 @@ pub async fn load_workflow_run_step(
     if let Some(resource_id) = row.try_get::<Option<String>, _>("resourceId")? {
         header.insert("resourceId".to_owned(), Value::String(resource_id));
     }
+    header.insert(
+        "steps".to_owned(),
+        Value::Object(project_step_entries(&row)?),
+    );
+    Ok(Some(Value::Object(header)))
+}
+
+/// Read current selected steps without leaving the caller's run-locked transaction.
+pub(crate) async fn load_steps_in_transaction(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    step_ids: &[&str],
+) -> Result<Map<String, Value>, WorkflowStepReadError> {
+    let row = sqlx::query(&format!(
+        "SELECT {STEP_ENTRIES} AS entries FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
+    ))
+    .bind(workflow_name)
+    .bind(run_id)
+    .bind(step_ids)
+    .bind(None::<i32>)
+    .fetch_one(&mut **tx)
+    .await?;
+    project_step_entries(&row)
+}
+
+fn project_step_entries(
+    row: &sqlx::postgres::PgRow,
+) -> Result<Map<String, Value>, WorkflowStepReadError> {
     let Json(entries): Json<Vec<EntryRow>> = row.try_get("entries")?;
     let (journal, absent_results) = decode_step_entries(entries)?;
     let latest = latest_step_results(&journal, None)?;
-    header.insert("steps".to_owned(), results_object(latest, &absent_results));
-    Ok(Some(Value::Object(header)))
+    Ok(latest
+        .into_iter()
+        .filter(|(step_id, _)| !absent_results.contains(*step_id))
+        .map(|(step_id, value)| (step_id.to_owned(), value.into_owned()))
+        .collect())
 }
 
 fn decode_step_entries(
@@ -175,19 +204,4 @@ struct EntryRow {
     step_id: Option<String>,
     absent: bool,
     payload: Value,
-}
-
-fn results_object<'a>(
-    results: Vec<(&'a str, Cow<'a, Value>)>,
-    absent_results: &HashSet<String>,
-) -> Value {
-    Value::Object(
-        results
-            .into_iter()
-            .filter(|(step_id, _)| !absent_results.contains(*step_id))
-            .fold(Map::new(), |mut output, (step_id, value)| {
-                output.insert(step_id.to_owned(), value.into_owned());
-                output
-            }),
-    )
 }

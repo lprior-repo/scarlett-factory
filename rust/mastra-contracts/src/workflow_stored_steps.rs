@@ -128,6 +128,28 @@ pub fn load_workflow_run(
     Ok(Some(Value::Object(run)))
 }
 
+/// Rebuild the legacy-compatible snapshot returned by a v2 storage adapter.
+///
+/// # Errors
+/// Returns a projection error if the stored state or step patches cannot be materialized.
+pub fn materialize_workflow_snapshot(
+    mut header: Map<String, Value>,
+    entries: &[WorkflowRunEntry],
+    state_base: Option<&Value>,
+) -> Result<Value, WorkflowProjectionError> {
+    let steps = latest_step_results(entries, None)?;
+    let context = steps
+        .into_iter()
+        .map(|(id, result)| (id.to_owned(), result.into_owned()))
+        .collect();
+    header.insert("context".into(), Value::Object(js_property_order(context)));
+    header.insert(
+        "value".into(),
+        materialize_state(entries, None, state_base)?,
+    );
+    Ok(Value::Object(header))
+}
+
 /// Read selected latest step results, returning `None` for a missing or mismatched header.
 ///
 /// `up_to_seq` is inclusive. The caller supplies the header and entries as one coherent

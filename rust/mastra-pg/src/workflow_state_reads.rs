@@ -147,7 +147,7 @@ async fn state_at(
     Ok(state)
 }
 
-fn js_truthy(state: &Value) -> bool {
+pub(crate) fn js_truthy(state: &Value) -> bool {
     !(state.is_null()
         || state.as_bool() == Some(false)
         || state.as_str() == Some("")

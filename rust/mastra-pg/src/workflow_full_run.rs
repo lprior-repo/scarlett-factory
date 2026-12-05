@@ -8,10 +8,11 @@ use mastra_contracts::{
     workflow_projection::{STEP_RESULT_SUMMARY_FIELDS, WorkflowProjectionError},
     workflow_stored_steps::{
         StoredWorkflowRunHeader, WorkflowRunSnapshot, load_workflow_run as project_run,
+        materialize_workflow_snapshot,
     },
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction, types::Json};
 use thiserror::Error;
 
@@ -50,12 +51,53 @@ pub async fn load_workflow_run(
     Ok(run)
 }
 
+pub(crate) async fn load_materialized_snapshot(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    header: Option<Map<String, Value>>,
+) -> Result<Option<Value>, WorkflowFullRunError> {
+    let Some(run) = read_run(tx, workflow_name, run_id, SuccessfulSteps::Full).await? else {
+        return Ok(None);
+    };
+    Ok(Some(materialize_workflow_snapshot(
+        header.unwrap_or(run.header.header),
+        &run.entries,
+        run.state_base.as_ref(),
+    )?))
+}
+
 async fn load_in_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,
     run_id: &str,
     successful_steps: SuccessfulSteps,
 ) -> Result<Option<Value>, WorkflowFullRunError> {
+    let Some(run) = read_run(tx, workflow_name, run_id, successful_steps).await? else {
+        return Ok(None);
+    };
+    Ok(project_run(
+        WorkflowRunSnapshot {
+            header: Some(&run.header),
+            entries: &run.entries,
+            state_base: run.state_base.as_ref(),
+        },
+        successful_steps,
+    )?)
+}
+
+struct StoredRun {
+    header: StoredWorkflowRunHeader,
+    entries: Vec<WorkflowRunEntry>,
+    state_base: Option<Value>,
+}
+
+async fn read_run(
+    tx: &mut Transaction<'_, Postgres>,
+    workflow_name: &str,
+    run_id: &str,
+    successful_steps: SuccessfulSteps,
+) -> Result<Option<StoredRun>, WorkflowFullRunError> {
     let fields = (successful_steps == SuccessfulSteps::Summary)
         .then_some(STEP_RESULT_SUMMARY_FIELDS.as_slice());
     let row = sqlx::query(FULL_RUN_SQL)
@@ -72,14 +114,11 @@ async fn load_in_snapshot(
         Some(reference) => load_referenced_state(tx, reference).await?,
         None => None,
     };
-    Ok(project_run(
-        WorkflowRunSnapshot {
-            header: Some(&header),
-            entries: &entries,
-            state_base: state_base.as_ref(),
-        },
-        successful_steps,
-    )?)
+    Ok(Some(StoredRun {
+        header,
+        entries,
+        state_base,
+    }))
 }
 
 #[derive(Deserialize)]

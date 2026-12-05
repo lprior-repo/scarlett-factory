@@ -616,6 +616,7 @@ dependencies = [
 name = "mastra-pg"
 version = "0.1.0"
 dependencies = [
+ "log",
  "mastra-contracts",
  "serde",
  "serde_json",

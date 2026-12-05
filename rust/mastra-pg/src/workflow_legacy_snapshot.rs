@@ -1,17 +1,20 @@
-use serde_json::{Map, Value};
+use serde_json::Value;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 
-use crate::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence};
+use crate::{
+    workflow_json::{WorkflowJsonError, encode_pg_json},
+    workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
+};
 
 #[derive(Debug, Error)]
 pub enum WorkflowLegacySnapshotError {
     #[error("PostgreSQL legacy workflow snapshot operation failed")]
     Database(#[from] sqlx::Error),
-    #[error("workflow snapshot JSON could not be encoded")]
-    Json(#[from] serde_json::Error),
-    #[error("workflow snapshot keys collide after PostgreSQL normalization: {0}")]
-    NormalizedKeyCollision(String),
+    #[error("workflow snapshot JSON could not be decoded")]
+    Decode(#[from] serde_json::Error),
+    #[error(transparent)]
+    Encode(#[from] WorkflowJsonError),
     #[error(transparent)]
     Fence(#[from] WorkflowWriteFenceError),
 }
@@ -36,7 +39,7 @@ pub async fn persist_workflow_snapshot(
     fence: Option<RunWriteFence<'_>>,
 ) -> Result<bool, WorkflowLegacySnapshotError> {
     let snapshot_type = snapshot_column_type(pool, schema).await?;
-    let snapshot = encode_snapshot(input.snapshot)?;
+    let snapshot = encode_pg_json(input.snapshot)?;
     let table = qualified_table(schema, "mastra_workflow_snapshot");
     let status_guard = input
         .expected_status
@@ -180,55 +183,7 @@ fn qualified_table(schema: &str, table: &str) -> String {
     format!("\"{quoted_schema}\".\"{table}\"")
 }
 
-fn sanitize_json(value: Value) -> Result<Value, WorkflowLegacySnapshotError> {
-    match value {
-        Value::String(text) => Ok(Value::String(text.replace('\0', ""))),
-        Value::Array(values) => values
-            .into_iter()
-            .map(sanitize_json)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array),
-        Value::Object(values) => sanitize_object(values).map(Value::Object),
-        scalar => Ok(scalar),
-    }
-}
-
-fn sanitize_object(
-    values: Map<String, Value>,
-) -> Result<Map<String, Value>, WorkflowLegacySnapshotError> {
-    values
-        .into_iter()
-        .try_fold(Map::new(), |mut repaired, (key, value)| {
-            let repaired_key = key.replace('\0', "");
-            if repaired.contains_key(&repaired_key) {
-                return Err(WorkflowLegacySnapshotError::NormalizedKeyCollision(
-                    repaired_key,
-                ));
-            }
-            repaired.insert(repaired_key, sanitize_json(value)?);
-            Ok(repaired)
-        })
-}
-
-fn encode_snapshot(snapshot: &Value) -> Result<String, WorkflowLegacySnapshotError> {
-    if contains_nul(snapshot) {
-        return Ok(serde_json::to_string(&sanitize_json(snapshot.clone())?)?);
-    }
-    Ok(serde_json::to_string(snapshot)?)
-}
-
-fn contains_nul(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains('\0'),
-        Value::Array(values) => values.iter().any(contains_nul),
-        Value::Object(values) => values
-            .iter()
-            .any(|(key, value)| key.contains('\0') || contains_nul(value)),
-        _ => false,
-    }
-}
-
-fn decode_snapshot(raw: &str) -> Result<Value, serde_json::Error> {
+pub(crate) fn decode_snapshot(raw: &str) -> Result<Value, serde_json::Error> {
     match serde_json::from_str(raw) {
         Ok(snapshot) => Ok(snapshot),
         Err(_) => serde_json::from_str(&repair_surrogate_escapes(raw)),
