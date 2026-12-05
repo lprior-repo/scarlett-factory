@@ -1,13 +1,11 @@
 //! Drain only the interactive stage messages that have no live delivery target.
 
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use sqlx::PgPool;
-use tokio::sync::Notify;
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::sync::{Notify, OnceCell, watch};
 
 use super::Feed;
+use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 
 // The receipt, not merely a similar decision type or key, proves the message came from a human
 // transition. No active binding is the original no-target branch of dispatcher #messageBinding.
@@ -50,38 +48,32 @@ const COMPLETE: &str = "UPDATE factory_deferred_decisions SET status = 'succeede
     completed_at = date_trunc('milliseconds', $3::timestamptz), updated_at = date_trunc('milliseconds', $3)
     WHERE id = $1::uuid AND lease_owner = $2 AND status = 'leased'";
 
-pub(crate) async fn run(pool: &PgPool, feed: &Feed, wake: &Notify) {
-    let owner = loop {
-        match sqlx::query_scalar::<_, String>(
-            "SELECT 'factory-dispatcher:' || gen_random_uuid()::text",
-        )
-        .fetch_one(pool)
-        .await
-        {
-            Ok(owner) => break owner,
-            Err(error) => {
-                eprintln!("Native stage message worker could not start: {error}");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        }
-    };
-    let mut retry = interval(Duration::from_secs(1));
-    retry.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    loop {
-        tokio::select! {
-            _ = wake.notified() => {},
-            _ = retry.tick() => {},
-        }
-        loop {
-            match dispatch_one(pool, &owner).await {
-                Ok(Some(project)) => feed.touch(&project),
-                Ok(None) => break,
-                Err(error) => {
-                    eprintln!("Native stage message dispatch failed: {error}");
-                    break;
-                }
-            }
-        }
+pub(crate) async fn run(
+    pool: &PgPool,
+    feed: &Feed,
+    wake: &Notify,
+    stop: watch::Receiver<bool>,
+) -> u64 {
+    let owner = OnceCell::new();
+    factory_route_dispatch_supervisor::run(wake, stop, || dispatch(pool, feed, &owner)).await
+}
+
+async fn dispatch(
+    pool: &PgPool,
+    feed: &Feed,
+    owner: &OnceCell<String>,
+) -> Result<PumpOutcome, sqlx::Error> {
+    let owner = owner
+        .get_or_try_init(|| {
+            sqlx::query_scalar("SELECT 'factory-dispatcher:' || gen_random_uuid()::text")
+                .fetch_one(pool)
+        })
+        .await?;
+    if let Some(project) = dispatch_one(pool, owner).await? {
+        feed.touch(&project);
+        Ok(PumpOutcome::Settled)
+    } else {
+        Ok(PumpOutcome::Idle(None))
     }
 }
 

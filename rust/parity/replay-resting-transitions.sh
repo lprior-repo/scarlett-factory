@@ -25,10 +25,11 @@ ids=72000000-0000-4000-8000-00000000009
 requests=87000000-0000-4000-8000-00000000009
 path=/web/factory/projects/$project
 port=43896 base=http://127.0.0.1:43896
-pid= watcher=
+pid= watcher= blocker=
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 stop() {
     if [[ -n $watcher ]]; then kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; watcher=; fi
+    if [[ -n $blocker ]]; then kill "$blocker" 2>/dev/null || true; wait "$blocker" 2>/dev/null || true; blocker=; fi
     if [[ -n $pid ]]; then kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; fi
 }
 trap stop EXIT
@@ -81,8 +82,8 @@ start() {
     local mode=$1; shift
     setsid env PORT="$port" RUST_ANYTHING_FALLBACK_JOURNAL="$root/$mode.journal" "$@" >"$root/$mode.log" 2>&1 &
     pid=$!
-    for ((i=0; i<120; i++)); do
-        if curl -fsS --max-time 1 "$base$path/boards" >/dev/null 2>&1; then return; fi
+    for ((i=0; i<300; i++)); do
+        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$pid" 2>/dev/null || break
         sleep .1
     done
@@ -260,4 +261,52 @@ done
 [[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}4'") == pending:0 ]]
 post active-binding 4 501 "$(body queued 6 7 'cannot dismiss a real recipient')"
 stop
-printf 'Resting move wire, ledger, rollback, feed and restart comparisons passed: %s\n' "$root"
+
+# Given that PostgreSQL has paused a real settlement, SIGTERM stops HTTP intake but
+# must allow the transaction to finish once PostgreSQL releases it.
+sql <<SQL
+CREATE FUNCTION parity_pause_stage_settlement() RETURNS trigger LANGUAGE plpgsql AS \$\$
+BEGIN PERFORM pg_advisory_xact_lock(177019325); RETURN NEW; END \$\$;
+CREATE TRIGGER parity_pause_stage_settlement BEFORE UPDATE ON factory_deferred_decisions FOR EACH ROW
+    WHEN (NEW.work_item_id='${ids}1' AND NEW.status='succeeded')
+    EXECUTE FUNCTION parity_pause_stage_settlement();
+UPDATE factory_deferred_decisions SET status='pending', completed_at=NULL WHERE work_item_id='${ids}1';
+SQL
+PGAPPNAME=parity-stage-drain-lock psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 \
+    -c 'SELECT pg_advisory_lock(177019325); SELECT pg_sleep(30)' >"$root/drain-lock.log" 2>&1 &
+blocker=$!
+lock_count() {
+    sql -c "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=0
+      AND objid=177019325 AND objsubid=1 AND granted=$1"
+}
+await_lock() {
+    local granted=$1
+    for ((i=0; i<100; i++)); do
+        [[ $(lock_count "$granted") == 1 ]] && return
+        sleep .03
+    done
+    printf 'Expected stage settlement advisory lock (granted=%s)\n' "$granted" >&2
+    return 1
+}
+await_lock true
+mode=drain
+start "$mode" "$native"
+await_lock false
+kill -TERM -- "-$pid"
+for ((i=0; i<80; i++)); do
+    if ! curl -fsS --max-time .2 "$base/health" >/dev/null 2>&1; then break; fi
+    sleep .03
+done
+if curl -fsS --max-time .2 "$base/health" >/dev/null 2>&1; then
+    printf 'HTTP listener still accepts work after SIGTERM\n' >&2
+    exit 1
+fi
+kill -0 "$pid"
+[[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}1'") == pending:2 ]]
+[[ $(sql -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='parity-stage-drain-lock'") == t ]]
+wait "$blocker" 2>/dev/null || true; blocker=
+wait "$pid"; pid=
+[[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}1'") == succeeded:3 ]]
+[[ ! -s $root/drain.journal ]]
+sql -c 'DROP TRIGGER parity_pause_stage_settlement ON factory_deferred_decisions; DROP FUNCTION parity_pause_stage_settlement()'
+printf 'Resting move wire, ledger, rollback, feed, restart and shutdown-drain comparisons passed: %s\n' "$root"

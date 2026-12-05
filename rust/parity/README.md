@@ -216,6 +216,7 @@ cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
 cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
 cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
 cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
+cp rust/parity/factory-route-dispatch-supervisor.rs rust/app/src/units/factory_route_dispatch_supervisor.rs
 cp rust/parity/factory-stage-message.rs rust/app/src/units/factory_stage_message.rs
 cp rust/parity/factory-starter-counts.rs rust/app/src/units/factory_starter_counts.rs
 cp rust/parity/factory-work-item-create-route.rs rust/app/src/units/factory_work_item_create_route.rs
@@ -385,7 +386,7 @@ With the shipped server's schema initialized and the server stopped, run inside 
 bash rust/parity/replay-resting-transitions.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-Local human moves between allowed resting phases on one custom board can use the native-only server for split, source-less cards without active bindings, subscribers, or phase goals. The replay compares revision checks, request-key replays, same-phase disarming, stage history, audit, rollback, and feed invalidation against the shipped handler. The worker recovers queued stage messages that have no delivery target; decisions with a live recipient still need the original dispatcher. Other transition paths, including cross-board moves and phases that start or stop work, still require the original.
+Local human moves between allowed resting phases on one custom board can use the native-only server for split, source-less cards without active bindings, subscribers, or phase goals. The replay compares revision checks, request-key replays, same-phase disarming, stage history, audit, rollback, and feed invalidation against the shipped handler. The worker recovers queued stage messages that have no delivery target and drains a claimed message on shutdown. Decisions with a live recipient and other transition paths, including cross-board moves and phases that start or stop work, still require the original.
 
 ### Local work-item edits
 

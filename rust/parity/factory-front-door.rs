@@ -20,7 +20,7 @@ use axum::{
 use factory_spa::UiDist;
 use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
 
@@ -174,12 +174,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
+    let (stop, worker_shutdown) = watch::channel(false);
+    let http_shutdown = stop.subscribe();
+    // A signal stops HTTP intake and prevents the worker from taking another claim.
+    let signal = async {
+        shutdown_signal().await;
+        stop.send_replace(true);
+    };
+    tokio::pin!(signal);
     let stage_messages = (native_only
         && native_features
         && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
     .then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
-        tokio::spawn(async move { units::run_stage_messages(&pool, &feed, &wake).await })
+        tokio::spawn(async move {
+            units::run_stage_messages(&pool, &feed, &wake, worker_shutdown).await
+        })
     });
     let app = units::router(
         units::ProjectReads {
@@ -206,21 +216,51 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
         None => app,
     };
-    let serving = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
+        let mut shutdown = http_shutdown;
+        drop(shutdown.wait_for(|stopped| *stopped).await);
+    });
+    let serving = std::future::IntoFuture::into_future(serving);
+    tokio::pin!(serving);
     let result = tokio::select! {
-        served = std::future::IntoFuture::into_future(serving) => served,
-        () = async {
-            shutdown_signal().await;
-            tokio::time::sleep(Duration::from_secs(10)).await;
-        } => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain")),
+        served = &mut serving => served,
+        () = &mut signal => tokio::time::timeout(Duration::from_secs(10), &mut serving)
+            .await
+            .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
-    if let Some(worker) = stage_messages {
-        worker.abort();
-        let _ = worker.await;
-    }
+    stop.send_replace(true);
+    let worker_result = match stage_messages {
+        Some(worker) => drain_stage_messages(worker).await,
+        None => Ok(()),
+    };
     if let original::Original::Comparison(process) = original {
         process.stop();
     }
     result?;
+    worker_result?;
     Ok(())
+}
+
+async fn drain_stage_messages(mut worker: tokio::task::JoinHandle<u64>) -> std::io::Result<()> {
+    match tokio::time::timeout(Duration::from_secs(5), &mut worker).await {
+        Ok(Ok(settled)) => {
+            eprintln!("Native stage-message worker drained; {settled} decisions settled");
+            Ok(())
+        }
+        Ok(Err(error)) => Err(std::io::Error::other(error)),
+        Err(_) => {
+            worker.abort();
+            // A claim and settlement share a transaction. Dropping it before commit
+            // rolls back the interrupted attempt; the durable message is still recoverable.
+            if let Err(error) = worker.await
+                && !error.is_cancelled()
+            {
+                return Err(std::io::Error::other(error));
+            }
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "native stage-message worker did not drain",
+            ))
+        }
+    }
 }
