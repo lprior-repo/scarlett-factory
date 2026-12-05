@@ -65,6 +65,11 @@ run_inner() {
     SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       node "$ROOT/factory-catalog-authenticated-original.mjs" "$APP/node_modules" 4127
+    if [[ -n $PROBE ]]; then
+      SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
+        "$PROBE" --exact units::factory_catalog_custom_reads::tests::matches_original_custom_provider_settings \
+        --ignored >&2
+    fi
     return
   fi
 
@@ -83,9 +88,15 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated]}
+  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY]]}
   MODE=${2:-}
   [[ -z $MODE || $MODE == --authenticated ]] || { echo "Unknown mode: $MODE" >&2; exit 2; }
+  PROBE=''
+  if [[ -n ${3:-} ]]; then
+    [[ $MODE == --authenticated ]] || { echo "Test probe requires --authenticated" >&2; exit 2; }
+    PROBE=$(realpath -e -- "$3")
+    [[ -f $PROBE && -x $PROBE ]] || { echo "Probe is not an executable: $PROBE" >&2; exit 2; }
+  fi
   APP=$(realpath -e -- "$app")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   for file in "$APP"/.env*; do
@@ -107,6 +118,6 @@ else
     --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
-    --setenv MODE "$MODE" \
+    --setenv MODE "$MODE" --setenv PROBE "$PROBE" \
     /bin/bash "$ROOT/run-factory-models-http-oracle.sh" --inner
 fi

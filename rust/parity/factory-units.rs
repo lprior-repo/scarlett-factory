@@ -48,6 +48,9 @@ mod factory_card_activity_read;
 mod factory_card_decisions;
 #[path = "factory-card-search.rs"]
 mod factory_card_search;
+#[cfg(test)]
+#[path = "factory-catalog-custom-reads.rs"]
+mod factory_catalog_custom_reads;
 #[path = "factory-decision-actions.rs"]
 mod factory_decision_actions;
 #[path = "factory-decision-attention.rs"]
