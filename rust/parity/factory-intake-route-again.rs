@@ -122,8 +122,13 @@ async fn check(
     let Some(source) = Source::from_arrival(arrival.value()) else {
         return Ok(None);
     };
-    if source.owned(&mut *pool.acquire().await?, project).await? {
-        return Ok(None);
+    match source
+        .ownership(&mut *pool.acquire().await?, project)
+        .await?
+    {
+        SourceOwnership::Unlinked => {}
+        SourceOwnership::JiraAlias if retains_jira_alias(arrival.value()) => {}
+        SourceOwnership::JiraAlias | SourceOwnership::Linked => return Ok(None),
     }
     enqueue(pool, project, id, arrival.value()).await?;
     wake.0.notify_one();
@@ -223,6 +228,18 @@ pub(super) async fn resolve(
     Ok(Some(Resolution::NotRouted(no_match_reason(&checked))))
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum SourceOwnership {
+    Unlinked,
+    JiraAlias,
+    Linked,
+}
+
+pub(super) fn retains_jira_alias(arrival: &Value) -> bool {
+    // An open event can reopen a closed source. That provider write is not a receipt-only action.
+    arrival["metadata"]["state"].as_str() != Some("open")
+}
+
 pub(super) struct Source<'a> {
     integration: &'static str,
     kind: &'static str,
@@ -233,8 +250,7 @@ impl<'a> Source<'a> {
     pub(super) fn from_arrival(arrival: &'a Value) -> Option<Self> {
         let source = arrival["source"].as_str()?;
         let (integration, kind) = source_type(source);
-        // PR provenance, issue aliases, explicit placement, and linked-card reconciliation
-        // need their own execution paths; they are not ordinary first-time origin filing.
+        // Pull-request provenance, Linear aliases, and explicit placement have separate effects.
         if kind == "pull-request"
             || arrival["skipRules"] == true
             || arrival.get("attachTo").is_some()
@@ -250,15 +266,34 @@ impl<'a> Source<'a> {
         })
     }
 
-    pub(super) async fn owned(
+    pub(super) async fn ownership(
         &self,
         connection: &mut PgConnection,
         project: &str,
-    ) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM factory_work_item_sources
-             WHERE org_id = $1 AND factory_project_id = $2
-               AND source_key = $3 || ':' || $4 || ':' || $5)",
+    ) -> Result<SourceOwnership, sqlx::Error> {
+        // Lookup uses the stored key, but the original compares against the projected *origin*.
+        // With a different integration id it returns without filing or resolving the arrival.
+        let alias: Option<bool> = sqlx::query_scalar(
+            "SELECT CASE WHEN count(*) > 0 THEN count(*) = 1 AND bool_and(
+                CASE WHEN $3 = 'jira' AND $4 = 'issue' AND s.provider = $3
+                    AND s.source_type = $4 AND s.external_id = $4 || ':' || $5
+                    AND s.role IS DISTINCT FROM 'attached' AND s.integration_id <> $3
+                    AND coalesce(s.workspace_id, '') = ''
+                THEN EXISTS (
+                    SELECT FROM factory_board_items b JOIN factory_work_items w
+                      ON w.id::text = b.work_item_id AND w.org_id = b.org_id
+                     AND w.factory_project_id = b.factory_project_id
+                    WHERE b.org_id = s.org_id AND b.factory_project_id = s.factory_project_id
+                      AND b.work_item_id = s.work_item_id
+                ) AND NOT EXISTS (
+                    SELECT FROM factory_work_item_sources other WHERE other.work_item_id = s.work_item_id
+                      AND other.role IS DISTINCT FROM 'attached'
+                      AND (other.created_at, other.id) < (s.created_at, s.id)
+                )
+                ELSE false END)
+            END FROM factory_work_item_sources s
+            WHERE s.org_id = $1 AND s.factory_project_id = $2
+              AND s.source_key = $3 || ':' || $4 || ':' || $5",
         )
         .bind(LOCAL)
         .bind(project)
@@ -266,7 +301,12 @@ impl<'a> Source<'a> {
         .bind(self.kind)
         .bind(self.key)
         .fetch_one(connection)
-        .await
+        .await?;
+        Ok(match alias {
+            None => SourceOwnership::Unlinked,
+            Some(true) => SourceOwnership::JiraAlias,
+            Some(false) => SourceOwnership::Linked,
+        })
     }
 
     pub(super) async fn lock(

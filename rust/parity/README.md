@@ -381,7 +381,9 @@ bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab"
 bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab" "$candidate"
 ```
 
-The second command uses the original to initialize the schema, then runs the Rust candidate without Node on its `PATH`. Both replays verify that a receipt survives restart and uses the current rule: disabling the rule leaves the arrival unresolved, while two accepted requests for a fresh Jira arrival file one card through two resting phases, with one move audit and one transition history. Both also check that the hold fixture is removed. The native path is limited to fresh, standalone sources routed between resting phases outside pull-request review. Working phases, existing cards, and nonlocal authorization still require the original.
+The second command uses the original to initialize the schema, then runs the Rust candidate without Node on its `PATH`. Both replays verify that a receipt survives restart and uses the current rule: disabling the rule leaves a fresh arrival unresolved, while two accepted requests for a new Jira arrival file one card through two resting phases, with one move audit and one transition history.
+
+For an existing Jira origin whose stored key matches but whose integration id differs, both replays check three card locations: the proposed phase, another phase on that board, and another board. All three requests queue successfully without changing the card, provider facts, or unresolved arrivals. Working-phase filing, open events that can reopen the provider source, other existing-card reconciliation, and nonlocal authorization still require the original.
 
 ### Factory intake order
 

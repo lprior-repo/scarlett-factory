@@ -9,7 +9,9 @@ use tokio::sync::{OnceCell, watch};
 use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_order_routes::OrderError;
-use super::factory_intake_route_again::{LOCAL, Resolution, Source, Wake, resolve};
+use super::factory_intake_route_again::{
+    LOCAL, Resolution, Source, SourceOwnership, Wake, resolve, retains_jira_alias,
+};
 use super::factory_intake_route_again_arrival::normalize;
 use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{self as queue, DISPATCHER, Receipt};
@@ -82,14 +84,22 @@ async fn settle(
     // Claims and all card/history writes are database-only and share one transaction.
     // Serialize the source, including when no row exists yet.
     source.lock(&mut tx, project).await?;
-    let owned = exists && source.owned(&mut tx, project).await?;
-    if owned && !same_filing(&mut tx, receipt, arrival).await? {
-        return Ok(false);
-    }
-    if !owned && matches!(&resolution, Some(Resolution::Placed(site)) if !site.cold) {
-        // This receipt still belongs to Factory. Do not claim or report success on a phase
-        // transition whose controller cannot be run by the native process.
-        return Ok(false);
+    let ownership = if exists {
+        source.ownership(&mut tx, project).await?
+    } else {
+        SourceOwnership::Unlinked
+    };
+    match ownership {
+        SourceOwnership::JiraAlias if !retains_jira_alias(arrival) => return Ok(false),
+        SourceOwnership::Linked if !same_filing(&mut tx, receipt, arrival).await? => {
+            return Ok(false);
+        }
+        SourceOwnership::Unlinked if matches!(&resolution, Some(Resolution::Placed(site)) if !site.cold) =>
+        {
+            // Leave a controller phase to Factory rather than claiming or reporting success.
+            return Ok(false);
+        }
+        _ => {}
     }
     let now = Utc::now().trunc_subsecs(3);
     if !queue::claim(&mut tx, receipt, owner, now).await? {
@@ -97,7 +107,10 @@ async fn settle(
     }
     let mut movement = None;
     match resolution {
-        _ if owned => queue::resolve_source(&mut tx, project, source.key, now).await?,
+        _ if ownership == SourceOwnership::Linked => {
+            queue::resolve_source(&mut tx, project, source.key, now).await?;
+        }
+        _ if ownership == SourceOwnership::JiraAlias => {}
         None => {}
         Some(Resolution::NotRouted(reason)) => {
             queue::record_history(&mut tx, receipt, arrival, Err(&reason), now).await?;
