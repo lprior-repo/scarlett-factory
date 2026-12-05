@@ -225,6 +225,9 @@ mod factory_skill_yaml;
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
+#[cfg(test)]
+#[path = "factory-tenant-model-fallback.rs"]
+mod factory_tenant_model_fallback;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]
