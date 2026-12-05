@@ -12,6 +12,7 @@ const SUCCESS_URL: &str = "http://127.0.0.1:43932/success";
 const EDITED_URL: &str = "http://127.0.0.1:43932/cas";
 const FAILURE_URL: &str = "http://127.0.0.1:43932/json-error";
 const SECTION: &str = "//*[@aria-label='Custom endpoints']";
+const BUILT_IN_SECTION: &str = "//*[@aria-label='Built-in providers']";
 const DIALOG: &str = "//dialog[@aria-labelledby='custom-endpoint-title' and @open]";
 
 fn provider(http: &Client, base: &str, scope: &str) -> Res<Option<Value>> {
@@ -39,6 +40,16 @@ fn row() -> String {
 fn open_scope(s: &Session<'_>, label: &str) -> Res<()> {
     s.click(&button(label))?;
     s.find(SECTION)?;
+    Ok(())
+}
+
+fn assert_disconnected_builtins(s: &Session<'_>) -> Res<()> {
+    s.find(&format!(
+        "{BUILT_IN_SECTION}/p[normalize-space(.)='No built-in providers connected.']"
+    ))?;
+    if s.count(&format!("{BUILT_IN_SECTION}//li"))? != 0 {
+        return Err("disconnected providers or custom endpoints appeared as built-ins".into());
+    }
     Ok(())
 }
 
@@ -225,9 +236,12 @@ pub(super) fn verify_providers(
     s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
     super::verify_wasm(http, s, base)?;
     s.find("//h1[@id='settings-models']")?;
+    assert_disconnected_builtins(s)?;
     make_success_provider(s, http, base)?;
     edit_preserves_secrets(s, http, base)?;
+    assert_disconnected_builtins(s)?;
     open_scope(s, "Personal defaults")?;
+    assert_disconnected_builtins(s)?;
     let model = make_failure_provider(s, http, base)?;
     saved_failure_check(s, http, base)?;
     remove_provider(s, http, base, "user", "org")?;
@@ -236,6 +250,7 @@ pub(super) fn verify_providers(
         || Ok((s.count(&model)? == 0).then_some(())),
     )?;
     open_scope(s, "Factory defaults")?;
+    assert_disconnected_builtins(s)?;
     remove_provider(s, http, base, "org", "user")?;
     let errors = s.browser_errors()?;
     if !errors.is_empty() {

@@ -264,6 +264,7 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub integrations: &'static [&'static str],
     pub native_features: bool,
+    pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_board_deletes: bool,

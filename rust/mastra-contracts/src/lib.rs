@@ -9,6 +9,7 @@ pub mod factory;
 pub mod gitlab_token_type;
 pub mod model_selection;
 pub mod pg_observability;
+pub mod provider_capability;
 pub mod provider_model_id;
 pub mod reasoning_identity;
 pub mod vector_filter;

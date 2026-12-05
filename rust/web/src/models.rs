@@ -8,8 +8,10 @@ use crate::{
     api::{self, ApiError},
 };
 
+mod builtin_providers;
 mod pack_editor;
 mod providers;
+use builtin_providers::{BuiltInProviders, ProvidersConfig};
 use pack_editor::PackEditor;
 use providers::CustomProviders;
 
@@ -158,14 +160,6 @@ impl PackSet {
             default_model_pack_id: Some(id.to_owned()),
         }
     }
-}
-
-/// `GET /web/config/providers`; `orgKeyAdmin` is absent for administrators and `false` otherwise.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProvidersConfig {
-    #[serde(default)]
-    org_key_admin: Option<bool>,
 }
 
 const PROVIDERS_PATH: &str = "/web/config/providers";
@@ -339,6 +333,9 @@ fn FactoryModels(project_id: String, pending: Signal<bool>) -> Element {
     rsx! {
         {form}
         if let Some(writable) = writable {
+            if let Some(Ok(config)) = access.read().as_ref() {
+                BuiltInProviders { providers: config.providers.clone(), personal: false }
+            }
             CustomProviders { personal: false, writable, pending, on_catalog_change: move |()| catalog.restart() }
         }
     }
@@ -348,6 +345,7 @@ fn FactoryModels(project_id: String, pending: Signal<bool>) -> Element {
 fn PersonalModels(pending: Signal<bool>) -> Element {
     let mut defaults = use_resource(|| api::get::<PackSet>(PERSONAL_DEFAULTS));
     let mut available = use_resource(|| api::get::<ModelCatalog>(PERSONAL_CATALOG));
+    let providers = use_resource(|| api::get::<ProvidersConfig>(PROVIDERS_PATH));
     let catalog = available.read();
     let form = match &*defaults.read() {
         Some(Ok(packs)) => rsx! {
@@ -369,6 +367,11 @@ fn PersonalModels(pending: Signal<bool>) -> Element {
     };
     rsx! {
         {form}
+        match &*providers.read() {
+            Some(Ok(config)) => rsx! { BuiltInProviders { providers: config.providers.clone(), personal: true } },
+            Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+            None => rsx! { p { role: "status", "Loading providers…" } },
+        }
         CustomProviders { personal: true, writable: true, pending, on_catalog_change: move |()| available.restart() }
     }
 }

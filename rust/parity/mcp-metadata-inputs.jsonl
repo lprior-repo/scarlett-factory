@@ -6,3 +6,5 @@
 {"name":"mcp-metadata-null-origin","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"null"}}
 {"name":"mcp-metadata-ignores-bearer","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Authorization":"Bearer synthetic-fixture-token"}}
 {"name":"mcp-metadata-head","method":"HEAD","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid"}}
+{"name":"mcp-feature-enabled","method":"GET","path":"/web/config/features"}
+{"name":"mcp-feature-query","method":"GET","path":"/web/config/features?unused=1"}

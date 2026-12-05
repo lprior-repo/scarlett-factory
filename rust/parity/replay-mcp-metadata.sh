@@ -48,6 +48,8 @@ replay() {
     jq -e --arg resource "$resource" --arg issuer "$issuer" '. == {resource:$resource,
         authorization_servers:[$issuer], bearer_methods_supported:["header"], resource_name:"Mastra Factory"}' \
         "$root/$profile/rust/app-cases/http/mcp-metadata-default-request.body" >/dev/null
+    jq -e '. == {knowledge:false,mcp:true}' \
+        "$root/$profile/rust/app-cases/http/mcp-feature-enabled.body" >/dev/null
     # When the same requests hit Rust with the SPA enabled, metadata is still served by the API.
     # Then every recorded response must match with no original processes or fallback requests.
     local report=$root/$profile-native.json
@@ -56,7 +58,7 @@ replay() {
         jq '{total,passed,fallback,failures}' "$report" >&2; return 1
     fi
     jq -e --argjson n "$count" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
-    printf 'PASS: MCP metadata (%s), %s/%s exact native responses with zero fallback\n' "$profile" "$count" "$count"
+    printf 'PASS: MCP metadata and feature flag (%s), %s/%s exact native responses with zero fallback\n' "$profile" "$count" "$count"
 }
 
 replay explicit https://factory.example.invalid/base/mcp 'MASTRACODE_PUBLIC_URL=https://factory.example.invalid/base///'
@@ -89,9 +91,13 @@ delegates() {
 start disabled
 [[ $(status "$base/") == 200 ]]; cmp "$root/ui/index.html" "$response"
 delegates -H 'Accept: text/html' "$base$route"
+[[ $(status "$base/web/config/features") == 200 ]]
+jq -e '. == {knowledge:false,mcp:false}' "$response" >/dev/null
 stop
 start blank 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=   '
 delegates "$base$route"
+[[ $(status "$base/web/config/features") == 200 ]]
+jq -e '. == {knowledge:false,mcp:false}' "$response" >/dev/null
 stop
 start guarded "$issuer_env"
 [[ $(status "$base$route") == 200 ]]
@@ -102,12 +108,15 @@ delegates -H 'Accept: text/html' "$base$route/"
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.local" )
 dotenv=$lab/.env.local
 delegates "$base$route"
+delegates "$base/web/config/features"
 rm -- "$dotenv"; dotenv=
 delegates "$base$route"
+delegates "$base/web/config/features"
 stop
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.development" )
 dotenv=$lab/.env.development
 start initial-dotenv "$issuer_env"
 delegates "$base$route"
+delegates "$base/web/config/features"
 stop
-printf 'PASS: disabled, blank issuer, other methods and paths, and startup/runtime dotenv delegation\n'
+printf 'PASS: disabled and blank issuer, other metadata methods and paths, and startup/runtime dotenv delegation\n'
