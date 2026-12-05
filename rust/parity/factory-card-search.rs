@@ -288,10 +288,14 @@ impl CardSearch {
 
     /// Whether the card answers every term. `card` is the projected card body, read in place.
     pub(super) fn matches(&self, card: &Value) -> bool {
+        self.matches_with_closing_sources(card, &[])
+    }
+
+    pub(super) fn matches_with_closing_sources(&self, card: &Value, closing: &[&Value]) -> bool {
         if self.terms.is_empty() {
             return true;
         }
-        let searchable = Searchable::of(card);
+        let searchable = Searchable::of(card, closing);
         self.terms.iter().all(|term| searchable.matches_term(term))
     }
 }
@@ -335,16 +339,17 @@ fn work_number(card: &Value) -> Option<f64> {
 }
 
 impl Searchable {
-    fn of(card: &Value) -> Self {
+    fn of(card: &Value, closing: &[&Value]) -> Self {
         let work = card.get("workItem");
         let external = card.get("externalSource");
         let sources = work
             .and_then(|work| work.get("sources"))
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        let sources = sources.iter().chain(closing.iter().copied());
         let source_field = |field: &'static str| {
             sources
-                .iter()
+                .clone()
                 .map(move |source| source.get(field).and_then(Value::as_str))
         };
         let work_string = |field: &'static str| {
@@ -381,7 +386,7 @@ impl Searchable {
             .into_iter()
             .flat_map(|sessions| sessions.values())
             .map(|session| session.get("branch").and_then(Value::as_str));
-        let head_branches = sources.iter().map(|source| {
+        let head_branches = sources.clone().map(|source| {
             source
                 .get("metadata")
                 .and_then(|metadata| metadata.get("headBranch"))

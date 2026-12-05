@@ -8,8 +8,10 @@ use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use super::factory_board_phase_related::RelationIndex;
 use super::factory_board_reads::{self, BoardRead};
 use super::factory_boards::valid_board_key;
+use super::factory_card_search::CardSearch;
 use super::factory_http_snapshot;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
@@ -49,6 +51,7 @@ struct View<'a> {
     limit: usize,
     windows: HashMap<&'a str, usize>,
     item: Option<&'a str>,
+    search: Option<&'a str>,
     cards: bool,
     delegate: bool,
 }
@@ -122,7 +125,7 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut item = None;
     let mut windows = Vec::new();
     let mut unsupported = false;
-    let mut q_seen = false;
+    let mut q = None;
     let mut cards_seen = false;
     for (key, value) in query {
         let key = key.as_ref();
@@ -157,12 +160,11 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
                 continue;
             }
             "q" => {
-                if !q_seen {
-                    if value.encode_utf16().take(201).count() > 200 {
+                if q.is_none() {
+                    if value.chars().take(201).count() > 200 {
                         return None;
                     }
-                    q_seen = true;
-                    unsupported = true;
+                    q = Some(value);
                 }
                 continue;
             }
@@ -202,6 +204,7 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         limit: phase_limit(limit),
         windows,
         item,
+        search: q,
         cards: cards_seen,
         delegate: unsupported,
     })
@@ -265,6 +268,30 @@ fn snapshot(
             (card["board"].as_str().unwrap_or("work") == board).then_some(index)
         })
         .collect::<Vec<_>>();
+    let search = view
+        .search
+        .filter(|query| !query.chars().all(is_whitespace))
+        .map(CardSearch::new);
+    let relations =
+        (!board_indices.is_empty()).then(|| RelationIndex::new(cards, search.is_some()));
+    let matched;
+    let matching_indices = if let Some(search) = search {
+        matched = board_indices
+            .iter()
+            .copied()
+            .filter(|index| {
+                let card = &cards[*index];
+                let sources = relations
+                    .as_ref()
+                    .zip(card["id"].as_str())
+                    .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
+                search.matches_with_closing_sources(card, sources)
+            })
+            .collect::<Vec<_>>();
+        &matched
+    } else {
+        &board_indices
+    };
     let item = view.item.and_then(|id| {
         board_indices
             .iter()
@@ -284,7 +311,7 @@ fn snapshot(
     for (phase_index, phase) in phases.iter().enumerate() {
         let entries = phase_entries(
             cards,
-            &board_indices,
+            matching_indices,
             phases,
             phase_index,
             view.sort,
@@ -322,13 +349,15 @@ fn snapshot(
         item["places"] = Value::Array(places);
         body.insert("item".into(), item);
     }
-    let (related, related_total) =
-        super::factory_board_phase_related::related_cards(cards, &listed, view.limit);
+    let (related, related_total) = relations.map_or_else(
+        || (Vec::new(), 0),
+        |relations| relations.related_cards(&listed, view.limit),
+    );
     let related_stamps = related.iter().map(|&index| stamp(index)).collect();
     body.insert("related".into(), Value::Array(related_stamps));
     body.insert("relatedTotal".into(), json!(related_total));
     body.insert("boardTotal".into(), json!(board_indices.len()));
-    body.insert("matchingTotal".into(), json!(board_indices.len()));
+    body.insert("matchingTotal".into(), json!(matching_indices.len()));
     let mut names = String::new();
     factory_http_snapshot::write_js_object(&body, &mut names);
     if !view.cards {
@@ -444,4 +473,35 @@ fn array_index(key: &str) -> Option<u32> {
     }
     let value = key.parse::<u32>().ok()?;
     (value != u32::MAX && value.to_string() == key).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query<'a>(pairs: &'a [(&'a str, &'a str)]) -> Vec<(Cow<'a, str>, Cow<'a, str>)> {
+        pairs
+            .iter()
+            .map(|(key, value)| (Cow::Borrowed(*key), Cow::Borrowed(*value)))
+            .collect()
+    }
+
+    #[test]
+    fn search_uses_first_q_and_keeps_unsupported_filter_delegated() {
+        let pairs = query(&[("q", "first"), ("q", "ignored"), ("source", "manual")]);
+        let view = parse_view(&pairs);
+        let Some(view) = view else {
+            panic!("valid search query was rejected");
+        };
+        assert_eq!(view.search, Some("first"));
+        assert!(view.delegate);
+    }
+
+    #[test]
+    fn search_limit_matches_schema_code_point_length() {
+        let accepted = "😀".repeat(200);
+        let rejected = "😀".repeat(201);
+        assert!(parse_view(&query(&[("q", &accepted)])).is_some());
+        assert!(parse_view(&query(&[("q", &rejected)])).is_none());
+    }
 }

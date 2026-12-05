@@ -1,6 +1,7 @@
 -- Synthetic-only fixture for the board phases parity oracle. Run only in the disposable parity DB.
 BEGIN;
 DELETE FROM factory_board_items WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
+DELETE FROM factory_work_item_sources WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
 DELETE FROM factory_work_items WHERE factory_project_id = 'e3300000-0000-4000-8000-000000000001';
 DELETE FROM factory_board_phases WHERE org_id = 'local' AND factory_project_id = 'e3300000-0000-4000-8000-000000000001' AND board_key = 'oracle';
 DELETE FROM factory_boards WHERE org_id = 'local' AND factory_project_id = 'e3300000-0000-4000-8000-000000000001' AND board_key = 'oracle';
@@ -34,6 +35,18 @@ VALUES
   '[{"stage":"doing","enteredAt":"2026-02-02T00:00:03.000Z","by":"local"}]', '{}', 'local', '2026-02-01T00:00:03Z', '2026-02-02T00:00:03Z', NULL),
  ('e3320000-0000-4000-8000-000000000004', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000004', 'oracle', '["done"]',
   '[{"stage":"done","enteredAt":"2026-02-02T00:00:04.000Z","by":"oracle-user"}]', '{}', 'local', '2026-02-01T00:00:04Z', '2026-02-02T00:00:04Z', NULL),
- ('e3320000-0000-4000-8000-000000000005', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000005', NULL, '[]',
+ ('e3320000-0000-4000-8000-000000000005', 'local', 'e3300000-0000-4000-8000-000000000001', 'e3310000-0000-4000-8000-000000000005', 'work', '[]',
   '[]', '{}', 'local', '2026-02-01T00:00:05Z', '2026-02-01T00:00:05Z', 'e3320000-0000-4000-8000-000000000002');
+INSERT INTO factory_work_item_sources (
+    id, org_id, factory_project_id, work_item_id, provider, integration_id, source_type,
+    external_id, source_key, key, url, labels, metadata, role, created_at, updated_at
+)
+VALUES (
+    'e3330000-0000-4000-8000-000000000001', 'local', 'e3300000-0000-4000-8000-000000000001',
+    'e3310000-0000-4000-8000-000000000005', 'github', 'github', 'pull-request',
+    'pull-request:fixture/board#42', 'fixture/board#42', 'fixture/board#42',
+    'https://github.com/fixture/board/pull/42', '[]',
+    '{"closesWorkItemIds":["e3320000-0000-4000-8000-000000000002","e3320000-0000-4000-8000-000000000002","e3320000-0000-4000-8000-000000000005","missing"]}',
+    'attached', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z'
+);
 COMMIT;

@@ -13,3 +13,12 @@
 {"name":"phase-invalid-cards-option","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?cards=false"}
 {"name":"phase-cards-true-adds-versioned-bodies","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?cards=true"}
 {"name":"phase-invalid-project-precedes-invalid-query","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000099/boards/oracle/phases?sort=earliest"}
+{"name":"phase-search-case-insensitive-all-terms","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=SYNTHETIC%20todo&limit=1"}
+{"name":"phase-search-empty-matches-every-card","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=%20%20"}
+{"name":"phase-search-no-matches-before-counts","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=missing-term"}
+{"name":"phase-search-combines-sort-window-item-and-bodies","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=synthetic%20multi-stage&sort=created-oldest&window=todo%3A1&item=e3320000-0000-4000-8000-000000000001&cards=true"}
+{"name":"phase-search-repeated-q-uses-first-value","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=synthetic%20multi-stage&q=missing-term"}
+{"name":"phase-search-item-outside-results-still-included","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=todo&item=e3320000-0000-4000-8000-000000000001&cards=true"}
+{"name":"phase-search-combines-issue-title-and-linked-pull-key","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=todo%20fixture%2Fboard%2342&cards=true"}
+{"name":"phase-search-by-linked-pull-url-across-boards","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=https%3A%2F%2Fgithub.com%2Ffixture%2Fboard%2Fpull%2F42"}
+{"name":"phase-search-does-not-share-pull-terms-with-unrelated-cards","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=done%20fixture%2Fboard%2342"}

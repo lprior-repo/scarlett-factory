@@ -59,6 +59,50 @@ curl -fsS --max-time 5 "$base?sort=created-newest&limit=1" >"$recording/newest.j
 jq -e '.phases[0].cards[0].id == "e3320000-0000-4000-8000-000000000002" and .phases[1].cards[0].id == "e3320000-0000-4000-8000-000000000003"' "$recording/newest.json"
 curl -fsS --max-time 5 "$base?sort=recent-mine&limit=1" >"$recording/recent-mine.json"
 jq -e '.phases[0].cards[0].id == "e3320000-0000-4000-8000-000000000001"' "$recording/recent-mine.json"
+curl -fsS --max-time 5 "$base?q=SYNTHETIC%20todo&limit=1" >"$recording/search-terms.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4 and .phases[0].cards[0].id == "e3320000-0000-4000-8000-000000000002"' "$recording/search-terms.json"
+curl -fsS --max-time 5 "$base?q=%20%20" >"$recording/search-blank.json"
+diff -u <(jq -S . "$recording/default.json") <(jq -S . "$recording/search-blank.json")
+curl -fsS --max-time 5 "$base?q=missing-term" >"$recording/search-empty.json"
+jq -e '[.phases[].total] == [0,0,0] and .matchingTotal == 0 and .boardTotal == 4 and .related == [] and .relatedTotal == 0' "$recording/search-empty.json"
+curl -fsS --max-time 5 "$base?q=synthetic%20multi-stage&sort=created-oldest&window=todo%3A1&item=e3320000-0000-4000-8000-000000000001&cards=true" >"$recording/search-view.json"
+jq -e '[.phases[].total] == [1,1,0] and [.phases[].cards | length] == [1,1,0] and .matchingTotal == 1 and .item.places == [{"phase":"todo","position":0},{"phase":"doing","position":0}] and .workItems[0].id == "e3320000-0000-4000-8000-000000000001"' "$recording/search-view.json"
+curl -fsS --max-time 5 "$base?q=synthetic%20todo&q=missing-term&limit=1" >"$recording/search-repeated.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-repeated.json"
+curl -fsS --max-time 5 "$base?q=synthetic%20todo&source=manual" >"$recording/search-unsupported-filter.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-unsupported-filter.json"
+curl -fsS --max-time 5 "$base?q=todo%20fixture%2Fboard%2342&cards=true" >"$recording/search-linked-title.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .workItems[0].id == "e3320000-0000-4000-8000-000000000002" and .workItems[0].workItem.sources == [] and [.related[].id] == ["e3320000-0000-4000-8000-000000000005"]' "$recording/search-linked-title.json"
+curl -fsS --max-time 5 "$base?q=https%3A%2F%2Fgithub.com%2Ffixture%2Fboard%2Fpull%2F42" >"$recording/search-linked-url.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-linked-url.json"
+curl -fsS --max-time 5 "$base?q=done%20fixture%2Fboard%2342" >"$recording/search-linked-unrelated.json"
+jq -e '.matchingTotal == 0' "$recording/search-linked-unrelated.json"
+q_100=$(printf '😀%.0s' {1..100})
+q_101=$(printf '😀%.0s' {1..101})
+q_200=$(printf '😀%.0s' {1..200})
+q_201=$(printf '😀%.0s' {1..201})
+ascii_200=$(printf '%200s' '' | tr ' ' x)
+ascii_201=$(printf '%201s' '' | tr ' ' x)
+record_search_input() {
+  local name=$1 query=$2 encoded path
+  encoded=$(printf '%s' "$query" | jq -sRr @uri)
+  path="${base#http://127.0.0.1:4128}?q=$encoded"
+  jq -nc --arg name "$name" --arg path "$path" '{name:$name,method:"GET",path:$path}' >>"$recording/dynamic-inputs.jsonl"
+}
+for query in "$q_100" "$q_101" "$q_200" "$ascii_200"; do
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "q=$query" "$base")
+  [[ $status == 200 ]] || { echo "200-or-less-code-point q returned $status, expected 200" >&2; exit 1; }
+done
+record_search_input phase-search-100-astral-code-points "$q_100"
+record_search_input phase-search-101-astral-code-points "$q_101"
+record_search_input phase-search-200-astral-code-points "$q_200"
+record_search_input phase-search-200-ascii-code-points "$ascii_200"
+for query in "$q_201" "$ascii_201"; do
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "q=$query" "$base")
+  [[ $status == 400 ]] || { echo "over-limit q returned $status, expected 400" >&2; exit 1; }
+done
+record_search_input phase-search-201-astral-code-points "$q_201"
+record_search_input phase-search-201-ascii-code-points "$ascii_201"
 etag=$(curl -sS -D - -o /dev/null "$base" | awk 'BEGIN{IGNORECASE=1} /^ETag:/ {sub("\\r$", ""); print $2}')
 [[ -n $etag ]] || { echo 'Original did not return an ETag.' >&2; exit 1; }
 body_etag=$(curl -sS -D - -o "$recording/cards.json" "$base?cards=true" | awk 'BEGIN{IGNORECASE=1} /^ETag:/ {sub("\\r$", ""); print $2}')
@@ -79,6 +123,20 @@ status=$(curl -sS -o "$recording/sort-changed.json" -w '%{http_code}' -H "If-Non
 [[ $status == 200 ]] || { echo "different-view If-None-Match returned $status, expected 200" >&2; exit 1; }
 changed_etag=$(curl -sS -D - -o /dev/null -H "If-None-Match: $etag" "$base?sort=created-oldest" | awk 'BEGIN{IGNORECASE=1} /^ETag:/ {sub("\\r$", ""); print $2}')
 [[ -n $changed_etag && $changed_etag != "$etag" ]] || { echo 'ETag was not bound to the query view.' >&2; exit 1; }
+search_etag=$(curl -sS -D - -o /dev/null "$base?q=synthetic%20todo" | awk 'BEGIN{IGNORECASE=1} /^ETag:/ {sub("\\r$", ""); print $2}')
+[[ -n $search_etag && $search_etag != "$etag" ]] || { echo 'ETag was not bound to the search view.' >&2; exit 1; }
+status=$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$base?q=synthetic%20todo")
+[[ $status == 200 ]] || { echo "different search If-None-Match returned $status, expected 200" >&2; exit 1; }
+status=$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $search_etag" "$base?q=synthetic%20todo")
+[[ $status == 304 ]] || { echo "same search If-None-Match returned $status, expected 304" >&2; exit 1; }
+for variant in search-same-304 search-different-200; do
+  conditional_etag=$search_etag
+  [[ $variant != search-different-200 ]] || conditional_etag=$etag
+  jq -nc --arg name "phase-$variant-etag" --arg etag "$conditional_etag" \
+    --arg path "${base#http://127.0.0.1:4128}?q=synthetic%20todo" \
+    '{name:$name,method:"GET",path:$path,headers:{"If-None-Match":$etag}}' \
+    >>"$recording/dynamic-inputs.jsonl"
+done
 for path in '?sort=earliest' '?window=todo%3A0' '?item=not-a-uuid' '?cards=false'; do
   status=$(curl -sS -o /dev/null -w '%{http_code}' "$base$path")
   [[ $status == 400 ]] || { echo "invalid phase query $path returned $status, expected 400" >&2; exit 1; }
@@ -92,5 +150,5 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-jq -e '.passed == 18 and .total == 18 and .fallback.names == []' "$recording/replay.json"
-printf 'PASS: 18 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+[[ $(jq -e '.passed == 35 and .total == 35 and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: 35 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
