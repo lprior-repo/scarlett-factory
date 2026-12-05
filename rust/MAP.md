@@ -60,6 +60,10 @@ Use the Scarlett obligation check alongside the shipped Factory registration inv
 
 [`workflow_journal`](mastra-contracts/src/workflow_journal.rs) reconstructs the JSON state of an ordered run journal at its latest, historical, or draft version. It reports the referenced parent version but does not fetch its state from storage. [`workflow_steps`](mastra-contracts/src/workflow_steps.rs) rebuilds the latest step results in first-write order with later patches. [`workflow_checkpoint`](mastra-contracts/src/workflow_checkpoint.rs) tracks patch counts and UTF-16 JSON sizes for checkpoint decisions. The `workflow_journal_replay`, `workflow_steps_replay`, and `workflow_state_columns` tests check these contracts against the pinned Core; journal database adapters and workflow execution are not covered.
 
+[`workflow_projection`](mastra-contracts/src/workflow_projection.rs) rebuilds a run's context and value from journal entries, selects requested state keys, and summarizes step results. `workflow_projection_replay` compares these projections against the pinned Core implementation for portable JSON.
+
+[`workflow_retention`](mastra-contracts/src/workflow_retention.rs) identifies entries no longer needed by live versions. The `workflow_retention_replay` test checks the discard list and shows that retained versions still rebuild correctly. The function does not delete anything from storage.
+
 ### Scarlett's central Factory HTTP contracts
 
 Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contracts.js` against `parity/factory-router.rs` and `parity/factory-board-routes.rs`. A key is a unique method and path. A native branch can still delegate based on request, auth mode, or storage state.
