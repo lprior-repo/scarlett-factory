@@ -28,6 +28,7 @@ const USAGE: &str =
     "usage: feeder-worker-replay [--oracle NODE_BIN] ENTRY [SCENARIO [WORKER_ARGS...]]";
 // Mirrors src/mastra/work-models.ts.
 const WORK_PROJECT: &str = "25f2524e-439f-4a78-b524-c13801228534";
+const LANE_3090_PROJECT: &str = "30903090-439f-4a78-b524-c13801228534";
 const LEGACY_WORK_PROJECT: &str = "21db83eb-7ae8-4284-a973-e454bb48c0ef";
 const WORK_MODELS: [&str; 2] = [
     "local-5090/qwen3.8-27b-uncensored",
@@ -40,6 +41,13 @@ const ACTOR: &str = "scarlett-factory";
 
 fn work() -> String {
     format!("/web/factory/projects/{WORK_PROJECT}")
+}
+fn lane_3090() -> String {
+    format!("/web/factory/projects/{LANE_3090_PROJECT}")
+}
+
+fn project_path(project_id: &str) -> String {
+    format!("/web/factory/projects/{project_id}")
 }
 
 fn merge_into(target: &mut Value, source: &Value) {
@@ -75,8 +83,10 @@ fn card(id: &str, stage: &str, extra: Value) -> Value {
 struct Fixtures {
     beads: Vec<Value>,
     current: Vec<Value>,
+    lane_3090: Vec<Value>,
     legacy: Vec<Value>,
     decisions: Vec<Value>,
+    lane_3090_decisions: Vec<Value>,
 }
 
 fn fixtures(scenario: &str) -> Fixtures {
@@ -86,8 +96,10 @@ fn fixtures(scenario: &str) -> Fixtures {
         return Fixtures {
             beads: vec![bead("vb-create", json!({}))],
             current: vec![],
+            lane_3090: vec![],
             legacy: vec![],
             decisions: vec![],
+            lane_3090_decisions: vec![],
         };
     }
     if scenario == "dispatch" {
@@ -99,8 +111,7 @@ fn fixtures(scenario: &str) -> Fixtures {
                 bead("vb-epic", json!({"issue_type": "epic", "priority": 0})),
                 bead(
                     "vb-fresh",
-                    json!({"priority": 0,
-                    "description": "A real fixture description.  "}),
+                    json!({"priority": 0, "description": "A real fixture description.  "}),
                 ),
                 bead(
                     "vb-held",
@@ -113,8 +124,10 @@ fn fixtures(scenario: &str) -> Fixtures {
                 "planning",
                 json!({"metadata": {"workerModelId": first}}),
             )],
+            lane_3090: vec![],
             legacy: vec![card("vb-legacy", "intake", json!({}))],
             decisions: vec![],
+            lane_3090_decisions: vec![],
         };
     }
     if scenario == "settle" {
@@ -135,8 +148,10 @@ fn fixtures(scenario: &str) -> Fixtures {
                 ),
                 card("vb-canceled", "canceled", json!({})),
             ],
+            lane_3090: vec![],
             legacy: vec![card("vb-done", "done", json!({}))],
             decisions: vec![],
+            lane_3090_decisions: vec![],
         };
     }
     let cases = [
@@ -149,33 +164,42 @@ fn fixtures(scenario: &str) -> Fixtures {
         .iter()
         .map(|(id, _, _)| bead(id, claimed.clone()))
         .collect();
-    beads.push(bead("vb-intake", claimed.clone()));
-    let mut current = vec![card(
+    beads.push(bead("vb-intake", claimed));
+    let mut current = vec![];
+    let mut lane_3090 = vec![card(
         "vb-intake",
         "intake",
         json!({"metadata": {"workerModelId": second}}),
     )];
-    current.extend(
-        cases
-            .iter()
-            .map(|(id, _, _)| card(id, "execute", json!({"metadata": {"workerModelId": first}}))),
-    );
-    let decisions = cases
+    let mut decisions = vec![];
+    let mut lane_3090_decisions = vec![];
+    cases
         .iter()
-        .map(|(id, can_retry, created_at)| {
-            json!({
+        .enumerate()
+        .for_each(|(index, (id, can_retry, created_at))| {
+            let model = if index % 2 == 0 { first } else { second };
+            let item = card(id, "execute", json!({"metadata": {"workerModelId": model}}));
+            let decision = json!({
                 "id": format!("decision-{id}"), "workItemId": format!("card-{id}"),
                 "role": "execute", "status": "failed", "failureCode": "runner-failed",
                 "lastError": "Fixture runner error", "canRetry": can_retry,
                 "createdAt": created_at,
-            })
-        })
-        .collect();
+            });
+            if index % 2 == 0 {
+                current.push(item);
+                decisions.push(decision);
+            } else {
+                lane_3090.push(item);
+                lane_3090_decisions.push(decision);
+            }
+        });
     Fixtures {
         beads,
         current,
+        lane_3090,
         legacy: vec![],
         decisions,
+        lane_3090_decisions,
     }
 }
 
@@ -222,16 +246,55 @@ fn patch_record(record: &mut Value, body: &Value) -> Reply {
     record["revision"] = json!(next);
     Reply::Body(json!({}))
 }
+fn patch_route(routes: &mut Value, project: &str, path: &str, body: &Value) -> Reply {
+    let route_id = path.strip_prefix(&format!("{project}/intake-routes/"));
+    let route = route_id.and_then(|id| {
+        routes
+            .as_array_mut()?
+            .iter_mut()
+            .find(|route| route["id"].as_str() == Some(id))
+    });
+    match route {
+        Some(route) => patch_record(route, body),
+        None => Reply::Fail(404, "unknown fixture API request"),
+    }
+}
+
+fn decision_page(path: &str, project: &str, decisions: &[Value]) -> Reply {
+    let first_page = path == format!("{project}/decisions?limit=50");
+    let second_page = path == format!("{project}/decisions?limit=50&before=fixture-page-2");
+    if !first_page && !second_page {
+        return Reply::Fail(404, "unknown fixture API request");
+    }
+    let values: Vec<Value> = if first_page {
+        decisions.iter().take(2).cloned().collect()
+    } else {
+        decisions.iter().skip(2).cloned().collect()
+    };
+    let mut page = json!({"decisions": values});
+    if first_page && decisions.len() > 2 {
+        page["nextCursor"] = json!("fixture-page-2");
+    }
+    Reply::Body(page)
+}
 
 struct Factory {
     scenario: String,
     project: Value,
+    lane_3090_project: Option<Value>,
     repositories: Value,
+    lane_3090_repositories: Value,
+    connections: Vec<Value>,
+    lane_3090_connections: Vec<Value>,
     board: Value,
+    lane_3090_board: Value,
     intake_routes: Value,
+    lane_3090_intake_routes: Value,
     current: Vec<Value>,
+    lane_3090: Vec<Value>,
     legacy: Vec<Value>,
     decisions: Vec<Value>,
+    lane_3090_decisions: Vec<Value>,
     transient_retried: bool,
     create_failed: bool,
 }
@@ -241,29 +304,45 @@ impl Factory {
         let gate =
             json!({"field": "pullRequest.fromFactory", "operator": "equals", "value": false});
         let draft = |value: bool| json!({"field": "pullRequest.draft", "operator": "equals", "value": value});
+        let board = json!({"name": "Fixture Work", "revision": 3, "phases": [
+            {"key": "planning", "kind": "working", "runner": {"instructions": "stale"},
+                "exitTool": {"id": "submit_plan"}},
+            {"key": "execute", "kind": "working", "runner": {"instructions": "stale",
+                "goal": {"objective": "Build", "maxRuns": 2}}},
+            {"key": "pr-review", "kind": "working", "runner": {"instructions": "stale",
+                "model": "leave-in-place"},
+                "outcomes": [{"key": "rest", "label": "Old review outcome", "to": "intake"}]},
+        ]});
+        let intake_routes = json!([
+            {"id": "pull-route", "name": ROUTE, "revision": 5, "enabled": false,
+                "when": {"operator": "OR", "conditions": [draft(false)]}},
+            {"id": "outside-route", "name": "Pull requests from outside authors wait in Intake",
+                "revision": 9, "enabled": false,
+                "when": {"operator": "AND", "conditions": [gate, draft(true)]}},
+        ]);
         Self {
             scenario: scenario.to_owned(),
-            project: json!({"id": WORK_PROJECT, "defaultModelId": null, "modelScope": "project"}),
+            project: json!({"id": WORK_PROJECT, "name": "velvet-ballistics",
+                "defaultModelId": null, "modelScope": "project"}),
+            lane_3090_project: None,
             repositories: json!([{"projectRepositoryId": "fixture-repository", "setupCommand": null}]),
-            board: json!({"name": "Fixture Work", "revision": 3, "phases": [
-                {"key": "planning", "kind": "working", "runner": {"instructions": "stale"},
-                    "exitTool": {"id": "submit_plan"}},
-                {"key": "execute", "kind": "working", "runner": {"instructions": "stale",
-                    "goal": {"objective": "Build", "maxRuns": 2}}},
-                {"key": "pr-review", "kind": "working", "runner": {"instructions": "stale",
-                    "model": "leave-in-place"},
-                    "outcomes": [{"key": "rest", "label": "Old review outcome", "to": "intake"}]},
-            ]}),
-            intake_routes: json!([
-                {"id": "pull-route", "name": ROUTE, "revision": 5, "enabled": false,
-                    "when": {"operator": "OR", "conditions": [draft(false)]}},
-                {"id": "outside-route", "name": "Pull requests from outside authors wait in Intake",
-                    "revision": 9, "enabled": false,
-                    "when": {"operator": "AND", "conditions": [gate, draft(true)]}},
-            ]),
+            lane_3090_repositories: json!([]),
+            connections: vec![
+                json!({"id": "base-connection", "integrationId": "fixture-integration",
+                "installationId": "fixture-installation", "repositories": [{
+                    "repositoryId": "fixture-repository"
+                }]}),
+            ],
+            lane_3090_connections: vec![],
+            board: board.clone(),
+            lane_3090_board: board,
+            intake_routes: intake_routes.clone(),
+            lane_3090_intake_routes: intake_routes,
             current: fixtures.current,
+            lane_3090: fixtures.lane_3090,
             legacy: fixtures.legacy,
             decisions: fixtures.decisions,
+            lane_3090_decisions: fixtures.lane_3090_decisions,
             transient_retried: false,
             create_failed: false,
         }
@@ -271,20 +350,31 @@ impl Factory {
 
     fn handle(&mut self, method: &str, path: &str, body: &Value) -> Result<Reply, String> {
         let work = work();
-        let legacy = format!("/web/factory/projects/{LEGACY_WORK_PROJECT}");
+        let lane = lane_3090();
+        let legacy = project_path(LEGACY_WORK_PROJECT);
         if method == "GET" {
             if path == "/web/config/models" {
                 let models: Vec<Value> = if self.scenario == "settle" {
                     vec![]
+                } else if self.scenario == "create-failure" {
+                    vec![json!({"id": WORK_MODELS[0]})]
                 } else {
                     WORK_MODELS.iter().map(|id| json!({"id": id})).collect()
                 };
                 return Ok(Reply::Body(json!({"models": models})));
             }
             if path == "/web/factory/projects" {
-                let legacy_project = json!({"id": LEGACY_WORK_PROJECT});
+                let mut projects = vec![self.project.clone()];
+                projects.extend(self.lane_3090_project.clone());
+                projects.push(json!({"id": LEGACY_WORK_PROJECT, "name": "legacy"}));
+                return Ok(Reply::Body(json!({"projects": projects})));
+            }
+            if path == format!("{work}/source-control-connections") {
+                return Ok(Reply::Body(json!({"connections": self.connections})));
+            }
+            if path == format!("{lane}/source-control-connections") {
                 return Ok(Reply::Body(
-                    json!({"projects": [self.project, legacy_project]}),
+                    json!({"connections": self.lane_3090_connections}),
                 ));
             }
             if path == format!("{work}/environment") {
@@ -292,29 +382,39 @@ impl Factory {
                     json!({"environment": {"repositories": self.repositories}}),
                 ));
             }
+            if path == format!("{lane}/environment") {
+                return Ok(Reply::Body(
+                    json!({"environment": {"repositories": self.lane_3090_repositories}}),
+                ));
+            }
             if path == format!("{work}/boards/work") {
                 return Ok(Reply::Body(json!({"board": self.board})));
+            }
+            if path == format!("{lane}/boards/work") {
+                return Ok(Reply::Body(json!({"board": self.lane_3090_board})));
             }
             if path == format!("{work}/intake-routes") {
                 return Ok(Reply::Body(json!({"intakeRoutes": self.intake_routes})));
             }
+            if path == format!("{lane}/intake-routes") {
+                return Ok(Reply::Body(
+                    json!({"intakeRoutes": self.lane_3090_intake_routes}),
+                ));
+            }
             if path == format!("{work}/work-items") {
                 return Ok(Reply::Body(json!({"workItems": self.current})));
+            }
+            if path == format!("{lane}/work-items") {
+                return Ok(Reply::Body(json!({"workItems": self.lane_3090})));
             }
             if path == format!("{legacy}/work-items") {
                 return Ok(Reply::Body(json!({"workItems": self.legacy})));
             }
-            if path == format!("{work}/decisions?limit=50") {
-                let first: Vec<Value> = self.decisions.iter().take(2).cloned().collect();
-                let mut page = json!({"decisions": first});
-                if self.decisions.len() > 2 {
-                    page["nextCursor"] = json!("fixture-page-2");
-                }
-                return Ok(Reply::Body(page));
+            if path.starts_with(&format!("{work}/decisions?")) {
+                return Ok(decision_page(path, &work, &self.decisions));
             }
-            if path == format!("{work}/decisions?limit=50&before=fixture-page-2") {
-                let rest: Vec<Value> = self.decisions.iter().skip(2).cloned().collect();
-                return Ok(Reply::Body(json!({"decisions": rest})));
+            if path.starts_with(&format!("{lane}/decisions?")) {
+                return Ok(decision_page(path, &lane, &self.lane_3090_decisions));
             }
         }
         if method == "PATCH" {
@@ -322,28 +422,84 @@ impl Factory {
                 merge_into(&mut self.project, body);
                 return Ok(Reply::Body(json!({})));
             }
-            if path == format!("{work}/environment") {
-                let patch = body["repositories"][0].clone();
-                merge_into(&mut self.repositories[0], &patch);
+            if path == lane {
+                if let Some(project) = &mut self.lane_3090_project {
+                    merge_into(project, body);
+                    return Ok(Reply::Body(json!({})));
+                }
+            }
+            if path == format!("{work}/environment") || path == format!("{lane}/environment") {
+                let target = if path.starts_with(&lane) {
+                    &mut self.lane_3090_repositories
+                } else {
+                    &mut self.repositories
+                };
+                if let Some(repositories) = body["repositories"].as_array() {
+                    repositories.iter().for_each(|patch| {
+                        if let Some(existing) = target.as_array_mut().and_then(|items| {
+                            items.iter_mut().find(|item| {
+                                item["projectRepositoryId"] == patch["projectRepositoryId"]
+                            })
+                        }) {
+                            merge_into(existing, patch);
+                        }
+                    });
+                }
                 return Ok(Reply::Body(json!({})));
             }
             if path == format!("{work}/boards/work") {
                 return Ok(patch_record(&mut self.board, body));
             }
-            let found = self.intake_routes.as_array_mut().and_then(|routes| {
-                routes.iter_mut().find(|route| {
-                    path == format!(
-                        "{work}/intake-routes/{}",
-                        route["id"].as_str().unwrap_or_default()
-                    )
-                })
-            });
-            if let Some(route) = found {
-                return Ok(patch_record(route, body));
+            if path == format!("{lane}/boards/work") {
+                return Ok(patch_record(&mut self.lane_3090_board, body));
+            }
+            if path.starts_with(&format!("{work}/intake-routes/")) {
+                return Ok(patch_route(&mut self.intake_routes, &work, path, body));
+            }
+            if path.starts_with(&format!("{lane}/intake-routes/")) {
+                return Ok(patch_route(
+                    &mut self.lane_3090_intake_routes,
+                    &lane,
+                    path,
+                    body,
+                ));
             }
         }
         if method == "POST" {
-            if path == format!("{work}/work-items") {
+            if path == "/web/factory/projects" {
+                if self.lane_3090_project.is_some() {
+                    return Ok(Reply::Fail(409, "duplicate project name"));
+                }
+                let project = json!({"id": LANE_3090_PROJECT, "name": body["name"],
+                    "defaultModelId": body["defaultModelId"], "modelScope": body["modelScope"]});
+                self.lane_3090_project = Some(project.clone());
+                return Ok(Reply::Body(json!({"project": project})));
+            }
+            if path == format!("{lane}/source-control-connections") {
+                let connection = json!({"id": "lane-3090-connection",
+                    "integrationId": body["integrationId"], "installationId": body["installationId"],
+                    "repositories": []});
+                self.lane_3090_connections.push(connection.clone());
+                return Ok(Reply::Body(json!({"connection": connection})));
+            }
+            if path
+                == format!("{lane}/source-control-connections/lane-3090-connection/repositories")
+            {
+                let repository = json!({"projectRepositoryId": "lane-3090-repository",
+                    "repositoryId": body["repositoryId"], "setupCommand": body["setupCommand"]});
+                self.lane_3090_repositories = json!([repository]);
+                if let Some(connection) = self.lane_3090_connections.first_mut() {
+                    connection["repositories"] = json!([{"repositoryId": body["repositoryId"]}]);
+                }
+                return Ok(Reply::Body(json!({})));
+            }
+            if path == format!("{work}/work-items") || path == format!("{lane}/work-items") {
+                let lane_project = path.starts_with(&lane);
+                let items = if lane_project {
+                    &mut self.lane_3090
+                } else {
+                    &mut self.current
+                };
                 let Some(id) = bead_id(
                     body.pointer("/externalSource/externalId")
                         .and_then(Value::as_str),
@@ -351,10 +507,9 @@ impl Factory {
                     return Ok(Reply::Fail(409, "missing or duplicate bead source"));
                 };
                 let card_id = format!("card-{id}");
-                if self
-                    .current
+                if items
                     .iter()
-                    .any(|card| card["id"].as_str() == Some(card_id.as_str()))
+                    .any(|item| item["id"].as_str() == Some(card_id.as_str()))
                 {
                     return Ok(Reply::Fail(409, "missing or duplicate bead source"));
                 }
@@ -375,14 +530,21 @@ impl Factory {
                         }
                     }
                 }
-                self.current.push(item.clone());
+                items.push(item.clone());
                 return Ok(Reply::Body(json!({"workItem": item})));
             }
             if path.ends_with("/transition") {
-                let Some(item) = self.current.iter_mut().find(|card| {
+                let lane_project = path.starts_with(&lane);
+                let items = if lane_project {
+                    &mut self.lane_3090
+                } else {
+                    &mut self.current
+                };
+                let project = if lane_project { &lane } else { &work };
+                let Some(item) = items.iter_mut().find(|item| {
                     path == format!(
-                        "{work}/work-items/{}/transition",
-                        card["id"].as_str().unwrap_or_default()
+                        "{project}/work-items/{}/transition",
+                        item["id"].as_str().unwrap_or_default()
                     )
                 }) else {
                     return Ok(Reply::Fail(409, "incorrect transition"));
@@ -396,10 +558,10 @@ impl Factory {
                 item["revision"] = json!(item["revision"].as_i64().unwrap_or_default() + 1);
                 return Ok(Reply::Body(json!({"workItem": item.clone()})));
             }
-            if path == format!("{work}/decisions/decision-vb-refused/retry") {
+            if path.ends_with("/decisions/decision-vb-refused/retry") {
                 return Ok(Reply::Fail(422, "fixture cannot retry this decision"));
             }
-            if path == format!("{work}/decisions/decision-vb-transient/retry") {
+            if path.ends_with("/decisions/decision-vb-transient/retry") {
                 if !self.transient_retried {
                     self.transient_retried = true;
                     return Ok(Reply::Fail(429, "fixture rate limit"));
@@ -407,6 +569,7 @@ impl Factory {
                 if let Some(decision) = self
                     .decisions
                     .iter_mut()
+                    .chain(self.lane_3090_decisions.iter_mut())
                     .find(|decision| decision["id"] == "decision-vb-transient")
                 {
                     decision["status"] = json!("retry");

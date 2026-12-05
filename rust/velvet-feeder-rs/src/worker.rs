@@ -6,11 +6,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use url::form_urlencoded;
 
-use crate::board::{self, Ready, path};
+use crate::board::{self, ReadyLane, path};
 use crate::effects::{Effects, HttpFailure, first_line, log, request_id};
 use crate::model::{
-    ACTOR, Bead, BeadOwner, Card, CardRef, Decision, LEGACY, OWNER, PROJECT, Settlement, State,
-    now, prefix,
+    ACTOR, Bead, BeadOwner, Card, CardRef, Decision, OWNER, Settlement, State, now, prefix,
 };
 
 const GPU_SLOTS: usize = 3;
@@ -25,7 +24,12 @@ struct Load {
     gpu: usize,
     active: usize,
     parked: usize,
-    free: usize,
+}
+
+struct LaneCards {
+    lane: ReadyLane,
+    cards: Cards,
+    parked: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -78,116 +82,113 @@ pub(crate) fn run(io: &Effects, state: &mut State) -> Result<()> {
 
 impl Pass<'_> {
     fn dispatch(&mut self) -> Result<()> {
-        let Ready {
-            models,
-            default_model,
-            legacy,
-        } = board::reconcile(self.io)?;
-        let cards = cards(self.io, PROJECT)?;
-        let legacy_cards = if legacy {
-            self::cards(self.io, LEGACY)?
-        } else {
-            Cards::new()
-        };
-        for (id, card) in legacy_cards.iter().chain(&cards) {
-            self.settle(id, card)?;
-        }
-        if models.is_empty() {
-            return Ok(());
-        }
-        let active: Vec<_> = cards
-            .iter()
-            .filter(|(_, card)| card.active() && !self.settled(card))
-            .collect();
-        let ids: HashSet<_> = active
-            .iter()
-            .map(|(_, card)| card.reference.id.as_str())
-            .collect();
-        let decisions = latest(self.io, &ids)?;
-        let mut slots: IndexMap<_, _> =
-            models.into_iter().map(|id| (id, Load::default())).collect();
-        for (id, card) in active {
-            let decision = decisions.get(&card.reference.id);
-            let parked = self.tend(id, card, decision)?;
-            count(&mut slots, card, default_model.as_deref(), decision, parked);
-        }
-        for (model, load) in &mut slots {
-            if load.parked >= MAX_PARKED {
-                log(format_args!(
-                    "{model}: {} cards parked, taking no new beads",
-                    load.parked
-                ));
-            } else {
-                load.free = GPU_SLOTS
-                    .saturating_sub(load.gpu)
-                    .min(MAX_ACTIVE.saturating_sub(load.active));
+        let lanes = board::reconcile(self.io)?;
+        let mut projects = Vec::with_capacity(lanes.len());
+        let mut carded = HashSet::new();
+        for lane in lanes {
+            let cards = cards(self.io, &lane.project_id)?;
+            for (bead_id, card) in &cards {
+                carded.insert(bead_id.clone());
+                self.settle(bead_id, card)?;
             }
-        }
-        self.resume_intake(&cards, &mut slots)?;
-        self.fill(&cards, &legacy_cards, &mut slots)
-    }
-
-    fn resume_intake(&self, cards: &Cards, slots: &mut IndexMap<&str, Load>) -> Result<()> {
-        for (id, card) in cards {
-            if !card.has_stage("intake") || self.settled(card) {
-                continue;
+            let active: Vec<_> = cards
+                .iter()
+                .filter(|(_, card)| card.active() && !self.settled(card))
+                .collect();
+            let ids: HashSet<_> = active
+                .iter()
+                .map(|(_, card)| card.reference.id.as_str())
+                .collect();
+            let decisions = latest(self.io, &lane.project_id, &ids)?;
+            let mut parked = HashSet::new();
+            for (bead_id, card) in active {
+                if self.tend(
+                    &lane.project_id,
+                    bead_id,
+                    card,
+                    decisions.get(&card.reference.id),
+                )? {
+                    parked.insert(card.reference.id.clone());
+                }
             }
-            let Some(model) = card.model().filter(|model| !model.is_empty()) else {
-                continue;
-            };
-            let Some(load) = slots.get_mut(model).filter(|load| load.free > 0) else {
-                continue;
-            };
-            move_card(self.io, &card.reference, id)?;
-            log(format_args!("{id}: moved to Planning on {model}"));
-            load.free = load.free.saturating_sub(1);
-        }
-        Ok(())
-    }
-
-    fn fill(
-        &mut self,
-        cards: &Cards,
-        legacy: &Cards,
-        slots: &mut IndexMap<&str, Load>,
-    ) -> Result<()> {
-        if !slots.values().any(|load| load.free > 0) {
-            return Ok(());
+            projects.push(LaneCards {
+                lane,
+                cards,
+                parked,
+            });
         }
         let mut ready: Vec<Bead> = self.io.bead_json(&["ready", "-n", "1000", "--json"])?;
         ready.retain(|bead| {
             bead.issue_type != "epic"
                 && bead.status == "open"
                 && matches!(bead.assignee.as_deref(), None | Some("" | OWNER))
-                && !cards.contains_key(&bead.id)
-                && !legacy.contains_key(&bead.id)
+                && !carded.contains(&bead.id)
         });
         ready.sort_by(|a, b| {
             a.priority
                 .cmp(&b.priority)
                 .then_with(|| a.created_at.cmp(&b.created_at))
         });
-        for bead in ready {
-            // A tie belongs to the model visited first, not the last maximum.
-            let next = slots
-                .iter_mut()
-                .filter(|(_, load)| load.free > 0)
-                .reduce(|best, other| {
-                    if other.1.free > best.1.free {
-                        other
-                    } else {
-                        best
-                    }
-                });
-            let Some((model, load)) = next else { break };
-            if self.claim_and_dispatch(&bead, model)? {
-                load.free = load.free.saturating_sub(1);
+        let mut ready = ready.into_iter();
+        for project in projects {
+            self.fill_lane(project, &mut ready)?;
+        }
+        Ok(())
+    }
+
+    fn fill_lane(
+        &mut self,
+        project: LaneCards,
+        ready: &mut std::vec::IntoIter<Bead>,
+    ) -> Result<()> {
+        let LaneCards {
+            lane,
+            cards,
+            parked,
+        } = project;
+        let mut load = Load::default();
+        for card in cards
+            .values()
+            .filter(|card| !parked.contains(&card.reference.id) && card.active())
+        {
+            load.active = load.active.saturating_add(1);
+            load.gpu = load.gpu.saturating_add(usize::from(card.uses_gpu()));
+        }
+        load.parked = parked.len();
+        let mut free = GPU_SLOTS
+            .saturating_sub(load.gpu)
+            .min(MAX_ACTIVE.saturating_sub(load.active));
+        if load.parked >= MAX_PARKED {
+            log(format_args!(
+                "lane {}: {} cards parked, taking no new beads",
+                lane.key, load.parked
+            ));
+            free = 0;
+        }
+        for (bead_id, card) in &cards {
+            if free == 0 {
+                break;
+            }
+            if !card.has_stage("intake") || self.settled(card) {
+                continue;
+            }
+            move_card(self.io, &lane.project_id, &card.reference, bead_id)?;
+            log(format_args!(
+                "{bead_id}: moved to Planning in lane {}",
+                lane.key
+            ));
+            free = free.saturating_sub(1);
+        }
+        while free > 0 {
+            let Some(bead) = ready.next() else { break };
+            if self.claim_and_dispatch(&lane, &bead)? {
+                free = free.saturating_sub(1);
             }
         }
         Ok(())
     }
 
-    fn claim_and_dispatch(&mut self, bead: &Bead, model: &str) -> Result<bool> {
+    fn claim_and_dispatch(&mut self, lane: &ReadyLane, bead: &Bead) -> Result<bool> {
         let id = bead.id.as_str();
         let claim: &[&str] = match bead.assignee.as_deref() {
             None | Some("") => &["update", id, "--claim"],
@@ -200,15 +201,15 @@ impl Pass<'_> {
             ));
             return Ok(false);
         }
-        let card = match create_card(self.io, bead, model) {
+        let card = match create_card(self.io, &lane.project_id, bead) {
             Ok(card) => card,
             Err(error) => {
                 self.release(id)?;
                 return Err(error);
             }
         };
-        move_card(self.io, &card, id)?;
-        log(format_args!("{id}: dispatched on {model}"));
+        move_card(self.io, &lane.project_id, &card, id)?;
+        log(format_args!("{id}: dispatched to lane {}", lane.key));
         Ok(true)
     }
 
@@ -261,7 +262,13 @@ impl Pass<'_> {
         }
     }
 
-    fn tend(&mut self, id: &str, card: &Card, decision: Option<&Decision>) -> Result<bool> {
+    fn tend(
+        &mut self,
+        project_id: &str,
+        id: &str,
+        card: &Card,
+        decision: Option<&Decision>,
+    ) -> Result<bool> {
         let Some(decision) =
             decision.filter(|d| d.status == "failed" && !card.entered_after(&d.created_at))
         else {
@@ -274,10 +281,10 @@ impl Pass<'_> {
         );
         if decision.can_retry == Some(true) && !self.state.retried.contains_key(&decision.id) {
             self.state.retried.insert(decision.id.clone(), now());
-            match self
-                .io
-                .post::<Value>(&path(&format!("/decisions/{}/retry", decision.id)), None)
-            {
+            match self.io.post::<Value>(
+                &path(project_id, &format!("/decisions/{}/retry", decision.id)),
+                None,
+            ) {
                 Ok(_) => {
                     log(format_args!("{id}: retried, {failure}"));
                     return Ok(false);
@@ -316,7 +323,7 @@ impl Pass<'_> {
 }
 
 fn cards(io: &Effects, project: &str) -> Result<Cards> {
-    let CardList { work_items } = io.get(&format!("/web/factory/projects/{project}/work-items"))?;
+    let CardList { work_items } = io.get(&path(project, "/work-items"))?;
     Ok(work_items
         .into_iter()
         .filter_map(|card| {
@@ -336,7 +343,11 @@ fn cards(io: &Effects, project: &str) -> Result<Cards> {
         .collect())
 }
 
-fn latest(io: &Effects, ids: &HashSet<&str>) -> Result<HashMap<String, Decision>> {
+fn latest(
+    io: &Effects,
+    project_id: &str,
+    ids: &HashSet<&str>,
+) -> Result<HashMap<String, Decision>> {
     let mut latest = HashMap::new();
     let mut before = None::<String>;
     for _ in 0..DECISION_PAGES {
@@ -351,7 +362,7 @@ fn latest(io: &Effects, ids: &HashSet<&str>) -> Result<HashMap<String, Decision>
         let DecisionPage {
             decisions,
             next_cursor,
-        } = io.get(&path(&format!("/decisions?{}", query.finish())))?;
+        } = io.get(&path(project_id, &format!("/decisions?{}", query.finish())))?;
         for mut decision in decisions {
             if let Some(id) = decision
                 .work_item_id
@@ -369,35 +380,10 @@ fn latest(io: &Effects, ids: &HashSet<&str>) -> Result<HashMap<String, Decision>
     Ok(latest)
 }
 
-fn count(
-    slots: &mut IndexMap<&str, Load>,
-    card: &Card,
-    default: Option<&str>,
-    decision: Option<&Decision>,
-    parked: bool,
-) {
-    let model = card.model();
-    let Some(load) = model.or(default).and_then(|model| slots.get_mut(model)) else {
-        return;
-    };
-    if model.is_none_or(str::is_empty)
-        && decision.is_none_or(|d| !d.in_flight() || card.entered_after(&d.created_at))
-    {
-        return;
-    }
-    if parked {
-        load.parked = load.parked.saturating_add(1);
-    } else {
-        load.active = load.active.saturating_add(1);
-        load.gpu = load.gpu.saturating_add(usize::from(card.uses_gpu()));
-    }
-}
-
-fn create_card(io: &Effects, bead: &Bead, model: &str) -> Result<CardRef> {
+fn create_card(io: &Effects, project_id: &str, bead: &Bead) -> Result<CardRef> {
     let title = format!("[{}] {}", bead.id, bead.title);
-    let Created { work_item } = io.post(&path("/work-items"), Some(&json!({
+    let Created { work_item } = io.post(&path(project_id, "/work-items"), Some(&json!({
         "title": prefix(&title, 500), "description": description(bead), "board": "work",
-        "metadata": {"workerModelId": model},
         "externalSource": {"integrationId": "beads", "type": "issue", "externalId": format!("beads:{}", bead.id)}
     })))?;
     Ok(work_item)
@@ -441,9 +427,9 @@ fn description(bead: &Bead) -> String {
     format!("{header}{shortened}{suffix}\n\n{notes}")
 }
 
-fn move_card(io: &Effects, card: &CardRef, id: &str) -> Result<()> {
+fn move_card(io: &Effects, project_id: &str, card: &CardRef, id: &str) -> Result<()> {
     io.post::<Value>(
-        &path(&format!("/work-items/{}/transition", card.id)),
+        &path(project_id, &format!("/work-items/{}/transition", card.id)),
         Some(&json!({
             "board": "work", "stage": "planning", "expectedRevision": card.revision,
             "requestId": request_id()?, "cause": format!("velvet feeder dispatched {id}")

@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::effects::{Effects, log};
-use crate::model::{LEGACY, MODELS, PROJECT};
+use crate::model::PROJECT;
 
 const JJ_SETUP: &str = r#"set -e; [ -d .jj ] || jj git init --colocate >/dev/null; test "$(jj root)" = "$(git rev-parse --show-toplevel)""#;
 const MAX_RUNS: u64 = 50;
@@ -81,8 +81,33 @@ struct Projects {
 #[serde(rename_all = "camelCase")]
 struct Project {
     id: String,
+    name: String,
     default_model_id: Option<String>,
-    model_scope: Option<String>,
+}
+#[derive(Deserialize)]
+struct Connections {
+    connections: Vec<Connection>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Connection {
+    id: String,
+    integration_id: String,
+    installation_id: String,
+    repositories: Option<Vec<ConnectionRepository>>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionRepository {
+    repository_id: String,
+}
+#[derive(Deserialize)]
+struct ProjectResponse {
+    project: Project,
+}
+#[derive(Deserialize)]
+struct ConnectionResponse {
+    connection: Connection,
 }
 #[derive(Deserialize)]
 struct BoardResponse {
@@ -123,71 +148,161 @@ struct Route {
     when: Option<Value>,
 }
 
-pub(crate) struct Ready {
-    pub models: Vec<&'static str>,
-    pub default_model: Option<String>,
-    pub legacy: bool,
+pub(crate) struct ReadyLane {
+    pub key: &'static str,
+    pub project_id: String,
 }
 
-pub(crate) fn reconcile(io: &Effects) -> Result<Ready> {
+struct Lane {
+    key: &'static str,
+    name: &'static str,
+    model_prefix: &'static str,
+    files_pull_requests: bool,
+}
+
+const LANES: [Lane; 2] = [
+    Lane {
+        key: "5090",
+        name: "velvet-ballistics",
+        model_prefix: "local-5090/",
+        files_pull_requests: true,
+    },
+    Lane {
+        key: "3090",
+        name: "velvet-ballistics · 3090",
+        model_prefix: "local-3090/",
+        files_pull_requests: false,
+    },
+];
+
+const PULL_REQUEST_ROUTES: [&str; 2] = [
+    "Pull requests go to Review",
+    "Pull requests from outside authors wait in Intake",
+];
+
+struct BaseConnection {
+    integration_id: String,
+    installation_id: String,
+    repository_id: String,
+}
+
+pub(crate) fn reconcile(io: &Effects) -> Result<Vec<ReadyLane>> {
     let Catalog { models } = io.get("/web/config/models")?;
     let Projects { projects } = io.get("/web/factory/projects")?;
-    let Some(project) = projects.iter().find(|project| project.id == PROJECT) else {
-        bail!("The shared velvet-ballistics Work board does not exist");
-    };
-    let models: Vec<_> = MODELS
-        .into_iter()
-        .filter(|id| models.iter().any(|model| model.id == *id))
-        .collect();
-    let default = models
+    let Connections { connections } = io.get(&path(PROJECT, "/source-control-connections"))?;
+    let base = connections
         .iter()
-        .copied()
-        .find(|id| Some(*id) == project.default_model_id.as_deref())
-        .or_else(|| models.first().copied());
-    if let Some(default) = default
-        && (project.default_model_id.as_deref() != Some(default)
-            || project.model_scope.as_deref() != Some("factory"))
-    {
-        io.patch(
-            &path(""),
-            &json!({"defaultModelId": default, "modelScope": "factory"}),
-        )?;
-    }
-    repository(io)?;
-    board(io)?;
-    intake(io)?;
-    Ok(Ready {
-        models,
-        default_model: default
-            .map(str::to_owned)
-            .or_else(|| project.default_model_id.clone()),
-        legacy: projects.iter().any(|project| project.id == LEGACY),
-    })
+        .find(|connection| {
+            connection
+                .repositories
+                .as_ref()
+                .is_some_and(|repos| !repos.is_empty())
+        })
+        .and_then(|connection| {
+            connection
+                .repositories
+                .as_ref()
+                .and_then(|repos| repos.first())
+                .map(|repo| BaseConnection {
+                    integration_id: connection.integration_id.clone(),
+                    installation_id: connection.installation_id.clone(),
+                    repository_id: repo.repository_id.clone(),
+                })
+        });
+    let Some(base) = base else {
+        bail!("The base velvet-ballistics project has no linked repository");
+    };
+    LANES
+        .iter()
+        .filter_map(|lane| {
+            let model_id = models
+                .iter()
+                .map(|model| model.id.as_str())
+                .filter(|id| id.starts_with(lane.model_prefix))
+                .max();
+            model_id.map(|model_id| (lane, model_id))
+        })
+        .map(|(lane, model_id)| {
+            let project = match projects.iter().find(|project| project.name == lane.name) {
+                Some(project) => {
+                    if project.default_model_id.as_deref() != Some(model_id) {
+                        io.patch(
+                            &path(&project.id, ""),
+                            &json!({"defaultModelId": model_id, "modelScope": "factory"}),
+                        )?;
+                        log(format_args!("lane {}: model -> {model_id}", lane.key));
+                    }
+                    project.id.clone()
+                }
+                None => {
+                    let ProjectResponse { project } = io.post(
+                        "/web/factory/projects",
+                        Some(&json!({
+                            "name": lane.name,
+                            "defaultModelId": model_id,
+                            "modelScope": "factory"
+                        })),
+                    )?;
+                    log(format_args!(
+                        "lane {}: created project {} on {model_id}",
+                        lane.key, project.id
+                    ));
+                    project.id
+                }
+            };
+            repository(io, &project, &base)?;
+            board(io, &project)?;
+            intake(io, &project, lane)?;
+            Ok(ReadyLane {
+                key: lane.key,
+                project_id: project,
+            })
+        })
+        .collect()
 }
 
-pub(crate) fn path(suffix: &str) -> String {
-    format!("/web/factory/projects/{PROJECT}{suffix}")
+pub(crate) fn path(project_id: &str, suffix: &str) -> String {
+    format!("/web/factory/projects/{project_id}{suffix}")
 }
 
-fn repository(io: &Effects) -> Result<()> {
-    let path = path("/environment");
-    let EnvironmentResponse { environment } = io.get(&path)?;
+fn repository(io: &Effects, project_id: &str, base: &BaseConnection) -> Result<()> {
+    let environment_path = path(project_id, "/environment");
+    let EnvironmentResponse { environment } = io.get(&environment_path)?;
     if environment.repositories.is_empty() {
-        bail!("The shared Work board has no linked repository");
+        let ConnectionResponse { connection } = io.post(
+            &path(project_id, "/source-control-connections"),
+            Some(&json!({
+                "integrationId": base.integration_id,
+                "installationId": base.installation_id
+            })),
+        )?;
+        io.post::<Value>(
+            &path(
+                project_id,
+                &format!("/source-control-connections/{}/repositories", connection.id),
+            ),
+            Some(&json!({"repositoryId": base.repository_id, "setupCommand": JJ_SETUP})),
+        )?;
+        log(format_args!("repository: linked to {project_id}"));
+        return Ok(());
     }
-    let stale: Vec<_> = environment.repositories.into_iter()
+    let stale: Vec<_> = environment
+        .repositories
+        .into_iter()
         .filter(|repo| repo.setup_command.as_deref() != Some(JJ_SETUP))
-        .map(|repo| json!({"projectRepositoryId": repo.project_repository_id, "setupCommand": JJ_SETUP})).collect();
+        .map(|repo| {
+            json!({"projectRepositoryId": repo.project_repository_id, "setupCommand": JJ_SETUP})
+        })
+        .collect();
     if !stale.is_empty() {
-        io.patch(&path, &json!({"repositories": stale}))?;
-        log(format_args!("repository: JJ setup set on {PROJECT}"));
+        io.patch(&environment_path, &json!({"repositories": stale}))?;
+        log(format_args!("repository: JJ setup set on {project_id}"));
     }
     Ok(())
 }
-
-fn board(io: &Effects) -> Result<()> {
-    let path = path("/boards/work");
-    let BoardResponse { board } = io.get(&path)?;
+fn board(io: &Effects, project_id: &str) -> Result<()> {
+    let board_path = path(project_id, "/boards/work");
+    let BoardResponse { board } = io.get(&board_path)?;
     let mut changed = false;
     let phases: Vec<_> = board
         .phases
@@ -208,11 +323,11 @@ fn board(io: &Effects) -> Result<()> {
         .collect();
     if changed {
         io.patch(
-            &path,
+            &board_path,
             &json!({"name": board.name, "description": board.description,
             "phases": phases, "expectedRevision": board.revision}),
         )?;
-        log(format_args!("board: {PROJECT} work policy applied"));
+        log(format_args!("board: {project_id} work policy applied"));
     }
     Ok(())
 }
@@ -262,15 +377,27 @@ fn unattended(phase: &mut Object) {
     }
 }
 
-fn intake(io: &Effects) -> Result<()> {
-    let collection = path("/intake-routes");
+fn intake(io: &Effects, project_id: &str, lane: &Lane) -> Result<()> {
+    let collection = path(project_id, "/intake-routes");
     let RouteResponse { intake_routes } = io.get(&collection)?;
-    for route in intake_routes.into_iter().filter(|route| {
-        matches!(
-            route.name.as_str(),
-            "Pull requests go to Review" | "Pull requests from outside authors wait in Intake"
-        )
-    }) {
+    for route in intake_routes
+        .into_iter()
+        .filter(|route| PULL_REQUEST_ROUTES.contains(&route.name.as_str()))
+    {
+        let route_path = format!("{collection}/{}", route.id);
+        if !lane.files_pull_requests {
+            if route.enabled {
+                io.patch(
+                    &route_path,
+                    &json!({"enabled": false, "expectedRevision": route.revision}),
+                )?;
+                log(format_args!(
+                    "intake: \"{}\" disabled on lane {}",
+                    route.name, lane.key
+                ));
+            }
+            continue;
+        }
         let gate = json!({"field":"pullRequest.fromFactory", "operator":"equals", "value":false});
         let is_source = |node: &Value| {
             node.get("field").and_then(Value::as_str) == Some("pullRequest.fromFactory")
@@ -306,10 +433,10 @@ fn intake(io: &Effects) -> Result<()> {
             conditions.push(gate);
             json!({"enabled":true, "when":{"operator":"AND", "conditions":conditions}, "expectedRevision":route.revision})
         };
-        io.patch(&format!("{collection}/{}", route.id), &body)?;
+        io.patch(&route_path, &body)?;
         log(format_args!(
-            "intake: \"{}\" files only pull requests no Factory card opened",
-            route.name
+            "intake: \"{}\" files only pull requests no Factory card opened, on lane {}",
+            route.name, lane.key
         ));
     }
     Ok(())
