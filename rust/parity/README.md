@@ -122,6 +122,10 @@ The front door serves `GET` and `OPTIONS /health`; selected loopback reads for p
 
 The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_SCARLETT_HEALTH=original` in comparison mode to send those methods to the original again. `HEAD` and other methods still use the original regardless of the switch.
 
+### Factory MCP discovery
+
+With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set in the process environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. Runtime dotenv files, an unset or blank issuer, and the `/mcp` tool endpoint stay on the comparison path. Discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.
+
 ### Disconnected local model catalog
 
 On a fresh database in the same isolated lab, `bash rust/parity/record-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` records model and provider reads from the shipped server with empty and populated settings, then replays them using the native-only candidate. The populated database includes personal and organization custom models, projects with each model scope, and linked sessions with historical or ambiguous bindings.

@@ -173,6 +173,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
+    let mcp_metadata = units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let default_model_catalog = if native_features {
         catalog_environment::DefaultCatalog::discover(Path::new(generated_original::ROOT))
@@ -246,6 +247,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stage_wake,
         original.clone(),
     );
+    let app = units::mcp_metadata::mount(app, mcp_metadata, original.clone());
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
         None => app,

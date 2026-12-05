@@ -1,14 +1,11 @@
-//! Detect the local catalog profile without opening credential or dotenv files.
+//! Detect when the original may have loaded local configuration files.
 
 use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(crate) struct DefaultCatalog {
-    configuration_paths: [PathBuf; 4],
-    excluded: AtomicBool,
-}
+pub(crate) struct DefaultCatalog(RuntimeFiles<4>);
 
 impl DefaultCatalog {
     pub(crate) async fn discover(repo_root: &Path) -> Option<Self> {
@@ -16,35 +13,49 @@ impl DefaultCatalog {
             return None;
         }
         let root = absolute_root(repo_root)?;
-        let app_data = app_data_dir(&root)?;
-        let catalog = Self {
-            configuration_paths: [
-                root.join(".env"),
-                root.join(".env.local"),
-                root.join(".env.development"),
-                app_data.join("auth.json"),
-            ],
-            excluded: AtomicBool::new(false),
-        };
-        catalog.still_uncredentialed().await.then_some(catalog)
+        let auth = app_data_dir(&root)?.join("auth.json");
+        let [dotenv, local, development] = dotenv_paths(&root);
+        RuntimeFiles::discover([dotenv, local, development, auth])
+            .await
+            .map(Self)
     }
 
     pub(crate) async fn still_uncredentialed(&self) -> bool {
-        if self.excluded.load(Ordering::Relaxed) {
-            return false;
-        }
-        let [dotenv, local, development, auth] = &self.configuration_paths;
-        if !is_absent(dotenv).await
-            || !is_absent(local).await
-            || !is_absent(development).await
-            || !is_absent(auth).await
-        {
-            // The original can keep credentials in memory after their file is removed.
-            self.excluded.store(true, Ordering::Relaxed);
-            return false;
-        }
-        !self.excluded.load(Ordering::Relaxed)
+        self.0.still_absent().await
     }
+}
+
+pub(crate) struct RuntimeFiles<const N: usize> {
+    paths: [PathBuf; N],
+    observed: AtomicBool,
+}
+
+impl<const N: usize> RuntimeFiles<N> {
+    pub(crate) async fn discover(paths: [PathBuf; N]) -> Option<Self> {
+        let files = Self {
+            paths,
+            observed: AtomicBool::new(false),
+        };
+        files.still_absent().await.then_some(files)
+    }
+
+    pub(crate) async fn still_absent(&self) -> bool {
+        if self.observed.load(Ordering::Relaxed) {
+            return false;
+        }
+        for path in &self.paths {
+            if !is_absent(path).await {
+                // The original can keep configuration in memory after a file is removed.
+                self.observed.store(true, Ordering::Relaxed);
+                return false;
+            }
+        }
+        !self.observed.load(Ordering::Relaxed)
+    }
+}
+
+pub(crate) fn dotenv_paths(root: &Path) -> [PathBuf; 3] {
+    [".env", ".env.local", ".env.development"].map(|name| root.join(name))
 }
 
 fn has_uncredentialed_process_configuration() -> bool {
@@ -54,7 +65,7 @@ fn has_uncredentialed_process_configuration() -> bool {
         && env::args_os().nth(1).is_none()
 }
 
-fn absolute_root(repo_root: &Path) -> Option<PathBuf> {
+pub(crate) fn absolute_root(repo_root: &Path) -> Option<PathBuf> {
     if repo_root.is_absolute() {
         return Some(repo_root.to_path_buf());
     }

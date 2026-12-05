@@ -256,6 +256,9 @@ pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 pub(crate) use scarlett_health_rs::add_cors;
 
+#[path = "factory-mcp-metadata.rs"]
+pub(crate) mod mcp_metadata;
+
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
