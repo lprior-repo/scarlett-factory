@@ -98,10 +98,11 @@ for profile in "${profiles[@]}"; do
       '{name:$name,method:"GET",path:"/web/gitlab/status"}' >"$input"
     # Each profile gets a fresh original process because integration configuration
     # (including its base URL and token type) is read during Scarlett startup.
+    start_line=$(wc -l <"$fixture_log")
     mkdir -- "$recording/$name"
     "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" "GITLAB_ACCESS_TOKEN_TYPE=$token_type" "GITLAB_BASE_URL=$base_url" \
       "$recorder" app record "$recording/$name" --name "$name" --http --no-traps \
-        --port 4128 --inputs "$input" --ready 'GET /health' --ready-timeout 30 --json \
+        --port 4128 --inputs "$input" --ready 'GET /health' --json \
         -- npm --prefix "$lab" run dev >"$recording/$name.record.json" || {
           cat "$recording/$name.record.json" >&2
           exit 1
@@ -111,6 +112,14 @@ for profile in "${profiles[@]}"; do
       echo "Recorder did not preserve the single original response for $name." >&2
       exit 1
     }
+    # Rust Anything probes each recorded case twice to detect unstable responses.
+    # Both requests must be authenticated GETs to this run's synthetic profile.
+    if ! tail -n "+$((start_line + 1))" "$fixture_log" |
+        jq -se --arg path "/$profile/api/v4/user" \
+            'length == 2 and all(.[]; . == {method:"GET",path:$path,private_token_present:true})' >/dev/null; then
+      echo "GitLab wire observations differed for $name." >&2
+      exit 1
+    fi
     dir=$(jq -er '.dir' "$recording/$name.record.json")
     status=$(awk '/^status = / {print $3}' "$dir/$name.toml")
     body="$dir/$name.body"
@@ -139,20 +148,6 @@ for profile in "${profiles[@]}"; do
 done
 
 expected_count=$((${#profiles[@]} * 2))
-actual_count=$(jq -s 'length' "$fixture_log")
-[[ $actual_count == "$expected_count" ]] || {
-  echo "Expected $expected_count GitLab API calls, observed $actual_count." >&2
-  cat "$fixture_log" >&2
-  exit 1
-}
-jq -se --argjson profiles "$(printf '%s\n' "${profiles[@]}" | jq -R . | jq -s .)" \
-  'all(.[]; .method == "GET" and .private_token_present == true) and
-    (map(.path) | sort) == ($profiles | map("/"+.+"/api/v4/user") | map([.,.]) | add | sort)' \
-  "$fixture_log" >/dev/null || {
-    echo 'GitLab requests did not match the expected profile-prefixed GETs and private-token.' >&2
-    cat "$fixture_log" >&2
-    exit 1
-  }
 stop_processes
 trap - EXIT
 printf 'PASS: %s original GitLab status recordings (six loopback profiles × personal/group token modes), outbound GET path and synthetic private-token verified. %s\n' \
