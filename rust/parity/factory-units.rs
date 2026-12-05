@@ -36,6 +36,8 @@ mod factory_board_phases;
 mod factory_board_reads;
 #[path = "factory-board-replace.rs"]
 mod factory_board_replace;
+#[path = "factory-board-routes.rs"]
+mod factory_board_routes;
 #[path = "factory-boards.rs"]
 mod factory_boards;
 #[path = "factory-build-history.rs"]

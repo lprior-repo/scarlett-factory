@@ -202,111 +202,6 @@ async fn audit_or_original(
     }
 }
 
-async fn boards_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<BoardPath>, PathRejection>,
-    request: Request,
-) -> Response {
-    if (storage.cold_board_deletes
-        || (storage.native_features && matches!(original, Original::Disabled)))
-        && request.method() == Method::DELETE
-        && local_mutation_request(&request)
-    {
-        let Ok(Path(BoardPath {
-            id,
-            board_key: Some(key),
-        })) = path
-        else {
-            return original::proxy(State(original), request).await;
-        };
-        return factory_board_delete::handle(&storage.pool, &id, &key, original, request).await;
-    }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let Ok(Path(BoardPath { id, board_key })) = path else {
-        return original::proxy(State(original), request).await;
-    };
-    // Axum can capture an empty intermediate segment; Hono's :id requires a segment.
-    if id.is_empty() {
-        let mut response = (
-            StatusCode::NOT_FOUND,
-            [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
-            "404 Not Found",
-        )
-            .into_response();
-        add_cors(request.headers(), response.headers_mut());
-        return response;
-    }
-    use factory_board_reads::BoardRead;
-    match factory_board_reads::get(&storage.pool, "local", &id, board_key.as_deref()).await {
-        Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
-        Ok(BoardRead::ProjectNotFound) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "Project not found"}),
-            request.headers(),
-        ),
-        Ok(BoardRead::BoardNotFound(body)) => {
-            native_json(StatusCode::NOT_FOUND, body, request.headers())
-        }
-        Ok(BoardRead::Delegate(_)) => original::proxy(State(original), request).await,
-        Err(error) => {
-            eprintln!("Native board read fallback: {error}");
-            original::proxy(State(original), request).await
-        }
-    }
-}
-
-async fn board_phases_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<BoardPath>, PathRejection>,
-    request: Request,
-) -> Response {
-    use factory_board_phases::BoardPhasesRead as Read;
-
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let (
-        Ok(Path(BoardPath {
-            id,
-            board_key: Some(key),
-        })),
-        Some(query),
-    ) = (path, query_pairs(&request))
-    else {
-        return original::proxy(State(original), request).await;
-    };
-    let headers = request.headers();
-    match factory_board_phases::get(&storage.pool, "local", &id, &key, "local", &query, headers)
-        .await
-    {
-        Ok(Read::Native(response)) => response,
-        Ok(Read::ProjectNotFound) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"Project not found"}),
-            headers,
-        ),
-        Ok(Read::BoardNotFound) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error":"board_not_found"}),
-            headers,
-        ),
-        Ok(Read::InvalidQuery) => native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"invalid_phases_query"}),
-            headers,
-        ),
-        Ok(Read::Delegate) => original::proxy(State(original), request).await,
-        Err(error) => {
-            eprintln!("Native board phases fallback: {error}");
-            original::proxy(State(original), request).await
-        }
-    }
-}
-
 async fn work_items_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -764,7 +659,9 @@ pub fn router(
     projects: ProjectReads,
     feed: Arc<Feed>,
     stage_wake: Arc<Notify>,
-) -> Router<Original> {
+    original: Original,
+) -> Router {
+    let boards = factory_board_routes::router(original.clone());
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     Router::new()
         .route("/health", any(health_or_original))
@@ -804,22 +701,7 @@ pub fn router(
             "/web/factory/projects/{id}/sandbox-envs/{name}",
             any(factory_sandbox_env_routes::named),
         )
-        .route(
-            "/web/factory/projects/{id}/boards",
-            any(boards_or_original).post(factory_board_create::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/boards/{board_key}",
-            any(boards_or_original).patch(factory_board_replace::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/boards/{board_key}/reset",
-            any(original::proxy).post(factory_board_replace::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/boards/{board_key}/phases",
-            any(board_phases_or_original),
-        )
+        .merge(boards)
         .route(
             "/web/factory/projects/{id}/work-items",
             any(work_items_or_original).post(factory_work_item_create_route::handle),
@@ -984,4 +866,5 @@ pub fn router(
         .layer(Extension(stage_wake))
         .layer(Extension(projects))
         .fallback(original::proxy)
+        .with_state(original)
 }

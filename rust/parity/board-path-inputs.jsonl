@@ -1,0 +1,14 @@
+{"name":"board-list-empty-project-segment","method":"GET","path":"/web/factory/projects//boards","headers":{"accept":"application/json"}}
+{"name":"board-detail-empty-project-segment","method":"GET","path":"/web/factory/projects//boards/work","headers":{"accept":"application/json"}}
+{"name":"board-delete-empty-project-segment","method":"DELETE","path":"/web/factory/projects//boards/work?expectedRevision=1","headers":{"origin":"http://127.0.0.1:4131"}}
+{"name":"board-replace-empty-project-segment","method":"PATCH","path":"/web/factory/projects//boards/work","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"board-create-empty-project-segment","method":"POST","path":"/web/factory/projects//boards","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"board-reset-empty-project-segment","method":"POST","path":"/web/factory/projects//boards/work/reset","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"board-reset-empty-key-segment","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards//reset","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"board-phases-empty-key-segment","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards//phases","headers":{"accept":"application/json"}}
+{"name":"board-detail-empty-project-json-with-parameters","method":"GET","path":"/web/factory/projects//boards/work","headers":{"accept":"text/html, APPLICATION/JSON; note=\"a, b; q=0\"; Q=5e-1"}}
+{"name":"board-detail-empty-project-unparseable-json-quality","method":"GET","path":"/web/factory/projects//boards/work","headers":{"accept":"application/json;q=unknown"}}
+{"name":"board-detail-invalid-project-with-slashes-in-query","method":"GET","path":"/web/factory/projects/not-a-project/boards/work?neighbor=//","headers":{"accept":"application/json"}}
+{"name":"board-detail-empty-project-no-accept-delegated","method":"GET","path":"/web/factory/projects//boards/work"}
+{"name":"board-list-empty-project-zero-json-quality-delegated","method":"GET","path":"/web/factory/projects//boards","headers":{"accept":"application/json;q=0e+, text/html"}}
+{"name":"board-phases-empty-key-quoted-json-delegated","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/boards//phases","headers":{"accept":"text/html; note=\"a, application/json, b\""}}

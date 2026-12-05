@@ -177,6 +177,8 @@ bash rust/parity/replay-board-reads.sh "$lab" /path/to/native-rust-anything "$ca
 
 The replay covers populated Work and custom definitions, nested rule normalization, a project-created runner skill and an inaccessible runner skill, missing and invalid keys, inaccessible projects, and a retired Review board in the catalog. The two noncanonical project paths and the retired Review definition delegate.
 
+With the disposable database running, `bash rust/parity/replay-board-paths.sh "$lab" /path/to/native-rust-anything "$candidate"` checks that empty path segments return the unmatched response before any board read or write. API misses run with no Node on `PATH`; comparison mode also checks the original development HTML fallback.
+
 For a catalog-only replay with cold and warm board registries, run:
 
 ```bash

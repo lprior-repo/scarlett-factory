@@ -58,7 +58,7 @@ Use the Scarlett obligation check alongside the shipped Factory registration inv
 
 ### Scarlett's central Factory HTTP contracts
 
-Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contracts.js` against `parity/factory-router.rs`. A key is a unique method and path. A native branch can still delegate based on request, auth mode, or storage state.
+Cross-check `FACTORY_ROUTE_CONTRACTS` in the patched Factory `dist/routes/contracts.js` against `parity/factory-router.rs` and `parity/factory-board-routes.rs`. A key is a unique method and path. A native branch can still delegate based on request, auth mode, or storage state.
 
 | Family | Contract keys | At least one native branch | No native branch |
 | --- | ---: | ---: | ---: |
