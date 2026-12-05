@@ -1,6 +1,6 @@
 use mastra_contracts::vector_filter::{
-    astra, azure_search, chroma, elastic, libsql, mongodb, opensearch, oracle, pgvector, pinecone,
-    qdrant, s3_vectors, turbopuffer, vectorize, weaviate,
+    astra, azure_search, chroma, duckdb, elastic, libsql, mongodb, opensearch, oracle, pgvector,
+    pinecone, qdrant, s3_vectors, turbopuffer, vectorize, weaviate,
 };
 use serde_json::{Value, json};
 use std::{error::Error, io};
@@ -161,6 +161,7 @@ provider_replays!(
     astra,
     azure_search,
     chroma,
+    duckdb,
     mongodb,
     opensearch,
     oracle,
@@ -180,4 +181,13 @@ fn qdrant_negation_keeps_the_field_path() -> Result<(), String> {
         Some(json!({"must": [{"must_not": [{"key": "metadata.priority", "range": {"gt": 3}}]}]})),
     );
     Ok(())
+}
+
+#[test]
+fn duckdb_preserves_original_sql_literals_and_order() -> Result<(), Box<dyn Error>> {
+    replay(
+        include_str!("../parity/vector_filter/duckdb_edges.jsonl"),
+        duckdb::translate,
+        Wire::Direct,
+    )
 }

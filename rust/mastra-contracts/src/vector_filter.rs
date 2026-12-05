@@ -3,6 +3,7 @@
 pub mod astra;
 pub mod azure_search;
 pub mod chroma;
+pub mod duckdb;
 pub mod elastic;
 pub mod libsql;
 pub mod mongodb;

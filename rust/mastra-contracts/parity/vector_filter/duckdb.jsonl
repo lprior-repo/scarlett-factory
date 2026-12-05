@@ -1,0 +1,226 @@
+{"fn":"buildFilterClauseOracle","args":[{"ünï":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[["a",1]],"ok":{"clause":"(json_type(metadata, '$.0') = 'VARCHAR' AND json_extract_string(metadata, '$.0') = 'a') AND (json_type(metadata, '$.1') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.1') AS DOUBLE) = 1)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{},"a":[],"😀":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":"x"}],"ok":{"clause":"(json_type(metadata, '$.title') = 'VARCHAR' AND json_extract_string(metadata, '$.title') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[true],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":["a",1],"a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":"b"}],"ok":{"clause":"(json_type(metadata, '$.a') = 'VARCHAR' AND json_extract_string(metadata, '$.a') = 'b')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":[],"ünï":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.a.b') = '[]' AND json_extract_string(metadata, '$.ünï') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{},"a":["a",1],"b":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.a') = '[\"a\",1]' AND json_extract_string(metadata, '$.b') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":[],"a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":true}],"ok":{"clause":"(json_type(metadata, '$.title') = 'BOOLEAN' AND json_extract_string(metadata, '$.title') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":[],"ünï":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[[]],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{"b":"c"}}],"error":"Unsupported operator: b","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":0,"home":null,"a.b":"x"}],"ok":{"clause":"(json_type(metadata, '$.title') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.title') AS DOUBLE) = 0) AND json_extract_string(metadata, '$.home') IS NULL AND (json_type(metadata, '$.a.b') = 'VARCHAR' AND json_extract_string(metadata, '$.a.b') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":"x"}],"ok":{"clause":"(json_type(metadata, '$.ünï') = 'VARCHAR' AND json_extract_string(metadata, '$.ünï') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":["a",1],"a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[0],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":true}],"ok":{"clause":"(json_type(metadata, '$.home') = 'BOOLEAN' AND json_extract_string(metadata, '$.home') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[null],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{"a":{"b":"c"}},"ünï":{},"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":0,"a":{"a":"b"},"a.b":["a",1]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":true,"ünï":true}],"ok":{"clause":"(json_type(metadata, '$.😀') = 'BOOLEAN' AND json_extract_string(metadata, '$.😀') = 'true') AND (json_type(metadata, '$.ünï') = 'BOOLEAN' AND json_extract_string(metadata, '$.ünï') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{},"😀":[]}],"ok":{"clause":"json_extract_string(metadata, '$.😀') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":0,"home":{}}],"ok":{"clause":"(json_type(metadata, '$.a.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":null}],"ok":{"clause":"json_extract_string(metadata, '$.ünï') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":"x","nav":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{"a":"b"},"nav":null}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":["a",1],"title":"x","nav":0}],"ok":{"clause":"json_extract_string(metadata, '$.home') = '[\"a\",1]' AND (json_type(metadata, '$.title') = 'VARCHAR' AND json_extract_string(metadata, '$.title') = 'x') AND (json_type(metadata, '$.nav') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.nav') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{"a":{"b":"c"}},"😀":"x","a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{"a":{"b":"c"}},"nav":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":[]}],"ok":{"clause":"json_extract_string(metadata, '$.a.b') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":0}],"ok":{"clause":"(json_type(metadata, '$.2') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.2') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":null,"a.b":null}],"ok":{"clause":"json_extract_string(metadata, '$.title') IS NULL AND json_extract_string(metadata, '$.a.b') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":true,"😀":null,"a.b":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":true}],"ok":{"clause":"(json_type(metadata, '$.b') = 'BOOLEAN' AND json_extract_string(metadata, '$.b') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{"a":{"b":"c"}},"nav":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":true}],"ok":{"clause":"(json_type(metadata, '$.a.b') = 'BOOLEAN' AND json_extract_string(metadata, '$.a.b') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"a":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":["a",1],"title":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":0,"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":["x"],"ok":{"clause":"(json_type(metadata, '$.0') = 'VARCHAR' AND json_extract_string(metadata, '$.0') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":"x"}],"ok":{"clause":"(json_type(metadata, '$.nav') = 'VARCHAR' AND json_extract_string(metadata, '$.nav') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":"x","😀":{}}],"ok":{"clause":"(json_type(metadata, '$.2') = 'VARCHAR' AND json_extract_string(metadata, '$.2') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":true,"ünï":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.home') = 'BOOLEAN' AND json_extract_string(metadata, '$.home') = 'true') AND json_extract_string(metadata, '$.ünï') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":{},"home":null}],"ok":{"clause":"json_extract_string(metadata, '$.home') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"b":0,"ünï":true}],"ok":{"clause":"(json_type(metadata, '$.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.b') AS DOUBLE) = 0) AND (json_type(metadata, '$.ünï') = 'BOOLEAN' AND json_extract_string(metadata, '$.ünï') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":["a",1],"a":{"a":"b"},"home":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":["a",1],"title":null}],"ok":{"clause":"json_extract_string(metadata, '$.b') = '[\"a\",1]' AND json_extract_string(metadata, '$.title') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":null}],"ok":{"clause":"json_extract_string(metadata, '$.a.b') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":0}],"ok":{"clause":"(json_type(metadata, '$.😀') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.😀') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":null}],"ok":{"clause":"json_extract_string(metadata, '$.home') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.a.b') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.title') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{},"ünï":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{"a":"b"},"😀":"x","ünï":[]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{},"😀":[],"home":true}],"ok":{"clause":"json_extract_string(metadata, '$.😀') = '[]' AND (json_type(metadata, '$.home') = 'BOOLEAN' AND json_extract_string(metadata, '$.home') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{"a":{"b":"c"}},"a.b":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":null}],"ok":{"clause":"json_extract_string(metadata, '$.😀') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":true,"nav":[],"a.b":0}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true') AND json_extract_string(metadata, '$.nav') = '[]' AND (json_type(metadata, '$.a.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":null}],"ok":{"clause":"json_extract_string(metadata, '$.a') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.a') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":[]}],"ok":{"clause":"json_extract_string(metadata, '$.title') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":[]}],"ok":{"clause":"json_extract_string(metadata, '$.b') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":"x"}],"ok":{"clause":"(json_type(metadata, '$.b') = 'VARCHAR' AND json_extract_string(metadata, '$.b') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":true,"b":null}],"ok":{"clause":"(json_type(metadata, '$.a') = 'BOOLEAN' AND json_extract_string(metadata, '$.a') = 'true') AND json_extract_string(metadata, '$.b') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null}],"ok":{"clause":"json_extract_string(metadata, '$.nav') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":0,"home":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null,"b":{"a":{"b":"c"}},"a":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":{},"😀":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{"a":"b"},"a.b":{}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{"a":"b"},"😀":null}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{"a":"b"},"10":{"a":"b"},"ünï":"x"}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":[],"title":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":true,"home":{}}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":0}],"ok":{"clause":"(json_type(metadata, '$.nav') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.nav') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":null}],"ok":{"clause":"json_extract_string(metadata, '$.10') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":0}],"ok":{"clause":"(json_type(metadata, '$.a') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":true,"nav":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":["a",1],"a":["a",1],"home":{}}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[\"a\",1]' AND json_extract_string(metadata, '$.a') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":"x","a.b":"x"}],"ok":{"clause":"(json_type(metadata, '$.home') = 'VARCHAR' AND json_extract_string(metadata, '$.home') = 'x') AND (json_type(metadata, '$.a.b') = 'VARCHAR' AND json_extract_string(metadata, '$.a.b') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}},"nav":"x","b":[]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.b') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":true,"😀":[],"home":null}],"ok":{"clause":"(json_type(metadata, '$.ünï') = 'BOOLEAN' AND json_extract_string(metadata, '$.ünï') = 'true') AND json_extract_string(metadata, '$.😀') = '[]' AND json_extract_string(metadata, '$.home') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":"x","nav":true}],"ok":{"clause":"(json_type(metadata, '$.ünï') = 'VARCHAR' AND json_extract_string(metadata, '$.ünï') = 'x') AND (json_type(metadata, '$.nav') = 'BOOLEAN' AND json_extract_string(metadata, '$.nav') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":"x"}],"ok":{"clause":"(json_type(metadata, '$.2') = 'VARCHAR' AND json_extract_string(metadata, '$.2') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null,"😀":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":0,"title":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":0,"nav":"x"}],"ok":{"clause":"(json_type(metadata, '$.a') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a') AS DOUBLE) = 0) AND (json_type(metadata, '$.nav') = 'VARCHAR' AND json_extract_string(metadata, '$.nav') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":true}],"ok":{"clause":"(json_type(metadata, '$.nav') = 'BOOLEAN' AND json_extract_string(metadata, '$.nav') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":"x"}],"ok":{"clause":"(json_type(metadata, '$.10') = 'VARCHAR' AND json_extract_string(metadata, '$.10') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{},"a":null}],"ok":{"clause":"json_extract_string(metadata, '$.a') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null,"a":null}],"ok":{"clause":"json_extract_string(metadata, '$.nav') IS NULL AND json_extract_string(metadata, '$.a') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null,"😀":{}}],"ok":{"clause":"json_extract_string(metadata, '$.nav') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":["a",1],"title":[],"a":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":0,"ünï":{}}],"ok":{"clause":"(json_type(metadata, '$.a.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":[]}],"ok":{"clause":"json_extract_string(metadata, '$.10') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{},"b":0}],"ok":{"clause":"(json_type(metadata, '$.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.ünï') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":"b"},"nav":{},"a":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":0,"title":0,"nav":true}],"ok":{"clause":"(json_type(metadata, '$.10') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.10') AS DOUBLE) = 0) AND (json_type(metadata, '$.title') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.title') AS DOUBLE) = 0) AND (json_type(metadata, '$.nav') = 'BOOLEAN' AND json_extract_string(metadata, '$.nav') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":true,"😀":0}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true') AND (json_type(metadata, '$.😀') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.😀') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":true,"nav":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":{},"title":true,"nav":{}}],"ok":{"clause":"(json_type(metadata, '$.title') = 'BOOLEAN' AND json_extract_string(metadata, '$.title') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":"b"},"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":[]}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":0,"home":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":[],"😀":true}],"ok":{"clause":"json_extract_string(metadata, '$.title') = '[]' AND (json_type(metadata, '$.😀') = 'BOOLEAN' AND json_extract_string(metadata, '$.😀') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":{"a":"b"},"home":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":"x","ünï":{"a":"b"},"a":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.10') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"home":[],"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"b":0}],"ok":{"clause":"(json_type(metadata, '$.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":true,"a.b":{},"a":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true') AND json_extract_string(metadata, '$.a') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":["a",1],"😀":{"a":{"b":"c"}},"a.b":["a",1]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":["a",1],"home":null}],"ok":{"clause":"json_extract_string(metadata, '$.a.b') = '[\"a\",1]' AND json_extract_string(metadata, '$.home') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"10":true,"title":true}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true') AND (json_type(metadata, '$.title') = 'BOOLEAN' AND json_extract_string(metadata, '$.title') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":{"a":{"b":"c"}},"b":{},"ünï":["a",1]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":"x","nav":[],"ünï":[]}],"ok":{"clause":"(json_type(metadata, '$.😀') = 'VARCHAR' AND json_extract_string(metadata, '$.😀') = 'x') AND json_extract_string(metadata, '$.nav') = '[]' AND json_extract_string(metadata, '$.ünï') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":["a",1],"a.b":{"a":{"b":"c"}},"title":{}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":true}],"ok":{"clause":"(json_type(metadata, '$.😀') = 'BOOLEAN' AND json_extract_string(metadata, '$.😀') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":0,"nav":{"a":"b"},"ünï":"x"}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":"x","title":{}}],"ok":{"clause":"(json_type(metadata, '$.😀') = 'VARCHAR' AND json_extract_string(metadata, '$.😀') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":["a",1],"home":[],"ünï":[]}],"ok":{"clause":"json_extract_string(metadata, '$.2') = '[\"a\",1]' AND json_extract_string(metadata, '$.home') = '[]' AND json_extract_string(metadata, '$.ünï') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":0}],"ok":{"clause":"(json_type(metadata, '$.title') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.title') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":[],"home":0}],"ok":{"clause":"json_extract_string(metadata, '$.title') = '[]' AND (json_type(metadata, '$.home') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.home') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":true,"home":{"a":"b"},"title":null}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":true,"10":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.2') = 'BOOLEAN' AND json_extract_string(metadata, '$.2') = 'true') AND json_extract_string(metadata, '$.10') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":[],"a":null}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[]' AND json_extract_string(metadata, '$.a') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}},"a.b":[],"home":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":[],"title":null,"a.b":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.10') = '[]' AND json_extract_string(metadata, '$.title') IS NULL AND json_extract_string(metadata, '$.a.b') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":0,"ünï":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.a') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a') AS DOUBLE) = 0) AND json_extract_string(metadata, '$.ünï') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":["a",1],"ünï":"x","home":true}],"ok":{"clause":"json_extract_string(metadata, '$.2') = '[\"a\",1]' AND (json_type(metadata, '$.ünï') = 'VARCHAR' AND json_extract_string(metadata, '$.ünï') = 'x') AND (json_type(metadata, '$.home') = 'BOOLEAN' AND json_extract_string(metadata, '$.home') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":"x"}],"ok":{"clause":"(json_type(metadata, '$.😀') = 'VARCHAR' AND json_extract_string(metadata, '$.😀') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{"a":"b"},"nav":[],"home":null}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":null,"title":"x"}],"ok":{"clause":"json_extract_string(metadata, '$.nav') IS NULL AND (json_type(metadata, '$.title') = 'VARCHAR' AND json_extract_string(metadata, '$.title') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{"a":"b"},"home":[],"ünï":{}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":true,"a.b":0}],"ok":{"clause":"(json_type(metadata, '$.home') = 'BOOLEAN' AND json_extract_string(metadata, '$.home') = 'true') AND (json_type(metadata, '$.a.b') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.a.b') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":[],"ünï":{}}],"ok":{"clause":"json_extract_string(metadata, '$.title') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{"a":"b"},"home":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":[],"10":"x","😀":0}],"ok":{"clause":"json_extract_string(metadata, '$.2') = '[]' AND (json_type(metadata, '$.10') = 'VARCHAR' AND json_extract_string(metadata, '$.10') = 'x') AND (json_type(metadata, '$.😀') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.😀') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}},"b":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":true,"😀":true}],"ok":{"clause":"(json_type(metadata, '$.10') = 'BOOLEAN' AND json_extract_string(metadata, '$.10') = 'true') AND (json_type(metadata, '$.😀') = 'BOOLEAN' AND json_extract_string(metadata, '$.😀') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{"a":{"b":"c"}},"home":[]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":"x","title":"x"}],"ok":{"clause":"(json_type(metadata, '$.2') = 'VARCHAR' AND json_extract_string(metadata, '$.2') = 'x') AND (json_type(metadata, '$.title') = 'VARCHAR' AND json_extract_string(metadata, '$.title') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"b":null,"title":true}],"ok":{"clause":"json_extract_string(metadata, '$.b') IS NULL AND (json_type(metadata, '$.title') = 'BOOLEAN' AND json_extract_string(metadata, '$.title') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":"x"}],"ok":{"clause":"(json_type(metadata, '$.home') = 'VARCHAR' AND json_extract_string(metadata, '$.home') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{"a":{"b":"c"}},"😀":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}},"ünï":["a",1]}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":true,"a.b":"x","nav":"x"}],"ok":{"clause":"(json_type(metadata, '$.2') = 'BOOLEAN' AND json_extract_string(metadata, '$.2') = 'true') AND (json_type(metadata, '$.a.b') = 'VARCHAR' AND json_extract_string(metadata, '$.a.b') = 'x') AND (json_type(metadata, '$.nav') = 'VARCHAR' AND json_extract_string(metadata, '$.nav') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":"x","b":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{"a":{"b":"c"}},"home":0,"nav":"x"}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":{"b":"c"}},"nav":true,"b":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":"x"}],"ok":{"clause":"(json_type(metadata, '$.a.b') = 'VARCHAR' AND json_extract_string(metadata, '$.a.b') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":{"a":{"b":"c"}},"nav":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{},"nav":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":true,"nav":null}],"ok":{"clause":"(json_type(metadata, '$.2') = 'BOOLEAN' AND json_extract_string(metadata, '$.2') = 'true') AND json_extract_string(metadata, '$.nav') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":null,"😀":null}],"ok":{"clause":"json_extract_string(metadata, '$.2') IS NULL AND json_extract_string(metadata, '$.😀') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"home":[]}],"ok":{"clause":"json_extract_string(metadata, '$.home') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":{},"a":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":0,"nav":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.title') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.title') AS DOUBLE) = 0) AND json_extract_string(metadata, '$.nav') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":["a",1],"nav":["a",1],"😀":["a",1]}],"ok":{"clause":"json_extract_string(metadata, '$.2') = '[\"a\",1]' AND json_extract_string(metadata, '$.nav') = '[\"a\",1]' AND json_extract_string(metadata, '$.😀') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":0,"ünï":["a",1]}],"ok":{"clause":"(json_type(metadata, '$.10') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.10') AS DOUBLE) = 0) AND json_extract_string(metadata, '$.ünï') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"😀":[],"ünï":"x","home":{}}],"ok":{"clause":"json_extract_string(metadata, '$.😀') = '[]' AND (json_type(metadata, '$.ünï') = 'VARCHAR' AND json_extract_string(metadata, '$.ünï') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{}}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a.b":null,"😀":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"2":{},"ünï":{},"home":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":{},"😀":{"a":"b"}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":"b"},"a.b":0,"nav":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":[],"home":[]}],"ok":{"clause":"json_extract_string(metadata, '$.10') = '[]' AND json_extract_string(metadata, '$.home') = '[]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":["a",1],"b":{"a":"b"},"ünï":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":0}],"ok":{"clause":"(json_type(metadata, '$.ünï') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.ünï') AS DOUBLE) = 0)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"a":[],"ünï":null,"title":{"a":{"b":"c"}}}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{"a":"b"},"a":true,"😀":true}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":[],"nav":"x"}],"ok":{"clause":"json_extract_string(metadata, '$.10') = '[]' AND (json_type(metadata, '$.nav') = 'VARCHAR' AND json_extract_string(metadata, '$.nav') = 'x')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"nav":[],"b":true}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[]' AND (json_type(metadata, '$.b') = 'BOOLEAN' AND json_extract_string(metadata, '$.b') = 'true')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"ünï":{},"b":{"a":"b"},"nav":0}],"error":"Unsupported operator: a","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"10":{},"nav":["a",1],"a":{}}],"ok":{"clause":"json_extract_string(metadata, '$.nav') = '[\"a\",1]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"name":"Ada","age":37,"active":true,"deleted":null}],"ok":{"clause":"(json_type(metadata, '$.name') = 'VARCHAR' AND json_extract_string(metadata, '$.name') = 'Ada') AND (json_type(metadata, '$.age') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.age') AS DOUBLE) = 37) AND (json_type(metadata, '$.active') = 'BOOLEAN' AND json_extract_string(metadata, '$.active') = 'true') AND json_extract_string(metadata, '$.deleted') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$and":[{"score":{"$gt":2}},{"active":true}]}],"ok":{"clause":"(((json_type(metadata, '$.score') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.score') AS DOUBLE) > 2)) AND ((json_type(metadata, '$.active') = 'BOOLEAN' AND json_extract_string(metadata, '$.active') = 'true')))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$or":[{"role":"admin"},{"role":"editor"}]}],"ok":{"clause":"(((json_type(metadata, '$.role') = 'VARCHAR' AND json_extract_string(metadata, '$.role') = 'admin')) OR ((json_type(metadata, '$.role') = 'VARCHAR' AND json_extract_string(metadata, '$.role') = 'editor')))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$not":{"removed":true}}],"ok":{"clause":"NOT ((json_type(metadata, '$.removed') = 'BOOLEAN' AND json_extract_string(metadata, '$.removed') = 'true'))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$nor":[{"state":"archived"},{"state":"deleted"}]}],"ok":{"clause":"NOT (((json_type(metadata, '$.state') = 'VARCHAR' AND json_extract_string(metadata, '$.state') = 'archived')) OR ((json_type(metadata, '$.state') = 'VARCHAR' AND json_extract_string(metadata, '$.state') = 'deleted')))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"meta.field.name":"a'b\\c"}],"ok":{"clause":"(json_type(metadata, '$.meta.field.name') = 'VARCHAR' AND json_extract_string(metadata, '$.meta.field.name') = 'a''b\\c')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"value":{"$eq":null,"$ne":1,"$gt":2,"$gte":3,"$lt":4,"$lte":5}}],"ok":{"clause":"json_extract_string(metadata, '$.value') IS NULL AND (json_extract_string(metadata, '$.value') IS NOT NULL AND NOT (json_type(metadata, '$.value') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.value') AS DOUBLE) = 1)) AND (json_type(metadata, '$.value') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.value') AS DOUBLE) > 2) AND (json_type(metadata, '$.value') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.value') AS DOUBLE) >= 3) AND (json_type(metadata, '$.value') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.value') AS DOUBLE) < 4) AND (json_type(metadata, '$.value') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.value') AS DOUBLE) <= 5)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"tags":{"$in":["a",2,true,null,{"x":1},["b"]]}}],"ok":{"clause":"(list_has_any(TRY_CAST(json_extract(metadata, '$.tags') AS VARCHAR[]), ['a', '2', 'true', 'null', '[object Object]', 'b']) OR ((json_type(metadata, '$.tags') = 'VARCHAR' AND json_extract_string(metadata, '$.tags') = 'a') OR (json_type(metadata, '$.tags') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.tags') AS DOUBLE) = 2) OR (json_type(metadata, '$.tags') = 'BOOLEAN' AND json_extract_string(metadata, '$.tags') = 'true') OR json_extract_string(metadata, '$.tags') = NULL OR json_extract_string(metadata, '$.tags') = '{\"x\":1}' OR json_extract_string(metadata, '$.tags') = '[\"b\"]'))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"tags":{"$nin":["a",false,null,{"x":"q'"}]}}],"ok":{"clause":"(json_extract_string(metadata, '$.tags') IS NOT NULL AND NOT ((json_type(metadata, '$.tags') = 'VARCHAR' AND json_extract_string(metadata, '$.tags') = 'a') OR (json_type(metadata, '$.tags') = 'BOOLEAN' AND json_extract_string(metadata, '$.tags') = 'false') OR json_extract_string(metadata, '$.tags') = NULL OR json_extract_string(metadata, '$.tags') = '{\"x\":\"q''\"}'))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"text":{"$exists":true},"absent":{"$exists":false}}],"ok":{"clause":"json_extract_string(metadata, '$.text') IS NOT NULL AND json_extract_string(metadata, '$.absent') IS NULL","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"title":{"$contains":"50%_x'"},"tags":{"$contains":["a",2]}}],"ok":{"clause":"json_extract_string(metadata, '$.title') LIKE '%50%_x''%' AND (list_contains(TRY_CAST(json_extract(metadata, '$.tags') AS VARCHAR[]), 'a') AND list_contains(TRY_CAST(json_extract(metadata, '$.tags') AS VARCHAR[]), 2))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"tags":{"$contains":[]},"other":{"$all":["a",null]}}],"ok":{"clause":"() AND (list_contains(TRY_CAST(json_extract(metadata, '$.other') AS VARCHAR[]), 'a') AND list_contains(TRY_CAST(json_extract(metadata, '$.other') AS VARCHAR[]), NULL))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"state":{"$not":{"$eq":"gone","$ne":"kept"}}}],"ok":{"clause":"NOT ((json_type(metadata, '$.state') = 'VARCHAR' AND json_extract_string(metadata, '$.state') = 'gone') AND (json_extract_string(metadata, '$.state') IS NOT NULL AND NOT (json_type(metadata, '$.state') = 'VARCHAR' AND json_extract_string(metadata, '$.state') = 'kept')))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"field":{"$unknown":1}}],"error":"Unsupported operator: $unknown","error_type":"Error","post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$and":[]}],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$or":[{},{"x":1}]}],"ok":{"clause":"((1=1) OR ((json_type(metadata, '$.x') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.x') AS DOUBLE) = 1)))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$nor":[{},{"x":1}]}],"ok":{"clause":"NOT ((1=1) OR ((json_type(metadata, '$.x') IN ('UBIGINT', 'BIGINT', 'DOUBLE') AND TRY_CAST(json_extract_string(metadata, '$.x') AS DOUBLE) = 1)))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"x":{"$in":[]},"y":{"$nin":[]},"z":{"$all":[]}}],"ok":{"clause":"1=0","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[null],"ok":{"clause":"1=1","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$and":[null]}],"ok":{"clause":"((1=1))","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"x":{"$contains":false}}],"ok":{"clause":"(json_type(metadata, '$.x') = 'BOOLEAN' AND json_extract_string(metadata, '$.x') = 'false')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"x":["a",{"b":2}]}],"ok":{"clause":"json_extract_string(metadata, '$.x') = '[\"a\",{\"b\":2}]'","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$not":[]}],"ok":{"clause":"NOT (1=1)","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"x":{"$exists":0,"$eq":false}}],"ok":{"clause":"json_extract_string(metadata, '$.x') IS NULL AND (json_type(metadata, '$.x') = 'BOOLEAN' AND json_extract_string(metadata, '$.x') = 'false')","params":[]},"post":true}
+{"fn":"buildFilterClauseOracle","args":[{"$and":"bad","$or":{},"$not":false,"$nor":[]}],"ok":{"clause":"1=1","params":[]},"post":true}
