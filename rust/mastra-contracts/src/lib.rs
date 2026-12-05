@@ -4,6 +4,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
 pub mod audit;
+pub mod clickhouse_observability;
 pub mod factory;
 pub mod pg_observability;
 pub mod reasoning_identity;
