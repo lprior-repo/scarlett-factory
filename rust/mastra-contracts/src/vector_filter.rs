@@ -21,4 +21,5 @@ pub mod weaviate;
 
 mod base;
 
+pub(crate) use base::ObjectFields;
 pub use base::{DEFAULT_OPERATORS, validate};

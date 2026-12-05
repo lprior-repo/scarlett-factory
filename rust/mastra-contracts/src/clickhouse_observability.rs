@@ -2,6 +2,13 @@
 
 use std::{fmt, num::NonZeroU64};
 
+mod filters;
+
+pub use filters::{
+    DeprecatedSource, EpochMillis, FilterResult, Signal, TimeRange, TraceTime, signal_filters,
+    trace_filters,
+};
+
 /// An unquoted ASCII identifier, never a pre-rendered SQL fragment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Identifier<'a>(&'a str);

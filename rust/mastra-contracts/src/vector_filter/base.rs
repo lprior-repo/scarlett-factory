@@ -40,14 +40,14 @@ pub(super) fn array_index(key: &str) -> Option<u32> {
     key.parse().ok().filter(|index| *index != u32::MAX)
 }
 
-pub(super) struct ObjectFields<'a> {
+pub(crate) struct ObjectFields<'a> {
     indices: std::vec::IntoIter<(u32, &'a str, &'a Value)>,
     fields: map::Iter<'a>,
     has_indices: bool,
 }
 
 impl<'a> ObjectFields<'a> {
-    pub(super) fn new(fields: &'a Map<String, Value>) -> Self {
+    pub(crate) fn new(fields: &'a Map<String, Value>) -> Self {
         // Object.entries presents canonical array indices before other names, even if the
         // JSON object was parsed in a different order. Ordinary names need no sort or copy.
         let mut indices: Vec<_> = fields
