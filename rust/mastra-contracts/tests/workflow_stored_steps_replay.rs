@@ -35,6 +35,7 @@ fn stored_step_reads_match_pinned_inmemory_oracle() -> Result<(), Box<dyn std::e
         let snapshot = WorkflowRunSnapshot {
             header: case.header.as_ref(),
             entries: &case.entries,
+            state_base: None,
         };
         let actual = match case.operation.as_str() {
             "steps" => load_workflow_run_steps(

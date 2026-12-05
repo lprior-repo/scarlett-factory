@@ -64,7 +64,7 @@ Use the Scarlett obligation check alongside the shipped Factory registration inv
 
 [`workflow_retention`](mastra-contracts/src/workflow_retention.rs) identifies entries no longer needed by live versions. The `workflow_retention_replay` test checks the discard list and shows that retained versions still rebuild correctly. The function does not delete anything from storage.
 
-[`workflow_foreach`](mastra-contracts/src/workflow_foreach.rs) identifies new foreach results and sizes their portable JSON patches. [`workflow_stored_steps`](mastra-contracts/src/workflow_stored_steps.rs) reconstructs selected step results from a single supplied run snapshot, rejecting a mismatched sequence or run token and optionally stopping at a historical cutoff. The `workflow_foreach_replay` and `workflow_stored_steps_replay` tests compare these cases with pinned Core. Neither function reads or writes a live store.
+[`workflow_foreach`](mastra-contracts/src/workflow_foreach.rs) identifies new foreach results and sizes their portable JSON patches. [`workflow_stored_steps`](mastra-contracts/src/workflow_stored_steps.rs) reads a run header, a full run with full or summarized successful steps, or guarded step selections from one supplied snapshot. The `workflow_foreach_replay`, `workflow_stored_full_replay`, and `workflow_stored_steps_replay` tests compare these cases with pinned Core. The caller still reads the live store and resolves any referenced base state.
 
 ### Scarlett's central Factory HTTP contracts
 
