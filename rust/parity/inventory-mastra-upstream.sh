@@ -326,10 +326,46 @@ jq -n --arg revision "$pin" \
          | (.key | ltrimstr("dist/") | rtrimstr(".d.ts") | "./" + .) as $subpath
          | select($exports | has($subpath) | not)
          | .value + {subpath:$subpath, target:("./" + .key)}];
-    def classify_export($root; $tracked; $outputs; $assets; $exports):
+    def cli_artifacts($config; $paths; $tracked; $outputs; $manifest):
+        "packages/cli/" as $root
+        | [$config.contents | scan("(?m)^    await copy\\(join\\(\u0027src\u0027, \u0027public\u0027, \u0027([a-z-]+)\u0027\\), join\\(\u0027dist\u0027, \u0027([a-z-]+)\u0027\\)\\);$")] as $copies
+        | if ($copies | length) == 0
+             or ($config.contents | contains("await copy(join(studioPath, \u0027dist\u0027), join(\u0027dist\u0027, \u0027studio\u0027));") | not)
+             or ($config.contents | contains("await copy(join(factoryUIPath, \u0027dist\u0027), join(\u0027dist\u0027, \u0027factory\u0027));") | not)
+             or ($config.contents | contains("await generateTypes(process.cwd());") | not)
+             or $manifest.scripts.prepack != "tsx ../../scripts/generate-package-docs.ts"
+          then error("Unsupported CLI dist layout") else
+            {matches:(
+               [$outputs | to_entries[] | {target:("./" + .key + ".js"), source:.value, mapping:"tsdown-entry"}]
+               + [$copies[] | ($root + "src/public/" + .[0] + "/") as $from
+                 | ("./dist/" + .[1] + "/") as $to
+                 | $paths[] | select(startswith($from))
+                 | {target:($to + ltrimstr($from)), source:., mapping:"build-input"}]),
+             generated:[
+               {kind:"chunks-and-source-maps", target:"./dist/*", recipe:$config.config},
+               {kind:"declarations", target:"./dist/*.d.ts", recipe:($root + "tsconfig.build.json")},
+               {kind:"copied-ui", target:"./dist/studio/*", recipe:"packages/playground/vite.config.ts"},
+               {kind:"copied-ui", target:"./dist/factory/*", recipe:"mastracode/factory-ui/src/vite.config.ts"},
+               {kind:"prepack-docs", target:"./dist/docs/*", recipe:"scripts/generate-package-docs.ts"}
+             ]}
+            | if all(.generated[]; $tracked[.recipe]) then . else error("Missing CLI artifact recipe") end
+          end;
+    def cli_export_pattern($cli; $exports):
+        .target as $target
+        | ($target | endswith(".js")) as $js
+        | . + {mapping:"generated-pattern",
+               matches:[$cli.matches[] | select(($js | not) or (.target | endswith(".js")))
+                        | .target as $path
+                        | (if $js then $path | rtrimstr(".js") else $path end) as $subpath
+                        | select($exports | has($subpath) | not) | . + {subpath:$subpath}],
+               generated:[$cli.generated[] | select(($js | not) or (.kind != "declarations" and .kind != "prepack-docs"))]};
+    def classify_export($root; $tracked; $outputs; $assets; $exports; $cli):
         .target as $target
         | if $target == null then .mapping = "blocked"
           elif ($target | type) != "string" then .mapping = "invalid"
+          elif $cli and .selector[0] == "./dist/*" and ($target == "./dist/*" or $target == "./dist/*.js")
+               and independent_pattern($exports; "./dist/*") then
+            cli_export_pattern($cli; $exports)
           elif vendored_ai($root) and .selector[0] == "./*" and $target == "./dist/*.d.ts"
                and independent_pattern($exports; "./*") then
             . + {mapping:"external-pattern", matches:external_declarations($assets; $exports)}
@@ -401,6 +437,8 @@ jq -n --arg revision "$pin" \
                  elif $root == "packages/playground-ui/" then vite_entries($root; $paths; $tracked)
                  else [] end) as $entries
               | ($entries | map({key:.outputStem, value:.source}) | from_entries) as $outputs
+              | (if $root == "packages/cli/" then cli_artifacts($config; $paths; $tracked; $outputs; $manifest)
+                 else null end) as $cli
               | (if $root == "client-sdks/react/" then react_assets($manifest; $tracked; $react_turbo[0])
                  elif $root == "mastracode/tui/" then tui_declarations($config.contents; $tracked; $tui_types[0]; $base_types[0])
                  elif $root == "packages/playground-ui/" then vite_style($entries; $tracked)
@@ -416,7 +454,7 @@ jq -n --arg revision "$pin" \
                  else {} end)
               + (if $root == "packages/playground-ui/" then {vite:{config:($root + "vite.config.ts"), entries:$entries}} else {} end)
               + (if ($manifest | has("exports")) then
-                  {exportTargets:[$manifest.exports | export_leaves([]) | classify_export($root; $tracked; $outputs; $assets; $manifest.exports)]}
+                  {exportTargets:[$manifest.exports | export_leaves([]) | classify_export($root; $tracked; $outputs; $assets; $manifest.exports; $cli)]}
                  else {} end)
               + (if ($legacy | length) > 0 then {legacyTargets:$legacy} else {} end)
              else {manifestType:($manifest | type)} end)]) as $packages

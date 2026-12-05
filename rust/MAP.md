@@ -39,7 +39,9 @@ Playground UI's Vite mappings distinguish library entries and patterns from trac
 
 The vendored AI wrappers map ESM outputs to pinned wrapper sources and copied declarations to external `ai` artifacts at the exact pnpm-locked versions. Declaration-only wildcard matches are not evidence of matching JavaScript. The declared `index.cjs` targets are flagged separately: the pinned wrapper recipes build ESM only.
 
-This is a source and package inventory, not a completed obligation ledger. Wildcards and unresolved targets still need source or build provenance, non-package paths need their behavior classified, and each reachable contract needs native code and replay evidence before it counts as ported.
+The CLI's `./dist/*` export records retain both manifest array targets. They list known bundle entries and copied sources, plus the recipes for generated declarations, chunks, UI distributions, and prepack docs. The generated recipes do not enumerate artifacts that require a build. Nor does the second array target promise an extensionless import will resolve if the first target's file is missing.
+
+This is a source and package inventory, not a completed obligation ledger. Generated artifact paths and unresolved legacy targets still need verification, non-package paths need their behavior classified, and each reachable contract needs native code and replay evidence before it counts as ported.
 
 ### Rust Anything discovery
 
