@@ -5,6 +5,7 @@
 //! before organization rows. Each list is independently ordered by its
 //! PostgreSQL name; no decrypted key or secret header leaves the reader.
 
+use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use reqwest::Url;
@@ -32,9 +33,20 @@ enum Scope {
 /// Credential visibility requested by the original config route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadScope<'a> {
-    User { org_id: &'a str, user_id: &'a str },
-    Org { org_id: &'a str },
-    Both { org_id: &'a str, user_id: &'a str },
+    #[cfg(test)]
+    User {
+        org_id: &'a str,
+        user_id: &'a str,
+    },
+    #[cfg(test)]
+    Org {
+        org_id: &'a str,
+    },
+    Both {
+        org_id: &'a str,
+        user_id: &'a str,
+    },
+    #[cfg(test)]
     Local,
 }
 
@@ -53,7 +65,7 @@ struct StoredProvider {
 /// Public custom-provider settings DTO; secret fields are represented only by presence.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ProviderInfo {
+pub(super) struct ProviderInfo {
     id: String,
     name: String,
     url: String,
@@ -78,11 +90,33 @@ struct HeaderInfoOwned {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum ReadError {
+pub(super) enum ReadError {
     #[error("list custom providers: {0}")]
     Storage(#[from] sqlx::Error),
     #[error("decode custom-provider secret: {0:?}")]
     Secret(SecretReadError),
+}
+
+impl ReadError {
+    pub(super) fn message(&self) -> Cow<'_, str> {
+        match self {
+            Self::Storage(error) => error.as_database_error().map_or_else(
+                || Cow::Owned(error.to_string()),
+                |error| Cow::Borrowed(error.message()),
+            ),
+            Self::Secret(error) => error.message(),
+        }
+    }
+}
+
+pub(super) async fn list_settings(
+    pool: &PgPool,
+    org_id: &str,
+    user_id: &str,
+    hosted: bool,
+    key: Option<&SecretKey>,
+) -> Result<Vec<ProviderInfo>, ReadError> {
+    list_initialized(pool, ReadScope::Both { org_id, user_id }, hosted, key).await
 }
 
 /// Reads exactly the owners visible at the selected scope. `Both` reads the
@@ -94,17 +128,20 @@ async fn list_initialized(
     key: Option<&SecretKey>,
 ) -> Result<Vec<ProviderInfo>, ReadError> {
     let (user, org, org_scope) = match scope {
+        #[cfg(test)]
         ReadScope::User { org_id, user_id } => (
             query_user(pool, org_id, user_id).await?,
             Vec::new(),
             Scope::Org,
         ),
+        #[cfg(test)]
         ReadScope::Org { org_id } => (Vec::new(), query_org(pool, org_id).await?, Scope::Org),
         ReadScope::Both { org_id, user_id } => {
             let (user, org) =
                 tokio::try_join!(query_user(pool, org_id, user_id), query_org(pool, org_id))?;
             (user, org, Scope::Org)
         }
+        #[cfg(test)]
         ReadScope::Local => (Vec::new(), query_org(pool, "local").await?, Scope::User),
     };
     user.into_iter()

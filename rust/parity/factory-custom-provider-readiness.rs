@@ -200,10 +200,10 @@ impl ReadinessOwner {
         };
         let mut failure = None;
         for driver in drivers {
-            if let Err(error) = driver.await {
-                if failure.is_none() {
-                    failure = Some(error);
-                }
+            if let Err(error) = driver.await
+                && failure.is_none()
+            {
+                failure = Some(error);
             }
         }
         failure.map_or(Ok(()), Err)
@@ -299,13 +299,13 @@ fn send_first_error<E>(
     response: &mut Option<tokio::sync::oneshot::Sender<Result<(), InitError<E>>>>,
     error: Option<InitError<E>>,
 ) {
-    if let Some(error) = error {
-        if let Some(sender) = response.take() {
-            match sender.send(Err(error)) {
-                Ok(()) => {}
-                Err(Err(_failure)) => {}
-                Err(Ok(())) => {}
-            }
+    if let Some(error) = error
+        && let Some(sender) = response.take()
+    {
+        match sender.send(Err(error)) {
+            Ok(()) => {}
+            Err(Err(_failure)) => {}
+            Err(Ok(())) => {}
         }
     }
 }

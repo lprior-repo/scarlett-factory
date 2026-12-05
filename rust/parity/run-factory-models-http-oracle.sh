@@ -49,6 +49,24 @@ run_inner() {
     wait "$server" 2>/dev/null || true
     server=''
   }
+  # Native-only Rust front door: no Node on PATH, no original fallback process.
+  start_native() {
+    local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
+    setsid env -i PATH=/nonexistent HOME="$HOME" \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 \
+      "$PROBE" >"$log" 2>&1 &
+    server=$!
+    while (( SECONDS < deadline )); do
+      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      kill -0 "$server" || { cat "$log" >&2; return 1; }
+      sleep .1
+    done
+    printf 'Native front door did not become ready within 30 seconds (%s)\n' "$1" >&2
+    cat "$log" >&2
+    return 1
+  }
   replay_inputs() {
     local input=$1 stage=$2 line name method path header status
     while IFS= read -r line; do
@@ -73,6 +91,77 @@ run_inner() {
         }'
     done <"$input"
   }
+
+  if [[ $MODE == --custom-provider-http ]]; then
+    local inputs="$LAB/custom-provider-inputs.jsonl" phase server_kind
+    printf '%s\n' \
+      '{"name":"get-no-origin","method":"GET","path":"/web/config/custom-providers"}' \
+      '{"name":"get-loopback-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"http://localhost:4173"}}' \
+      '{"name":"get-subdomain-localhost-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"http://app.LOCALHOST:5173"}}' \
+      '{"name":"get-127-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"http://127.9.8.7"}}' \
+      '{"name":"get-ipv6-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"http://[::1]:3000"}}' \
+      '{"name":"get-foreign-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"https://untrusted.invalid"}}' \
+      '{"name":"get-malformed-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"null"}}' \
+      '{"name":"get-localhost-lookalike-origin","method":"GET","path":"/web/config/custom-providers","headers":{"Origin":"http://localhost.evil.test"}}' \
+      '{"name":"options-preflight","method":"OPTIONS","path":"/web/config/custom-providers","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"GET"}}' \
+      >"$inputs"
+    reset_db() {
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
+      createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    }
+    local corrupt_sql="update user_custom_providers set api_key = 'mastra:factory-secret:v1:not-an-envelope' where provider_id = 'offline-http-user'"
+    local repair_sql="update user_custom_providers set api_key = null where provider_id = 'offline-http-user'"
+    run_sql() {
+      psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -c "$1"
+    }
+    head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
+    seed() {
+      [[ $1 == cold ]] && return
+      SCARLETT_PARITY_DISPOSABLE_DB=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
+        node "$ROOT/factory-custom-provider-http-seed.mjs" "$APP/node_modules"
+      [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
+      return 0
+    }
+    # corrupt: a row the readiness migration cannot decrypt fails startup, then
+    # the repaired row must let a later request initialize. late-corrupt: once
+    # ready, an undecryptable row is a list error rather than readiness error.
+    for phase in cold seeded corrupt late-corrupt; do
+      for server_kind in original native; do
+        reset_db
+        seed "$phase"
+        if [[ $server_kind == original ]]; then
+          start_app "$phase-original"
+        else
+          start_native "$phase-native"
+        fi
+        {
+          replay_inputs "$inputs" "$phase"
+          case $phase in
+            corrupt)
+              run_sql "$repair_sql"
+              replay_inputs "$LAB/custom-provider-get.jsonl" "$phase-repaired"
+              ;;
+            late-corrupt)
+              run_sql "$corrupt_sql"
+              replay_inputs "$LAB/custom-provider-get.jsonl" "$phase-after-ready"
+              ;;
+          esac
+        } >"$LAB/$phase.$server_kind.jsonl"
+        stop_app
+      done
+      # Header order is not part of the HTTP contract; compare canonical JSON.
+      if ! diff -u <(jq -cS . "$LAB/$phase.original.jsonl") <(jq -cS . "$LAB/$phase.native.jsonl") >&2; then
+        printf 'Native custom-provider HTTP diverged from the original in phase %s\n' "$phase" >&2
+        return 1
+      fi
+      if grep -Fq -e custom-http-synthetic-key -e custom-http-synthetic-secret-header "$LAB/$phase.native.jsonl"; then
+        printf 'Native custom-provider HTTP leaked a secret in phase %s\n' "$phase" >&2
+        return 1
+      fi
+      cat "$LAB/$phase.original.jsonl"
+    done
+    return
+  fi
 
   if [[ $MODE == --authenticated ]]; then
     start_app authenticated
@@ -102,13 +191,13 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY] | --custom-provider-readiness RUST_TEST_BINARY]}
+  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY] | --custom-provider-readiness RUST_TEST_BINARY | --custom-provider-http RUST_APP_BINARY]}
   MODE=${2:-}
-  [[ -z $MODE || $MODE == --authenticated || $MODE == --custom-provider-readiness ]] || {
+  [[ -z $MODE || $MODE == --authenticated || $MODE == --custom-provider-readiness || $MODE == --custom-provider-http ]] || {
     echo "Unknown mode: $MODE" >&2; exit 2
   }
-  if [[ $MODE == --custom-provider-readiness && -z ${3:-} ]]; then
-    echo "--custom-provider-readiness requires a Rust test binary" >&2; exit 2
+  if [[ ($MODE == --custom-provider-readiness || $MODE == --custom-provider-http) && -z ${3:-} ]]; then
+    echo "$MODE requires a Rust binary" >&2; exit 2
   fi
   PROBE=''
   if [[ -n ${3:-} ]]; then
@@ -123,7 +212,7 @@ else
       echo "Refusing runtime env file: $file" >&2; exit 2;
     }
   done
-  for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-models-oracle.XXXXXX")

@@ -139,7 +139,7 @@ async fn matches_installed_factory_credential_reads() {
                     json!({"error": match error {
                         ReadError::InvalidEnvelope => "invalid_envelope",
                         ReadError::MissingKey => "missing_key",
-                        ReadError::WrongKey => "wrong_key",
+                        ReadError::WrongKey | ReadError::UnknownKeyId(_) => "wrong_key",
                     }})
                 }
                 Err(CredentialReadError::Storage(error)) => {

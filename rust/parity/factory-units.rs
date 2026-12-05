@@ -48,10 +48,10 @@ mod factory_card_activity_read;
 mod factory_card_decisions;
 #[path = "factory-card-search.rs"]
 mod factory_card_search;
-#[cfg(test)]
 #[path = "factory-catalog-custom-reads.rs"]
 mod factory_catalog_custom_reads;
-#[cfg(test)]
+#[path = "factory-catalog-routes.rs"]
+mod factory_catalog_routes;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-decision-actions.rs"]
@@ -274,6 +274,7 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;

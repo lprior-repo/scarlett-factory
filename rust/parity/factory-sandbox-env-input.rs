@@ -14,7 +14,6 @@ use base64::{
 use serde::Serialize;
 use serde_json::Value;
 
-#[cfg(test)]
 #[path = "factory-secret-read.rs"]
 pub(super) mod factory_secret_read;
 

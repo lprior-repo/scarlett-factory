@@ -3,6 +3,8 @@
 //! Kept in the parity target until credential storage initialization and tenant
 //! listing are ported. The decrypted value never belongs in a catalog response.
 
+use std::borrow::Cow;
+
 use aes_gcm::{Nonce, Tag, aead::AeadInPlace};
 use base64::Engine;
 use serde_json::Value;
@@ -21,6 +23,26 @@ pub(in crate::units) enum ReadError {
     InvalidEnvelope,
     MissingKey,
     WrongKey,
+    UnknownKeyId(String),
+}
+
+impl ReadError {
+    pub(in crate::units) fn message(&self) -> Cow<'_, str> {
+        match self {
+            Self::InvalidEnvelope => {
+                Cow::Borrowed("[FactorySecretEncryption] Invalid encrypted value.")
+            }
+            Self::MissingKey => Cow::Borrowed(
+                "[FactorySecretEncryption] Value is encrypted, but this instance has no secret encryption key configured. Configure 'secretEncryption' with the same key on every Factory instance.",
+            ),
+            Self::WrongKey => {
+                Cow::Borrowed("[FactorySecretEncryption] Unable to decrypt encrypted value.")
+            }
+            Self::UnknownKeyId(id) => Cow::Owned(format!(
+                "[FactorySecretEncryption] Unknown key id \"{id}\"."
+            )),
+        }
+    }
 }
 
 pub(in crate::units) fn read_secret(
@@ -118,8 +140,10 @@ fn parse_envelope(encoded: &str) -> Result<Value, ReadError> {
 }
 
 fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadError> {
-    if envelope["keyId"].as_str() != Some("v1") {
-        return Err(ReadError::WrongKey);
+    if let Some(id) = envelope["keyId"].as_str()
+        && id != "v1"
+    {
+        return Err(ReadError::UnknownKeyId(id.to_owned()));
     }
     let decode = |field: &str| {
         envelope[field]
@@ -167,7 +191,7 @@ fn matches_installed_factory_secret_reads() {
             }
             Err(ReadError::InvalidEnvelope) => json!({"error": "invalid_envelope"}),
             Err(ReadError::MissingKey) => json!({"error": "missing_key"}),
-            Err(ReadError::WrongKey) => json!({"error": "wrong_key"}),
+            Err(ReadError::WrongKey | ReadError::UnknownKeyId(_)) => json!({"error": "wrong_key"}),
         };
         assert_eq!(actual, case.expected, "{}", case.name);
     }
