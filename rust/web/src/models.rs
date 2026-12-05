@@ -9,7 +9,9 @@ use crate::{
 };
 
 mod pack_editor;
+mod providers;
 use pack_editor::PackEditor;
+use providers::CustomProviders;
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
@@ -104,13 +106,6 @@ struct ModelCatalog {
     models: Vec<CatalogModel>,
     #[serde(default)]
     fallback_model_id: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct ModelState {
-    project: ModelProject,
-    catalog: ModelCatalog,
-    read_only: bool,
 }
 
 /// Both destinations save the pack list and its default together.
@@ -245,21 +240,6 @@ fn catalog_path(project_id: &str) -> String {
     )
 }
 
-async fn load_models(project_id: String) -> Result<ModelState, ApiError> {
-    let project_url = project_path(&project_id);
-    let catalog_url = catalog_path(&project_id);
-    let (project, catalog, providers) = futures::try_join!(
-        api::get::<ProjectResponse>(&project_url),
-        api::get::<ModelCatalog>(&catalog_url),
-        api::get::<ProvidersConfig>(PROVIDERS_PATH),
-    )?;
-    Ok(ModelState {
-        project: project.project,
-        catalog,
-        read_only: providers.org_key_admin == Some(false),
-    })
-}
-
 async fn save_project<T: Serialize>(project_id: &str, patch: &T) -> Result<(), ApiError> {
     let response = Request::patch(&project_path(project_id))
         .header("accept", "application/json")
@@ -326,30 +306,50 @@ pub(super) fn ModelSettings(project_id: String) -> Element {
 
 #[component]
 fn FactoryModels(project_id: String, pending: Signal<bool>) -> Element {
-    let mut loaded = use_resource(use_reactive!(|project_id| load_models(project_id)));
-    match &*loaded.read() {
-        Some(Ok(state)) => rsx! {
+    let mut project = use_resource(use_reactive!(|project_id| async move {
+        api::get::<ProjectResponse>(&project_path(&project_id)).await
+    }));
+    let mut catalog = use_resource(use_reactive!(|project_id| async move {
+        api::get::<ModelCatalog>(&catalog_path(&project_id)).await
+    }));
+    let access = use_resource(|| api::get::<ProvidersConfig>(PROVIDERS_PATH));
+    let writable = access.read().as_ref().and_then(|access| {
+        access
+            .as_ref()
+            .ok()
+            .map(|access| access.org_key_admin != Some(false))
+    });
+    let form = match (&*project.read(), &*catalog.read(), &*access.read()) {
+        (Some(Ok(details)), Some(Ok(available)), Some(Ok(_))) => rsx! {
             ModelForm {
                 target: ModelTarget::Factory(project_id),
-                packs: state.project.packs.clone(),
-                saved_scope: state.project.model_scope,
-                catalog: Some(state.catalog.clone()),
-                read_only: state.read_only,
+                packs: details.project.packs.clone(),
+                saved_scope: details.project.model_scope,
+                catalog: Some(available.clone()),
+                read_only: writable == Some(false),
                 pending,
-                on_saved: move |()| loaded.restart(),
+                on_saved: move |()| { project.restart(); catalog.restart(); },
             }
         },
-        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        None => rsx! { p { role: "status", "Loading model settings…" } },
+        (Some(Err(error)), _, _) | (_, Some(Err(error)), _) | (_, _, Some(Err(error))) => {
+            rsx! { ErrorNotice { message: error.to_string() } }
+        }
+        _ => rsx! { p { role: "status", "Loading model settings…" } },
+    };
+    rsx! {
+        {form}
+        if let Some(writable) = writable {
+            CustomProviders { personal: false, writable, pending, on_catalog_change: move |()| catalog.restart() }
+        }
     }
 }
 
 #[component]
 fn PersonalModels(pending: Signal<bool>) -> Element {
     let mut defaults = use_resource(|| api::get::<PackSet>(PERSONAL_DEFAULTS));
-    let available = use_resource(|| api::get::<ModelCatalog>(PERSONAL_CATALOG));
+    let mut available = use_resource(|| api::get::<ModelCatalog>(PERSONAL_CATALOG));
     let catalog = available.read();
-    match &*defaults.read() {
+    let form = match &*defaults.read() {
         Some(Ok(packs)) => rsx! {
             ModelForm {
                 target: ModelTarget::Personal,
@@ -366,6 +366,10 @@ fn PersonalModels(pending: Signal<bool>) -> Element {
         },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading your model packs…" } },
+    };
+    rsx! {
+        {form}
+        CustomProviders { personal: true, writable: true, pending, on_catalog_change: move |()| available.restart() }
     }
 }
 

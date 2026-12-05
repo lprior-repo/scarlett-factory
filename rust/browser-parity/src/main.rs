@@ -5,9 +5,11 @@
 //!
 //! Usage: `browser-parity <port> [screenshot.png]` or `browser-parity <port> --repositories-fixture`.
 //! Native-only settings: `browser-parity <port> --native-settings-fixture`.
+//! Native endpoint settings: `browser-parity <port> --native-provider-settings-fixture`.
 //! Requires `SCARLETT_PARITY_DISPOSABLE_DB=yes` and the exact parity `DATABASE_URL`.
 
 mod model_settings;
+mod provider_settings;
 
 use base64::Engine as _;
 use reqwest::blocking::Client;
@@ -970,6 +972,12 @@ fn main() -> Res<()> {
     let result = match shot.as_deref() {
         Some("--repositories-fixture") => verify_repository_inventory(&session, &base),
         Some("--native-settings-fixture") => verify_native_settings(&http, &session, &base),
+        Some("--native-provider-settings-fixture") => provider_settings::verify_providers(
+            &http,
+            &session,
+            &base,
+            "a1000000-0000-4000-8000-000000000002",
+        ),
         path => scenario(&http, &session, &base, path),
     };
     if result.is_err() {

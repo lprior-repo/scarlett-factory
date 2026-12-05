@@ -277,3 +277,30 @@ button:disabled { opacity: .55; }
 .sandbox-env-dialog fieldset { border: 1px solid var(--rule); }
 .sandbox-env-dialog fieldset label + label { margin-inline-start: .5rem; }
 .sandbox-env-dialog footer { display: flex; justify-content: end; gap: .5rem; }
+
+.custom-providers { margin-block: 1.5rem; }
+.provider-list { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.provider-list > li { border: 1px solid var(--rule); border-radius: .6rem; padding: .75rem; overflow-wrap: anywhere; }
+.provider-list :is(h3, p) { margin: 0 0 .45rem; }
+.provider-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.provider-dialog {
+  inline-size: min(33rem, calc(100% - 2rem));
+  max-block-size: calc(100% - 2rem);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: .65rem;
+  padding: 1rem;
+}
+.provider-dialog::backdrop { background: #0006; }
+.provider-dialog h3 { margin-block-start: 0; }
+.provider-dialog :is(form, .provider-fields) { min-inline-size: 0; display: grid; gap: .5rem; }
+.provider-dialog > form > fieldset { margin: 0; padding: 0; border: 0; }
+.provider-fields fieldset { border: 1px solid var(--rule); }
+.provider-fields :is(textarea, select, input) { min-inline-size: 0; }
+.provider-fields input[type="checkbox"] { justify-self: start; }
+.provider-header { display: grid; gap: .35rem; padding-block: .45rem; border-block-end: 1px solid var(--rule); }
+.provider-header button { justify-self: start; }
+.provider-dialog footer { justify-content: end; }
+.provider-diagnostic { overflow-wrap: anywhere; }
+.provider-diagnostic pre { white-space: pre-wrap; }
