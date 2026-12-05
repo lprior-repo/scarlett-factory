@@ -7,6 +7,8 @@
 
 use serde_json::{Map, Number, Value};
 
+use crate::gitlab_url::decode_uri_component;
+
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MISSING_CANONICAL_METADATA: &str =
     "GitLab merge-request work item is missing canonical reconciliation metadata.";
@@ -273,33 +275,6 @@ fn js_truthy(value: &Value) -> bool {
             .is_some_and(|number| number != 0.0 && !number.is_nan()),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-fn decode_uri_component(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'%') {
-            let high = hex_value(*bytes.get(cursor.checked_add(1)?)?)?;
-            let low = hex_value(*bytes.get(cursor.checked_add(2)?)?)?;
-            decoded.push((high << 4) | low);
-            cursor = cursor.checked_add(3)?;
-        } else {
-            decoded.push(*bytes.get(cursor)?);
-            cursor = cursor.checked_add(1)?;
-        }
-    }
-    String::from_utf8(decoded).ok()
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
     }
 }
 
