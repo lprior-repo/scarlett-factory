@@ -1,0 +1,204 @@
+{
+  "undefined": {
+    "braintrust": {},
+    "datadog": null,
+    "langsmith": {},
+    "otel": {}
+  },
+  "empty": {
+    "braintrust": {},
+    "datadog": null,
+    "langsmith": {},
+    "otel": {}
+  },
+  "empty_details": {
+    "braintrust": {},
+    "datadog": null,
+    "langsmith": {},
+    "otel": {}
+  },
+  "input_zero": {
+    "braintrust": {
+      "prompt_tokens": 0
+    },
+    "datadog": {
+      "inputTokens": 0
+    },
+    "langsmith": {
+      "input_tokens": 0
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 0
+    }
+  },
+  "output_zero": {
+    "braintrust": {
+      "completion_tokens": 0
+    },
+    "datadog": {
+      "outputTokens": 0
+    },
+    "langsmith": {
+      "output_tokens": 0
+    },
+    "otel": {
+      "gen_ai.usage.output_tokens": 0
+    }
+  },
+  "both_zero": {
+    "braintrust": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "tokens": 0
+    },
+    "datadog": {
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "totalTokens": 0
+    },
+    "langsmith": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "total_tokens": 0
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 0,
+      "gen_ai.usage.output_tokens": 0
+    }
+  },
+  "partial": {
+    "braintrust": {
+      "prompt_tokens": 7
+    },
+    "datadog": {
+      "inputTokens": 7
+    },
+    "langsmith": {
+      "input_tokens": 7
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 7
+    }
+  },
+  "both": {
+    "braintrust": {
+      "prompt_tokens": 7,
+      "completion_tokens": 11,
+      "tokens": 18
+    },
+    "datadog": {
+      "inputTokens": 7,
+      "outputTokens": 11,
+      "totalTokens": 18
+    },
+    "langsmith": {
+      "input_tokens": 7,
+      "output_tokens": 11,
+      "total_tokens": 18
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 7,
+      "gen_ai.usage.output_tokens": 11
+    }
+  },
+  "details_zero": {
+    "braintrust": {
+      "completion_reasoning_tokens": 0,
+      "prompt_cached_tokens": 0,
+      "prompt_cache_creation_tokens": 0
+    },
+    "datadog": {
+      "reasoningOutputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0
+    },
+    "langsmith": {
+      "output_token_details": {
+        "reasoning_tokens": 0,
+        "audio": 0
+      },
+      "input_token_details": {
+        "cache_read": 0,
+        "cache_write": 0,
+        "cache_creation_5m": 0,
+        "cache_creation_1h": 0,
+        "audio": 0
+      }
+    },
+    "otel": {
+      "gen_ai.usage.reasoning.output_tokens": 0,
+      "gen_ai.usage.cache_read.input_tokens": 0,
+      "gen_ai.usage.cache_creation.input_tokens": 0,
+      "gen_ai.usage.cache_creation.5m_input_tokens": 0,
+      "gen_ai.usage.cache_creation.1h_input_tokens": 0,
+      "gen_ai.usage.audio_input_tokens": 0,
+      "gen_ai.usage.audio_output_tokens": 0
+    }
+  },
+  "all_details": {
+    "braintrust": {
+      "prompt_tokens": 7,
+      "completion_tokens": 11,
+      "tokens": 18,
+      "completion_reasoning_tokens": 5,
+      "prompt_cached_tokens": 2,
+      "prompt_cache_creation_tokens": 3
+    },
+    "datadog": {
+      "inputTokens": 7,
+      "outputTokens": 11,
+      "totalTokens": 18,
+      "reasoningOutputTokens": 5,
+      "cacheReadTokens": 2,
+      "cacheWriteTokens": 3
+    },
+    "langsmith": {
+      "input_tokens": 7,
+      "output_tokens": 11,
+      "total_tokens": 18,
+      "output_token_details": {
+        "reasoning_tokens": 5,
+        "audio": 6
+      },
+      "input_token_details": {
+        "cache_read": 2,
+        "cache_write": 3,
+        "cache_creation_5m": 1,
+        "cache_creation_1h": 2,
+        "audio": 4
+      }
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 7,
+      "gen_ai.usage.output_tokens": 11,
+      "gen_ai.usage.reasoning.output_tokens": 5,
+      "gen_ai.usage.cache_read.input_tokens": 2,
+      "gen_ai.usage.cache_creation.input_tokens": 3,
+      "gen_ai.usage.cache_creation.5m_input_tokens": 1,
+      "gen_ai.usage.cache_creation.1h_input_tokens": 2,
+      "gen_ai.usage.audio_input_tokens": 4,
+      "gen_ai.usage.audio_output_tokens": 6
+    }
+  },
+  "fractional": {
+    "braintrust": {
+      "prompt_tokens": 0.25,
+      "completion_tokens": 0.5,
+      "tokens": 0.75
+    },
+    "datadog": {
+      "inputTokens": 0.25,
+      "outputTokens": 0.5,
+      "totalTokens": 0.75
+    },
+    "langsmith": {
+      "input_tokens": 0.25,
+      "output_tokens": 0.5,
+      "total_tokens": 0.75
+    },
+    "otel": {
+      "gen_ai.usage.input_tokens": 0.25,
+      "gen_ai.usage.output_tokens": 0.5
+    }
+  }
+}

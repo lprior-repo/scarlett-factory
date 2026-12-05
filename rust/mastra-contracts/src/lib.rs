@@ -29,10 +29,14 @@ pub mod gitlab_webhook_notification;
 pub mod gitlab_webhook_request;
 pub mod js_json;
 pub mod model_selection;
+pub mod observability_span_ids;
+pub mod observability_usage;
 pub mod pg_observability;
 pub mod provider_capability;
 pub mod provider_model_id;
+pub mod rag_prompt_format;
 pub mod reasoning_identity;
+pub mod sandbox_value_limits;
 pub mod schema_anthropic_union;
 pub mod schema_gemini_enum;
 pub mod schema_gemini_nullable;
@@ -42,7 +46,10 @@ pub mod schema_openai_match;
 mod utf16_json_error_position;
 pub mod v8_json_diagnostic;
 pub mod vector_filter;
+pub mod workflow_leaf_paths;
 pub mod workspace;
+pub mod workspace_line_tools;
+pub mod workspace_platform_options;
 
 /// Mastra Platform's EU region aliases.
 pub fn is_eu_region(region: Option<&str>) -> bool {
