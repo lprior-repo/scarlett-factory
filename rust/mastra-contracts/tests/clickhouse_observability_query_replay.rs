@@ -165,9 +165,13 @@ fn pinned_query_windows_match_each_representable_call() -> Result<(), Box<dyn Er
         }
     }
     assert_eq!(totals, [218, 202, 204]);
-    assert!(matches.into_iter().all(|count| count > 0));
-    eprintln!(
-        "matches (trace, signal, pagination): {matches:?}; outside domain (alias, allowed, default, page, per page, offset): {excluded:?}"
+    // Match counts are ordered by trace order, signal order, and pagination.
+    assert_eq!(matches, [43, 7, 98], "native replay coverage changed");
+    // Exclusion counts are ordered by alias, allowed field, default field, page, per page, and offset.
+    assert_eq!(
+        excluded,
+        [190, 142, 38, 68, 38, 0],
+        "native replay exclusions changed"
     );
     Ok(())
 }
