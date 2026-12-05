@@ -2,6 +2,7 @@
 
 pub mod workflow_append;
 pub mod workflow_delete;
+pub mod workflow_execution_lease;
 pub mod workflow_full_run;
 pub mod workflow_guarded_append;
 pub mod workflow_header_status;
