@@ -77,6 +77,8 @@ bash rust/parity/run-worker-service.sh /path/to/node \
 
 This checks immediate execution and idle SIGTERM/reaping with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. The active-gate check sends SIGTERM to the worker itself after the gate starts: both workers exit without changing remote `main` or saving state, and both leave gate descendants alive until the fixture cleans them up. Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. The full two- or five-minute cadence, service-manager group cancellation, and live provider behavior are not covered.
 
+The service check also omits `FACTORY_URL`: merge must reach the listener on `127.0.0.1:4111` and complete both local gates, and feeder must request the model catalog there once per start and preserve state after a `503`. These startup checks also run against the older lane-based TypeScript scripts; they do not establish full feeder dispatch parity between baseline versions.
+
 ## HTTP baseline
 
 Inside the isolated namespace, initialize a fresh PostgreSQL cluster and have it listen on `127.0.0.1:54339`, with a test-only `factory` role allowed to create databases. Set the following **synthetic** configuration there, not in your shell profile or Scarlett's production config:
