@@ -30,7 +30,8 @@ root=$(mktemp -d "$lab/model-catalog-oracle.XXXXXX")
 mkdir -p "$root/home" "$root/empty" "$root/populated"
 printf 'Model catalog oracle: %s\n' "$root"
 inputs=$source_dir/model-catalog-inputs.jsonl
-count=$(jq -s length "$inputs")
+populated_inputs=$root/populated-inputs.jsonl
+cat "$inputs" "$source_dir/model-catalog-policy-inputs.jsonl" >"$populated_inputs"
 port=4152
 base=http://127.0.0.1:$port
 if [[ -n $(ss -Hln "sport = :$port") ]]; then
@@ -44,7 +45,8 @@ clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LA
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     FACTORY_STATE_SECRET=scarlett-model-catalog)
 record() {
-    local dir=$root/$1
+    local dir=$root/$1 inputs=$2 count
+    count=$(jq -s length "$inputs")
     "${clean_env[@]}" "$recorder" app record "$dir" --name model-catalog --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json \
         -- npm --prefix "$lab" run dev >"$dir/record.json"
@@ -53,7 +55,7 @@ record() {
     jq -e --argjson count "$count" '.total == $count and .passed == .total' "$dir/replay.json"
 }
 
-record empty
+record empty "$inputs"
 empty=$root/empty/rust/app-cases/http
 populated=$root/populated/rust/app-cases/http
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
@@ -80,29 +82,64 @@ if [[ $ready != true ]]; then
     exit 1
 fi
 seed() {
-    jq -cn --arg name "$1" --argjson models "$2" '{name:$name,url:"https://fixture.example.invalid/v1",
-        apiKey:"synthetic-fixture-key",models:$models,check:false}' |
+    jq -cn --arg name "$1" --argjson models "$2" --arg scope "$3" \
+        '{name:$name,url:"https://fixture.example.invalid/v1",apiKey:"synthetic-fixture-key",
+          models:$models,scope:$scope,check:false}' |
         curl -q --noproxy '*' -fsS --max-time 5 -H 'Content-Type: application/json' -H "Origin: $base" \
             --data-binary @- "$base/web/config/custom-providers" |
-        jq -e '.ok == true and .provider.hasApiKey == true'
+        jq -e --arg scope "$3" '.ok == true and .provider.hasApiKey == true and .provider.scope == $scope'
 }
-seed 'Zeta Oracle' '["beta","alpha","beta"]'
-seed 'Alpha Oracle' '["omega","alpha"]'
+seed 'Zeta Oracle' '["beta","alpha","beta"]' user
+seed 'Alpha Oracle' '["omega","alpha"]' user
+seed 'Org Oracle' '["shared"]' org
+packs='{"modelPacks":[{"id":"personal","name":"Personal","models":[{"modelId":"alpha-oracle/alpha","thinkingLevel":"low"}]}],"defaultModelPackId":"personal"}'
+curl -q --noproxy '*' -fsS --max-time 5 -X PUT -H 'Content-Type: application/json' -H "Origin: $base" \
+    --data-binary "$packs" "$base/web/config/model-packs" >"$root/personal-packs.json"
+jq -e --argjson packs "$packs" '.modelPacks == $packs.modelPacks and .defaultModelPackId == $packs.defaultModelPackId' \
+    "$root/personal-packs.json"
 stop_server
 trap - EXIT
 
-record populated
-jq -e '[.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
+for fixture in project-storage transcript session-storage; do
+    "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/$fixture-fixtures.sql"
+done
+record populated "$populated_inputs"
+jq -e '.fallbackModelId == null
+    and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
     and all(.models[]; .hasApiKey == true and .credentialHolder == "personal"
-        and (keys == ["credentialHolder","hasApiKey","id","modelName","provider"]))' "$populated/catalog-unscoped.body"
-jq -se '.[1] == (.[0] + {fallbackModelId:null})' \
-    "$populated/catalog-unscoped.body" "$populated/catalog-user-scope.body"
-jq -e '. == {fallbackModelId:null,models:[]}' "$populated/catalog-org-scope.body"
+        and (keys == ["credentialHolder","hasApiKey","id","modelName","provider"]))' "$populated/catalog-user-scope.body"
+jq -e '. == {fallbackModelId:null,models:[{id:"org-oracle/shared",provider:"org-oracle",
+    modelName:"shared",hasApiKey:true,credentialHolder:"organization"}]}' "$populated/catalog-org-scope.body"
+jq -se '.[2] == {models: (.[0].models + .[1].models | sort_by(.id))}' \
+    "$populated/catalog-user-scope.body" "$populated/catalog-org-scope.body" "$populated/catalog-unscoped.body"
+for name in catalog-first-valid-scope catalog-hybrid-project catalog-factory-project; do
+    grep -Fxq 'status = 200' "$populated/$name.toml"
+    cmp "$populated/$name.body" "$populated/catalog-org-scope.body"
+done
+for name in catalog-scope-precedes-factory catalog-user-project; do
+    grep -Fxq 'status = 200' "$populated/$name.toml"
+    cmp "$populated/$name.body" "$populated/catalog-user-scope.body"
+done
+for name in catalog-local-personal-session catalog-linked-owner-session; do
+    grep -Fxq 'status = 200' "$populated/$name.toml"
+    jq -se '.[2] == {modelPacks:.[0].modelPacks,defaultModelPackId:.[0].defaultModelPackId,
+        modelSelection:{kind:"model"},modelScope:"user",defaultModelId:.[0].modelId,
+        personalThinkingLevel:.[0].thinkingLevel,models:.[1].models}' \
+        "$root/personal-packs.json" "$populated/catalog-user-scope.body" "$populated/$name.body"
+done
+grep -Fxq 'status = 200' "$populated/catalog-factory-project-session.toml"
+jq -se '.[1] == {modelPacks:[],defaultModelPackId:null,modelSelection:{kind:"model"},
+    modelScope:"factory",defaultModelId:null,personalThinkingLevel:null,models:.[0].models}' \
+    "$populated/catalog-org-scope.body" "$populated/catalog-factory-project-session.body"
+grep -Fxq 'status = 403' "$populated/catalog-foreign-private-session.toml"
+jq -e '. == {error:"session_model_policy_unavailable"}' "$populated/catalog-foreign-private-session.body"
+grep -Fxq 'status = 404' "$populated/catalog-foreign-project.toml"
+cmp "$populated/catalog-foreign-project.body" "$empty/catalog-local-missing-factory.body"
 while IFS= read -r name; do
-    # Seeding personal providers must only change the unscoped and user catalogs.
+    # Seeded providers change successful catalogs, but not unrelated refusals.
     diff -u "$empty/$name.toml" "$populated/$name.toml"
     case "$name" in
-        catalog-unscoped|catalog-user-scope) continue ;;
+        catalog-unscoped|catalog-user-scope|catalog-org-scope|catalog-first-valid-scope) continue ;;
     esac
     cmp "$empty/$name.body" "$populated/$name.body"
 done < <(jq -r .name "$inputs")
@@ -122,4 +159,5 @@ done
 grep -Fxq 'status = 404' "$empty/catalog-local-missing-factory.toml"
 jq -e '. == {error:"factory_project_not_found"}' "$empty/catalog-local-missing-factory.body"
 cmp "$empty/catalog-first-valid-scope.body" "$empty/catalog-org-scope.body"
-printf 'Recorded and replayed %s original requests in each catalog state.\n' "$count"
+printf 'Recorded and replayed %s empty and %s populated original requests.\n' \
+    "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")"

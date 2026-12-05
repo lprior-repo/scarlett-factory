@@ -1,0 +1,9 @@
+{"name":"catalog-hybrid-project","method":"GET","path":"/web/config/models?factoryId=a1000000-0000-4000-8000-000000000001","headers":{"accept":"application/json"}}
+{"name":"catalog-user-project","method":"GET","path":"/web/config/models?factoryId=a1000000-0000-4000-8000-000000000002","headers":{"accept":"application/json"}}
+{"name":"catalog-factory-project","method":"GET","path":"/web/config/models?factoryId=a1000000-0000-4000-8000-000000000003","headers":{"accept":"application/json"}}
+{"name":"catalog-foreign-project","method":"GET","path":"/web/config/models?factoryId=a1000000-0000-4000-8000-000000000007","headers":{"accept":"application/json"}}
+{"name":"catalog-scope-precedes-factory","method":"GET","path":"/web/config/models?scope=user&factoryId=a1000000-0000-4000-8000-000000000007","headers":{"accept":"application/json"}}
+{"name":"catalog-local-personal-session","method":"GET","path":"/web/config/models?resourceId=local&threadId=personal","headers":{"accept":"application/json"}}
+{"name":"catalog-linked-owner-session","method":"GET","path":"/web/config/models?resourceId=local&threadId=scarlett-session-linked-owner&sessionId=scarlett-session-linked-owner","headers":{"accept":"application/json"}}
+{"name":"catalog-foreign-private-session","method":"GET","path":"/web/config/models?resourceId=peer-user&threadId=scarlett-session-github-private-peer&sessionId=scarlett-session-github-private-peer","headers":{"accept":"application/json"}}
+{"name":"catalog-factory-project-session","method":"GET","path":"/web/config/models?resourceId=a1000000-0000-4000-8000-000000000003&threadId=project&scope=user","headers":{"accept":"application/json"}}
