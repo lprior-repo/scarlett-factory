@@ -168,6 +168,9 @@ mod factory_project_delete;
 mod factory_project_patch;
 #[path = "factory-projects.rs"]
 mod factory_projects;
+#[cfg(test)]
+#[path = "factory-provider-config.rs"]
+mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-route-dispatch-supervisor.rs"]

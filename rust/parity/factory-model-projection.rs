@@ -258,7 +258,7 @@ fn granting_tenant_record<'a>(
         })
 }
 
-fn get_auth_provider_id(provider: &str) -> &str {
+pub(super) fn get_auth_provider_id(provider: &str) -> &str {
     match provider {
         "mastra" => "mastra-gateway",
         "openai" => "openai-codex",
@@ -336,7 +336,7 @@ fn insert_optional_string(out: &mut Map<String, Value>, key: &str, value: Option
     }
 }
 
-fn collation() -> Result<&'static CollatorBorrowed<'static>, ProjectionError> {
+pub(super) fn collation() -> Result<&'static CollatorBorrowed<'static>, ProjectionError> {
     static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> =
         LazyLock::new(|| Collator::try_new(locale!("en-US").into(), Default::default()).ok());
     COLLATOR.as_ref().ok_or(ProjectionError::Collation)
