@@ -8,6 +8,7 @@ pub mod clickhouse_observability;
 pub mod factory;
 pub mod factory_board_run;
 pub mod factory_phase_outcomes;
+pub mod gateway_catalog;
 pub mod pg_observability;
 pub mod reasoning_identity;
 pub mod vector_filter;
