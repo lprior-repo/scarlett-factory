@@ -228,6 +228,17 @@ async fn boards_or_original(
     let Ok(Path(BoardPath { id, board_key })) = path else {
         return original::proxy(State(original), request).await;
     };
+    // Axum can capture an empty intermediate segment; Hono's :id requires a segment.
+    if id.is_empty() {
+        let mut response = (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+            "404 Not Found",
+        )
+            .into_response();
+        add_cors(request.headers(), response.headers_mut());
+        return response;
+    }
     use factory_board_reads::BoardRead;
     match factory_board_reads::get(&storage.pool, "local", &id, board_key.as_deref()).await {
         Ok(BoardRead::Native(body)) => native_json(StatusCode::OK, body, request.headers()),
