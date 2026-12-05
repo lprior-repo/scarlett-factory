@@ -696,6 +696,19 @@ pub fn router(
         )
         .route("/web/gitlab/status", any(gitlab::handle))
         .route("/web/gitlab/projects", any(gitlab::handle_projects))
+        .route(
+            "/web/gitlab/projects/registration",
+            any(gitlab::handle_registration),
+        )
+        .route(
+            "/web/gitlab/subscriptions",
+            any(gitlab::handle_subscriptions),
+        )
+        .route("/web/gitlab/issues/{issue_id}", any(gitlab::handle_issue))
+        .route(
+            "/web/gitlab/projects/{id}/prs/{number}",
+            any(gitlab::handle_merge_request),
+        )
         .route("/web/linear/status", any(integration_status_or_original))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))

@@ -122,6 +122,22 @@ The front door serves `GET` and `OPTIONS /health`; selected loopback reads for p
 
 The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_SCARLETT_HEALTH=original` in comparison mode to send those methods to the original again. `HEAD` and other methods still use the original regardless of the switch.
 
+### Direct GitLab reads and registration
+
+For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
+
+The native server matched 20 recorded HTTP responses: five each for issues, merge requests, subscriptions, and registration. The read cases covered validation, tenant boundaries, missing upstream records, and subscription target precedence. Registration reused the recorded installation ID on repeat; a separate first-registration check generated a fresh UUID and verified the stored org, user, host, and connection type.
+
+To record the issue and merge-request cases again, start the isolated original once to initialize the disposable database. Seed `project-storage-fixtures.sql` before recording the merge-request cases. Then run the original-only recorders:
+
+```sh
+bash rust/parity/record-gitlab-issue-read.sh "$lab" "$recorder"
+bash rust/parity/record-gitlab-merge-request-read.sh "$lab" "$recorder" \
+  rust/parity/gitlab-merge-request-read-fixture.rs
+```
+
+The printed recording directories are separate from the canonical HTTP tapes. Keep their synthetic database rows and fixture settings when replaying against the native server.
+
 ### Factory MCP discovery
 
 With a nonblank `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` in the process environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. If a runtime dotenv file may have configured the original, both reads delegate. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.

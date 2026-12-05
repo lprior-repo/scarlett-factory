@@ -92,7 +92,7 @@ pub(in crate::units) async fn handle(
     native_json(StatusCode::OK, projects.into_json(), request.headers())
 }
 
-async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, StatusResponse> {
+pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, StatusResponse> {
     let mut projects = Projects::default();
     let token = String::from_utf8_lossy(gitlab.token.as_bytes());
     for page in 1..=u64::MAX {

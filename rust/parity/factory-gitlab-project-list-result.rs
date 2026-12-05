@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 pub(super) const PAGE_SIZE: usize = 100;
 
 #[derive(Default)]
-pub(super) struct Projects {
+pub(in crate::units::gitlab) struct Projects {
     // Insertion order is response order. Keep the first occurrence of each canonical ID.
     by_id: Map<String, Value>,
 }
@@ -80,6 +80,10 @@ impl Projects {
 
     pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
         self.by_id.keys().map(String::as_str)
+    }
+
+    pub(in crate::units::gitlab) fn take_project(mut self, source_id: &str) -> Option<Value> {
+        self.by_id.swap_remove(source_id)
     }
 
     pub(super) fn into_json(self) -> Value {

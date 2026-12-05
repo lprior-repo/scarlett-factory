@@ -2,31 +2,62 @@
 
 #[path = "factory-gitlab-loopback-config.rs"]
 mod configuration;
+#[path = "factory-gitlab-installation-store.rs"]
+mod installation_store;
+#[path = "factory-gitlab-issue-read.rs"]
+mod issue_read;
+#[path = "factory-gitlab-issue-result.rs"]
+mod issue_result;
+#[path = "factory-gitlab-mr-read.rs"]
+mod mr_read;
+#[path = "factory-gitlab-mr-result.rs"]
+mod mr_result;
 #[path = "factory-gitlab-projects.rs"]
 mod projects;
+#[path = "factory-gitlab-registration.rs"]
+mod registration;
 #[path = "factory-gitlab-status-result.rs"]
 mod result;
+#[path = "factory-gitlab-subscriptions-read.rs"]
+mod subscriptions_read;
+#[path = "factory-gitlab-subscriptions-result.rs"]
+mod subscriptions_result;
 
+pub(super) use issue_read::handle as handle_issue;
+pub(super) use mr_read::handle as handle_merge_request;
 pub(super) use projects::handle as handle_projects;
+pub(super) use registration::handle as handle_registration;
+pub(super) use subscriptions_read::handle as handle_subscriptions;
 
+use std::borrow::Cow;
 use std::error::Error;
 use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, Url};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use mastra_contracts::{js_json::write_js_value, v8_json_diagnostic::json_parse_error};
 
 use self::configuration::parse_gitlab_loopback_config;
-use self::result::{TransportOutcome, map_status};
+use self::result::{
+    StatusResponse, TransportOutcome, extract_error, fetch_failure, fetch_json_text, map_status,
+    redact,
+};
 use super::{
-    Original, ProjectReads, factory_js_text, native_json, original, plain_loopback_request,
+    Original, ProjectReads, factory_js_text, factory_projects, native_json, native_raw_json,
+    original, plain_loopback_request,
 };
 
 const RESPONSE_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const LOCAL: &str = "local";
+type ReadResult = Result<Option<Value>, StatusResponse>;
 
 pub(crate) struct LoopbackGitLab {
     client: Client,
@@ -65,6 +96,79 @@ impl LoopbackGitLab {
         })
     }
 
+    async fn read_project(
+        &self,
+        project_id: &str,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> ReadResult {
+        self.read_project_resource(project_id, segments, query, true)
+            .await
+    }
+
+    async fn read_required_project(
+        &self,
+        project_id: &str,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> ReadResult {
+        self.read_project_resource(project_id, segments, query, false)
+            .await
+    }
+
+    async fn read_project_resource(
+        &self,
+        project_id: &str,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        permit_missing: bool,
+    ) -> ReadResult {
+        let project_id = project_id
+            .split_once(':')
+            .filter(|(id, path)| {
+                !id.is_empty()
+                    && id.bytes().all(|byte| byte.is_ascii_digit())
+                    && !path.is_empty()
+                    && !path.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+            })
+            .map_or(project_id, |(id, _)| id);
+        let mut url = self.projects_url.clone();
+        url.path_segments_mut()
+            .map_err(|()| fetch_failure("GitLab project API URL is invalid"))?
+            .push(project_id)
+            .extend(segments.iter().copied());
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query.iter().copied());
+        }
+        let token = String::from_utf8_lossy(self.token.as_bytes());
+        let (status, body) = self.request(url).await.map_err(fetch_failure)?;
+        if status == StatusCode::NOT_FOUND && permit_missing {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let message = redact(extract_error(status, &body), &token);
+            return Err(
+                if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                    auth_failure(&message)
+                } else {
+                    fetch_failure(message)
+                },
+            );
+        }
+        if status == StatusCode::NO_CONTENT {
+            return Ok(Some(Value::Null));
+        }
+        let text = fetch_json_text(&body);
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        serde_json::from_str(text).map(Some).map_err(|_| {
+            fetch_failure(redact(
+                json_parse_error(text)
+                    .unwrap_or_else(|| "GitLab JSON exceeds the supported depth".into()),
+                &token,
+            ))
+        })
+    }
+
     async fn request(&self, url: Url) -> Result<(StatusCode, Vec<u8>), &'static str> {
         let mut response = self
             .client
@@ -86,6 +190,84 @@ impl LoopbackGitLab {
         };
         Ok((status, body))
     }
+}
+
+async fn owns_project(pool: &PgPool, id: &str) -> Result<bool, sqlx::Error> {
+    if !factory_projects::is_uuid(id) {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+    )
+    .bind(LOCAL)
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
+fn local_project_id(request: &Request) -> Option<Cow<'_, str>> {
+    let query = request.uri().query()?;
+    let (_, value) =
+        form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "factoryProjectId")?;
+    match value {
+        Cow::Borrowed(value) => {
+            let value = value.trim_matches(factory_js_text::is_whitespace);
+            (!value.is_empty()).then_some(Cow::Borrowed(value))
+        }
+        Cow::Owned(mut value) => {
+            let end = value.trim_end_matches(factory_js_text::is_whitespace).len();
+            value.truncate(end);
+            let begin = value.len()
+                - value
+                    .trim_start_matches(factory_js_text::is_whitespace)
+                    .len();
+            value.drain(..begin);
+            (!value.is_empty()).then_some(Cow::Owned(value))
+        }
+    }
+}
+
+fn check_linked_host(target: Option<&str>, endpoint: &str) -> Result<(), String> {
+    let Some(target) = target else { return Ok(()) };
+    let target = target.trim_matches(factory_js_text::is_whitespace);
+    if target == endpoint {
+        return Ok(());
+    }
+    let valid = !target.is_empty()
+        && !target.contains(['/', '@'])
+        && Url::parse(&format!("https://{target}")).is_ok_and(|url| {
+            url.host_str().is_some_and(|host| {
+                url.port()
+                    .map_or_else(|| host == target, |port| format!("{host}:{port}") == target)
+            })
+        });
+    if valid {
+        Err(format!(
+            "This repository was linked on {target}, but its GitLab connection now points at {endpoint}. Link it again from the new instance."
+        ))
+    } else {
+        Err("GitLab host is invalid.".to_owned())
+    }
+}
+
+fn error(status: StatusCode, code: &str) -> StatusResponse {
+    StatusResponse {
+        status,
+        body: json!({"error": code}),
+    }
+}
+
+fn auth_failure(message: &str) -> StatusResponse {
+    StatusResponse {
+        status: StatusCode::CONFLICT,
+        body: json!({"error": "gitlab_auth_failed", "message": message}),
+    }
+}
+
+fn respond(response: StatusResponse, headers: &HeaderMap) -> Response {
+    let mut json = String::new();
+    write_js_value(&response.body, &mut json);
+    native_raw_json(response.status, json, headers)
 }
 
 async fn bounded_body(response: &mut reqwest::Response) -> Result<Vec<u8>, &'static str> {
