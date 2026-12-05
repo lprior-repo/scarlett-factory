@@ -670,6 +670,7 @@ pub fn router(
             "/web/config/custom-providers",
             any(factory_custom_providers::handle),
         )
+        .route("/web/config/models", any(factory_model_catalog::handle))
         .route("/web/linear/status", any(integration_status_or_original))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))

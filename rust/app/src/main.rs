@@ -207,6 +207,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
+            cold_model_catalog: native_features
+                && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
+                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+                && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none(),
             local_custom_provider_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
             cold_sandbox_env_writes: native_only

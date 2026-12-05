@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Record the original Factory catalog against a fresh, disposable local database.
 set -euo pipefail
-if (($# != 2)); then
-    printf 'usage: %s LAB NATIVE_RUST_ANYTHING\n' "${0##*/}" >&2
+if (($# < 2 || $# > 3)); then
+    printf 'usage: %s LAB NATIVE_RUST_ANYTHING [CANDIDATE]\n' "${0##*/}" >&2
     exit 2
 fi
 expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
@@ -28,6 +28,13 @@ for env_file in "$lab"/.env*; do
 done
 root=$(mktemp -d "$lab/model-catalog-oracle.XXXXXX")
 mkdir -p "$root/home" "$root/empty" "$root/populated"
+if (($# == 3)); then
+    candidate=$(realpath -e -- "$3")
+    test -x "$candidate"
+    printf '#!/bin/bash\nexport PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_MODEL_CATALOG=yes\nexec %q "$@"\n' \
+        "$candidate" >"$root/run-native"
+    chmod +x "$root/run-native"
+fi
 printf 'Model catalog oracle: %s\n' "$root"
 inputs=$source_dir/model-catalog-inputs.jsonl
 populated_inputs=$root/populated-inputs.jsonl
@@ -55,10 +62,36 @@ record() {
     jq -e --argjson count "$count" '.total == $count and .passed == .total' "$dir/replay.json"
 }
 
+replay_native() {
+    local profile=$1 expected=$2
+    [[ -x $root/run-native ]] || return 0
+    local source=$root/$profile/rust/app-cases selected=$root/$profile-native/rust/app-cases name
+    mkdir -p "$selected/http"
+    jq '
+        .recorded -= [
+            "catalog-defaulted-session-address", "catalog-valid-session-precedes-scope",
+            "catalog-local-personal-session", "catalog-linked-owner-session",
+            "catalog-foreign-private-session", "catalog-factory-project-session"
+        ]
+    ' "$source/rust-anything.json" >"$selected/rust-anything.json"
+    while IFS= read -r name; do
+        cp "$source/http/$name.toml" "$source/http/$name.body" "$selected/http/"
+    done < <(jq -r '.recorded[]' "$selected/rust-anything.json")
+    local report=$root/$profile-native/replay.json
+    if ! "${clean_env[@]}" "$recorder" app replay "$root/$profile-native" \
+        --build "$root/run-native" --json >"$report"; then
+        jq '{total, passed, fallback, failures}' "$report" >&2
+        return 1
+    fi
+    jq -e --argjson expected "$expected" \
+        '.total == $expected and .passed == .total and .fallback.cases == 0' "$report"
+}
+
 record empty "$inputs"
 empty=$root/empty/rust/app-cases/http
 populated=$root/populated/rust/app-cases/http
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
+replay_native empty 13
 
 # Seed through the shipped API. Saving with check:false does not call the provider.
 "${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
@@ -104,6 +137,7 @@ for fixture in project-storage transcript session-storage; do
     "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/$fixture-fixtures.sql"
 done
 record populated "$populated_inputs"
+replay_native populated 18
 jq -e '.fallbackModelId == null
     and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
     and all(.models[]; .hasApiKey == true and .credentialHolder == "personal"

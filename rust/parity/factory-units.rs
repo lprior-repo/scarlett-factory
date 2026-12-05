@@ -142,6 +142,8 @@ mod factory_metrics;
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
+#[path = "factory-model-catalog.rs"]
+mod factory_model_catalog;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -260,6 +262,7 @@ pub struct ProjectReads {
     pub cold_run_queue: bool,
     pub sandbox_env_key: Option<SandboxEnvKey>,
     pub local_custom_provider_settings: bool,
+    pub cold_model_catalog: bool,
     pub cold_sandbox_env_writes: bool,
 }
 

@@ -120,6 +120,12 @@ rust-anything app replay "$lab" --build "$candidate" --json
 
 The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. The board catalog supports stored custom boards and retired Review when it is still in use. Individual board definitions, project rules, and metrics have narrower native coverage. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
+### Disconnected local model catalog
+
+On a fresh database in the same isolated lab, `bash rust/parity/record-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` records the shipped route with empty and populated settings. It then replays the sessionless cases and invalid session-address cases using the native-only candidate. The populated database includes personal and organization custom models and projects with each model scope.
+
+`SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, and no deployment-provided models. Visible stored built-in credentials or valid session context still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
+
 ### Populated Factory read comparison
 
 Reset the disposable database, then start the original server with synthetic GitHub and GitLab token settings in the network-isolated lab. Set `SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab` for the candidate. Build the Rust parity runner and record while the original is running:
