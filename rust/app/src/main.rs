@@ -176,6 +176,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
+    let route_again_wake = units::RouteAgainWake::default();
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     // A signal stops HTTP intake and prevents the worker from taking another claim.
@@ -184,14 +185,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stop.send_replace(true);
     };
     tokio::pin!(signal);
-    let stage_messages = (native_only
+    let dispatch_enabled = native_only
         && native_features
-        && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
-    .then(|| {
+        && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run");
+    let stage_messages = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
+        let worker_shutdown = worker_shutdown.clone();
         tokio::spawn(async move {
             units::run_stage_messages(&pool, &feed, &wake, worker_shutdown).await
         })
+    });
+    let route_again = dispatch_enabled.then(|| {
+        let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), route_again_wake.clone());
+        tokio::spawn(
+            async move { units::run_route_again(&pool, &feed, &wake, worker_shutdown).await },
+        )
     });
     let app = units::router(
         units::ProjectReads {
@@ -213,7 +221,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         feed,
         stage_wake,
         original.clone(),
-    );
+    )
+    .layer(axum::Extension(route_again_wake));
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
         None => app,
@@ -231,22 +240,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
     };
     stop.send_replace(true);
-    let worker_result = match stage_messages {
-        Some(worker) => drain_stage_messages(worker).await,
-        None => Ok(()),
-    };
+    let (stage_result, intake_result) = tokio::join!(
+        drain_dispatch_worker("stage-message", stage_messages),
+        drain_dispatch_worker("route-again", route_again),
+    );
     if let original::Original::Comparison(process) = original {
         process.stop();
     }
     result?;
-    worker_result?;
+    stage_result?;
+    intake_result?;
     Ok(())
 }
 
-async fn drain_stage_messages(mut worker: tokio::task::JoinHandle<u64>) -> std::io::Result<()> {
+async fn drain_dispatch_worker(
+    lane: &str,
+    worker: Option<tokio::task::JoinHandle<u64>>,
+) -> std::io::Result<()> {
+    let Some(mut worker) = worker else {
+        return Ok(());
+    };
     match tokio::time::timeout(Duration::from_secs(5), &mut worker).await {
         Ok(Ok(settled)) => {
-            eprintln!("Native stage-message worker drained; {settled} decisions settled");
+            eprintln!("Native {lane} worker drained; {settled} decisions settled");
             Ok(())
         }
         Ok(Err(error)) => Err(std::io::Error::other(error)),
@@ -261,7 +277,7 @@ async fn drain_stage_messages(mut worker: tokio::task::JoinHandle<u64>) -> std::
             }
             Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "native stage-message worker did not drain",
+                format!("native {lane} worker did not drain"),
             ))
         }
     }

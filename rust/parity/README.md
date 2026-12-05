@@ -372,7 +372,16 @@ To check **Route Again** refusals in the same lab:
 bash rust/parity/replay-factory-intake-route-again.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native loopback route rejects a missing or already-filed decision and reports the boards checked when no current rule takes the arrival, even with route-list forced. A matched arrival still needs the original dispatcher; this candidate does not claim it was queued or filed.
+The native loopback route rejects a missing or already-filed decision and reports the boards checked when no current rule takes the arrival, even with route-list forced.
+
+To replay accepted requests, run each command against a separate fresh disposable database:
+
+```bash
+bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab"
+bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab" "$candidate"
+```
+
+The second command uses the original to initialize the schema, then runs the Rust candidate without Node on its `PATH`. Both replays verify that a receipt survives restart and uses the current rule: disabling the rule leaves the arrival unresolved, while two accepted requests for a fresh Jira arrival file one card through two resting phases, with one move audit and one transition history. Both also check that the hold fixture is removed. The native path is limited to fresh, standalone sources routed between resting phases outside pull-request review. Working phases, existing cards, and nonlocal authorization still require the original.
 
 ### Factory intake order
 

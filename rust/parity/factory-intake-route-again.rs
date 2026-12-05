@@ -1,29 +1,56 @@
 //! Route Again refiles only when the project's current intake-order rules find a placement.
 
+use std::sync::Arc;
+
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use tokio::sync::Notify;
 
+use super::factory_audit_write::{self, Event};
 use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_dry_sample::decision_facts;
-use super::factory_intake_order_compare::{match_order, no_match_reason, order_for};
+use super::factory_intake_order_compare::{
+    PhaseKind, landing_phase, match_order, no_match_reason, order_for,
+};
 use super::factory_intake_order_routes::{OrderError, routes, split_pending};
 use super::factory_intake_order_store::read_order;
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
+use super::factory_intake_route_again_arrival::normalize;
+use super::factory_intake_route_again_file::source_type;
+use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, local_mutation_request, native_json, original};
 
-const LOCAL: &str = "local";
-type Refusal = (StatusCode, Value);
+pub(super) const LOCAL: &str = "local";
+type Reply = (StatusCode, Value);
+
+pub(super) struct Placement {
+    pub(super) board: String,
+    pub(super) initial: String,
+    pub(super) destination: String,
+    pub(super) route: String,
+    pub(super) cold: bool,
+}
+
+pub(super) enum Resolution {
+    Placed(Placement),
+    NotRouted(String),
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Wake(pub(crate) Arc<Notify>);
 
 pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
+    Extension(wake): Extension<Wake>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -39,7 +66,7 @@ pub(super) async fn handle(
     let Ok(Path((project, decision))) = path else {
         return original::proxy(State(original), request).await;
     };
-    match check(&storage.pool, &project, &decision).await {
+    match check(&storage.pool, &project, &decision, &wake, request.headers()).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) => {
@@ -53,11 +80,18 @@ pub(super) async fn handle(
     }
 }
 
-async fn check(pool: &PgPool, project: &str, id: &str) -> Result<Option<Refusal>, OrderError> {
+async fn check(
+    pool: &PgPool,
+    project: &str,
+    id: &str,
+    wake: &Wake,
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<Reply>, OrderError> {
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, project_not_found_body())));
     }
-    let Some((arrival, resolved)) = pending_arrival(pool, project, id).await? else {
+    let Some((arrival, resolved, source_key, title)) = pending_arrival(pool, project, id).await?
+    else {
         return Ok(Some((
             StatusCode::NOT_FOUND,
             json!({"error":"intake_decision_not_found"}),
@@ -69,20 +103,61 @@ async fn check(pool: &PgPool, project: &str, id: &str) -> Result<Option<Refusal>
             json!({"error":"intake_decision_resolved","message":"This item has been filed since."}),
         )));
     }
-    refusal_for_arrival(pool, project, &arrival).await
+    let Some(resolution) = resolve(pool, project, &arrival).await? else {
+        return Ok(None);
+    };
+    let placement = match resolution {
+        Resolution::Placed(placement) if placement.cold => placement,
+        Resolution::Placed(_) => return Ok(None),
+        Resolution::NotRouted(reason) => {
+            return Ok(Some((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error":"intake_not_routed","message":reason}),
+            )));
+        }
+    };
+    let Ok(arrival) = normalize(arrival) else {
+        return Ok(None);
+    };
+    let Some(source) = Source::from_arrival(arrival.value()) else {
+        return Ok(None);
+    };
+    if source.owned(&mut *pool.acquire().await?, project).await? {
+        return Ok(None);
+    }
+    enqueue(pool, project, id, arrival.value()).await?;
+    wake.0.notify_one();
+    let event = Event {
+        org: LOCAL,
+        actor: LOCAL,
+        project,
+        action: "factory.intake.routed_again",
+        targets: json!([{"type":"intake_decision","id":id,"name":title}]),
+        metadata: json!({"sourceKey":source_key,"boardKey":placement.board,"routeId":placement.route}),
+    };
+    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
+        eprintln!("Native Route Again audit failed: {error}");
+    }
+    Ok(Some((
+        StatusCode::ACCEPTED,
+        json!({
+            "status":"queued","boardKey":placement.board,
+            "phaseKey":placement.destination,"routeId":placement.route
+        }),
+    )))
 }
 
 async fn pending_arrival(
     pool: &PgPool,
     project: &str,
     id: &str,
-) -> Result<Option<(Value, bool)>, sqlx::Error> {
+) -> Result<Option<(Value, bool, Option<String>, String)>, sqlx::Error> {
     if !is_uuid(id) {
         return Ok(None);
     }
     // SQL NULL and falsey JSON arrivals both count as missing to the original route.
     sqlx::query_as(
-        "SELECT arrival, resolved_at IS NOT NULL FROM factory_intake_decisions
+        "SELECT arrival, resolved_at IS NOT NULL, source_key, title FROM factory_intake_decisions
          WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::text::uuid
            AND outcome = 'not_routed' AND arrival::jsonb NOT IN ('null', 'false', '0', '\"\"')",
     )
@@ -93,11 +168,11 @@ async fn pending_arrival(
     .await
 }
 
-async fn refusal_for_arrival(
+pub(super) async fn resolve(
     pool: &PgPool,
     project: &str,
     arrival: &Value,
-) -> Result<Option<Refusal>, OrderError> {
+) -> Result<Option<Resolution>, OrderError> {
     if split_pending(pool, LOCAL, project).await? {
         return Ok(None);
     }
@@ -122,8 +197,19 @@ async fn refusal_for_arrival(
     let mut saved = order.board_keys;
     saved.retain(|key| keys.contains(key));
     let order = order_for(&rules, &saved, &boards);
-    if match_order(&rules, &order, &boards, &facts).is_some() {
-        return Ok(None);
+    if let Some((rule, board)) = match_order(&rules, &order, &boards, &facts) {
+        let destination = landing_phase(board, rule.target.phase_key.as_deref());
+        let resting = |phase: &str| board.phase_kinds.get(phase) == Some(&PhaseKind::Resting);
+        return Ok(Some(Resolution::Placed(Placement {
+            board: board.id.clone(),
+            initial: board.initial_phase.clone(),
+            destination: destination.into(),
+            route: rule.id.clone(),
+            cold: resting(&board.initial_phase)
+                && resting(destination)
+                && board.pull_request_review.as_deref() != Some(destination)
+                && board.pull_request_review.as_deref() != Some(&board.initial_phase),
+        })));
     }
     let checked: Vec<_> = order
         .iter()
@@ -134,8 +220,71 @@ async fn refusal_for_arrival(
                 .find_map(|(board, name)| (board.id == *key).then_some(name.as_str()))
         })
         .collect();
-    Ok(Some((
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"error":"intake_not_routed","message":no_match_reason(&checked)}),
-    )))
+    Ok(Some(Resolution::NotRouted(no_match_reason(&checked))))
+}
+
+pub(super) struct Source<'a> {
+    integration: &'static str,
+    kind: &'static str,
+    pub(super) key: &'a str,
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn from_arrival(arrival: &'a Value) -> Option<Self> {
+        let source = arrival["source"].as_str()?;
+        let (integration, kind) = source_type(source);
+        // PR provenance, issue aliases, explicit placement, and linked-card reconciliation
+        // need their own execution paths; they are not ordinary first-time origin filing.
+        if kind == "pull-request"
+            || arrival["skipRules"] == true
+            || arrival.get("attachTo").is_some()
+            || arrival.get("closesIssue").is_some()
+            || (source == "linear-issue" && arrival["metadata"]["linearIssueId"].is_string())
+        {
+            return None;
+        }
+        Some(Self {
+            integration,
+            kind,
+            key: arrival["sourceKey"].as_str()?,
+        })
+    }
+
+    pub(super) async fn owned(
+        &self,
+        connection: &mut PgConnection,
+        project: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM factory_work_item_sources
+             WHERE org_id = $1 AND factory_project_id = $2
+               AND source_key = $3 || ':' || $4 || ':' || $5)",
+        )
+        .bind(LOCAL)
+        .bind(project)
+        .bind(self.integration)
+        .bind(self.kind)
+        .bind(self.key)
+        .fetch_one(connection)
+        .await
+    }
+
+    pub(super) async fn lock(
+        &self,
+        connection: &mut PgConnection,
+        project: &str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended(
+                jsonb_build_array($1::text, $2::text, $3::text, $4::text, $5::text)::text, 0))",
+        )
+        .bind(LOCAL)
+        .bind(project)
+        .bind(self.integration)
+        .bind(self.kind)
+        .bind(self.key)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
 }

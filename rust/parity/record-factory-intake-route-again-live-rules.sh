@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Capture the shipped dispatcher's result when a rule changes after Route Again accepts the request.
+# Compare durable Route Again intake when a live rule changes and when a cold placement succeeds.
 set -euo pipefail
-if (($# != 1)); then
-    printf 'usage: %s <isolated-scarlett-with-dependencies>\n' "$0" >&2
+if (($# < 1 || $# > 2)); then
+    printf 'usage: %s <isolated-scarlett-with-dependencies> [<absolute-native-dev-binary>]\n' "$0" >&2
     exit 2
 fi
+if (($# == 2)) && { [[ $2 != /* ]] || [[ ! -x $2 ]]; }; then
+    printf 'Native dev binary must be an executable absolute path.\n' >&2
+    exit 2
+fi
+native_binary=${2:-}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
       ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Run against a fresh disposable Scarlett database.\n' >&2
@@ -27,9 +32,15 @@ arrival=e3190001-0000-4000-8000-000000000001
 source_key=route-again-live-rule-change
 base=http://127.0.0.1:43931
 endpoint=$base/web/factory/projects/$project/intake/not-routed/$arrival/route-again
+positive_project=$project
+positive_arrival=e3190001-0000-4000-8000-000000000002
+positive_source_key=route-again-positive-jira-arrival
 export TZ=UTC PGOPTIONS='-c timezone=UTC' FACTORY_INTAKE_EVALUATOR=route-list
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
+setsid_bin=$(command -v setsid)
 server=
+server_log=
+native_mode=no
 hold_installed=no
 stop() {
     if [[ -n $server ]]; then
@@ -59,12 +70,19 @@ wait_for() {
         if ! kill -0 "$server" 2>/dev/null; then break; fi
         sleep .1
     done
-    printf 'Timed out waiting for %s. See %s\n' "$check" "$proof/original.log" >&2
+    printf 'Timed out waiting for %s. See %s\n' "$check" "$server_log" >&2
     return 1
 }
 healthy() { curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; }
 serve() {
-    PORT=${base##*:} setsid npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+    if [[ -n $native_binary && $native_mode == yes ]]; then
+        server_log=$proof/native.log
+        PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=${base##*:} "$setsid_bin" "$native_binary" \
+            >> "$proof/native.log" 2>&1 &
+    else
+        server_log=$proof/original.log
+        PORT=${base##*:} "$setsid_bin" npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+    fi
     server=$!
     wait_for healthy
 }
@@ -105,7 +123,8 @@ VALUES (:'arrival'::uuid, 'local', :'project', 'isolated-live-rules', 'not_route
 CREATE FUNCTION parity_hold_route_again() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.org_id = 'local' AND NEW.factory_project_id = 'e3100000-0000-4000-8000-000000000001'
-        AND starts_with(NEW.idempotency_key, 'intake-route-again:e3190001-0000-4000-8000-000000000001:') THEN
+        AND (starts_with(NEW.idempotency_key, 'intake-route-again:e3190001-0000-4000-8000-000000000001:')
+            OR starts_with(NEW.idempotency_key, 'intake-route-again:e3190001-0000-4000-8000-000000000002:')) THEN
         NEW.available_at := statement_timestamp() + interval '1 hour';
     END IF;
     RETURN NEW;
@@ -115,6 +134,11 @@ CREATE TRIGGER parity_hold_route_again BEFORE INSERT ON factory_deferred_decisio
 COMMIT;
 SQL
 hold_installed=yes
+if [[ -n $native_binary ]]; then
+    stop
+    native_mode=yes
+    serve
+fi
 route=$(sql -c "SELECT id FROM factory_intake_routes WHERE org_id='local' AND factory_project_id='$project' AND enabled")
 post accepted 202
 jq -e --arg route "$route" '. == {status:"queued", boardKey:"alpha", phaseKey:"landing", routeId:$route}' "$proof/accepted.body" >/dev/null
@@ -160,3 +184,138 @@ jq -e --arg key "$source_key" '. == {
         arrivalMatches:true, resolved:false}, originalResolved:false, cardCount:0
 }' "$proof/dispatch.json" >/dev/null || { cat -- "$proof/dispatch.json" >&2; exit 1; }
 printf 'PASS Route Again queued under the old rule, re-evaluated the changed rule at dispatch and retained an unresolved arrival without filing a card.\n'
+# A separately stored Jira arrival exercises a successful custom-phase filing, not a controller phase.
+sql -v project="$positive_project" -v arrival="$positive_arrival" -v source_key="$positive_source_key" <<'SQL'
+BEGIN;
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name,
+    kind, runner, next_phases, auto_start, tools)
+SELECT gen_random_uuid(), org_id, factory_project_id, 'alpha', 'cold', 2, 'Cold', 'resting',
+    NULL, '[]'::jsonb, false, NULL
+FROM factory_boards WHERE org_id='local' AND factory_project_id=:'project' AND board_key='alpha';
+UPDATE factory_intake_routes SET phase_key='cold', enabled=true
+WHERE org_id='local' AND factory_project_id=:'project' AND name='Issue only to Alpha';
+INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome,
+    evaluator, source_key, title, arrival, decided_at)
+VALUES (:'arrival'::uuid, 'local', :'project', 'isolated-positive-arrival', 'not_routed', 'intake-order',
+    :'source_key', 'Stored Jira arrival', jsonb_build_object(
+        'type','upsertLinkedWorkItem','source','jira-issue','sourceKey',:'source_key',
+        'title','Stored Jira arrival','idempotencyKey','isolated-positive-arrival',
+        'board','work','stage','landing','url','https://example.invalid/browse/OPS-72',
+        'metadata','{"project":"OPS","key":"OPS-72","labels":["ready"],"creator":"casey"}'::jsonb),
+    statement_timestamp());
+COMMIT;
+SQL
+stop
+serve
+endpoint=$base/web/factory/projects/$positive_project/intake/not-routed/$positive_arrival/route-again
+post positive_accepted 202
+post repeated_accepted 202
+positive_route=$(sql -c "SELECT id FROM factory_intake_routes WHERE org_id='local' AND factory_project_id='$positive_project' AND enabled AND name='Issue only to Alpha'")
+jq -e --arg route "$positive_route" '. == {status:"queued", boardKey:"alpha", phaseKey:"cold", routeId:$route}' \
+    "$proof/positive_accepted.body" >/dev/null
+cmp "$proof/positive_accepted.body" "$proof/repeated_accepted.body"
+positive_prefix=intake-route-again:$positive_arrival:
+pending_positive=$(sql -c "SELECT idempotency_key FROM factory_deferred_decisions WHERE org_id='local'
+    AND factory_project_id='$positive_project' AND starts_with(idempotency_key, '$positive_prefix')
+    AND status='pending' AND attempts=0 ORDER BY created_at,id")
+mapfile -t positive_attempts <<< "$pending_positive"
+[[ ${#positive_attempts[@]} == 2 ]]
+board_version() {
+    sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$positive_project'"
+}
+while_held_version=$(board_version)
+# Release one at a time: the shipped dispatcher can evaluate both against an empty board
+# concurrently, which makes its decision history race even when only one card is created.
+for positive_receipt in "${positive_attempts[@]}"; do
+    stop
+    sql -v project="$positive_project" -v receipt="$positive_receipt" <<'SQL'
+UPDATE factory_deferred_decisions SET available_at = statement_timestamp()
+WHERE org_id='local' AND factory_project_id=:'project' AND idempotency_key=:'receipt';
+SQL
+    serve
+    positive_settled() {
+        [[ $(sql -c "SELECT status FROM factory_deferred_decisions WHERE org_id='local'
+            AND factory_project_id='$positive_project' AND idempotency_key='$positive_receipt'") == succeeded ]] &&
+        [[ $(board_version) != "$while_held_version" ]] &&
+        [[ $(sql -c "SELECT count(*) FROM audit_events WHERE org_id='local' AND factory_project_id='$positive_project'
+             AND action='factory.work_item.stage_moved'") == 1 ]]
+    }
+    wait_for positive_settled || {
+        sql -c "SELECT status, attempts, failure_code, last_error FROM factory_deferred_decisions
+            WHERE idempotency_key='$positive_receipt'" >&2
+        exit 1
+    }
+done
+post resolved 409
+jq -e '. == {error:"intake_decision_resolved",message:"This item has been filed since."}' \
+    "$proof/resolved.body" >/dev/null
+sql -v project="$positive_project" -v arrival="$positive_arrival" -v prefix="$positive_prefix" \
+    -v source_key="$positive_source_key" -v route="$positive_route" > "$proof/positive-dispatch.json" <<'SQL'
+WITH effects AS (
+    SELECT * FROM factory_deferred_decisions WHERE org_id='local' AND factory_project_id=:'project'
+        AND starts_with(idempotency_key, :'prefix')
+), filed AS (
+    SELECT h.* FROM factory_intake_decisions h JOIN effects d USING (org_id,factory_project_id,idempotency_key)
+), cards AS (
+    SELECT b.id::text AS id,b.board,b.stages,b.revision,b.metadata,b.stage_history,w.title,
+        jsonb_build_object('provider',s.provider,'type',s.source_type,'externalId',s.external_id,
+            'key',s.key,'url',s.url,'metadata',s.metadata) AS source
+    FROM factory_board_items b JOIN factory_work_items w
+      ON w.org_id=b.org_id AND w.factory_project_id=b.factory_project_id AND w.id::text=b.work_item_id
+    JOIN factory_work_item_sources s ON s.org_id=w.org_id AND s.factory_project_id=w.factory_project_id
+      AND s.work_item_id=w.id::text
+    WHERE b.org_id='local' AND b.factory_project_id=:'project' AND w.title='Stored Jira arrival'
+), transitions AS (
+    SELECT i.* FROM factory_rule_ingress i JOIN cards b ON i.result->>'itemId'=b.id
+    WHERE i.org_id='local' AND i.factory_project_id=:'project'
+)
+SELECT jsonb_build_object(
+    'effects', (SELECT jsonb_agg(jsonb_build_object('status',status,'attempts',attempts,
+        'leaseCleared',lease_owner IS NULL AND lease_expires_at IS NULL) ORDER BY id) FROM effects),
+    'originalResolvedBy', (SELECT resolved_by FROM factory_intake_decisions WHERE id=:'arrival'::uuid),
+    'history', (SELECT jsonb_agg(jsonb_build_object('outcome',outcome,'evaluator',evaluator,'board',board_key,
+        'route',route_id,'sourceKey',source_key,'arrival',arrival,'resolved',resolved_at IS NOT NULL)) FROM filed),
+    'card', (SELECT jsonb_build_object('board',board,'phases',stages,'revision',revision,
+        'materializationMatches',metadata->>'factoryRuleMaterializationKey'=(SELECT idempotency_key FROM filed),
+        'route',metadata->>'intakeRouteId','workTitle',title,'source',source,
+        'history', (SELECT jsonb_agg(entry-'enteredAt'-'exitedAt' ORDER BY ordinal)
+            FROM jsonb_array_elements(stage_history) WITH ORDINALITY AS entries(entry,ordinal))) FROM cards),
+    'causalReceipts', (SELECT jsonb_agg(jsonb_build_object('status',result->>'status',
+        'stage',result->>'stage','revision',(result->>'revision')::integer,'decisions',result->'decisions',
+        'transitionId',result->>'transitionId',
+        'rightLineage',identity='decision:'||(SELECT idempotency_key FROM filed)||':'||
+            (result->>'itemId')||CASE WHEN result->>'stage'='cold' THEN ':destination' ELSE ':initial-entry' END)
+        ORDER BY (result->>'revision')::integer) FROM transitions),
+    'evaluationCount', (SELECT count(*) FROM factory_rule_evaluations e JOIN transitions i ON i.id::text=e.ingress_id),
+    'humanAuditCount', (SELECT count(*) FROM audit_events a WHERE a.org_id='local' AND a.factory_project_id=:'project'
+        AND action='factory.intake.routed_again' AND actor_type='human' AND actor_id='local'
+        AND targets=jsonb_build_array(jsonb_build_object('type','intake_decision','id',:'arrival','name','Stored Jira arrival'))
+        AND metadata->>'sourceKey'=:'source_key' AND metadata->>'boardKey'='alpha' AND metadata->>'routeId'=:'route'),
+    'systemAudit', (SELECT jsonb_build_object('actor',actor_id,'from',metadata->>'from','to',metadata->>'to',
+        'cause',metadata->>'cause','transitionMatches',metadata->>'transitionId'=
+            (SELECT result->>'transitionId' FROM transitions WHERE result->>'stage'='cold'))
+        FROM audit_events WHERE org_id='local' AND factory_project_id=:'project'
+          AND actor_type='system' AND action='factory.work_item.stage_moved'),
+    'childEffects', (SELECT count(*) FROM factory_deferred_decisions WHERE org_id='local'
+        AND factory_project_id=:'project' AND NOT starts_with(idempotency_key, 'intake-route-again:')));
+SQL
+jq -e --arg key "$positive_source_key" --arg route "$positive_route" '. == {
+    effects:[{status:"succeeded",attempts:1,leaseCleared:true},{status:"succeeded",attempts:1,leaseCleared:true}],
+    originalResolvedBy:"factory-rule-dispatcher",
+    history:[{outcome:"placed",evaluator:"intake-order",board:"alpha",route:$route,sourceKey:$key,arrival:null,resolved:false}],
+    card:{board:"alpha",phases:["cold"],revision:2,materializationMatches:true,route:$route,workTitle:"Stored Jira arrival",
+        source:{provider:"jira",type:"issue",externalId:("issue:" + $key),key:"OPS-72",
+            url:"https://example.invalid/browse/OPS-72",metadata:{project:"OPS",key:"OPS-72",labels:["ready"],creator:"casey"}},
+        history:[{by:"factory-rule-dispatcher",stage:"landing",exitedBy:"factory-rule-dispatcher"},
+                 {by:"factory-rule-dispatcher",stage:"cold"}]},
+    causalReceipts:[
+        {status:"accepted",stage:"landing",revision:1,decisions:[],rightLineage:true,transitionId:.causalReceipts[0].transitionId},
+        {status:"accepted",stage:"cold",revision:2,decisions:[],rightLineage:true,transitionId:.causalReceipts[1].transitionId}
+    ],
+    evaluationCount:2,humanAuditCount:2,
+    systemAudit:{actor:"factory-rule-dispatcher",from:"landing",to:"cold",cause:"linked_item_materialized",transitionMatches:true},
+    childEffects:0
+} and
+    (.causalReceipts|length==2 and all(.[]; (.transitionId|test("^[0-9a-f-]{36}$"))))
+' "$proof/positive-dispatch.json" >/dev/null || { cat -- "$proof/positive-dispatch.json" >&2; exit 1; }
+printf 'PASS Two accepted Route Again requests filed one card to Alpha/cold after restart, with one transition lineage.\n'

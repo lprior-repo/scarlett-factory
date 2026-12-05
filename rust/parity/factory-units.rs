@@ -112,6 +112,14 @@ mod factory_intake_registry;
 mod factory_intake_reroute_store;
 #[path = "factory-intake-route-again.rs"]
 mod factory_intake_route_again;
+#[path = "factory-intake-route-again-arrival.rs"]
+mod factory_intake_route_again_arrival;
+#[path = "factory-intake-route-again-file.rs"]
+mod factory_intake_route_again_file;
+#[path = "factory-intake-route-again-queue.rs"]
+mod factory_intake_route_again_queue;
+#[path = "factory-intake-route-again-worker.rs"]
+mod factory_intake_route_again_worker;
 #[path = "factory-intake-route-edit.rs"]
 mod factory_intake_route_edit;
 #[path = "factory-intake-route-edit-input.rs"]
@@ -241,6 +249,8 @@ use crate::original::{self, Original};
 
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
+pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
+pub(crate) use factory_intake_route_again_worker::run as run_route_again;
 pub(crate) use factory_router::router;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
