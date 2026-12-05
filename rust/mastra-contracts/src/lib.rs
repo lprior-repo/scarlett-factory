@@ -3,6 +3,7 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
+pub mod anchor_ids;
 pub mod audit;
 pub mod clickhouse_observability;
 pub mod closing_references;
