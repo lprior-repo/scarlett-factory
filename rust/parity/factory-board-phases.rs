@@ -52,6 +52,7 @@ struct View<'a> {
     windows: HashMap<&'a str, usize>,
     item: Option<&'a str>,
     search: Option<&'a str>,
+    labels: Vec<&'a str>,
     cards: bool,
     delegate: bool,
 }
@@ -126,6 +127,7 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut windows = Vec::new();
     let mut unsupported = false;
     let mut q = None;
+    let mut labels = Vec::new();
     let mut cards_seen = false;
     for (key, value) in query {
         let key = key.as_ref();
@@ -168,8 +170,18 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
                 }
                 continue;
             }
-            "source" | "linearProject" | "label" | "pullRequest" | "trust" | "teammate"
-            | "author" | "assignee" | "reviewer" | "worked" => {
+            "label" => {
+                if !valid_picked_value(value) {
+                    return None;
+                }
+                labels.push(value);
+                if labels.len() > 100 {
+                    return None;
+                }
+                continue;
+            }
+            "source" | "linearProject" | "pullRequest" | "trust" | "teammate" | "author"
+            | "assignee" | "reviewer" | "worked" => {
                 if !valid_picked_values(query, key) {
                     return None;
                 }
@@ -205,6 +217,7 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         windows,
         item,
         search: q,
+        labels,
         cards: cards_seen,
         delegate: unsupported,
     })
@@ -214,10 +227,36 @@ fn valid_picked_values(query: &[(Cow<'_, str>, Cow<'_, str>)], key: &str) -> boo
     let values = query.iter().filter(|(candidate, _)| candidate == key);
     let count = values.clone().count();
     count <= 100
-        && values.into_iter().all(|(_, value)| {
-            let value = value.as_ref();
-            !value.is_empty() && value.encode_utf16().take(513).count() <= 512
-        })
+        && values
+            .into_iter()
+            .all(|(_, value)| valid_picked_value(value))
+}
+fn valid_picked_value(value: &str) -> bool {
+    !value.is_empty() && value.chars().take(513).count() <= 512
+}
+
+fn card_matches_labels(card: &Value, picked: &[&str]) -> bool {
+    if picked.is_empty() {
+        return true;
+    }
+    let work_item = &card["workItem"];
+    let labels = if work_item["provider"].as_str() == Some("factory") {
+        card["metadata"]
+            .get("labels")
+            .or_else(|| work_item["metadata"].get("labels"))
+            .and_then(Value::as_array)
+    } else {
+        work_item["labels"].as_array()
+    };
+    let Some(labels) = labels else {
+        return false;
+    };
+    picked.iter().all(|picked| {
+        labels
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|label| label == *picked)
+    })
 }
 
 fn parse_window(value: &str) -> Option<(&str, usize)> {
@@ -275,17 +314,20 @@ fn snapshot(
     let relations =
         (!board_indices.is_empty()).then(|| RelationIndex::new(cards, search.is_some()));
     let matched;
-    let matching_indices = if let Some(search) = search {
+    let matching_indices = if search.is_some() || !view.labels.is_empty() {
         matched = board_indices
             .iter()
             .copied()
             .filter(|index| {
                 let card = &cards[*index];
-                let sources = relations
-                    .as_ref()
-                    .zip(card["id"].as_str())
-                    .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
-                search.matches_with_closing_sources(card, sources)
+                card_matches_labels(card, &view.labels)
+                    && search.as_ref().is_none_or(|search| {
+                        let sources = relations
+                            .as_ref()
+                            .zip(card["id"].as_str())
+                            .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
+                        search.matches_with_closing_sources(card, sources)
+                    })
             })
             .collect::<Vec<_>>();
         &matched
@@ -503,5 +545,33 @@ mod tests {
         let rejected = "😀".repeat(201);
         assert!(parse_view(&query(&[("q", &accepted)])).is_some());
         assert!(parse_view(&query(&[("q", &rejected)])).is_none());
+    }
+
+    #[test]
+    fn picked_labels_are_native_case_sensitive_and_and_combined() {
+        let pairs = query(&[("label", "Bug"), ("label", "café"), ("q", "todo")]);
+        let parsed = parse_view(&pairs);
+        let Some(view) = parsed else {
+            panic!("valid label and search query was rejected");
+        };
+        assert_eq!(view.labels, ["Bug", "café"]);
+        assert!(!view.delegate);
+        let card = json!({
+            "workItem": {"provider":"github", "labels":["Bug","café"]},
+            "metadata": {"labels":["unrelated"]}
+        });
+        assert!(card_matches_labels(&card, &view.labels));
+        assert!(!card_matches_labels(&card, &["bug"]));
+        assert!(!card_matches_labels(&card, &["Bug", "Urgent"]));
+    }
+
+    #[test]
+    fn other_valid_picked_filters_still_delegate_with_labels() {
+        let pairs = query(&[("label", "Bug"), ("source", "manual")]);
+        let view = parse_view(&pairs);
+        let Some(view) = view else {
+            panic!("valid delegated filter was rejected");
+        };
+        assert!(view.delegate);
     }
 }

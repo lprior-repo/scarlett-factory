@@ -77,6 +77,16 @@ curl -fsS --max-time 5 "$base?q=https%3A%2F%2Fgithub.com%2Ffixture%2Fboard%2Fpul
 jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1' "$recording/search-linked-url.json"
 curl -fsS --max-time 5 "$base?q=done%20fixture%2Fboard%2342" >"$recording/search-linked-unrelated.json"
 jq -e '.matchingTotal == 0' "$recording/search-linked-unrelated.json"
+curl -fsS --max-time 5 "$base?label=Bug&cards=true" >"$recording/label.json"
+jq -e '[.phases[].total] == [2,1,0] and .matchingTotal == 2 and .boardTotal == 4 and [.workItems[].id] == ["e3320000-0000-4000-8000-000000000002","e3320000-0000-4000-8000-000000000001","e3320000-0000-4000-8000-000000000005"]' "$recording/label.json"
+curl -fsS --max-time 5 "$base?label=Bug&q=todo&cards=true" >"$recording/label-search.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4 and .phases[0].cards[0].id == "e3320000-0000-4000-8000-000000000002" and .workItems[0].id == "e3320000-0000-4000-8000-000000000002"' "$recording/label-search.json"
+curl -fsS --max-time 5 "$base?label=Bug&label=Urgent&cards=true" >"$recording/labels-and.json"
+jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 1 and .boardTotal == 4 and .phases[0].cards[0].id == "e3320000-0000-4000-8000-000000000001"' "$recording/labels-and.json"
+curl -fsS --max-time 5 "$base?label=caf%C3%A9" >"$recording/label-unicode.json"
+jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/label-unicode.json"
+curl -fsS --max-time 5 "$base?label=bug" >"$recording/label-case-mismatch.json"
+jq -e '[.phases[].total] == [0,0,0] and .matchingTotal == 0 and .boardTotal == 4 and .related == [] and .relatedTotal == 0' "$recording/label-case-mismatch.json"
 q_100=$(printf '😀%.0s' {1..100})
 q_101=$(printf '😀%.0s' {1..101})
 q_200=$(printf '😀%.0s' {1..200})
@@ -100,6 +110,18 @@ record_search_input phase-search-200-ascii-code-points "$ascii_200"
 for query in "$q_201" "$ascii_201"; do
   status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "q=$query" "$base")
   [[ $status == 400 ]] || { echo "over-limit q returned $status, expected 400" >&2; exit 1; }
+done
+
+for count in 512 513; do
+  label=$(printf '😀%.0s' $(seq "$count"))
+  expected=200
+  [[ $count == 512 ]] || expected=400
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --get --data-urlencode "label=$label" "$base")
+  [[ $status == "$expected" ]] || { echo "$count-code-point label returned $status, expected $expected" >&2; exit 1; }
+  encoded=$(printf '%s' "$label" | jq -sRr @uri)
+  jq -nc --arg name "phase-label-$count-astral-code-points" \
+    --arg path "${base#http://127.0.0.1:4128}?label=$encoded" \
+    '{name:$name,method:"GET",path:$path}' >>"$recording/dynamic-inputs.jsonl"
 done
 record_search_input phase-search-201-astral-code-points "$q_201"
 record_search_input phase-search-201-ascii-code-points "$ascii_201"
@@ -150,5 +172,5 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-[[ $(jq -e '.passed == 35 and .total == 35 and .fallback.names == []' "$recording/replay.json") == true ]]
-printf 'PASS: 35 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+[[ $(jq -e '.passed == 43 and .total == 43 and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: 43 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"

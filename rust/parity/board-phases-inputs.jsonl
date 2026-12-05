@@ -22,3 +22,9 @@
 {"name":"phase-search-combines-issue-title-and-linked-pull-key","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=todo%20fixture%2Fboard%2342&cards=true"}
 {"name":"phase-search-by-linked-pull-url-across-boards","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=https%3A%2F%2Fgithub.com%2Ffixture%2Fboard%2Fpull%2F42"}
 {"name":"phase-search-does-not-share-pull-terms-with-unrelated-cards","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?q=done%20fixture%2Fboard%2342"}
+{"name":"phase-label-standalone-exact-case","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=Bug&cards=true"}
+{"name":"phase-label-and-search-combine","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=Bug&q=todo&cards=true"}
+{"name":"phase-label-repeated-requires-every-label","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=Bug&label=Urgent&cards=true"}
+{"name":"phase-label-nonmatching-is-empty","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=bug"}
+{"name":"phase-label-unicode-on-manual-card","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label=caf%C3%A9"}
+{"name":"phase-label-explicit-empty-is-invalid","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?label="}

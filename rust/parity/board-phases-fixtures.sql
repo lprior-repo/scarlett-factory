@@ -49,4 +49,17 @@ VALUES (
     '{"closesWorkItemIds":["e3320000-0000-4000-8000-000000000002","e3320000-0000-4000-8000-000000000002","e3320000-0000-4000-8000-000000000005","missing"]}',
     'attached', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z'
 );
+INSERT INTO factory_work_item_sources (
+    id, org_id, factory_project_id, work_item_id, provider, integration_id, source_type,
+    external_id, source_key, key, url, labels, metadata, role, created_at, updated_at
+)
+VALUES
+ ('e3330000-0000-4000-8000-000000000002', 'local', 'e3300000-0000-4000-8000-000000000001',
+  'e3310000-0000-4000-8000-000000000001', 'github', 'github', 'issue',
+  'issue:fixture/board#1', 'fixture/board#1', 'fixture/board#1',
+  'https://github.com/fixture/board/issues/1', '["Bug","Urgent"]', '{}',
+  'attached', '2026-02-02T00:00:00Z', '2026-02-02T00:00:00Z');
+
+UPDATE factory_board_items SET metadata = '{"labels":["Bug","café"]}'
+WHERE id = 'e3320000-0000-4000-8000-000000000002';
 COMMIT;
