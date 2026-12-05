@@ -89,20 +89,20 @@ stop_server() {
     kill -TERM -- "-$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
 }
+wait_for_server() {
+    local address=$1 pid=$2 log=$3 attempt
+    for ((attempt=0; attempt<150; attempt++)); do
+        if curl -q --noproxy '*' -fsS --max-time 1 "$address/health" >/dev/null 2>&1; then
+            return 0
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .2
+    done
+    printf 'Server did not become ready; see %s\n' "$log" >&2
+    return 1
+}
 trap stop_server EXIT
-ready=false
-for ((attempt=0; attempt<150; attempt++)); do
-    if curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then
-        ready=true
-        break
-    fi
-    kill -0 "$server" 2>/dev/null || break
-    sleep .2
-done
-if [[ $ready != true ]]; then
-    printf 'Original did not become ready; see %s\n' "$root/original-seed.log" >&2
-    exit 1
-fi
+wait_for_server "$base" "$server" "$root/original-seed.log"
 seed() {
     jq -cn --arg name "$1" --argjson models "$2" --arg scope "$3" \
         '{name:$name,url:"https://fixture.example.invalid/v1",apiKey:"synthetic-fixture-key",
@@ -238,5 +238,45 @@ jq -se '.[0] as $defaults | .[1] | .modelScope == "user" and .defaultModelId == 
     "$preferences/19-personal-default-retains-tail.body" "$preferences/20-personal-session-reads-new-default.body"
 [[ $("${clean_env[@]}" psql -XAt "$expected_db" -c \
     "SELECT user_id || ':' || model_id FROM user_default_models ORDER BY org_id, user_id") == peer-user:peer/legacy ]]
+
+# Damage a stored header only after startup to exercise the catalog, not startup migration.
+(
+    damaged="mastra:factory-secret:v1:!!!"
+    cleanup_damage() {
+        stop_server
+        "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -v damaged="$damaged" <<'SQL'
+UPDATE user_custom_providers SET headers = NULL
+WHERE org_id = 'local' AND user_id = 'local' AND provider_id = 'alpha-oracle' AND headers = :'damaged';
+SQL
+    }
+    get_models() {
+        curl -q --noproxy '*' -fsS --max-time 5 "$1/web/config/models$2"
+    }
+    "${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-damage.log" 2>&1 &
+    server=$!
+    trap cleanup_damage EXIT
+    wait_for_server "$base" "$server" "$root/original-damage.log"
+    get_models "$base" '?scope=user' | cmp "$populated/catalog-user-scope.body" -
+    "${clean_env[@]}" psql -XAt -v ON_ERROR_STOP=1 "$expected_db" -v damaged="$damaged" <<'SQL' | grep -Fxq alpha-oracle
+UPDATE user_custom_providers SET headers = :'damaged'
+WHERE org_id = 'local' AND user_id = 'local' AND provider_id = 'alpha-oracle' AND headers IS NULL
+RETURNING provider_id;
+SQL
+    get_models "$base" '?scope=user' >"$root/damaged-user.json"
+    get_models "$base" '?scope=org' >"$root/healthy-org.json"
+    get_models "$base" '' >"$root/damaged-unscoped.json"
+    jq -e '. == {fallbackModelId:null,models:[]}' "$root/damaged-user.json"
+    cmp "$root/healthy-org.json" "$populated/catalog-org-scope.body"
+    jq -e '. == {models:[]}' "$root/damaged-unscoped.json"
+    if [[ -x $root/run-native ]]; then
+        stop_server
+        "${clean_env[@]}" setsid "$root/run-native" >"$root/native-damage.log" 2>&1 &
+        server=$!
+        wait_for_server "$base" "$server" "$root/native-damage.log"
+        get_models "$base" '?scope=user' | cmp "$root/damaged-user.json" -
+        get_models "$base" '?scope=org' | cmp "$root/healthy-org.json" -
+        get_models "$base" '' | cmp "$root/damaged-unscoped.json" -
+    fi
+)
 printf 'Recorded and replayed %s empty, %s populated, and %s personal preference requests.\n' \
     "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")" "$(jq -s length "$preferences_inputs")"

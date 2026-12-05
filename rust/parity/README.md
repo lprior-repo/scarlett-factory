@@ -128,6 +128,8 @@ On a fresh database in the same isolated lab, `bash rust/parity/record-model-cat
 
 `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Session billing policy and model packs are available with `SCARLETT_PARITY_NATIVE_ONLY=yes`, when no live controller can override model selection. Visible stored built-in credentials and live sessions still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
 
+The replay also checks that unreadable custom provider credentials hide models from the affected catalog without hiding models from a separate, healthy scope.
+
 The same replay exercises native personal defaults and model-pack saves, including replacing the default pack's first model, clearing preferences, and leaving other users' defaults untouched. Writes are enabled only in native-only mode. These routes do not change the model of a running session.
 
 ### Populated Factory read comparison

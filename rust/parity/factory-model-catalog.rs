@@ -44,10 +44,11 @@ pub(super) async fn handle(
     if storage.cold_model_catalog
         && request.method() == Method::GET
         && plain_loopback_request(&request)
+        && let Some(key) = storage.sandbox_env_key.as_ref()
         && let Some(pairs) = query_pairs(&request)
     {
         let cold_session = matches!(original, Original::Disabled).then_some(storage.integrations);
-        match catalog(&storage.pool, classify(&pairs), cold_session).await {
+        match catalog(&storage.pool, key, classify(&pairs), cold_session).await {
             Ok(Some((status, body))) => return native_json(status, body, request.headers()),
             Ok(None) => {}
             Err(error) => eprintln!("Native model catalog storage error: {error}"),
@@ -139,10 +140,7 @@ fn custom_inventory(
     let scopes =
         rows.iter()
             .try_fold(IndexMap::<&str, (bool, bool)>::new(), |mut scopes, row| {
-                row.api_key
-                    .iter()
-                    .chain(&row.headers)
-                    .try_for_each(|stored| key.decrypt(stored).map(drop))?;
+                check_provider_secrets(key, row.api_key.as_deref(), row.headers.as_deref())?;
                 if row.provider_id != "mastra" {
                     let (user, org) = scopes.entry(&row.provider_id).or_default();
                     *user |= row.personal;
@@ -165,6 +163,17 @@ fn custom_inventory(
         }
         provider
     }))
+}
+
+fn check_provider_secrets(
+    key: &SecretKey,
+    api_key: Option<&str>,
+    headers: Option<&str>,
+) -> Result<(), DecryptError> {
+    api_key
+        .into_iter()
+        .chain(headers)
+        .try_for_each(|stored| key.decrypt(stored).map(drop))
 }
 
 fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static str> {
@@ -204,6 +213,7 @@ fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static 
 
 async fn catalog(
     pool: &PgPool,
+    key: &SecretKey,
     query: Result<CatalogQuery<'_>, &'static str>,
     cold_session: Option<&[&str]>,
 ) -> Result<Option<(StatusCode, Value)>, sqlx::Error> {
@@ -233,11 +243,8 @@ async fn catalog(
             if user != OWNER && has_visible_credentials(pool, user).await? {
                 return Ok(None);
             }
-            let providers = list_providers(pool, Some(scope), user).await?;
-            return Ok(Some((
-                StatusCode::OK,
-                policy.catalog(models(&providers, collation)),
-            )));
+            let models = read_models(pool, Some(scope), user, key, collation).await;
+            return Ok(Some((StatusCode::OK, policy.catalog(models))));
         }
         Ok(CatalogQuery::Unscoped) => None,
         Ok(CatalogQuery::Scoped(scope)) => Some(scope),
@@ -257,8 +264,7 @@ async fn catalog(
         }
         Err(error) => return Ok(Some((StatusCode::BAD_REQUEST, json!({"error": error})))),
     };
-    let providers = list_providers(pool, scope, OWNER).await?;
-    let models = models(&providers, collation);
+    let models = read_models(pool, scope, OWNER, key, collation).await;
     let body = if scope.is_some() {
         json!({"fallbackModelId": null, "models": models})
     } else {
@@ -302,6 +308,8 @@ async fn project_scope(pool: &PgPool, id: &str) -> Result<Option<Scope>, sqlx::E
 struct ProviderModels {
     provider_id: String,
     models: Json<Vec<String>>,
+    api_key: Option<String>,
+    headers: Option<String>,
     personal: bool,
 }
 
@@ -311,11 +319,11 @@ async fn list_providers(
     user: &str,
 ) -> Result<Vec<ProviderModels>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT provider_id, models, personal FROM ( \
-           SELECT provider_id, models, name, true AS personal FROM user_custom_providers \
+        "SELECT provider_id, models, api_key, headers, personal FROM ( \
+           SELECT provider_id, models, api_key, headers, name, true AS personal FROM user_custom_providers \
            WHERE $3 AND org_id = $1 AND user_id = $2 \
            UNION ALL \
-           SELECT provider_id, models, name, false AS personal FROM custom_providers \
+           SELECT provider_id, models, api_key, headers, name, false AS personal FROM custom_providers \
            WHERE $4 AND org_id = $1 \
          ) scoped ORDER BY personal DESC, name ASC",
     )
@@ -325,6 +333,30 @@ async fn list_providers(
     .bind(!matches!(scope, Some(Scope::Personal)))
     .fetch_all(pool)
     .await
+}
+
+async fn read_models(
+    pool: &PgPool,
+    scope: Option<Scope>,
+    user: &str,
+    key: &SecretKey,
+    collation: &CollatorBorrowed<'_>,
+) -> Vec<Value> {
+    let providers = match list_providers(pool, scope, user).await {
+        Ok(providers) => providers,
+        Err(error) => {
+            eprintln!("Native custom model list unavailable: {error}");
+            return Vec::new();
+        }
+    };
+    // Factory decrypts a whole scoped list before exposing any models from it.
+    if let Err(error) = providers.iter().try_for_each(|row| {
+        check_provider_secrets(key, row.api_key.as_deref(), row.headers.as_deref())
+    }) {
+        eprintln!("Native custom model list decryption failed: {error}");
+        return Vec::new();
+    }
+    models(&providers, collation)
 }
 
 fn collation() -> Option<&'static CollatorBorrowed<'static>> {
