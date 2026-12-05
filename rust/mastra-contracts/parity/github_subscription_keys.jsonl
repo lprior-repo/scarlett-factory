@@ -1,0 +1,11 @@
+{"provenance":{"sdk":"@mastra/factory patched installed dist","source":"integrations/github/subscriptions.js:2-4; integrations/github/webhook.js:244,249-261","pinned_public_commit":"f342fd8c07f68339b254d15efa4ce91028efb116","capture":"direct exported helper calls in Node within bwrap --unshare-net --unshare-pid; no network, synthetic-only inputs"}}
+{"defaults":["coderabbitai[bot]","devin-ai-integration[bot]"]}
+{"name":"target-casing","contract":"target_key","input":{"installationExternalId":"Install-X","repositoryExternalId":"Repo/Case","changeRequestId":"PR-007"},"expected":"change-request:Install-X:Repo/Case:PR-007"}
+{"name":"target-empty-components","contract":"target_key","input":{"installationExternalId":"","repositoryExternalId":"","changeRequestId":""},"expected":"change-request:::"}
+{"name":"target-whitespace-preserved","contract":"target_key","input":{"installationExternalId":"  Install  ","repositoryExternalId":"\tRepo\n","changeRequestId":" PR "},"expected":"change-request:  Install  :\tRepo\n: PR "}
+{"name":"bot-defaults","contract":"resolve_bots","input":null,"expected":["coderabbitai[bot]","devin-ai-integration[bot]"]}
+{"name":"bot-env-undefined","contract":"parse_bots_env","input":{"value":null},"expected":null}
+{"name":"bot-env-empty","contract":"parse_bots_env","input":{"value":""},"expected":null}
+{"name":"bot-env-empty-whitespace","contract":"parse_bots_env","input":{"value":" , \t,\n "},"expected":null}
+{"name":"bot-env-case-whitespace-duplicates","contract":"parse_bots_env","input":{"value":" BotA , botA, , CoderRabbitAI[bot] "},"expected":["BotA","botA","CoderRabbitAI[bot]"]}
+{"name":"bot-resolve-normalize-deduplicate-order","contract":"resolve_bots","input":{"extra":[" BotA ","bota","coderabbitai[bot]",""," BotB "]},"expected":["coderabbitai[bot]","devin-ai-integration[bot]","bota","botb"]}

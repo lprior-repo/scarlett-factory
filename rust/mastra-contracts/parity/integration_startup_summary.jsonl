@@ -1,0 +1,5 @@
+{"name":"zero","output":null}
+{"name":"all-skipped","output":null}
+{"name":"mixed","output":"Intake: GitHub, custom connected · Jira, GitLab available · Linear status unknown"}
+{"name":"only-available","output":"Intake: none connected · GitHub, custom-source available"}
+{"name":"available-unknown","output":"Intake: Vanta available · incident.io status unknown"}
