@@ -65,16 +65,52 @@ pub async fn load_workflow_run_state(
     seq: Option<u64>,
     keys: Option<&[String]>,
 ) -> Result<Option<Value>, WorkflowStateReadError> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
-    let mut current = RunVersion {
+    let mut tx = begin_read_snapshot(pool).await?;
+    let version = RunVersion {
         workflow_name: Cow::Borrowed(workflow_name),
         run_id: Cow::Borrowed(run_id),
         seq,
         draft: false,
     };
+    let state = state_at(&mut tx, version, keys).await?;
+    tx.commit().await?;
+    Ok(match (state, keys) {
+        (Some(state), Some(keys)) if js_truthy(&state) => {
+            Some(pick_state_keys(&state, Some(keys)).into_owned())
+        }
+        (state, _) => state,
+    })
+}
+
+pub(crate) async fn begin_read_snapshot(
+    pool: &PgPool,
+) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Resolve the precise committed or draft version inside the caller's transaction.
+pub(crate) async fn load_referenced_state(
+    tx: &mut Transaction<'_, Postgres>,
+    reference: &StateRef,
+) -> Result<Option<Value>, WorkflowStateReadError> {
+    let version = RunVersion {
+        workflow_name: Cow::Borrowed(&reference.workflow_name),
+        run_id: Cow::Borrowed(&reference.run_id),
+        seq: Some(reference.seq),
+        draft: reference.draft,
+    };
+    state_at(tx, version, None).await
+}
+
+async fn state_at(
+    tx: &mut Transaction<'_, Postgres>,
+    mut current: RunVersion<'_>,
+    keys: Option<&[String]>,
+) -> Result<Option<Value>, WorkflowStateReadError> {
     let mut parents = HashSet::new();
     let mut children = Vec::new();
     let mut state = loop {
@@ -86,7 +122,7 @@ pub async fn load_workflow_run_state(
                 draft: current.draft,
             });
         }
-        let Some(rows) = fetch_state_entries(&mut tx, &current, keys).await? else {
+        let Some(rows) = fetch_state_entries(tx, &current, keys).await? else {
             break None;
         };
         let entries = rows
@@ -108,13 +144,7 @@ pub async fn load_workflow_run_state(
     for (entries, at) in children.into_iter().rev() {
         state = Some(materialize_state(&entries, at.as_ref(), state.as_ref())?);
     }
-    tx.commit().await?;
-    Ok(match (state, keys) {
-        (Some(state), Some(keys)) if js_truthy(&state) => {
-            Some(pick_state_keys(&state, Some(keys)).into_owned())
-        }
-        (state, _) => state,
-    })
+    Ok(state)
 }
 
 fn js_truthy(state: &Value) -> bool {

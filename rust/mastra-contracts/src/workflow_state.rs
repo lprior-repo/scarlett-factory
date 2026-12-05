@@ -28,7 +28,7 @@ pub enum PatchOp<'a> {
 }
 
 /// Owned form accepted by the JSON-portable patch application boundary.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum OwnedPatchOp {
     Set {
@@ -40,7 +40,7 @@ pub enum OwnedPatchOp {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum OwnedSegment {
     Key(String),

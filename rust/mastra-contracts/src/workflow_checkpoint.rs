@@ -42,7 +42,32 @@ pub fn state_columns_write(
     input: WorkflowStateWrite<'_>,
     checkpoint: bool,
 ) -> Option<StateColumnsWrite> {
-    if let Some(state) = input.state {
+    summarize_state_write(
+        input.state,
+        input.state_base.is_some(),
+        || input.state_patch.map(patch_json_length),
+        checkpoint,
+    )
+}
+
+/// Summarize already-encoded state and patch data without rebuilding typed patches.
+#[must_use]
+pub fn state_columns_write_json(
+    state: Option<&Value>,
+    has_base: bool,
+    patch: Option<&Value>,
+    checkpoint: bool,
+) -> Option<StateColumnsWrite> {
+    summarize_state_write(state, has_base, || patch.map(json_length), checkpoint)
+}
+
+fn summarize_state_write(
+    state: Option<&Value>,
+    has_base: bool,
+    patch_bytes: impl FnOnce() -> Option<u64>,
+    checkpoint: bool,
+) -> Option<StateColumnsWrite> {
+    if let Some(state) = state {
         return Some(StateColumnsWrite {
             reset: true,
             state_bytes: Some(json_length(state)),
@@ -50,9 +75,10 @@ pub fn state_columns_write(
             patch_bytes: 0,
         });
     }
-    let patch_count = u64::from(input.state_patch.is_some());
-    let patch_bytes = input.state_patch.map_or(0, patch_json_length);
-    if input.state_base.is_some() {
+    let patch_bytes = patch_bytes();
+    let patch_count = u64::from(patch_bytes.is_some());
+    let patch_bytes = patch_bytes.unwrap_or(0);
+    if has_base {
         return Some(StateColumnsWrite {
             reset: true,
             state_bytes: None,
@@ -68,7 +94,7 @@ pub fn state_columns_write(
             patch_bytes,
         });
     }
-    if input.state_patch.is_some() {
+    if patch_count != 0 {
         return Some(StateColumnsWrite {
             reset: false,
             state_bytes: None,

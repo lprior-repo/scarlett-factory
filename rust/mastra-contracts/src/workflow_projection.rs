@@ -8,7 +8,8 @@ use serde_json::{Map, Value};
 use crate::workflow_journal::{WorkflowJournalError, WorkflowRunEntry, materialize_state};
 use crate::workflow_steps::{WorkflowStepsError, latest_step_results};
 
-const SUMMARY_FIELDS: [&str; 6] = [
+/// Step result fields kept by storage summary queries and the portable projection.
+pub const STEP_RESULT_SUMMARY_FIELDS: [&str; 6] = [
     "status",
     "startedAt",
     "endedAt",
@@ -52,7 +53,7 @@ pub fn summarize_step_result(result: &Value) -> Value {
     let Some(source) = result.as_object() else {
         return Value::Object(Map::new());
     };
-    let summary: Map<String, Value> = SUMMARY_FIELDS
+    let summary: Map<String, Value> = STEP_RESULT_SUMMARY_FIELDS
         .iter()
         .filter_map(|field| {
             source
