@@ -79,11 +79,16 @@ printf '%s\n' "${manifests[@]/#/$pin:}" | git -C "$upstream" cat-file --batch > 
 {
     for file in "${manifests[@]}"; do
         case $file in
-            stores/*/*/package.json|server-adapters/*/*/package.json|agent-sdks/*/*/package.json|auth/*/*/package.json) continue ;;
-            packages/core/package.json|stores/*/package.json|server-adapters/*/package.json|agent-sdks/*/package.json|auth/*/package.json) ;;
-            client-sdks/react/package.json|client-sdks/client-js/package.json|client-sdks/ai-sdk/package.json) ;;
-            packages/auth/package.json|packages/_internal-core/package.json|packages/_external-types/package.json|packages/_llm-recorder/package.json|packages/_test-utils/package.json) ;;
             packages/_internals/auth/package.json|packages/_internals/deployer/package.json|packages/_internals/factory-contract/package.json|packages/_internals/find-workspaces/package.json|packages/_internals/voice/package.json|packages/_internals/workspace/package.json) ;;
+            */*/*/package.json) continue ;;
+            stores/*/package.json|server-adapters/*/package.json|agent-sdks/*/package.json|auth/*/package.json) ;;
+            browser/*/package.json|channels/*/package.json|code-mode/*/package.json|deployers/*/package.json|embedders/*/package.json|integrations/*/package.json) ;;
+            observability/*/package.json|pubsub/*/package.json|signals/*/package.json|voice/*/package.json|workflows/*/package.json|workspaces/*/package.json) ;;
+            client-sdks/react/package.json|client-sdks/client-js/package.json|client-sdks/ai-sdk/package.json|mastracode/mastra-factory/package.json) ;;
+            packages/auth/package.json|packages/_internal-core/package.json|packages/_external-types/package.json|packages/_llm-recorder/package.json|packages/_test-utils/package.json) ;;
+            packages/core/package.json|packages/server/package.json|packages/agent-builder/package.json|packages/cli/package.json|packages/connect/package.json|packages/create-mastra/package.json) ;;
+            packages/deployer/package.json|packages/editor/package.json|packages/fastembed/package.json|packages/loggers/package.json|packages/mcp-apps-components/package.json) ;;
+            packages/mcp-docs-server/package.json|packages/mcp-registry-registry/package.json|packages/memory/package.json|packages/platform/package.json|packages/schema-compat/package.json) ;;
             *) continue ;;
         esac
         config=${file%package.json}tsdown.config.ts
@@ -107,26 +112,45 @@ jq -n --arg revision "$pin" \
         {name, version, private:(.private == true), type, main, "module":.module, browser, types, typings,
          typesVersions, exports, imports, bin, man, files, publishConfig, scripts}
         | with_entries(select(.value != null));
+    def tsdown_array($config):
+        [scan("(?m)^[ ]+entry: \\[([^\\]]*)\\],") | .[0]] as $arrays
+        | if ($arrays | unique | length) != 1
+             or ($arrays | length) != ([scan("(?m)^[ ]+entry:")] | length)
+          then error("Expected identical literal tsdown entry arrays in " + $config)
+          elif test("(?m)^[ ]+(outExtensions|entryFileNames|root|cwd):")
+               or ([scan("(?m)^[ ]+outDir: ([^\\n]+),$") | .[0]] | any(. != "\u0027dist\u0027"))
+          then error("Unsupported tsdown output layout in " + $config)
+          else $arrays[0] end;
+    def literal_path:
+        split(".") | join("\\.");
+    def entry_regex($config):
+        split("*") as $pieces
+        | if ($pieces | length) == 1 then literal_path
+          elif ($pieces | length) == 2 then ($pieces[0] | literal_path)
+            + (if $pieces[0] | endswith("/") then "[^/.][^/]*" else "[^/]*" end)
+            + ($pieces[1] | literal_path)
+          else error("Unsupported tsdown glob in " + $config + ": " + .) end
+        | "^" + . + "$";
     def tsdown_sources($config; $root; $paths; $tracked):
-        (capture("(?m)^[ ]+entry: \\[(?<items>[^\\]]*)\\],").items
-         // error("Expected a literal tsdown entry array in " + $config))
+        tsdown_array($config)
         | [split(",")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)
            | if test("^\u0027!?src/[A-Za-z0-9_./*-]+\\.ts\u0027$")
                 or ($config == "client-sdks/react/tsdown.config.ts" and . == "\u0027src/hooks/!(shared|__tests__)/index.ts\u0027")
              then .[1:-1]
              else error("Unsupported tsdown entry in " + $config + ": " + .) end] as $entries
+        | [$entries[] | select(startswith("!")) | ltrimstr("!") | entry_regex($config)] as $excluded
         | [ $entries[] | select(startswith("!") | not)
-            | if . == "src/*/index.ts" then
-                $paths[] | select(startswith($root + "src/"))
-                | ltrimstr($root) | select(test("^src/[^/]+/index\\.ts$"))
+            | if contains("*") then
+                entry_regex($config) as $pattern
+                | $paths[] | select(startswith($root + "src/"))
+                | ltrimstr($root) | select(test($pattern))
               elif . == "src/hooks/!(shared|__tests__)/index.ts" then
                 $paths[] | select(startswith($root + "src/hooks/"))
                 | ltrimstr($root) | select(test("^src/hooks/[^/.][^/]*/index\\.ts$"))
                 | select(. != "src/hooks/shared/index.ts" and . != "src/hooks/__tests__/index.ts")
-              elif contains("*") then error("Unsupported tsdown glob in " + $config)
               else . end
             | . as $source
-            | select($entries | index("!" + $source) | not)
+            | select(any($excluded[]; . as $pattern | $source | test($pattern)) | not)
             | if $tracked[$root + $source] then $source
               else error("Missing tsdown source in " + $config + ": " + $source) end ]
         | unique;
@@ -141,25 +165,30 @@ jq -n --arg revision "$pin" \
               . + {mapping:"tsdown-entry", source:$outputs[$stem]}
           elif $assets[$relative] then . + $assets[$relative]
           else .mapping = "unresolved" end;
-    def react_pattern($root; $exports; $outputs):
+    def declared_pattern($root; $exports; $outputs):
         .target as $target
-        | if $root == "client-sdks/react/" and .selector[0] == "./hooks/*"
-             and ($target | test("^\\./dist/hooks/\\*/index\\.(d\\.ts|js|cjs)$"))
-             and ($exports | keys | map(select(contains("*")))) == ["./hooks/*"]
-          then
+        | .selector[0] as $selector
+        | (if $root == "client-sdks/react/" and $selector == "./hooks/*"
+              and ($target | test("^\\./dist/hooks/\\*/index\\.(d\\.ts|js|cjs)$"))
+           then "^dist/hooks/(?<name>[^/]+)/index$"
+           elif $root == "packages/server/" and $selector == "./handlers/*"
+              and ($target | test("^\\./dist/server/handlers/\\*\\.(d\\.ts|js|cjs)$"))
+           then "^dist/server/handlers/(?<name>[^/]+)$"
+           else null end) as $pattern
+        | if $pattern and ($exports | keys | map(select(contains("*")))) == [$selector] then
             [ $outputs | to_entries[] | . as $entry
-              | .key | capture("^dist/hooks/(?<hook>[^/]+)/index$").hook as $hook
-              | ("./hooks/" + $hook) as $subpath
+              | .key | capture($pattern).name as $name
+              | ($selector | sub("\\*"; $name)) as $subpath
               | select($exports | has($subpath) | not)
-              | {subpath:$subpath, target:($target | sub("\\*"; $hook)), source:$entry.value}
-            ] | if length > 0 then . else error("No React hook entries match " + $target) end
+              | {subpath:$subpath, target:($target | sub("\\*"; $name)), source:$entry.value}
+            ] | if length > 0 then . else error("No tsdown entries match " + $target) end
           else [] end;
     def classify_export($root; $tracked; $outputs; $assets; $exports):
         .target as $target
         | if $target == null then .mapping = "blocked"
           elif ($target | type) != "string" then .mapping = "invalid"
           elif ($target | contains("*")) then
-            react_pattern($root; $exports; $outputs) as $matches
+            declared_pattern($root; $exports; $outputs) as $matches
             | if ($matches | length) > 0 then . + {mapping:"tsdown-pattern", matches:$matches}
               else .mapping = "pattern" end
           elif ($target | startswith("./") | not) then .mapping = "unresolved"
