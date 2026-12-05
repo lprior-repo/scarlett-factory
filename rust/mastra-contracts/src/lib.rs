@@ -9,6 +9,7 @@ pub mod factory;
 pub mod pg_observability;
 pub mod reasoning_identity;
 pub mod vector_filter;
+pub mod workflow_state;
 pub mod workspace;
 
 /// Mastra Platform's EU region aliases.
