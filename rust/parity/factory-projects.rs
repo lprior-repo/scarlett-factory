@@ -3,6 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use mastra_contracts::model_selection::{
+    StoredModelSelection, find_model_pack, resolve_model_selection,
+};
 use serde_json::{Value, json};
 use sqlx::{PgPool, QueryBuilder};
 
@@ -287,14 +290,10 @@ fn replace_default_model(
         .packs
         .as_array_mut()
         .ok_or_else(|| sqlx::Error::Protocol("stored model packs are not an array".to_owned()))?;
-    let Some(index) = packs
-        .iter()
-        .position(|pack| same_id(pack.get("id"), &set.default_id))
-    else {
+    let Some(pack) = find_model_pack(packs.iter_mut(), set.default_id.as_str()) else {
         *set = pack_set(None, None, Some(model_id), thinking_level);
         return Ok(());
     };
-    let pack = &mut packs[index];
     let models = pack
         .get_mut("models")
         .and_then(Value::as_array_mut)
@@ -464,22 +463,14 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-// `defaultModelPack(set)?.models[0]`, with strict equality on `pack.id`.
 fn default_model(set: &PackSet) -> Option<&Value> {
-    let pack = set
-        .packs
-        .as_array()?
-        .iter()
-        .find(|pack| same_id(pack.get("id"), &set.default_id))?;
+    let pack = resolve_model_selection(
+        set.packs.as_array()?,
+        set.default_id.as_str(),
+        Some(StoredModelSelection::DefaultPack),
+        None,
+    )?;
     pack.get("models")?.as_array()?.first()
-}
-
-fn same_id(id: Option<&Value>, wanted: &Value) -> bool {
-    match (id, wanted) {
-        (Some(Value::String(id)), Value::String(wanted)) => id == wanted,
-        (Some(Value::Null), Value::Null) => true,
-        _ => false,
-    }
 }
 
 // `?? fallback`: a missing or JSON-null value takes the fallback.

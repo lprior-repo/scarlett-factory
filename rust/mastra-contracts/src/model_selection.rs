@@ -1,5 +1,7 @@
 //! Factory model-pack selection and credential scope, independent of storage and the controller.
 
+use std::borrow::Borrow;
+
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +34,7 @@ pub fn resolve_model_selection<'a>(
     stored: Option<StoredModelSelection<'_>>,
     session_model_id: Option<&str>,
 ) -> Option<&'a Value> {
-    let default = || find_pack(packs, default_pack_id);
+    let default = || find_model_pack(packs, default_pack_id);
     match stored {
         None => default().filter(|pack| {
             pack.get("models")
@@ -43,16 +45,24 @@ pub fn resolve_model_selection<'a>(
         }),
         Some(StoredModelSelection::SingleModel) => None,
         Some(StoredModelSelection::DefaultPack) => default(),
-        Some(StoredModelSelection::NamedPack(id)) => find_pack(packs, Some(id)).or_else(default),
+        Some(StoredModelSelection::NamedPack(id)) => {
+            find_model_pack(packs, Some(id)).or_else(default)
+        }
     }
 }
 
-fn find_pack<'a>(packs: &'a [Value], id: Option<&str>) -> Option<&'a Value> {
-    packs.iter().find(|pack| match pack.get("id") {
-        Some(Value::Null) => id.is_none(),
-        Some(Value::String(pack_id)) => Some(pack_id.as_str()) == id,
-        _ => false,
-    })
+/// Match the first stored pack with this ID; a null ID is distinct from an absent field.
+pub fn find_model_pack<T: Borrow<Value>>(
+    packs: impl IntoIterator<Item = T>,
+    id: Option<&str>,
+) -> Option<T> {
+    packs
+        .into_iter()
+        .find(|pack| match pack.borrow().get("id") {
+            Some(Value::Null) => id.is_none(),
+            Some(Value::String(pack_id)) => Some(pack_id.as_str()) == id,
+            _ => false,
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
