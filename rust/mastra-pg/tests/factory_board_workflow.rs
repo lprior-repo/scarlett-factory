@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::error::Error;
 
 use mastra_contracts::factory_board_run::RunState;
@@ -33,7 +34,7 @@ const NOW_MS: u64 = 1_800_000_000_000;
 fn normalize(mut value: Value, time_paths: &[&str]) -> Value {
     for path in time_paths {
         if let Some(time) = value.pointer_mut(path) {
-            assert_eq!(*time, Value::from(NOW_MS), "{path}");
+            assert!(time.is_u64(), "{path}");
             *time = "<time>".into();
         }
     }
@@ -44,11 +45,28 @@ async fn capture(
     workflow: &FactoryBoardWorkflow<'_>,
     item: &str,
     result: Value,
+    applied_at: Option<u64>,
 ) -> Result<Value, Box<dyn Error>> {
     let snapshot = workflow
         .load(item)
         .await?
         .ok_or("board state did not persist")?;
+    if let Some(applied_at) = applied_at {
+        for phase in [&result["steps"]["phase"], &snapshot["context"]["phase"]] {
+            assert!(
+                phase["resumedAt"]
+                    .as_u64()
+                    .is_some_and(|time| time < applied_at),
+                "the suspended iteration resumed before applying input"
+            );
+            assert!(
+                phase["startedAt"]
+                    .as_u64()
+                    .is_some_and(|time| applied_at < time),
+                "the next iteration started after applying input"
+            );
+        }
+    }
     Ok(json!({
         "result": normalize(result, &["/steps/phase/startedAt", "/steps/phase/resumedAt", "/steps/phase/suspendedAt"]),
         "snapshot": normalize(snapshot, &["/timestamp", "/context/phase/startedAt", "/context/phase/resumedAt", "/context/phase/suspendedAt"]),
@@ -73,12 +91,17 @@ async fn board_loop_replays_original_suspension_and_resumes_after_reloading_stat
     let pool = support::pool().await?;
     initialize_public_workflow_schema(&pool).await?;
     let workflow = FactoryBoardWorkflow::new(&pool);
-    let clock = || NOW_MS;
+    let time = Cell::new(NOW_MS);
+    let clock = || {
+        let now = time.get();
+        time.set(now + 1);
+        now
+    };
     let started = workflow
         .start_if_missing(item, "first-board-drive", &fixture.initial_input, clock)
         .await?;
     assert_eq!(
-        capture(&workflow, item, started).await?,
+        capture(&workflow, item, started, None).await?,
         expected.next().ok_or("missing start receipt")??
     );
 
@@ -90,12 +113,20 @@ async fn board_loop_replays_original_suspension_and_resumes_after_reloading_stat
             .into_iter()
             .map(|entry| (entry.input_id, Some(entry.next_state))),
     ) {
+        let mut applied_at = None;
         let result = FactoryBoardWorkflow::new(&pool).resume(item, &input, &input, clock, async |id, work_item_id, current_state, _| {
             calls.push(json!({"inputId": id, "workItemId": work_item_id, "currentState": current_state}));
+            applied_at = Some(clock());
             Ok(next)
         }).await?;
         assert_eq!(
-            capture(&workflow, item, result).await?,
+            capture(
+                &workflow,
+                item,
+                result,
+                Some(applied_at.ok_or("input was not applied")?)
+            )
+            .await?,
             expected.next().ok_or("missing resume receipt")??
         );
     }

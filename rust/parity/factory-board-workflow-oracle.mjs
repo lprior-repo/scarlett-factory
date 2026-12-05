@@ -18,9 +18,11 @@ const fixture = JSON.parse(await readFile(new URL('./factory-board-workflow-fixt
 const store = new PostgresStore({ id: 'factory-board-workflow-oracle', schemaName: 'public', connectionString });
 const registered = new Map(fixture.registeredInputs.map(({ inputId, nextState }) => [inputId, nextState]));
 const calls = [];
+let appliedAt;
 const workflow = createFactoryBoardWorkflow({
   apply(inputId, workItemId, currentState) {
     calls.push({ inputId, workItemId, currentState });
+    appliedAt = Date.now();
     return registered.get(inputId);
   },
 });
@@ -28,6 +30,10 @@ assert.equal(workflow.id, 'factory-board');
 new Mastra({ storage: store, workflows: { [workflow.id]: workflow }, logger: false });
 
 function normalizePhase(step) {
+  if (appliedAt !== undefined) {
+    assert.ok(step.resumedAt < appliedAt, 'the suspended iteration resumed before applying input');
+    assert.ok(appliedAt < step.startedAt, 'the next iteration started after applying input');
+  }
   for (const field of ['startedAt', 'resumedAt', 'suspendedAt']) {
     if (Object.hasOwn(step, field)) {
       assert.equal(typeof step[field], 'number', field);
@@ -51,8 +57,13 @@ async function capture(result) {
   return { result, snapshot: record.snapshot };
 }
 
+const wallClock = Date.now;
+
 try {
   await store.init();
+  // Give each observed event a distinct time without sleeping or relying on timer resolution.
+  let clock = wallClock();
+  Date.now = () => clock++;
   const create = () => workflow.createRun({ runId: fixture.runId });
   const initial = await capture(await (await create()).start({ inputData: fixture.initialInput }));
   const resumed = [];
@@ -66,5 +77,6 @@ try {
   assert.equal(deleted, true);
   console.log(JSON.stringify({ initial, resumed, calls, deleted }, null, 2));
 } finally {
+  Date.now = wallClock;
   await store.close();
 }
