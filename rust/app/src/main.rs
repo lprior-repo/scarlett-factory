@@ -1,8 +1,10 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
+#[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
 #[path = "original.rs"]
 mod generated_original;
+#[path = "../../parity/factory-units.rs"]
 mod units;
 
 use std::error::Error;

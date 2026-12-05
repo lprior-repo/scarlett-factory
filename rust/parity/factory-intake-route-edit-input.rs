@@ -9,7 +9,7 @@ use super::factory_intake_rules::RuleTarget;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 
-#[path = "factory_intake_test_input.rs"]
+#[path = "factory-intake-test-input.rs"]
 mod test_input;
 pub(super) use test_input::{ItemKey, Test, parse_test};
 

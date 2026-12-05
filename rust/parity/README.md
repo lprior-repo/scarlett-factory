@@ -99,144 +99,16 @@ rust-anything app record . --name scarlett --http --inputs rust/parity/http-inpu
 rust-anything app replay .
 ```
 
-To reproduce the disposable Rust proxy experiment, generate a front door **only** in the scratch copy. Do not expose the generated listener to other interfaces outside the isolated namespace: it binds to `0.0.0.0`, and upgraded connections and authenticated traffic were not verified.
-
-```sh
-rust-anything app front-door . --no-check --json
-cargo build --manifest-path rust/app/Cargo.toml
-rust-anything app replay . --build rust/app/target/debug/dev
-rust-anything obligations . --check
-rust-anything app lift . --json
-```
-
-Both original and proxy passed 128/128 cases (seven named requests and 121 generated cases); the proxy served none without Node. These are startup, read, and rejection cases against an empty database. They do not prove state changes, outbound effects, authenticated sessions, or streaming. The generated proxy is not shipped. `app lift` refused the experiment: no unit was wired. `obligations --check` also reported 68 uncovered items and six unattested inventory families.
+For the original forwarding-only experiment, both original and proxy passed 128/128 cases (seven named requests and 121 generated cases); the proxy served none without Node. These were startup, read, and rejection cases against an empty database. They did not prove state changes, outbound effects, authenticated sessions, or streaming. The forwarding-only proxy is superseded by the candidate below. `app lift` refused that experiment: no unit was wired. `obligations --check` also reported 68 uncovered items and six unattested inventory families at that checkpoint.
 
 ## Native HTTP experiment
 
-Only in the isolated lab, generate the front door and replace its entry point with the guarded, loopback-only candidate below. In `rust/app/Cargo.toml` add `base64 = "0.22"`, `chrono = "0.4"`, `flate2 = "1"`, `form_urlencoded = "1"`, `ryu-js = "=1.0.4"`, `serde` with `derive`, `serde_json` with `float_roundtrip`, `preserve_order`, and `raw_value`, `sha2 = "0.10"`, `thiserror = "2"`, and `sqlx = "0.8"` with default features off and `chrono`, `derive`, `json`, `postgres`, and `runtime-tokio`. Native asset serving needs Linux with `openat2`, `rustix = "1"` with `fs`, `tokio-util = "0.7"` with `io`, and the `fs` feature on the existing Tokio dependency. Let Cargo update the lab lockfile. The generated `original.rs` must preserve the request's `Host` and `Origin` on the fixed loopback upstream; Factory uses them for local authentication. Use a separate recording root for the supplemental health cases.
-Board snapshot refreshes use Tokio's `sync` feature.
-Filter options use `icu_collator = "=2.4.0"`, `icu_locale = "=2.4.0"`, and `indexmap = "2"`.
-Encrypted sandbox environment writes use `aes-gcm = "0.10.3"`.
-Bulk attention receipts use `futures-util = { version = "0.3", default-features = false, features = ["std"] }`.
-Native skill frontmatter reads use `saphyr = "=0.0.6"` and `saphyr-parser = "=0.0.6"`.
+Build the checked-in, loopback-only candidate in the isolated lab. The crate uses Linux; serving UI assets also needs `openat2`. Do not run `app front-door` over this crate. The separate Node original is used for comparison unless `SCARLETT_PARITY_NATIVE_ONLY=yes` is set, in which case unsupported requests return `501`. The comparison adapter launches `npm run dev` in the checkout it was built from; when building elsewhere, set `RUST_ANYTHING_REPO` to the absolute path of the disposable original checkout **at build time**.
 
 ```sh
 lab=$PWD
 mkdir -p "$lab/health-replay"
-cp rust/parity/factory-front-door.rs rust/app/src/main.rs
-cp rust/parity/factory-spa.rs rust/app/src/factory_spa.rs
-cp rust/parity/factory-attention-bulk.rs rust/app/src/units/factory_attention_bulk.rs
-cp rust/parity/factory-attention-cursor.rs rust/app/src/units/factory_attention_cursor.rs
-cp rust/parity/factory-attention-list.rs rust/app/src/units/factory_attention_list.rs
-cp rust/parity/factory-attention-page.rs rust/app/src/units/factory_attention_page.rs
-cp rust/parity/factory-attention-query.rs rust/app/src/units/factory_attention_query.rs
-cp rust/parity/attention-page-inputs.jsonl rust/app/src/units/
-cp rust/parity/factory-attention-receipts.rs rust/app/src/units/factory_attention_receipts.rs
-cp rust/parity/factory-audit-read.rs rust/app/src/units/factory_audit_read.rs
-cp rust/parity/factory-audit-write.rs rust/app/src/units/factory_audit_write.rs
-cp rust/parity/factory-automation-ingress.rs rust/app/src/units/factory_automation_ingress.rs
-cp rust/parity/factory-automation-runs.rs rust/app/src/units/factory_automation_runs.rs
-cp rust/parity/factory-board-create.rs rust/app/src/units/factory_board_create.rs
-cp rust/parity/factory-board-cursors.rs rust/app/src/units/factory_board_cursors.rs
-cp rust/parity/factory-board-delete.rs rust/app/src/units/factory_board_delete.rs
-cp rust/parity/factory-board-reads.rs rust/app/src/units/factory_board_reads.rs
-cp rust/parity/factory-board-replace.rs rust/app/src/units/factory_board_replace.rs
-cp rust/parity/factory-boards.rs rust/app/src/units/factory_boards.rs
-cp rust/parity/factory-build-history.rs rust/app/src/units/factory_build_history.rs
-cp rust/parity/factory-card-activity-read.rs rust/app/src/units/factory_card_activity_read.rs
-cp rust/parity/factory-card-decisions.rs rust/app/src/units/factory_card_decisions.rs
-cp rust/parity/factory-card-search.rs rust/app/src/units/factory_card_search.rs
-cp rust/parity/factory-decision-actions.rs rust/app/src/units/factory_decision_actions.rs
-cp rust/parity/factory-decision-attention.rs rust/app/src/units/factory_decision_attention.rs
-cp rust/parity/factory-decision-attention-sql.rs rust/app/src/units/factory_decision_attention_sql.rs
-cp rust/parity/factory-decision-list.rs rust/app/src/units/factory_decision_list.rs
-cp rust/parity/factory-decision-query.rs rust/app/src/units/factory_decision_query.rs
-cp rust/parity/factory-decision-retry.rs rust/app/src/units/factory_decision_retry.rs
-cp rust/parity/factory-disabled-integrations.rs rust/app/src/units/factory_disabled_integrations.rs
-cp rust/parity/factory-environment.rs rust/app/src/units/factory_environment.rs
-cp rust/parity/factory-environment-patch-input.rs rust/app/src/units/factory_environment_patch_input.rs
-cp rust/parity/factory-environment-patch-repositories.rs rust/app/src/units/factory_environment_patch_repositories.rs
-cp rust/parity/factory-environment-patch-route.rs rust/app/src/units/factory_environment_patch_route.rs
-cp rust/parity/factory-features.rs rust/app/src/units/factory_features.rs
-cp rust/parity/factory-filter-options.rs rust/app/src/units/factory_filter_options.rs
-cp rust/parity/factory-project-create.rs rust/app/src/units/factory_project_create.rs
-cp rust/parity/factory-project-delete.rs rust/app/src/units/factory_project_delete.rs
-cp rust/parity/factory-project-patch.rs rust/app/src/units/factory_project_patch.rs
-cp rust/parity/factory-projects.rs rust/app/src/units/factory_projects.rs
-cp rust/parity/factory-queue-health.rs rust/app/src/units/factory_queue_health.rs
-cp rust/parity/factory-run-queue.rs rust/app/src/units/factory_run_queue.rs
-cp rust/parity/factory-sandbox-env-input.rs rust/app/src/units/factory_sandbox_env_input.rs
-cp rust/parity/factory-sandbox-env-read.rs rust/app/src/units/factory_sandbox_env_read.rs
-cp rust/parity/factory-sandbox-env-routes.rs rust/app/src/units/factory_sandbox_env_routes.rs
-cp rust/parity/factory-sandbox-env-store.rs rust/app/src/units/factory_sandbox_env_store.rs
-cp rust/parity/factory-session-cards.rs rust/app/src/units/factory_session_cards.rs
-cp rust/parity/factory-session-reads.rs rust/app/src/units/factory_session_reads.rs
-cp rust/parity/factory-session-repository.rs rust/app/src/units/factory_session_repository.rs
-cp rust/parity/factory-session-rows.rs rust/app/src/units/factory_session_rows.rs
-cp rust/parity/factory-session-title.rs rust/app/src/units/factory_session_title.rs
-cp rust/parity/factory-session-title-threads.rs rust/app/src/units/factory_session_title_threads.rs
-cp rust/parity/factory-skill-catalog.rs rust/app/src/units/factory_skill_catalog.rs
-cp rust/parity/factory-skill-originals.rs rust/app/src/units/factory_skill_originals.rs
-cp rust/parity/factory-skill-overrides-read.rs rust/app/src/units/factory_skill_overrides_read.rs
-cp rust/parity/factory-skill-overrides-write.rs rust/app/src/units/factory_skill_overrides_write.rs
-cp rust/parity/factory-skill-write-routes.rs rust/app/src/units/factory_skill_write_routes.rs
-cp rust/parity/factory-skill-write-validation.rs rust/app/src/units/factory_skill_write_validation.rs
-cp rust/parity/factory-skill-yaml.rs rust/app/src/units/factory_skill_yaml.rs
-cp -r rust/parity/factory-skill-originals-assets rust/app/src/units/
-cp rust/parity/factory-feed-events.rs rust/app/src/units/factory_feed_events.rs
-cp rust/parity/factory-health.rs rust/app/src/units/factory_health.rs
-cp rust/parity/factory-http-snapshot.rs rust/app/src/units/factory_http_snapshot.rs
-cp rust/parity/factory-intake-bindings.rs rust/app/src/units/factory_intake_bindings.rs
-cp rust/parity/factory-intake-board-compile.rs rust/app/src/units/factory_intake_board_compile.rs
-cp rust/parity/factory-intake-board-migrations.rs rust/app/src/units/factory_intake_board_migrations.rs
-cp rust/parity/factory-intake-bootstrap.rs rust/app/src/units/factory_intake_bootstrap.rs
-cp rust/parity/factory-intake-config.rs rust/app/src/units/factory_intake_config.rs
-cp rust/parity/factory-intake-dry-run.rs rust/app/src/units/factory_intake_dry_run.rs
-cp rust/parity/factory-intake-test.rs rust/app/src/units/factory_intake_test.rs
-cp rust/parity/factory-intake-test-history.rs rust/app/src/units/factory_intake_test_history.rs
-cp rust/parity/factory-intake-test-input.rs rust/app/src/units/factory_intake_test_input.rs
-cp rust/parity/factory-intake-test-item.rs rust/app/src/units/factory_intake_test_item.rs
-cp rust/parity/factory-intake-test-move.rs rust/app/src/units/factory_intake_test_move.rs
-cp rust/parity/factory-intake-dry-sample.rs rust/app/src/units/factory_intake_dry_sample.rs
-cp rust/parity/factory-intake-history.rs rust/app/src/units/factory_intake_history.rs
-cp rust/parity/factory-intake-history-routes.rs rust/app/src/units/factory_intake_history_routes.rs
-cp rust/parity/factory-intake-order-compare.rs rust/app/src/units/factory_intake_order_compare.rs
-cp rust/parity/factory-intake-order-input.rs rust/app/src/units/factory_intake_order_input.rs
-cp rust/parity/factory-intake-order-routes.rs rust/app/src/units/factory_intake_order_routes.rs
-cp rust/parity/factory-intake-order-store.rs rust/app/src/units/factory_intake_order_store.rs
-cp rust/parity/factory-intake-registry.rs rust/app/src/units/factory_intake_registry.rs
-cp rust/parity/factory-intake-reroute-store.rs rust/app/src/units/factory_intake_reroute_store.rs
-cp rust/parity/factory-intake-route-again.rs rust/app/src/units/factory_intake_route_again.rs
-cp rust/parity/factory-intake-route-edit.rs rust/app/src/units/factory_intake_route_edit.rs
-cp rust/parity/factory-intake-route-edit-input.rs rust/app/src/units/factory_intake_route_edit_input.rs
-cp rust/parity/factory-intake-route-reorder.rs rust/app/src/units/factory_intake_route_reorder.rs
-cp rust/parity/factory-intake-rules.rs rust/app/src/units/factory_intake_rules.rs
-cp rust/parity/factory-intake-sample.rs rust/app/src/units/factory_intake_sample.rs
-cp rust/parity/factory-js-text.rs rust/app/src/units/factory_js_text.rs
-cp rust/parity/factory-metrics.rs rust/app/src/units/factory_metrics.rs
-cp rust/parity/factory-metrics-route.rs rust/app/src/units/factory_metrics_route.rs
-cp rust/parity/factory-metrics-storage.rs rust/app/src/units/factory_metrics_storage.rs
-cp rust/parity/factory-route-dispatch-supervisor.rs rust/app/src/units/factory_route_dispatch_supervisor.rs
-cp rust/parity/factory-stage-message.rs rust/app/src/units/factory_stage_message.rs
-cp rust/parity/factory-starter-counts.rs rust/app/src/units/factory_starter_counts.rs
-cp rust/parity/factory-work-item-create-route.rs rust/app/src/units/factory_work_item_create_route.rs
-cp rust/parity/factory-work-item-create-source.rs rust/app/src/units/factory_work_item_create_source.rs
-cp rust/parity/factory-work-item-create-store.rs rust/app/src/units/factory_work_item_create_store.rs
-cp rust/parity/factory-work-item-delete.rs rust/app/src/units/factory_work_item_delete.rs
-cp rust/parity/factory-work-item-delete-store.rs rust/app/src/units/factory_work_item_delete_store.rs
-cp rust/parity/factory-work-item-parent.rs rust/app/src/units/factory_work_item_parent.rs
-cp rust/parity/factory-work-item-patch-input.rs rust/app/src/units/factory_work_item_patch_input.rs
-cp rust/parity/factory-work-item-patch-route.rs rust/app/src/units/factory_work_item_patch_route.rs
-cp rust/parity/factory-work-item-patch-source.rs rust/app/src/units/factory_work_item_patch_source.rs
-cp rust/parity/factory-work-item-patch-store.rs rust/app/src/units/factory_work_item_patch_store.rs
-cp rust/parity/factory-work-item-reads.rs rust/app/src/units/factory_work_item_reads.rs
-cp rust/parity/factory-work-item-starters.rs rust/app/src/units/factory_work_item_starters.rs
-cp rust/parity/factory-work-item-transition.rs rust/app/src/units/factory_work_item_transition.rs
-cp rust/parity/factory-work-item-transition-store.rs rust/app/src/units/factory_work_item_transition_store.rs
-cp rust/parity/factory-work-item-wire.rs rust/app/src/units/factory_work_item_wire.rs
-cp rust/parity/factory-work-item-working-pr.rs rust/app/src/units/factory_work_item_working_pr.rs
-cp rust/parity/factory-router.rs rust/app/src/units/mod.rs
-cargo build --manifest-path rust/app/Cargo.toml
+cargo build --locked --manifest-path rust/app/Cargo.toml
 candidate=${CARGO_TARGET_DIR:-$lab/rust/app/target}/debug/dev
 rust-anything app record "$lab/health-replay" --name health --http --no-traps \
   --inputs "$lab/rust/parity/health-inputs.jsonl" --ready-timeout 30 \

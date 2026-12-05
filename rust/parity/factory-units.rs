@@ -1,0 +1,337 @@
+//! Native HTTP handlers and shared boundary for disposable Factory replays.
+
+#![forbid(unsafe_code)]
+
+#[path = "factory-attention-bulk.rs"]
+mod factory_attention_bulk;
+#[path = "factory-attention-cursor.rs"]
+mod factory_attention_cursor;
+#[path = "factory-attention-list.rs"]
+mod factory_attention_list;
+#[path = "factory-attention-page.rs"]
+mod factory_attention_page;
+#[path = "factory-attention-query.rs"]
+mod factory_attention_query;
+#[path = "factory-attention-receipts.rs"]
+mod factory_attention_receipts;
+#[path = "factory-audit-read.rs"]
+mod factory_audit_read;
+#[path = "factory-audit-write.rs"]
+mod factory_audit_write;
+#[path = "factory-automation-ingress.rs"]
+mod factory_automation_ingress;
+#[path = "factory-automation-runs.rs"]
+mod factory_automation_runs;
+#[path = "factory-board-create.rs"]
+mod factory_board_create;
+#[path = "factory-board-cursors.rs"]
+mod factory_board_cursors;
+#[path = "factory-board-delete.rs"]
+mod factory_board_delete;
+#[path = "factory-board-phase-related.rs"]
+mod factory_board_phase_related;
+#[path = "factory-board-phases.rs"]
+mod factory_board_phases;
+#[path = "factory-board-reads.rs"]
+mod factory_board_reads;
+#[path = "factory-board-replace.rs"]
+mod factory_board_replace;
+#[path = "factory-boards.rs"]
+mod factory_boards;
+#[path = "factory-build-history.rs"]
+mod factory_build_history;
+#[path = "factory-card-activity-read.rs"]
+mod factory_card_activity_read;
+#[path = "factory-card-decisions.rs"]
+mod factory_card_decisions;
+#[path = "factory-card-search.rs"]
+mod factory_card_search;
+#[path = "factory-decision-actions.rs"]
+mod factory_decision_actions;
+#[path = "factory-decision-attention.rs"]
+mod factory_decision_attention;
+#[path = "factory-decision-attention-sql.rs"]
+mod factory_decision_attention_sql;
+#[path = "factory-decision-list.rs"]
+mod factory_decision_list;
+#[path = "factory-decision-query.rs"]
+mod factory_decision_query;
+#[path = "factory-decision-retry.rs"]
+mod factory_decision_retry;
+#[path = "factory-disabled-integrations.rs"]
+mod factory_disabled_integrations;
+#[path = "factory-environment.rs"]
+mod factory_environment;
+#[path = "factory-environment-patch-input.rs"]
+mod factory_environment_patch_input;
+#[path = "factory-environment-patch-repositories.rs"]
+mod factory_environment_patch_repositories;
+#[path = "factory-environment-patch-route.rs"]
+mod factory_environment_patch_route;
+#[path = "factory-features.rs"]
+mod factory_features;
+#[path = "factory-feed-events.rs"]
+mod factory_feed_events;
+#[path = "factory-filter-options.rs"]
+mod factory_filter_options;
+#[path = "factory-health.rs"]
+mod factory_health;
+#[path = "factory-http-snapshot.rs"]
+mod factory_http_snapshot;
+#[path = "factory-intake-bindings.rs"]
+mod factory_intake_bindings;
+#[path = "factory-intake-board-compile.rs"]
+mod factory_intake_board_compile;
+#[path = "factory-intake-board-migrations.rs"]
+mod factory_intake_board_migrations;
+#[path = "factory-intake-bootstrap.rs"]
+mod factory_intake_bootstrap;
+#[path = "factory-intake-config.rs"]
+mod factory_intake_config;
+#[path = "factory-intake-dry-run.rs"]
+mod factory_intake_dry_run;
+#[path = "factory-intake-dry-sample.rs"]
+mod factory_intake_dry_sample;
+#[path = "factory-intake-history.rs"]
+mod factory_intake_history;
+#[path = "factory-intake-history-routes.rs"]
+mod factory_intake_history_routes;
+#[path = "factory-intake-order-compare.rs"]
+mod factory_intake_order_compare;
+#[path = "factory-intake-order-input.rs"]
+mod factory_intake_order_input;
+#[path = "factory-intake-order-routes.rs"]
+mod factory_intake_order_routes;
+#[path = "factory-intake-order-store.rs"]
+mod factory_intake_order_store;
+#[path = "factory-intake-registry.rs"]
+mod factory_intake_registry;
+#[path = "factory-intake-reroute-store.rs"]
+mod factory_intake_reroute_store;
+#[path = "factory-intake-route-again.rs"]
+mod factory_intake_route_again;
+#[path = "factory-intake-route-edit.rs"]
+mod factory_intake_route_edit;
+#[path = "factory-intake-route-edit-input.rs"]
+mod factory_intake_route_edit_input;
+#[path = "factory-intake-route-reorder.rs"]
+mod factory_intake_route_reorder;
+#[path = "factory-intake-rules.rs"]
+mod factory_intake_rules;
+#[path = "factory-intake-sample.rs"]
+mod factory_intake_sample;
+#[path = "factory-intake-test.rs"]
+mod factory_intake_test;
+#[path = "factory-intake-test-history.rs"]
+mod factory_intake_test_history;
+#[path = "factory-intake-test-item.rs"]
+mod factory_intake_test_item;
+#[path = "factory-intake-test-move.rs"]
+mod factory_intake_test_move;
+#[path = "factory-js-text.rs"]
+mod factory_js_text;
+#[path = "factory-manual-run-preflight.rs"]
+mod factory_manual_run_preflight;
+#[path = "factory-metrics.rs"]
+mod factory_metrics;
+#[path = "factory-metrics-route.rs"]
+mod factory_metrics_route;
+#[path = "factory-metrics-storage.rs"]
+mod factory_metrics_storage;
+#[path = "factory-project-create.rs"]
+mod factory_project_create;
+#[path = "factory-project-delete.rs"]
+mod factory_project_delete;
+#[path = "factory-project-patch.rs"]
+mod factory_project_patch;
+#[path = "factory-projects.rs"]
+mod factory_projects;
+#[path = "factory-queue-health.rs"]
+mod factory_queue_health;
+#[path = "factory-route-dispatch-supervisor.rs"]
+mod factory_route_dispatch_supervisor;
+#[path = "factory-router.rs"]
+mod factory_router;
+#[path = "factory-run-queue.rs"]
+mod factory_run_queue;
+#[path = "factory-run-review-scope.rs"]
+mod factory_run_review_scope;
+#[path = "factory-sandbox-env-input.rs"]
+mod factory_sandbox_env_input;
+#[path = "factory-sandbox-env-read.rs"]
+mod factory_sandbox_env_read;
+#[path = "factory-sandbox-env-routes.rs"]
+mod factory_sandbox_env_routes;
+#[path = "factory-sandbox-env-store.rs"]
+mod factory_sandbox_env_store;
+#[path = "factory-session-cards.rs"]
+mod factory_session_cards;
+#[path = "factory-session-reads.rs"]
+mod factory_session_reads;
+#[path = "factory-session-repository.rs"]
+mod factory_session_repository;
+#[path = "factory-session-rows.rs"]
+mod factory_session_rows;
+#[path = "factory-session-title.rs"]
+mod factory_session_title;
+#[path = "factory-session-title-threads.rs"]
+mod factory_session_title_threads;
+#[path = "factory-skill-catalog.rs"]
+mod factory_skill_catalog;
+#[path = "factory-skill-originals.rs"]
+mod factory_skill_originals;
+#[path = "factory-skill-overrides-read.rs"]
+mod factory_skill_overrides_read;
+#[path = "factory-skill-overrides-write.rs"]
+mod factory_skill_overrides_write;
+#[path = "factory-skill-write-routes.rs"]
+mod factory_skill_write_routes;
+#[path = "factory-skill-write-validation.rs"]
+mod factory_skill_write_validation;
+#[path = "factory-skill-yaml.rs"]
+mod factory_skill_yaml;
+#[path = "factory-stage-message.rs"]
+mod factory_stage_message;
+#[path = "factory-starter-counts.rs"]
+mod factory_starter_counts;
+#[path = "factory-work-item-create-route.rs"]
+mod factory_work_item_create_route;
+#[path = "factory-work-item-create-source.rs"]
+mod factory_work_item_create_source;
+#[path = "factory-work-item-create-store.rs"]
+mod factory_work_item_create_store;
+#[path = "factory-work-item-delete.rs"]
+mod factory_work_item_delete;
+#[path = "factory-work-item-delete-store.rs"]
+mod factory_work_item_delete_store;
+#[path = "factory-work-item-parent.rs"]
+mod factory_work_item_parent;
+#[path = "factory-work-item-patch-input.rs"]
+mod factory_work_item_patch_input;
+#[path = "factory-work-item-patch-route.rs"]
+mod factory_work_item_patch_route;
+#[path = "factory-work-item-patch-source.rs"]
+mod factory_work_item_patch_source;
+#[path = "factory-work-item-patch-store.rs"]
+mod factory_work_item_patch_store;
+#[path = "factory-work-item-reads.rs"]
+mod factory_work_item_reads;
+#[path = "factory-work-item-starters.rs"]
+mod factory_work_item_starters;
+#[path = "factory-work-item-transition.rs"]
+mod factory_work_item_transition;
+#[path = "factory-work-item-transition-store.rs"]
+mod factory_work_item_transition_store;
+#[path = "factory-work-item-wire.rs"]
+mod factory_work_item_wire;
+#[path = "factory-work-item-working-pr.rs"]
+mod factory_work_item_working_pr;
+
+use std::borrow::Cow;
+
+use axum::extract::Request;
+use axum::http::{HeaderMap, StatusCode, header, uri::Authority};
+use axum::response::{IntoResponse, Response};
+use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::original::{self, Original};
+
+pub(crate) use factory_feed_events::Feed;
+pub(crate) use factory_health::add_cors;
+pub(crate) use factory_router::router;
+pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
+pub(crate) use factory_stage_message::run as run_stage_messages;
+
+#[derive(Clone)]
+pub struct ProjectReads {
+    pub pool: PgPool,
+    pub integrations: &'static [&'static str],
+    pub native_features: bool,
+    pub absent_integration_status: bool,
+    pub cold_session_integrations: Option<&'static [&'static str]>,
+    pub cold_board_deletes: bool,
+    pub cold_run_queue: bool,
+    pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub cold_sandbox_env_writes: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct BoardPath {
+    id: String,
+    board_key: Option<String>,
+}
+
+fn local_auth_host(request: &Request) -> bool {
+    // Explicit credentials let the original auth gate select or reject an organization.
+    if request.uri().authority().is_some() || request.headers().contains_key(header::AUTHORIZATION)
+    {
+        return false;
+    }
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let Some(host) = hosts
+        .next()
+        .and_then(|host| Authority::try_from(host.as_bytes()).ok())
+    else {
+        return false;
+    };
+    hosts.next().is_none()
+        && (host.host() == "127.0.0.1" || host.host().eq_ignore_ascii_case("localhost"))
+}
+
+fn plain_loopback_request(request: &Request) -> bool {
+    !request.headers().contains_key(header::ORIGIN) && local_auth_host(request)
+}
+
+fn local_mutation_request(request: &Request) -> bool {
+    if !local_auth_host(request) {
+        return false;
+    }
+    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    origins.next().is_none_or(|origin| {
+        origins.next().is_none()
+            && origin
+                .to_str()
+                .ok()
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
+    })
+}
+
+fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
+    let mut response = (status, axum::Json(body)).into_response();
+    factory_health::add_cors(headers, response.headers_mut());
+    response
+}
+
+fn native_raw_json(
+    status: StatusCode,
+    body: impl Into<axum::body::Body>,
+    headers: &HeaderMap,
+) -> Response {
+    let body = body.into();
+    let mut response = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
+    factory_health::add_cors(headers, response.headers_mut());
+    response
+}
+
+fn query_bytes(request: &Request) -> Option<&[u8]> {
+    let query = request.uri().query().unwrap_or_default().as_bytes();
+    (!query.iter().enumerate().any(|(i, byte)| {
+        *byte == b'%'
+            && !query
+                .get(i + 1..i + 3)
+                .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
+    }))
+    .then_some(query)
+}
+
+type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
+
+fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
+    form_urlencoded::parse(query_bytes(request)?)
+        .map(|(key, value)| {
+            (!key.contains('\u{fffd}') && !value.contains('\u{fffd}')).then_some((key, value))
+        })
+        .collect()
+}

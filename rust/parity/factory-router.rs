@@ -1,139 +1,19 @@
 //! Router used only by the disposable Rust Anything HTTP experiment.
 
-#![forbid(unsafe_code)]
-
-mod factory_attention_bulk;
-mod factory_attention_cursor;
-mod factory_attention_list;
-mod factory_attention_page;
-mod factory_attention_query;
-mod factory_attention_receipts;
-mod factory_audit_read;
-mod factory_audit_write;
-mod factory_automation_ingress;
-mod factory_automation_runs;
-mod factory_board_create;
-mod factory_board_cursors;
-mod factory_board_delete;
-mod factory_board_phase_related;
-mod factory_board_phases;
-mod factory_board_reads;
-mod factory_board_replace;
-mod factory_boards;
-mod factory_build_history;
-mod factory_card_activity_read;
-mod factory_card_decisions;
-mod factory_card_search;
-mod factory_decision_actions;
-mod factory_decision_attention;
-mod factory_decision_attention_sql;
-mod factory_decision_list;
-mod factory_decision_query;
-mod factory_decision_retry;
-mod factory_disabled_integrations;
-mod factory_environment;
-mod factory_environment_patch_input;
-mod factory_environment_patch_repositories;
-mod factory_environment_patch_route;
-mod factory_features;
-mod factory_feed_events;
-mod factory_filter_options;
-mod factory_health;
-mod factory_http_snapshot;
-mod factory_intake_bindings;
-mod factory_intake_board_compile;
-mod factory_intake_board_migrations;
-mod factory_intake_bootstrap;
-mod factory_intake_config;
-mod factory_intake_dry_run;
-mod factory_intake_dry_sample;
-mod factory_intake_history;
-mod factory_intake_history_routes;
-mod factory_intake_order_compare;
-mod factory_intake_order_input;
-mod factory_intake_order_routes;
-mod factory_intake_order_store;
-mod factory_intake_registry;
-mod factory_intake_reroute_store;
-mod factory_intake_route_again;
-mod factory_intake_route_edit;
-mod factory_intake_route_edit_input;
-mod factory_intake_route_reorder;
-mod factory_intake_rules;
-mod factory_intake_sample;
-mod factory_intake_test;
-mod factory_intake_test_history;
-mod factory_intake_test_item;
-mod factory_intake_test_move;
-mod factory_js_text;
-mod factory_manual_run_preflight;
-mod factory_metrics;
-mod factory_metrics_route;
-mod factory_metrics_storage;
-mod factory_project_create;
-mod factory_project_delete;
-mod factory_project_patch;
-mod factory_projects;
-mod factory_queue_health;
-mod factory_route_dispatch_supervisor;
-mod factory_run_queue;
-mod factory_run_review_scope;
-mod factory_sandbox_env_input;
-mod factory_sandbox_env_read;
-mod factory_sandbox_env_routes;
-mod factory_sandbox_env_store;
-mod factory_session_cards;
-mod factory_session_reads;
-mod factory_session_repository;
-mod factory_session_rows;
-mod factory_session_title;
-mod factory_session_title_threads;
-mod factory_skill_catalog;
-mod factory_skill_originals;
-mod factory_skill_overrides_read;
-mod factory_skill_overrides_write;
-mod factory_skill_write_routes;
-mod factory_skill_write_validation;
-mod factory_skill_yaml;
-mod factory_stage_message;
-mod factory_starter_counts;
-mod factory_work_item_create_route;
-mod factory_work_item_create_source;
-mod factory_work_item_create_store;
-mod factory_work_item_delete;
-mod factory_work_item_delete_store;
-mod factory_work_item_parent;
-mod factory_work_item_patch_input;
-mod factory_work_item_patch_route;
-mod factory_work_item_patch_source;
-mod factory_work_item_patch_store;
-mod factory_work_item_reads;
-mod factory_work_item_starters;
-mod factory_work_item_transition;
-mod factory_work_item_transition_store;
-mod factory_work_item_wire;
-mod factory_work_item_working_pr;
-
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::{HttpBody, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::uri::Authority;
-use axum::http::{HeaderMap, Method, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{Method, StatusCode};
+use axum::response::Response;
 use axum::{Router, routing::any};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
-use crate::original::{self, Original};
-pub(crate) use factory_feed_events::Feed;
-pub(crate) use factory_health::add_cors;
-pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
-pub(crate) use factory_stage_message::run as run_stage_messages;
+use super::*;
 
 async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
     match *request.method() {
@@ -141,55 +21,6 @@ async fn health_or_original(State(original): State<Original>, request: Request) 
         Method::OPTIONS => factory_health::options(request.headers()),
         _ => original::proxy(State(original), request).await,
     }
-}
-
-#[derive(Clone)]
-pub struct ProjectReads {
-    pub pool: PgPool,
-    pub integrations: &'static [&'static str],
-    pub native_features: bool,
-    pub absent_integration_status: bool,
-    pub cold_session_integrations: Option<&'static [&'static str]>,
-    pub cold_board_deletes: bool,
-    pub cold_run_queue: bool,
-    pub sandbox_env_key: Option<SandboxEnvKey>,
-    pub cold_sandbox_env_writes: bool,
-}
-
-fn local_auth_host(request: &Request) -> bool {
-    // Explicit credentials let the original auth gate select or reject an organization.
-    if request.uri().authority().is_some() || request.headers().contains_key(header::AUTHORIZATION)
-    {
-        return false;
-    }
-    let mut hosts = request.headers().get_all(header::HOST).iter();
-    let Some(host) = hosts
-        .next()
-        .and_then(|host| Authority::try_from(host.as_bytes()).ok())
-    else {
-        return false;
-    };
-    hosts.next().is_none()
-        && (host.host() == "127.0.0.1" || host.host().eq_ignore_ascii_case("localhost"))
-}
-
-fn plain_loopback_request(request: &Request) -> bool {
-    !request.headers().contains_key(header::ORIGIN) && local_auth_host(request)
-}
-
-fn local_mutation_request(request: &Request) -> bool {
-    if !local_auth_host(request) {
-        return false;
-    }
-    let mut origins = request.headers().get_all(header::ORIGIN).iter();
-    origins.next().is_none_or(|origin| {
-        origins.next().is_none()
-            && origin
-                .to_str()
-                .ok()
-                .and_then(|url| reqwest::Url::parse(url).ok())
-                .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
-    })
 }
 
 async fn projects_or_original(
@@ -209,23 +40,6 @@ async fn projects_or_original(
             original::proxy(State(original), request).await
         }
     }
-}
-
-fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
-    let mut response = (status, axum::Json(body)).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
-    response
-}
-
-fn native_raw_json(
-    status: StatusCode,
-    body: impl Into<axum::body::Body>,
-    headers: &HeaderMap,
-) -> Response {
-    let body = body.into();
-    let mut response = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
-    response
 }
 
 async fn project_or_original(
@@ -361,27 +175,6 @@ async fn local_build_unavailable_or_original(
     }
 }
 
-fn query_bytes(request: &Request) -> Option<&[u8]> {
-    let query = request.uri().query().unwrap_or_default().as_bytes();
-    (!query.iter().enumerate().any(|(i, byte)| {
-        *byte == b'%'
-            && !query
-                .get(i + 1..i + 3)
-                .is_some_and(|bytes| bytes.iter().all(u8::is_ascii_hexdigit))
-    }))
-    .then_some(query)
-}
-
-type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
-
-fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
-    form_urlencoded::parse(query_bytes(request)?)
-        .map(|(key, value)| {
-            (!key.contains('\u{fffd}') && !value.contains('\u{fffd}')).then_some((key, value))
-        })
-        .collect()
-}
-
 async fn audit_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -407,12 +200,6 @@ async fn audit_or_original(
             original::proxy(State(original), request).await
         }
     }
-}
-
-#[derive(serde::Deserialize)]
-struct BoardPath {
-    id: String,
-    board_key: Option<String>,
 }
 
 async fn boards_or_original(
