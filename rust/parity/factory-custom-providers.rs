@@ -1,13 +1,15 @@
-//! Settings projection for Scarlett's local Factory. Never contacts a provider.
+//! Settings for Scarlett's local Factory. Never contacts a provider.
 
 use axum::Extension;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::factory_sandbox_env_input::{DecryptError, SecretKey};
-use super::{Original, ProjectReads, native_json, original, plain_loopback_request};
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
+};
 
 pub(super) async fn handle(
     State(original): State<Original>,
@@ -40,28 +42,7 @@ pub(super) async fn handle(
     .await;
     let rows = match rows {
         Ok(rows) => rows,
-        Err(error)
-            if error
-                .as_database_error()
-                .and_then(sqlx::error::DatabaseError::code)
-                .as_deref()
-                == Some("42P01") =>
-        {
-            return reply(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({
-                    "error": "custom_providers_unavailable",
-                    "message": "Custom provider storage is unavailable — the app database is not configured or failed to start."
-                }),
-            );
-        }
-        Err(error) => {
-            eprintln!("Native custom provider list failed: {error}");
-            return reply(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "Internal server error"}),
-            );
-        }
+        Err(error) => return storage_error(&error, &headers),
     };
     match rows
         .into_iter()
@@ -74,6 +55,77 @@ pub(super) async fn handle(
             json!({"error": error.to_string()}),
         ),
     }
+}
+
+pub(super) async fn remove(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    let Ok(Path(id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    // Only write when there is no original controller with a provider cache.
+    if !matches!(original, Original::Disabled)
+        || !storage.native_features
+        || !storage.local_factory_settings
+        || storage.sandbox_env_key.is_none()
+        || !local_mutation_request(&request)
+    {
+        return original::proxy(State(original), request).await;
+    }
+    let scope = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .find(|(name, _)| name == "scope")
+        .map(|(_, value)| value);
+    let deletion = if scope.as_deref() == Some("org") {
+        sqlx::query("DELETE FROM custom_providers WHERE org_id = $1 AND provider_id = $2")
+            .bind("local")
+            .bind(&id)
+    } else {
+        sqlx::query(
+            "DELETE FROM user_custom_providers WHERE org_id = $1 AND provider_id = $2 AND user_id = $3",
+        )
+        .bind("local")
+        .bind(&id)
+        .bind("local")
+    };
+    let headers = request.headers();
+    match deletion.execute(&storage.pool).await {
+        Ok(result) if result.rows_affected() != 0 => {
+            native_json(StatusCode::OK, json!({"ok": true}), headers)
+        }
+        Ok(_) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "custom_provider_not_found", "message": "This provider no longer exists."}),
+            headers,
+        ),
+        Err(error) => storage_error(&error, headers),
+    }
+}
+
+fn storage_error(error: &sqlx::Error, headers: &axum::http::HeaderMap) -> Response {
+    if error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .as_deref()
+        == Some("42P01")
+    {
+        return native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "custom_providers_unavailable",
+                "message": "Custom provider storage is unavailable — the app database is not configured or failed to start."
+            }),
+            headers,
+        );
+    }
+    eprintln!("Native custom provider storage failed: {error}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "Internal server error"}),
+        headers,
+    )
 }
 
 #[derive(sqlx::FromRow)]

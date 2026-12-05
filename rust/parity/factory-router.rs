@@ -675,6 +675,10 @@ pub fn router(
             any(factory_custom_providers::handle),
         )
         .route(
+            "/web/config/custom-providers/{id}",
+            any(factory_web_not_found::handle).delete(factory_custom_providers::remove),
+        )
+        .route(
             "/web/config/default-model",
             any(super::factory_personal_models::handle),
         )

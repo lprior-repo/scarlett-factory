@@ -130,7 +130,7 @@ On a fresh database in the same isolated lab, `bash rust/parity/record-model-cat
 
 The replay also checks that unreadable custom provider credentials hide models from the affected catalog without hiding models from a separate, healthy scope.
 
-The same replay exercises native personal defaults and model-pack saves, including replacing the default pack's first model, clearing preferences, and leaving other users' defaults untouched. Writes are enabled only in native-only mode. These routes do not change the model of a running session.
+The same replay exercises native personal defaults and model-pack saves, including replacing the default pack's first model, clearing preferences, and leaving other users' defaults untouched. It also removes providers from the selected scope and checks that the matching settings and model catalog update immediately without deleting another owner's entry. Writes are enabled only in native-only mode. These routes do not change the model of a running session.
 
 ### Populated Factory read comparison
 

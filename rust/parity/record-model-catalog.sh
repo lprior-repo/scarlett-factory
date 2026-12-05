@@ -27,7 +27,7 @@ for env_file in "$lab"/.env*; do
     }
 done
 root=$(mktemp -d "$lab/model-catalog-oracle.XXXXXX")
-mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/preferences"
+mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/preferences" "$root/removal"
 if (($# == 3)); then
     candidate=$(realpath -e -- "$3")
     test -x "$candidate"
@@ -53,9 +53,10 @@ clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LA
     FACTORY_STATE_SECRET=scarlett-model-catalog)
 record() {
     local dir=$root/$1 inputs=$2 count
+    shift 2
     count=$(jq -s length "$inputs")
     "${clean_env[@]}" "$recorder" app record "$dir" --name model-catalog --http --no-traps \
-        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json \
+        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json "$@" \
         -- npm --prefix "$lab" run dev >"$dir/record.json"
     jq -e --argjson count "$count" '.cases == $count and (.recorded | length) == $count' "$dir/record.json"
     "${clean_env[@]}" "$recorder" app replay "$dir" --json >"$dir/replay.json"
@@ -278,5 +279,38 @@ SQL
         get_models "$base" '' | cmp "$root/damaged-unscoped.json" -
     fi
 )
-printf 'Recorded and replayed %s empty, %s populated, and %s personal preference requests.\n' \
-    "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")" "$(jq -s length "$preferences_inputs")"
+
+removal_inputs=$source_dir/provider-removal-inputs.jsonl
+hooks=$source_dir/provider-removal-effects.sh
+printf -v hook_command 'bash %q' "$hooks"
+record removal "$removal_inputs" --db-reset "$hook_command reset" --db-dump "$hook_command dump"
+replay_native removal
+removal=$root/removal/rust/app-cases/http
+for name in 04-removal-decoded-personal-id-and-first-scope 09-removal-organization-delete \
+    12-removal-unrecognized-scope-is-personal; do
+    grep -Fxq 'status = 200' "$removal/$name.toml"
+    jq -e '. == {ok:true}' "$removal/$name.body"
+done
+for name in 02-removal-peer-provider-not-owned 03-removal-org-only-does-not-match-personal \
+    05-removal-personal-repeat 10-removal-organization-repeat; do
+    grep -Fxq 'status = 404' "$removal/$name.toml"
+    jq -e '. == {error:"custom_provider_not_found",message:"This provider no longer exists."}' "$removal/$name.body"
+done
+jq -se '[.[0].providers[] | select(.id == "remove-oracle-shared") | .scope] == ["user","org"]
+    and [.[1].providers[] | select(.id == "remove-oracle-shared") | .scope] == ["org"]
+    and [.[2].providers[].id | select(startswith("remove-oracle-"))] == ["remove-oracle-org"]' \
+    "$removal/01-removal-settings-before.body" "$removal/06-removal-settings-after-personal-delete.body" \
+    "$removal/13-removal-settings-after-delete.body"
+jq -se '([.[0].models[].id | select(startswith("remove-oracle-"))] == ["remove-oracle-personal/personal-only"])
+    and ([.[1].models[].id | select(startswith("remove-oracle-shared/"))] == ["remove-oracle-shared/org-model"])
+    and (.[2].models == [.[1].models[] | select(.provider != "remove-oracle-shared")])' \
+    "$removal/07-removal-personal-models-after-delete.body" "$removal/08-removal-org-models-before-delete.body" \
+    "$removal/11-removal-org-models-after-delete.body"
+"${clean_env[@]}" bash "$hooks" dump | jq -e 'length == 5
+    and ([.[] | select(.[0] == "local" and .[1] == "peer-user") | .[2]] ==
+        ["remove-oracle-peer","remove-oracle-shared"])
+    and ([.[] | select(.[0] == "foreign-org")] | length) == 2
+    and ([.[] | select(.[0] == "local" and .[1] == null) | .[2]] == ["remove-oracle-org"])'
+printf 'Recorded and replayed %s empty, %s populated, %s personal preference, and %s provider removal requests.\n' \
+    "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")" \
+    "$(jq -s length "$preferences_inputs")" "$(jq -s length "$removal_inputs")"
