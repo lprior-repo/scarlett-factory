@@ -107,6 +107,17 @@ curl -fsS --max-time 5 "$base?source=pull-request" >"$recording/source-pull-requ
 jq -e '[.phases[].total] == [1,0,0] and .matchingTotal == 1 and .boardTotal == 4' "$recording/source-pull-request.json"
 curl -fsS --max-time 5 "$base?source=pull-request&source=github" >"$recording/source-pull-request-github-peer.json"
 jq -e '[.phases[].total] == [1,1,0] and .matchingTotal == 2 and .boardTotal == 4' "$recording/source-pull-request-github-peer.json"
+curl -fsS --max-time 5 "$base?pullRequest=with" >"$recording/pull-request-with.json"
+jq -e '.matchingTotal == 1 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000002"]' "$recording/pull-request-with.json"
+curl -fsS --max-time 5 "$base?pullRequest=without" >"$recording/pull-request-without.json"
+jq -e '.matchingTotal == 3 and [.phases[].total] == [1,2,1]' "$recording/pull-request-without.json"
+trust_base="${base%/oracle/phases}/trust-oracle/phases"
+curl -fsS --max-time 5 "$trust_base?trust=trusted" >"$recording/trust-true.json"
+jq -e '.boardTotal == 3 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000006"]' "$recording/trust-true.json"
+curl -fsS --max-time 5 "$trust_base?trust=untrusted" >"$recording/trust-false-or-missing.json"
+jq -e '.boardTotal == 3 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000008","e3320000-0000-4000-8000-000000000007"]' "$recording/trust-false-or-missing.json"
+curl -fsS --max-time 5 "$trust_base?pullRequest=with&trust=untrusted&source=github&q=fixture" >"$recording/trust-pr-source-search.json"
+jq -e '.matchingTotal == 1 and [.phases[0].cards[].id] == ["e3320000-0000-4000-8000-000000000007"]' "$recording/trust-pr-source-search.json"
 q_100=$(printf '😀%.0s' {1..100})
 q_101=$(printf '😀%.0s' {1..101})
 q_200=$(printf '😀%.0s' {1..200})
@@ -192,5 +203,5 @@ trap - EXIT
 cat "$source_dir/board-phases-inputs.jsonl" "$recording/dynamic-inputs.jsonl" >"$recording/all-inputs.jsonl"
 env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$recording" --name board-phases --http --no-traps --inputs "$recording/all-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || { cat "$recording/replay.json"; exit 1; }
-[[ $(jq -e '.passed == 53 and .total == 53 and .fallback.names == []' "$recording/replay.json") == true ]]
-printf 'PASS: 53 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"
+[[ $(jq -e '.passed == 64 and .total == 64 and .fallback.names == []' "$recording/replay.json") == true ]]
+printf 'PASS: 64 exact board phase recordings, zero fallback with Node off PATH. %s\n' "$recording"

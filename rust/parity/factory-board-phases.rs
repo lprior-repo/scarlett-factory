@@ -46,6 +46,50 @@ enum Sort {
     CreatedOldest,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FactFilter {
+    All,
+    None,
+    Require(bool),
+}
+
+impl FactFilter {
+    fn accepts(self, fact: impl FnOnce() -> bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Require(expected) => expected == fact(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct FactPicks {
+    count: u8,
+    yes: bool,
+    no: bool,
+}
+
+impl FactPicks {
+    fn add(&mut self, value: &str, yes: &str, no: &str) -> Option<()> {
+        if self.count == 100 || !valid_picked_value(value) {
+            return None;
+        }
+        self.count += 1;
+        self.yes |= value == yes;
+        self.no |= value == no;
+        Some(())
+    }
+
+    fn filter(self) -> FactFilter {
+        match (self.yes, self.no, self.count) {
+            (true, true, _) | (false, false, 0) => FactFilter::All,
+            (false, false, _) => FactFilter::None,
+            (yes, _, _) => FactFilter::Require(yes),
+        }
+    }
+}
+
 struct View<'a> {
     sort: Sort,
     limit: usize,
@@ -55,6 +99,8 @@ struct View<'a> {
     labels: Vec<&'a str>,
     sources: Vec<&'a str>,
     linear_projects: Vec<&'a str>,
+    pull_requests: FactFilter,
+    trust: FactFilter,
     cards: bool,
     delegate: bool,
 }
@@ -132,6 +178,8 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut labels = Vec::new();
     let mut sources = Vec::new();
     let mut linear_projects = Vec::new();
+    let mut pull_requests = FactPicks::default();
+    let mut trust = FactPicks::default();
     let mut cards_seen = false;
     for (key, value) in query {
         let key = key.as_ref();
@@ -186,15 +234,16 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
                 picked.push(value);
                 continue;
             }
-            "pullRequest" | "trust" | "teammate" | "author" | "assignee" | "reviewer"
-            | "worked" => {
+            "pullRequest" => pull_requests.add(value, "with", "without")?,
+            "trust" => trust.add(value, "trusted", "untrusted")?,
+            "teammate" | "author" | "assignee" | "reviewer" | "worked" => {
                 if !valid_picked_values(query, key) {
                     return None;
                 }
                 unsupported = true;
                 continue;
             }
-            _ => continue,
+            _ => {}
         }
     }
     let sort = match sort {
@@ -226,6 +275,8 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         labels,
         sources,
         linear_projects,
+        pull_requests: pull_requests.filter(),
+        trust: trust.filter(),
         cards: cards_seen,
         delegate: unsupported,
     })
@@ -323,6 +374,17 @@ fn card_has_pull_request(card: &Value, relations: Option<&RelationIndex<'_>>) ->
             .zip(card["id"].as_str())
             .is_some_and(|(index, id)| index.has_closing_pull_request(id))
 }
+fn card_is_trusted(card: &Value) -> bool {
+    let source = &card["externalSource"];
+    let checks_author_stamp = match source["integrationId"].as_str() {
+        Some("gitlab") => true,
+        Some("github") => source["type"].as_str() != Some("dependabot-alert"),
+        _ => false,
+    };
+    !checks_author_stamp
+        || card["metadata"]["authorTrusted"].as_bool() == Some(true)
+        || card["metadata"]["factoryAuthored"].as_bool() == Some(true)
+}
 
 fn parse_window(value: &str) -> Option<(&str, usize)> {
     let (phase, count) = value.rsplit_once(':')?;
@@ -379,36 +441,45 @@ fn snapshot(
     let relations =
         (!board_indices.is_empty()).then(|| RelationIndex::new(cards, search.is_some()));
     let matched;
-    let matching_indices = if search.is_some()
-        || !view.labels.is_empty()
-        || !view.sources.is_empty()
-        || !view.linear_projects.is_empty()
-    {
-        matched = board_indices
-            .iter()
-            .copied()
-            .filter(|index| {
-                let card = &cards[*index];
-                card_matches_labels(card, &view.labels)
-                    && card_matches_source(
-                        card,
-                        relations.as_ref(),
-                        &view.sources,
-                        &view.linear_projects,
-                    )
-                    && search.as_ref().is_none_or(|search| {
-                        let sources = relations
-                            .as_ref()
-                            .zip(card["id"].as_str())
-                            .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
-                        search.matches_with_closing_sources(card, sources)
-                    })
-            })
-            .collect::<Vec<_>>();
-        &matched
-    } else {
-        &board_indices
-    };
+    let matching_indices =
+        if view.pull_requests == FactFilter::None || view.trust == FactFilter::None {
+            &[][..]
+        } else if search.is_some()
+            || !view.labels.is_empty()
+            || !view.sources.is_empty()
+            || !view.linear_projects.is_empty()
+            || view.pull_requests != FactFilter::All
+            || view.trust != FactFilter::All
+        {
+            matched = board_indices
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let card = &cards[*index];
+                    card_matches_labels(card, &view.labels)
+                        && card_matches_source(
+                            card,
+                            relations.as_ref(),
+                            &view.sources,
+                            &view.linear_projects,
+                        )
+                        && view
+                            .pull_requests
+                            .accepts(|| card_has_pull_request(card, relations.as_ref()))
+                        && view.trust.accepts(|| card_is_trusted(card))
+                        && search.as_ref().is_none_or(|search| {
+                            let sources = relations
+                                .as_ref()
+                                .zip(card["id"].as_str())
+                                .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
+                            search.matches_with_closing_sources(card, sources)
+                        })
+                })
+                .collect::<Vec<_>>();
+            &matched
+        } else {
+            &board_indices
+        };
     let item = view.item.and_then(|id| {
         board_indices
             .iter()
@@ -604,8 +675,8 @@ mod tests {
     }
 
     #[test]
-    fn search_uses_first_q_and_keeps_unsupported_filter_delegated() {
-        let pairs = query(&[("q", "first"), ("q", "ignored"), ("trust", "trusted")]);
+    fn search_uses_first_q_and_keeps_person_filter_delegated() {
+        let pairs = query(&[("q", "first"), ("q", "ignored"), ("teammate", "trusted")]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
             panic!("valid search query was rejected");
@@ -641,13 +712,120 @@ mod tests {
     }
 
     #[test]
-    fn other_valid_picked_filters_still_delegate_with_labels() {
-        let pairs = query(&[("label", "Bug"), ("pullRequest", "with")]);
+    fn person_filters_remain_delegated_while_phase_picks_are_native() {
+        let pairs = query(&[
+            ("label", "Bug"),
+            ("pullRequest", "with"),
+            ("trust", "trusted"),
+            ("teammate", "lewis"),
+        ]);
         let view = parse_view(&pairs);
         let Some(view) = view else {
-            panic!("valid delegated filter was rejected");
+            panic!("valid mixed filter query was rejected");
         };
         assert!(view.delegate);
+        assert_eq!(view.pull_requests, FactFilter::Require(true));
+        assert_eq!(view.trust, FactFilter::Require(true));
+        let supported = query(&[("pullRequest", "unknown"), ("trust", "unknown")]);
+        assert!(parse_view(&supported).is_some_and(|view| !view.delegate));
+    }
+
+    #[test]
+    fn pull_request_picks_use_link_index_and_or_exact_values() {
+        let cards = [
+            json!({
+                "id":"issue", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"sources":[]}
+            }),
+            json!({
+                "id":"pr-holder", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"sources":[{"sourceType":"pull-request","metadata":{"closesWorkItemIds":["issue"]}}]}
+            }),
+            json!({
+                "id":"no-pr", "externalSource":null, "workItem":{"sources":[]}
+            }),
+        ];
+        let relations = RelationIndex::new(&cards, false);
+        let keeps = |card: &Value, values: &[&str]| {
+            let pairs = values
+                .iter()
+                .map(|value| ("pullRequest", *value))
+                .collect::<Vec<_>>();
+            parse_view(&query(&pairs)).is_some_and(|view| {
+                view.pull_requests
+                    .accepts(|| card_has_pull_request(card, Some(&relations)))
+            })
+        };
+        assert!(keeps(&cards[0], &["with"]));
+        assert!(keeps(&cards[1], &["with"]));
+        assert!(keeps(&cards[2], &["without"]));
+        assert!(!keeps(&cards[2], &["with"]));
+        assert!(!keeps(&cards[0], &["unknown"]));
+        assert!(keeps(&cards[0], &["unknown", "with"]));
+        assert!(cards.iter().all(|card| keeps(card, &["with", "without"])));
+        assert!(keeps(&cards[0], &[]));
+    }
+
+    #[test]
+    fn trust_uses_only_true_outer_stamps_for_classified_sources() {
+        let true_author = json!({
+            "externalSource":{"integrationId":"github","type":"issue"},
+            "metadata":{"authorTrusted":true}
+        });
+        let false_author = json!({
+            "externalSource":{"integrationId":"github","type":"issue"},
+            "metadata":{"authorTrusted":false}
+        });
+        let github_pull_request = json!({
+            "externalSource":{"integrationId":"github","type":"pull-request"},
+            "metadata":{}
+        });
+        let factory_authored = json!({
+            "externalSource":{"integrationId":"gitlab","type":"pull-request"},
+            "metadata":{"factoryAuthored":true}
+        });
+        let missing_stamp = json!({
+            "externalSource":{"integrationId":"gitlab","type":"issue"},
+            "metadata":{}
+        });
+        let gitlab_other_type = json!({
+            "externalSource":{"integrationId":"gitlab","type":"custom"},
+            "metadata":{}
+        });
+        let github_other_type = json!({
+            "externalSource":{"integrationId":"github","type":"custom"},
+            "metadata":{"authorTrusted":"true"}
+        });
+        let dependabot = json!({
+            "externalSource":{"integrationId":"github","type":"dependabot-alert"},
+            "metadata":{"authorTrusted":false}
+        });
+        let other = json!({"externalSource":{"integrationId":"jira","type":"issue"}});
+        let unclassified = json!({"externalSource":{"integrationId":"unknown","type":"issue"}});
+        assert!(card_is_trusted(&true_author));
+        assert!(!card_is_trusted(&false_author));
+        assert!(!card_is_trusted(&github_pull_request));
+        assert!(card_is_trusted(&factory_authored));
+        assert!(!card_is_trusted(&missing_stamp));
+        assert!(!card_is_trusted(&gitlab_other_type));
+        assert!(!card_is_trusted(&github_other_type));
+        assert!(card_is_trusted(&dependabot));
+        assert!(card_is_trusted(&other));
+        assert!(card_is_trusted(&unclassified));
+        let keeps = |card: &Value, values: &[&str]| {
+            let pairs = values
+                .iter()
+                .map(|value| ("trust", *value))
+                .collect::<Vec<_>>();
+            parse_view(&query(&pairs))
+                .is_some_and(|view| view.trust.accepts(|| card_is_trusted(card)))
+        };
+        assert!(keeps(&true_author, &["trusted"]));
+        assert!(keeps(&missing_stamp, &["untrusted"]));
+        assert!(!keeps(&true_author, &["unknown"]));
+        assert!(keeps(&true_author, &["unknown", "trusted"]));
+        assert!(keeps(&missing_stamp, &["trusted", "untrusted"]));
+        assert!(keeps(&missing_stamp, &[]));
     }
 
     #[test]

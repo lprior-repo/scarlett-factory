@@ -38,3 +38,14 @@
 {"name":"phase-pull-request-source-includes-linked-issue","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=pull-request"}
 {"name":"phase-source-incidentio-special-name","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=incidentio"}
 {"name":"phase-pull-request-pseudo-source-and-github-peer","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?source=pull-request&source=github"}
+{"name":"phase-pull-request-with-linked-issue-peer","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?pullRequest=with"}
+{"name":"phase-pull-request-without","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?pullRequest=without"}
+{"name":"phase-pull-request-both-picks","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?pullRequest=with&pullRequest=without"}
+{"name":"phase-pull-request-unknown-only","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?pullRequest=unknown"}
+{"name":"phase-pull-request-unknown-plus-with","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/oracle/phases?pullRequest=unknown&pullRequest=with"}
+{"name":"phase-trust-trusted","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?trust=trusted"}
+{"name":"phase-trust-untrusted-true-false-and-missing","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?trust=untrusted"}
+{"name":"phase-trust-both-picks","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?trust=trusted&trust=untrusted"}
+{"name":"phase-trust-unknown-only","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?trust=unknown"}
+{"name":"phase-trust-unknown-plus-trusted","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?trust=unknown&trust=trusted"}
+{"name":"phase-mixed-trust-pull-request-source-search","method":"GET","path":"/web/factory/projects/e3300000-0000-4000-8000-000000000001/boards/trust-oracle/phases?pullRequest=with&trust=untrusted&source=github&q=fixture"}
