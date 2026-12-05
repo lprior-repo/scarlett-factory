@@ -1210,6 +1210,7 @@ dependencies = [
  "ryu-js",
  "serde_json",
  "sha2",
+ "url",
 ]
 
 [[package]]

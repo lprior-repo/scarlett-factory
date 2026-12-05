@@ -41,6 +41,7 @@ pub struct IssueReference {
 /// A validated canonical merge-request payload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergeRequestReference {
+    /// The host as encoded in the token; consumers normalize it for comparison.
     pub host: String,
     pub project_id: u64,
     pub merge_request_iid: u64,
@@ -159,14 +160,13 @@ pub fn decode_merge_request_reference(value: &str) -> Option<MergeRequestReferen
         return None;
     }
     let host = fields.get("host")?.as_str()?;
-    let host = normalize_gitlab_host(host);
-    if host.is_empty() {
+    if normalize_gitlab_host(host).is_empty() {
         return None;
     }
     let project_id = positive_safe_integer(fields.get("projectId")?)?;
     let merge_request_iid = positive_safe_integer(fields.get("mergeRequestIid")?)?;
     Some(MergeRequestReference {
-        host,
+        host: host.to_owned(),
         project_id,
         merge_request_iid,
         raw_payload,
@@ -223,7 +223,7 @@ fn nonempty_string(value: Option<&Value>) -> bool {
         .is_some_and(|value| !value.is_empty())
 }
 
-fn encode_prefixed(prefix: &str, payload: &Value) -> String {
+pub(super) fn encode_prefixed(prefix: &str, payload: &Value) -> String {
     let mut json = String::new();
     crate::js_json::write_js_value(payload, &mut json);
     encode_json(prefix, &json)
@@ -235,7 +235,7 @@ fn encode_json(prefix: &str, json: &str) -> String {
     encoded
 }
 
-fn decode_prefixed(value: &str, prefix: &str) -> Option<Value> {
+pub(super) fn decode_prefixed(value: &str, prefix: &str) -> Option<Value> {
     let encoded = value.strip_prefix(prefix)?;
     let bytes = decode_base64url(encoded);
     let json = String::from_utf8_lossy(&bytes);
@@ -403,7 +403,7 @@ mod tests {
                     reference.merge_request_iid
                 )
             ),
-            Some(("gitlab.example".to_owned(), 17, 23))
+            Some((" GITLAB.EXAMPLE.".to_owned(), 17, 23))
         );
         let safe_maximum = json!({
             "version": 1,
