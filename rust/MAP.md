@@ -56,7 +56,7 @@ Use the Scarlett obligation check alongside the shipped Factory registration inv
 
 [`vector_filter::validate`](mastra-contracts/src/vector_filter.rs) validates JSON vector-filter operators against the pinned Mastra Core rules. It preserves ordered validation errors and uses an explicit stack for nested filters. `cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test vector_filter_replay` replays unchanged original Rust Anything recordings and checks a deeply nested native filter. This is the shared validator, not a port of the store clients or provider query dialects.
 
-[`workflow_state::diff_state`](mastra-contracts/src/workflow_state.rs) computes ordered journal changes between two JSON workflow states, including nested deletions, array growth, and replacement of shortened arrays. `cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test workflow_state_replay` compares its operations against Rust Anything recordings from the pinned Core implementation. Applying patches and running workflows are separate contracts.
+[`workflow_state`](mastra-contracts/src/workflow_state.rs) computes ordered changes between JSON workflow states and replays journals with dense array writes. `cargo test --locked --manifest-path rust/mastra-contracts/Cargo.toml --test workflow_state_replay` checks recorded diffs and direct apply cases against the pinned Core implementation. Rust Anything also matched 20 recorded state transitions and 50 held-out inputs for diff followed by apply. Arbitrary JavaScript patch values, copy-on-write identity, and workflow execution are not covered.
 
 ### Scarlett's central Factory HTTP contracts
 
