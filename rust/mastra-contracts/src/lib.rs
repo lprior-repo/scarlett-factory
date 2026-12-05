@@ -5,9 +5,11 @@ use sha2::{Digest, Sha256};
 
 pub mod audit;
 pub mod clickhouse_observability;
+pub mod closing_references;
 pub mod durable_resume_args;
 pub mod durable_tool_concurrency;
 pub mod factory;
+pub mod github_review_duration;
 pub mod github_subscription_keys;
 pub mod gitlab_agent_issue_scope;
 pub mod gitlab_api_issue_normalization;
