@@ -148,6 +148,15 @@ mod factory_metrics;
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
+#[cfg(test)]
+#[path = "factory-model-projection.rs"]
+mod factory_model_projection;
+#[cfg(test)]
+#[path = "factory-model-reasoning.rs"]
+mod factory_model_reasoning;
+#[cfg(test)]
+#[path = "factory-model-selection.rs"]
+mod factory_model_selection;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -176,6 +185,9 @@ mod factory_sandbox_env_routes;
 mod factory_sandbox_env_store;
 #[path = "factory-session-cards.rs"]
 mod factory_session_cards;
+#[cfg(test)]
+#[path = "factory-session-model-context.rs"]
+mod factory_session_model_context;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-repository.rs"]
