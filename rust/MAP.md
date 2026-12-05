@@ -37,6 +37,8 @@ Each `exportTargets` record keeps its selector (including conditions and fallbac
 
 Playground UI's Vite mappings distinguish library entries and patterns from tracked public assets. They trace the `es`, `cjs`, and declaration export paths back to the same named sources and trace `style.css` to its stylesheet input. Tests and stories excluded by Vite do not become wildcard exports.
 
+The vendored AI wrappers map ESM outputs to pinned wrapper sources and copied declarations to external `ai` artifacts at the exact pnpm-locked versions. Declaration-only wildcard matches are not evidence of matching JavaScript. The declared `index.cjs` targets are flagged separately: the pinned wrapper recipes build ESM only.
+
 This is a source and package inventory, not a completed obligation ledger. Wildcards and unresolved targets still need source or build provenance, non-package paths need their behavior classified, and each reachable contract needs native code and replay evidence before it counts as ported.
 
 ### Rust Anything discovery

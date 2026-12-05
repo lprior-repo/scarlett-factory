@@ -80,6 +80,7 @@ printf '%s\n' "${manifests[@]/#/$pin:}" | git -C "$upstream" cat-file --batch > 
     for file in "${manifests[@]}"; do
         case $file in
             packages/_internals/auth/package.json|packages/_internals/deployer/package.json|packages/_internals/factory-contract/package.json|packages/_internals/find-workspaces/package.json|packages/_internals/voice/package.json|packages/_internals/workspace/package.json) ;;
+            packages/_vendored/ai_v[4567]/package.json) ;;
             */*/*/package.json) continue ;;
             stores/*/package.json|server-adapters/*/package.json|agent-sdks/*/package.json|auth/*/package.json) ;;
             browser/*/package.json|channels/*/package.json|code-mode/*/package.json|deployers/*/package.json|embedders/*/package.json|integrations/*/package.json) ;;
@@ -106,6 +107,18 @@ git -C "$upstream" show "$pin:tsconfig.build.json" > "$scratch/base-types"
 ui_root=packages/playground-ui
 git -C "$upstream" show "$pin:$ui_root/vite.config.ts" > "$scratch/ui-vite"
 git -C "$upstream" show "$pin:$ui_root/src/style.ts" > "$scratch/ui-style"
+ai4_root=packages/_vendored/ai_v4
+git -C "$upstream" show "$pin:$ai4_root/tsdown.shared.ts" > "$scratch/ai4-shared"
+git -C "$upstream" show "$pin:$ai4_root/tsdown.test.config.ts" > "$scratch/ai4-test"
+git -C "$upstream" show "$pin:pnpm-lock.yaml" | awk '
+    /^  [^ ]/ { package = "" }
+    /^  packages\/_vendored\/ai_v[4567]:$/ { package = $1; sub(/:$/, "/", package) }
+    package && /^      ai:$/ {
+        if (getline <= 0 || $1 != "specifier:" || getline <= 0 || $1 != "version:") exit 1
+        split($2, version, "[(]")
+        print package, version[1]
+    }
+' > "$scratch/ai-versions"
 
 jq -n --arg revision "$pin" \
     --rawfile files "$scratch/files" --rawfile patterns "$scratch/workspaces" \
@@ -114,6 +127,8 @@ jq -n --arg revision "$pin" \
     --slurpfile react_turbo "$scratch/react-turbo" \
     --slurpfile tui_types "$scratch/tui-types" --slurpfile base_types "$scratch/base-types" \
     --rawfile ui_vite "$scratch/ui-vite" --rawfile ui_style "$scratch/ui-style" \
+    --rawfile ai4_shared "$scratch/ai4-shared" --rawfile ai4_test "$scratch/ai4-test" \
+    --rawfile ai_versions "$scratch/ai-versions" \
     --slurpfile lock "$scarlett/package-lock.json" '
     def nul: split("\u0000")[:-1];
     def triples: nul | . as $fields | range(0;length;3) as $i | $fields[$i:$i+3];
@@ -187,11 +202,28 @@ jq -n --arg revision "$pin" \
         then [{source:"src/index.ts", outputStem:"dist/index"},
               {source:"src/cli/index.ts", outputStem:"dist/cli/index"}]
         else error("Unsupported MCP main and CLI entries in " + $config) end;
+    def vendored_ai($root):
+        $root | test("^packages/_vendored/ai_v[4567]/$");
+    def ai_sources($config; $root; $paths):
+        . as $main
+        | (if $root == "packages/_vendored/ai_v4/" then $ai4_shared else $main end) as $formats
+        | if ($formats | test("(?m)^  format: (?:\u0027esm\u0027|\\[\u0027esm\u0027\\]),$")
+                          and test("(?m)^  fixedExtension: false,$") and test("(?m)^  dts: false,$")
+                          and ([scan("(?m)^[ ]+format:")] | length) == 1) | not
+          then error("Expected ESM-only vendored build in " + $config)
+          elif $root == "packages/_vendored/ai_v4/" then
+              if all(($main, $ai4_test); contains("  ...sharedConfig,") and (test("(?m)^[ ]+format:") | not))
+              then tsdown_sources($config; $root; $paths)
+                + ($ai4_test | default_output_layout($root + "tsdown.test.config.ts")
+                   | tsdown_sources($root + "tsdown.test.config.ts"; $root; $paths))
+              else error("Expected both AI v4 builds to inherit the pinned shared config") end
+          else tsdown_sources($config; $root; $paths) end;
     def tsdown_entries($config; $root; $paths; $tracked):
         (if $root == "packages/mcp/" then mcp_entries($config)
          else default_output_layout($config)
            | if $root == "packages/evals/" or $root == "mastracode/tui/" then named_entries($config)
-             else tsdown_sources($config; $root; $paths)
+             else (if vendored_ai($root) then ai_sources($config; $root; $paths)
+                   else tsdown_sources($config; $root; $paths) end)
                | map({source:., outputStem:(sub("^src/"; "dist/") | rtrimstr(".ts"))})
              end
          end)
@@ -251,9 +283,10 @@ jq -n --arg revision "$pin" \
         | ($relative | if $vite then sub("\\.(d\\.ts|es\\.js|cjs\\.js)$"; "")
                        else sub("\\.(d\\.)?([cm]?js|[cm]?ts)$"; "") end) as $stem
         | if $tracked[$root + $relative] then . + {mapping:"tracked", source:($root + $relative)}
-          elif $relative != $stem and $outputs[$stem] then
-              . + {mapping:(if $vite then "vite-entry" else "tsdown-entry" end), source:$outputs[$stem]}
           elif $assets[$relative] then . + $assets[$relative]
+          elif $relative != $stem and $outputs[$stem]
+               and ((vendored_ai($root) | not) or ($relative | endswith(".js"))) then
+              . + {mapping:(if $vite then "vite-entry" else "tsdown-entry" end), source:$outputs[$stem]}
           else .mapping = "unresolved" end;
     def independent_pattern($exports; $selector):
         ($selector | rtrimstr("*")) as $prefix
@@ -270,8 +303,10 @@ jq -n --arg revision "$pin" \
            elif $root == "packages/server/" and $selector == "./handlers/*"
               and ($target | test("^\\./dist/server/handlers/\\*\\.(d\\.ts|js|cjs)$"))
            then "^dist/server/handlers/(?<name>[^/]+)$"
-           elif ($root == "mastracode/factory/" or $root == "mastracode/sdk/")
-              and $selector == "./*" and ($target | test("^\\./dist/\\*\\.(d\\.ts|js)$"))
+           elif $selector == "./*"
+              and ((($root == "mastracode/factory/" or $root == "mastracode/sdk/")
+                    and ($target | test("^\\./dist/\\*\\.(d\\.ts|js)$")))
+                   or (vendored_ai($root) and $target == "./dist/*.js"))
            then "^dist/(?<name>.+)$"
            elif $root == "packages/playground-ui/" then
               [$target | capture("^\\./dist/(?<prefix>[a-z-]+)/\\*\\.(d\\.ts|es\\.js|cjs\\.js)$")
@@ -286,10 +321,18 @@ jq -n --arg revision "$pin" \
               | {subpath:$subpath, target:($target | sub("\\*"; $name)), source:$entry.value}
             ] | if length > 0 then . else error("No build entries match " + $target) end
           else [] end;
+    def external_declarations($assets; $exports):
+        [$assets | to_entries[] | select(.value.mapping == "external-build-input")
+         | (.key | ltrimstr("dist/") | rtrimstr(".d.ts") | "./" + .) as $subpath
+         | select($exports | has($subpath) | not)
+         | .value + {subpath:$subpath, target:("./" + .key)}];
     def classify_export($root; $tracked; $outputs; $assets; $exports):
         .target as $target
         | if $target == null then .mapping = "blocked"
           elif ($target | type) != "string" then .mapping = "invalid"
+          elif vendored_ai($root) and .selector[0] == "./*" and $target == "./dist/*.d.ts"
+               and independent_pattern($exports; "./*") then
+            . + {mapping:"external-pattern", matches:external_declarations($assets; $exports)}
           elif ($target | contains("*")) then
             declared_pattern($root; $exports; $outputs) as $matches
             | if ($matches | length) > 0 then
@@ -326,10 +369,28 @@ jq -n --arg revision "$pin" \
              and $tracked[$source]
           then {"dist/tui/index.d.ts":{mapping:"build-input", source:$source}}
           else error("Cannot trace the TUI declaration to its pinned source") end;
+    def ai_assets($root; $versions; $tracked):
+        $versions[$root] as $version
+        | ($root + "scripts/copy-ai-dts-files.ts") as $recipe
+        # Type leaves from the registry manifests for the exact pnpm-locked ai versions.
+        | (if $version == "4.3.19" then
+               {index:"dist/index.d.ts", test:"test/dist/index.d.ts",
+                "mcp-stdio":"mcp-stdio/dist/index.d.ts", react:"react/dist/index.d.ts", rsc:"rsc/dist/index.d.ts"}
+           elif (["5.0.285", "6.0.322", "7.0.162"] | index($version)) != null then
+               {index:"dist/index.d.ts", test:"dist/test/index.d.ts", internal:"dist/internal/index.d.ts"}
+           else error("No audited ai declaration manifest for " + $root) end) as $types
+        | if $tracked[$recipe] | not then error("Missing ai declaration build recipe: " + $recipe) else
+            ($types | with_entries(
+              .value = {mapping:"external-build-input", recipe:$recipe,
+                        input:{name:"ai", version:$version, path:.value}}
+              | .key = ("dist/" + .key + ".d.ts")))
+            + {"dist/index.cjs":{mapping:"not-declared-by-build", recipe:($root + "tsdown.config.ts")}}
+          end;
     ($vendor | [triples | {path:.[0], sha256:.[1], interface:(.[2] | fromjson | interface)}]) as $bundles
     | ($files | nul) as $paths
     | (reduce $paths[] as $path ({}; .[$path] = true)) as $tracked
     | ($tsdown | [triples | {key:.[0], value:{config:.[1], contents:.[2]}}] | from_entries) as $configs
+    | ($ai_versions | [scan("(?m)^([^ ]+) ([0-9.]+)$") | {key:.[0], value:.[1]}] | from_entries) as $ai_locks
     | ($manifests | [triples | . as $fields | ($fields[2] | fromjson) as $manifest
         | $fields[0] as $path | ($path | rtrimstr("package.json")) as $root
         | {path:$path, membership:$fields[1]}
@@ -343,10 +404,16 @@ jq -n --arg revision "$pin" \
               | (if $root == "client-sdks/react/" then react_assets($manifest; $tracked; $react_turbo[0])
                  elif $root == "mastracode/tui/" then tui_declarations($config.contents; $tracked; $tui_types[0]; $base_types[0])
                  elif $root == "packages/playground-ui/" then vite_style($entries; $tracked)
+                 elif vendored_ai($root) then ai_assets($root; $ai_locks; $tracked)
                  else {} end) as $assets
               | ($manifest | legacy_leaves | map(legacy_target($root; $tracked; $outputs; $assets))) as $legacy
               | {interface:($manifest | interface)}
-              + (if $config then {tsdown:{config:$config.config, entries:$entries}} else {} end)
+              + (if $config then
+                   {tsdown:({config:$config.config, entries:$entries}
+                     + if $root == "packages/_vendored/ai_v4/" then
+                         {additionalConfigs:[$root + "tsdown.shared.ts", $root + "tsdown.test.config.ts"]}
+                       else {} end)}
+                 else {} end)
               + (if $root == "packages/playground-ui/" then {vite:{config:($root + "vite.config.ts"), entries:$entries}} else {} end)
               + (if ($manifest | has("exports")) then
                   {exportTargets:[$manifest.exports | export_leaves([]) | classify_export($root; $tracked; $outputs; $assets; $manifest.exports)]}
