@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::types::Json;
 
+use super::factory_sandbox_env_input::{DecryptError, SecretKey};
 use super::{
     Original, ProjectReads, QueryPairs, factory_projects, native_json, original,
     plain_loopback_request, query_pairs,
@@ -50,6 +51,117 @@ pub(super) async fn handle(
         }
     }
     original::proxy(State(original), request).await
+}
+
+pub(super) async fn provider_inventory(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    if storage.cold_model_catalog
+        && request.method() == Method::GET
+        && plain_loopback_request(&request)
+        && let Some(key) = storage.sandbox_env_key.as_ref()
+        && let Some(collation) = collation()
+    {
+        match has_visible_credentials(&storage.pool).await {
+            Ok(false) => {
+                let providers = inventory(&storage.pool, key, collation).await;
+                return native_json(
+                    StatusCode::OK,
+                    json!({"providers": providers, "orgKeyAdmin": true}),
+                    request.headers(),
+                );
+            }
+            Ok(true) => {}
+            Err(error) => eprintln!("Native provider credential lookup failed: {error}"),
+        }
+    }
+    original::proxy(State(original), request).await
+}
+
+async fn inventory(pool: &PgPool, key: &SecretKey, collation: &CollatorBorrowed<'_>) -> Vec<Value> {
+    let mut providers = vec![
+        // The shipped v1 gateway advertises the bundled catalog even without a key.
+        json!({"provider": "mastra", "source": "none", "orgKey": false}),
+    ];
+    match list_inventory(pool).await {
+        Ok(rows) => match custom_inventory(&rows, key) {
+            Ok(entries) => providers.extend(entries),
+            Err(error) => eprintln!("Native custom provider inventory decryption failed: {error}"),
+        },
+        Err(error) => eprintln!("Native custom provider inventory unavailable: {error}"),
+    }
+    providers.sort_by(|left, right| {
+        collation.compare(
+            left.get("provider")
+                .and_then(Value::as_str)
+                .map_or("", |id| id),
+            right
+                .get("provider")
+                .and_then(Value::as_str)
+                .map_or("", |id| id),
+        )
+    });
+    providers
+}
+
+#[derive(sqlx::FromRow)]
+struct InventoryRow {
+    provider_id: String,
+    api_key: Option<String>,
+    headers: Option<String>,
+    personal: bool,
+}
+
+async fn list_inventory(pool: &PgPool) -> Result<Vec<InventoryRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT provider_id, api_key, headers, true AS personal FROM user_custom_providers \
+         WHERE org_id = $1 AND user_id = $2 \
+         UNION ALL \
+         SELECT provider_id, api_key, headers, false AS personal FROM custom_providers \
+         WHERE org_id = $1",
+    )
+    .bind(OWNER)
+    .bind(OWNER)
+    .fetch_all(pool)
+    .await
+}
+
+fn custom_inventory(
+    rows: &[InventoryRow],
+    key: &SecretKey,
+) -> Result<impl Iterator<Item = Value>, DecryptError> {
+    // Factory omits all custom entries if a scoped list fails to decrypt.
+    let scopes =
+        rows.iter()
+            .try_fold(IndexMap::<&str, (bool, bool)>::new(), |mut scopes, row| {
+                row.api_key
+                    .iter()
+                    .chain(&row.headers)
+                    .try_for_each(|stored| key.decrypt(stored).map(drop))?;
+                if row.provider_id != "mastra" {
+                    let (user, org) = scopes.entry(&row.provider_id).or_default();
+                    *user |= row.personal;
+                    *org |= !row.personal;
+                }
+                Ok::<_, DecryptError>(scopes)
+            })?;
+    Ok(scopes.into_iter().map(|(id, (user, org))| {
+        let mut provider = json!({
+            "provider": id,
+            "source": if user { "stored-user" } else { "stored-org" },
+            "custom": true,
+        });
+        if user {
+            provider["userCredential"] = json!("api_key");
+        }
+        if org {
+            provider["orgCredential"] = json!("api_key");
+            provider["orgKey"] = json!(true);
+        }
+        provider
+    }))
 }
 
 fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static str> {

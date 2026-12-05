@@ -91,7 +91,7 @@ record empty "$inputs"
 empty=$root/empty/rust/app-cases/http
 populated=$root/populated/rust/app-cases/http
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
-replay_native empty 13
+replay_native empty 16
 
 # Seed through the shipped API. Saving with check:false does not call the provider.
 "${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
@@ -137,7 +137,7 @@ for fixture in project-storage transcript session-storage; do
     "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/$fixture-fixtures.sql"
 done
 record populated "$populated_inputs"
-replay_native populated 18
+replay_native populated 21
 jq -e '.fallbackModelId == null
     and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
     and all(.models[]; .hasApiKey == true and .credentialHolder == "personal"
@@ -173,7 +173,7 @@ while IFS= read -r name; do
     # Seeded providers change successful catalogs, but not unrelated refusals.
     diff -u "$empty/$name.toml" "$populated/$name.toml"
     case "$name" in
-        catalog-unscoped|catalog-user-scope|catalog-org-scope|catalog-first-valid-scope) continue ;;
+        catalog-unscoped|catalog-user-scope|catalog-org-scope|catalog-first-valid-scope|providers-*) continue ;;
     esac
     cmp "$empty/$name.body" "$populated/$name.body"
 done < <(jq -r .name "$inputs")
@@ -193,5 +193,19 @@ done
 grep -Fxq 'status = 404' "$empty/catalog-local-missing-factory.toml"
 jq -e '. == {error:"factory_project_not_found"}' "$empty/catalog-local-missing-factory.body"
 cmp "$empty/catalog-first-valid-scope.body" "$empty/catalog-org-scope.body"
+for state in "$empty" "$populated"; do
+    for name in providers-browser providers-with-query providers-no-accept; do
+        grep -Fxq 'status = 200' "$state/$name.toml"
+        cmp "$state/providers-browser.body" "$state/$name.body"
+    done
+done
+jq -e '. == {providers:[{provider:"mastra",source:"none",orgKey:false}],orgKeyAdmin:true}' \
+    "$empty/providers-browser.body"
+jq -e '. == {providers:[
+    {provider:"alpha-oracle",source:"stored-user",custom:true,userCredential:"api_key"},
+    {provider:"mastra",source:"none",orgKey:false},
+    {provider:"org-oracle",source:"stored-org",custom:true,orgCredential:"api_key",orgKey:true},
+    {provider:"zeta-oracle",source:"stored-user",custom:true,userCredential:"api_key"}
+  ],orgKeyAdmin:true}' "$populated/providers-browser.body"
 printf 'Recorded and replayed %s empty and %s populated original requests.\n' \
     "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")"

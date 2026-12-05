@@ -936,6 +936,16 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
         )?;
         Ok((applied.as_bool() == Some(true)).then_some(()))
     })?;
+    s.click("//a[normalize-space(.)='Models']")?;
+    s.find("//h1[@id='settings-models']")?;
+    s.find("//select[@id='settings-model-scope' and not(@disabled)]")?;
+    s.find("//code[normalize-space(.)='alpha-oracle/alpha']")?;
+    let org_model_visible = s.exec(
+        "return Array.from(document.querySelectorAll('code')).some(node => node.textContent === 'org-oracle/shared');",
+    )?;
+    if org_model_visible.as_bool() != Some(false) {
+        return Err("organization model appeared in the personal-scope catalog".into());
+    }
     verify_factory_details(http, s, base, project)?;
     let errors = s.browser_errors()?;
     if !errors.is_empty() {
@@ -949,7 +959,7 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     )?;
     std::fs::write("native-settings.png", png)?;
     println!(
-        "PASS: release Wasm deep link, theme reload, and persisted Factory details edit and clear"
+        "PASS: release Wasm settings deep link, theme reload, scoped Models, and persisted Factory details"
     );
     Ok(())
 }

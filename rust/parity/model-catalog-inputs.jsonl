@@ -13,3 +13,6 @@
 {"name":"catalog-empty-explicit-session-id","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread&sessionId=","headers":{"accept":"application/json"}}
 {"name":"catalog-defaulted-session-address","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread","headers":{"accept":"application/json"}}
 {"name":"catalog-valid-session-precedes-scope","method":"GET","path":"/web/config/models?resourceId=resource&threadId=thread&sessionId=session&scope=invalid&factoryId=00000000-0000-4000-8000-000000000001","headers":{"accept":"application/json"}}
+{"name":"providers-browser","method":"GET","path":"/web/config/providers","headers":{"accept":"application/json"}}
+{"name":"providers-with-query","method":"GET","path":"/web/config/providers?scope=invalid","headers":{"accept":"application/json"}}
+{"name":"providers-no-accept","method":"GET","path":"/web/config/providers"}
