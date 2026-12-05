@@ -22,7 +22,7 @@ pub struct GitLabWebhookHeaders<'a> {
     pub instance: Option<&'a str>,
 }
 
-/// A successfully authenticated and parsed webhook request.
+/// Normalized GitLab delivery from authenticated HTTP or the Platform event log.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedGitLabWebhook {
     pub event: String,
@@ -114,6 +114,26 @@ pub fn parse_gitlab_webhook(
     })
 }
 
+/// Projects deliveries from the Platform event log, which have a stable ID
+/// and a body but no original HTTP headers. Returns only supported events;
+/// this does not authenticate a direct webhook request.
+pub fn parse_gitlab_platform_event(body: Value, delivery_id: &str) -> Option<ParsedGitLabWebhook> {
+    let event = match body.as_object()?.get("object_kind")?.as_str()? {
+        "issue" => "Issue Hook",
+        "note" => "Note Hook",
+        "merge_request" => "Merge Request Hook",
+        "push" => "Push Hook",
+        _ => return None,
+    };
+    let delivery_id = normalized_header(Some(delivery_id))?;
+    Some(ParsedGitLabWebhook {
+        event: event.to_owned(),
+        delivery_id: delivery_id.to_owned(),
+        instance_host: None,
+        payload: body,
+    })
+}
+
 fn verify_gitlab_token(received_token: &str, secret: &str) -> bool {
     let received = received_token.as_bytes();
     let expected = secret.as_bytes();
@@ -151,8 +171,32 @@ fn delivery_digest(event: &str, body_text: &str) -> String {
 mod tests {
     use super::{
         GitLabWebhookHeaders, GitLabWebhookRequestError, normalize_instance_host,
-        parse_gitlab_webhook,
+        parse_gitlab_platform_event, parse_gitlab_webhook,
     };
+    use serde_json::json;
+
+    #[test]
+    fn projects_platform_events_with_only_the_recorded_event_kind_and_id() {
+        let body = json!({"object_kind":"note","custom":{"trusted":false}});
+        let parsed = parse_gitlab_platform_event(body.clone(), "\u{feff} delivery-1 \u{00a0}");
+        assert_eq!(
+            parsed.map(|delivery| (
+                delivery.event,
+                delivery.delivery_id,
+                delivery.instance_host,
+                delivery.payload,
+            )),
+            Some(("Note Hook".into(), "delivery-1".into(), None, body)),
+        );
+        for (body, delivery_id) in [
+            (json!({"object_kind":"pipeline"}), "delivery-1"),
+            (json!({"object_kind":7}), "delivery-1"),
+            (json!([]), "delivery-1"),
+            (json!({"object_kind":"push"}), "\u{2003}"),
+        ] {
+            assert_eq!(parse_gitlab_platform_event(body, delivery_id), None);
+        }
+    }
 
     #[test]
     fn parses_verified_payload_and_preserves_event_whitespace_rules() {
