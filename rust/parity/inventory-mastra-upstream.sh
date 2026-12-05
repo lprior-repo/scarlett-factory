@@ -103,6 +103,9 @@ printf '%s\n' "${manifests[@]/#/$pin:}" | git -C "$upstream" cat-file --batch > 
 git -C "$upstream" show "$pin:client-sdks/react/turbo.json" > "$scratch/react-turbo"
 git -C "$upstream" show "$pin:mastracode/tui/tsconfig.build.json" > "$scratch/tui-types"
 git -C "$upstream" show "$pin:tsconfig.build.json" > "$scratch/base-types"
+ui_root=packages/playground-ui
+git -C "$upstream" show "$pin:$ui_root/vite.config.ts" > "$scratch/ui-vite"
+git -C "$upstream" show "$pin:$ui_root/src/style.ts" > "$scratch/ui-style"
 
 jq -n --arg revision "$pin" \
     --rawfile files "$scratch/files" --rawfile patterns "$scratch/workspaces" \
@@ -110,6 +113,7 @@ jq -n --arg revision "$pin" \
     --rawfile tsdown "$scratch/tsdown" \
     --slurpfile react_turbo "$scratch/react-turbo" \
     --slurpfile tui_types "$scratch/tui-types" --slurpfile base_types "$scratch/base-types" \
+    --rawfile ui_vite "$scratch/ui-vite" --rawfile ui_style "$scratch/ui-style" \
     --slurpfile lock "$scarlett/package-lock.json" '
     def nul: split("\u0000")[:-1];
     def triples: nul | . as $fields | range(0;length;3) as $i | $fields[$i:$i+3];
@@ -196,17 +200,67 @@ jq -n --arg revision "$pin" \
           else map(.source = ($root + .source)
                  | if $tracked[.source] then . else error("Missing tsdown source in " + $config + ": " + .source) end)
           end;
+    def vite_source_entries($root; $files; $tracked; $directory; $prefix; $kind):
+        ($directory + "/") as $directory
+        | $files[] | select(startswith($directory)) | . as $source
+        | ltrimstr($directory)
+        | select(split("/") | all(. != "__tests__"))
+        | if $kind == "file" then
+            select(test("\\.tsx?$") and (test("\\.(test|stories)\\.tsx?$") | not))
+            | sub("\\.tsx?$"; "") | sub("(?:^|/)index$"; "")
+          else
+            select(endswith("/index.ts")) | rtrimstr("/index.ts")
+            | . as $folder | split("/") as $parts
+            | select(all(range(1; $parts|length); . as $depth
+                      | ($root + $directory + ($parts[:$depth] | join("/")) + "/index.ts") as $ancestor
+                      | $tracked[$ancestor] | not)) | $folder
+          end
+        | select(length > 0)
+        | {source:($root + $source), outputStem:("dist/" + $prefix + "/" + .)};
+    def vite_entries($root; $paths; $tracked):
+        ($ui_vite | split("\n      entry: {\n")) as $sections
+        | if ($sections | length) != 2
+             or ($sections[1] | contains("\n      },\n      formats: [\u0027es\u0027, \u0027cjs\u0027],\n      fileName: (format, entryName) => `${entryName}.${format}.js`,") | not)
+             or ($ui_vite | contains("const entryFile = resolve(distDir, `${name}.d.ts`);") | not)
+          then error("Unsupported Playground UI Vite output layout") else $sections[1] end
+        | split("\n      },\n")[0] | split("\n") as $declarations
+        | [$paths[] | select(startswith($root + "src/")) | ltrimstr($root)] as $files
+        | [$declarations[] | ltrimstr("        ")
+           | [capture("^(?<name>[a-z-]+|\u0027[a-z/-]+\u0027): resolve\\(srcDir, \u0027(?<source>[a-z/.-]+\\.tsx?)\u0027\\),$")] as $literal
+           | [capture("^\\.\\.\\.(?<kind>file|component)Entries\\(\u0027(?<directory>src/[a-z/-]+)\u0027, \u0027(?<prefix>[a-z/-]+)\u0027\\),$")] as $family
+           | if ($literal | length) == 1 then $literal[0]
+               | {source:($root + "src/" + .source), outputStem:("dist/" + (.name | ltrimstr("\u0027") | rtrimstr("\u0027")))}
+             elif ($family | length) == 1 then $family[0]
+               | vite_source_entries($root; $files; $tracked; .directory; .prefix; .kind)
+             else error("Unsupported Playground UI Vite entry: " + .) end]
+        | if (map(.outputStem) | unique | length) != length or any(.[]; $tracked[.source] | not)
+          then error("Duplicate output stem or missing source for a Playground UI Vite entry") else . end;
+    def vite_style($entries; $tracked):
+        "packages/playground-ui/src/index.css" as $source
+        | if $tracked[$source] and ($ui_style | rtrimstr("\n")) == "import \u0027./index.css\u0027;"
+             and any($entries[]; .outputStem == "dist/style" and .source == "packages/playground-ui/src/style.ts")
+             and ($ui_vite | contains("    libInjectCss(),"))
+          then {"dist/style.css":{mapping:"build-input", source:$source}}
+          else error("Cannot trace Playground UI style.css to its pinned Vite entry") end;
     def export_leaves($selector):
         if type == "object" or type == "array" then
             to_entries[] | .key as $key | .value | export_leaves($selector + [$key])
         else {selector:$selector, target:.} end;
     def classify_path($root; $tracked; $outputs; $assets; $relative):
-        ($relative | sub("\\.(d\\.)?([cm]?js|[cm]?ts)$"; "")) as $stem
+        ($root == "packages/playground-ui/") as $vite
+        | ($relative | if $vite then sub("\\.(d\\.ts|es\\.js|cjs\\.js)$"; "")
+                       else sub("\\.(d\\.)?([cm]?js|[cm]?ts)$"; "") end) as $stem
         | if $tracked[$root + $relative] then . + {mapping:"tracked", source:($root + $relative)}
           elif $relative != $stem and $outputs[$stem] then
-              . + {mapping:"tsdown-entry", source:$outputs[$stem]}
+              . + {mapping:(if $vite then "vite-entry" else "tsdown-entry" end), source:$outputs[$stem]}
           elif $assets[$relative] then . + $assets[$relative]
           else .mapping = "unresolved" end;
+    def independent_pattern($exports; $selector):
+        ($selector | rtrimstr("*")) as $prefix
+        | all($exports | keys[] | select(contains("*") and . != $selector);
+              (rtrimstr("*")) as $other
+              | endswith("*") and ($other | contains("*") | not)
+                and (startswith($prefix) | not) and ($prefix | startswith($other) | not));
     def declared_pattern($root; $exports; $outputs):
         .target as $target
         | .selector[0] as $selector
@@ -219,14 +273,18 @@ jq -n --arg revision "$pin" \
            elif ($root == "mastracode/factory/" or $root == "mastracode/sdk/")
               and $selector == "./*" and ($target | test("^\\./dist/\\*\\.(d\\.ts|js)$"))
            then "^dist/(?<name>.+)$"
+           elif $root == "packages/playground-ui/" then
+              [$target | capture("^\\./dist/(?<prefix>[a-z-]+)/\\*\\.(d\\.ts|es\\.js|cjs\\.js)$")
+               | select($selector == ("./" + .prefix + "/*"))
+               | "^dist/" + .prefix + "/(?<name>.+)$"][0]
            else null end) as $pattern
-        | if $pattern and ($exports | keys | map(select(contains("*")))) == [$selector] then
+        | if $pattern and independent_pattern($exports; $selector) then
             [ $outputs | to_entries[] | . as $entry
               | .key | capture($pattern).name as $name
               | ($selector | sub("\\*"; $name)) as $subpath
               | select($exports | has($subpath) | not)
               | {subpath:$subpath, target:($target | sub("\\*"; $name)), source:$entry.value}
-            ] | if length > 0 then . else error("No tsdown entries match " + $target) end
+            ] | if length > 0 then . else error("No build entries match " + $target) end
           else [] end;
     def classify_export($root; $tracked; $outputs; $assets; $exports):
         .target as $target
@@ -234,7 +292,8 @@ jq -n --arg revision "$pin" \
           elif ($target | type) != "string" then .mapping = "invalid"
           elif ($target | contains("*")) then
             declared_pattern($root; $exports; $outputs) as $matches
-            | if ($matches | length) > 0 then . + {mapping:"tsdown-pattern", matches:$matches}
+            | if ($matches | length) > 0 then
+                . + {mapping:(if $root == "packages/playground-ui/" then "vite-pattern" else "tsdown-pattern" end), matches:$matches}
               else .mapping = "pattern" end
           elif ($target | startswith("./") | not) then .mapping = "unresolved"
           else classify_path($root; $tracked; $outputs; $assets; ($target | ltrimstr("./")))
@@ -278,14 +337,17 @@ jq -n --arg revision "$pin" \
               $configs[$path] as $config
               | (if $config then
                   $config.contents | tsdown_entries($config.config; $root; $paths; $tracked)
+                 elif $root == "packages/playground-ui/" then vite_entries($root; $paths; $tracked)
                  else [] end) as $entries
               | ($entries | map({key:.outputStem, value:.source}) | from_entries) as $outputs
               | (if $root == "client-sdks/react/" then react_assets($manifest; $tracked; $react_turbo[0])
                  elif $root == "mastracode/tui/" then tui_declarations($config.contents; $tracked; $tui_types[0]; $base_types[0])
+                 elif $root == "packages/playground-ui/" then vite_style($entries; $tracked)
                  else {} end) as $assets
               | ($manifest | legacy_leaves | map(legacy_target($root; $tracked; $outputs; $assets))) as $legacy
               | {interface:($manifest | interface)}
               + (if $config then {tsdown:{config:$config.config, entries:$entries}} else {} end)
+              + (if $root == "packages/playground-ui/" then {vite:{config:($root + "vite.config.ts"), entries:$entries}} else {} end)
               + (if ($manifest | has("exports")) then
                   {exportTargets:[$manifest.exports | export_leaves([]) | classify_export($root; $tracked; $outputs; $assets; $manifest.exports)]}
                  else {} end)

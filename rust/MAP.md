@@ -35,6 +35,8 @@ The census reads Git objects at the pin, not the checkout's working files. It li
 
 Each `exportTargets` record keeps its selector (including conditions and fallback-array indexes) and distinguishes tracked targets, sourced build entries and patterns, blocked targets, and unresolved targets. The census traces pinned `tsdown` entries for Core, server, SDKs, internal libraries, and provider packages, including build-only entries. React hook, server handler, public Factory, and Code SDK patterns list their concrete source-backed subpaths, honoring the pinned exclusions. The public Factory mapping describes the upstream checkout, not Scarlett's patched archive. `legacyTargets` separately classifies declared `main`, `module`, `types`, `typings`, string `browser`, and `bin` paths, including packages with no `exports`. A mapping identifies source provenance, not proof that the bundle or declaration file was built.
 
+Playground UI's Vite mappings distinguish library entries and patterns from tracked public assets. They trace the `es`, `cjs`, and declaration export paths back to the same named sources and trace `style.css` to its stylesheet input. Tests and stories excluded by Vite do not become wildcard exports.
+
 This is a source and package inventory, not a completed obligation ledger. Wildcards and unresolved targets still need source or build provenance, non-package paths need their behavior classified, and each reachable contract needs native code and replay evidence before it counts as ported.
 
 ### Rust Anything discovery
