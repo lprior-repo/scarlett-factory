@@ -21,28 +21,34 @@ use serde_json::Value;
 /// entries are omitted.
 pub fn workflow_leaf_paths(graph: &[Value]) -> Vec<String> {
     let mut paths = Vec::new();
+    visit_workflow_leaves(graph, |_, path, _| paths.push(path));
+    paths
+}
+
+pub(crate) fn visit_workflow_leaves<'a>(
+    graph: &'a [Value],
+    mut visit: impl FnMut(&'a Value, String, bool),
+) {
     for (index, entry) in graph.iter().enumerate() {
         match entry.get("type").and_then(Value::as_str) {
             Some("step" | "agent" | "tool" | "classifier" | "mapping" | "workflow") => {
-                paths.push(format!("graph.{index}"));
+                visit(entry, format!("graph.{index}"), true);
             }
             Some("parallel" | "conditional") => {
                 if let Some(steps) = entry.get("steps").and_then(Value::as_array) {
-                    for child_index in 0..steps.len() {
-                        paths.push(format!("graph.{index}.steps.{child_index}"));
+                    for (child_index, child) in steps.iter().enumerate() {
+                        visit(child, format!("graph.{index}.steps.{child_index}"), false);
                     }
                 }
             }
             Some("loop" | "foreach") => {
-                if entry.get("step").is_some() {
-                    paths.push(format!("graph.{index}.step"));
+                if let Some(child) = entry.get("step") {
+                    visit(child, format!("graph.{index}.step"), false);
                 }
             }
-            Some("sleep" | "sleepUntil") => {}
-            _ => continue,
+            _ => {}
         }
     }
-    paths
 }
 
 #[cfg(test)]
