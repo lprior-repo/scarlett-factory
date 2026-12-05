@@ -132,6 +132,8 @@ The replay also checks that unreadable custom provider credentials hide models f
 
 The same replay exercises native personal defaults and model-pack saves, including replacing the default pack's first model, clearing preferences, and leaving other users' defaults untouched. It also removes providers from the selected scope and checks that the matching settings and model catalog update immediately without deleting another owner's entry. Writes are enabled only in native-only mode. These routes do not change the model of a running session.
 
+In the disconnected native profile, saving or editing a custom provider without a connection test updates only the selected owner's list. Moving a provider to a different origin requires new secrets. The save replay checks both scopes, duplicate names, redaction, and whether saved connection results are retained. To run only these cases with an already migrated disposable database, set `SCARLETT_PARITY_PROVIDER_SAVE_ONLY=yes` when invoking the catalog recorder. Connection tests still require the original.
+
 ### Populated Factory read comparison
 
 Reset the disposable database, then start the original server with synthetic GitHub and GitLab token settings in the network-isolated lab. Set `SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab` for the candidate. Build the Rust parity runner and record while the original is running:

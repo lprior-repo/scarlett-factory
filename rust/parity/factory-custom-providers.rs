@@ -1,15 +1,125 @@
 //! Settings for Scarlett's local Factory. Never contacts a provider.
 
+use std::borrow::Cow;
+
 use axum::Extension;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::factory_sandbox_env_input::{DecryptError, SecretKey};
+use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
 use super::{
     Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
 };
+
+#[path = "factory-custom-provider-draft.rs"]
+mod draft;
+#[path = "factory-custom-provider-save.rs"]
+mod persist;
+
+use draft::{AuthScheme, Header, Refusal};
+
+const BODY_LIMIT: usize = 4_718_592;
+
+// The pinned registry in the disconnected, local v1 profile. Dynamic gateway
+// and original-controller modes are not served by the native write route.
+const BUILT_IN_PROVIDERS: &str = include_str!("models-dev-provider-ids.txt");
+
+fn reserved_id(id: &str) -> bool {
+    matches!(
+        id,
+        "amazon-bedrock"
+            | "constructor"
+            | "github-copilot"
+            | "google-vertex"
+            | "kimi-for-coding"
+            | "mastra"
+            | "mastra-gateway"
+            | "mastracode"
+            | "openai-codex"
+    ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
+}
+
+fn mutation_key<'a>(
+    original: &Original,
+    storage: &'a ProjectReads,
+    request: &Request,
+) -> Option<&'a SecretKey> {
+    storage.sandbox_env_key.as_ref().filter(|_| {
+        // Do not modify rows behind an original controller's in-memory cache.
+        matches!(original, Original::Disabled)
+            && storage.native_features
+            && storage.local_factory_settings
+            && local_mutation_request(request)
+    })
+}
+
+pub(super) async fn save(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let Some(key) =
+        mutation_key(&original, &storage, &request).filter(|_| storage.cold_model_catalog)
+    else {
+        return original::proxy(State(original), request).await;
+    };
+    let (parts, body) = request.into_parts();
+    let reply = |status, value| native_json(status, value, &parts.headers);
+    let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
+        return reply(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({"error": "Request body too large"}),
+        );
+    };
+    let Ok(body) = serde_json::from_slice(&bytes) else {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid JSON body"}),
+        );
+    };
+    let draft = match draft::parse(&body) {
+        Ok(draft) => draft,
+        Err(error) => return reply(StatusCode::BAD_REQUEST, error.body()),
+    };
+    if reserved_id(&draft.id) {
+        return reply(
+            StatusCode::CONFLICT,
+            json!({
+                "error": "provider_name_taken",
+                "message": format!("\"{}\" is reserved for a built-in provider. Choose another name.", draft.name),
+            }),
+        );
+    }
+    if draft.check {
+        // The save-only profile never attempts an outbound provider request.
+        return original::proxy(
+            State(original),
+            Request::from_parts(parts, Body::from(bytes)),
+        )
+        .await;
+    }
+    match persist::write(&storage.pool, key, draft).await {
+        Ok(saved) => match saved.settings(key) {
+            Ok(provider) => reply(StatusCode::OK, json!({"ok": true, "provider": provider})),
+            Err(error) => reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": error.to_string()}),
+            ),
+        },
+        Err(persist::SaveError::Refused(refusal)) => {
+            let (status, value) = refusal.body();
+            reply(status, value)
+        }
+        Err(persist::SaveError::Secret(error)) => reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": error.to_string()}),
+        ),
+        Err(persist::SaveError::Storage(error)) => storage_error(&error, &parts.headers),
+    }
+}
 
 pub(super) async fn handle(
     State(original): State<Original>,
@@ -66,13 +176,7 @@ pub(super) async fn remove(
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    // Only write when there is no original controller with a provider cache.
-    if !matches!(original, Original::Disabled)
-        || !storage.native_features
-        || !storage.local_factory_settings
-        || storage.sandbox_env_key.is_none()
-        || !local_mutation_request(&request)
-    {
+    if mutation_key(&original, &storage, &request).is_none() {
         return original::proxy(State(original), request).await;
     }
     let scope = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
@@ -95,11 +199,10 @@ pub(super) async fn remove(
         Ok(result) if result.rows_affected() != 0 => {
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }
-        Ok(_) => native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": "custom_provider_not_found", "message": "This provider no longer exists."}),
-            headers,
-        ),
+        Ok(_) => {
+            let (status, body) = Refusal::NotFound.body();
+            native_json(status, body, headers)
+        }
         Err(error) => storage_error(&error, headers),
     }
 }
@@ -142,35 +245,43 @@ struct ProviderRow {
 }
 
 impl ProviderRow {
-    fn settings(self, key: &SecretKey) -> Result<Value, DecryptError> {
-        let has_api_key = match self.api_key.as_deref() {
-            Some(stored) => !key.decrypt(stored)?.as_str().unwrap_or(stored).is_empty(),
-            None => false,
-        };
-        let headers = self
-            .headers
+    fn decoded_key(&self, key: &SecretKey) -> Result<Option<Cow<'_, str>>, DecryptError> {
+        self.api_key
+            .as_deref()
+            .map(|stored| {
+                Ok(match key.decrypt(stored)? {
+                    Value::String(decoded) => Cow::Owned(decoded),
+                    _ => Cow::Borrowed(stored),
+                })
+            })
+            .transpose()
+    }
+
+    fn decoded_headers(&self, key: &SecretKey) -> Result<Option<Value>, DecryptError> {
+        self.headers
             .as_deref()
             .map(|stored| key.decrypt(stored))
-            .transpose()?;
-        let headers: Vec<Value> = headers
-            .as_ref()
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|header| {
-                let name = header.get("name")?.as_str()?;
-                let value = header.get("value")?.as_str()?;
-                if header.get("secret").and_then(Value::as_bool) == Some(false) {
-                    Some(json!({"name": name, "secret": false, "value": value}))
+            .transpose()
+    }
+
+    fn settings(self, key: &SecretKey) -> Result<Value, DecryptError> {
+        let has_api_key = self.decoded_key(key)?.is_some_and(|key| !key.is_empty());
+        let decoded = self.decoded_headers(key)?;
+        let headers: Vec<Value> = saved_headers(decoded.as_ref())
+            .map(|header| {
+                if header.secret {
+                    json!({"name": header.name, "secret": true})
                 } else {
-                    Some(json!({"name": name, "secret": true}))
+                    json!({"name": header.name, "secret": false, "value": header.value})
                 }
             })
             .collect();
-        let auth_scheme = match self.auth_scheme.as_deref() {
-            Some("x-api-key") => "x-api-key",
-            _ => "bearer",
-        };
+        let auth_scheme = self
+            .auth_scheme
+            .as_deref()
+            .and_then(AuthScheme::parse)
+            .unwrap_or(AuthScheme::Bearer)
+            .name();
         let models = match self.models {
             Value::Array(models) => models,
             _ => Vec::new(),
@@ -197,4 +308,18 @@ impl ProviderRow {
         }
         Ok(settings)
     }
+}
+
+fn saved_headers(value: Option<&Value>) -> impl Iterator<Item = Header<'_>> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|header| {
+            Some(Header {
+                name: header.get("name")?.as_str()?,
+                value: header.get("value")?.as_str()?,
+                secret: header.get("secret").and_then(Value::as_bool) != Some(false),
+            })
+        })
 }

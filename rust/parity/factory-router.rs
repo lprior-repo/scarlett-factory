@@ -672,7 +672,7 @@ pub fn router(
         .route("/web/config/features", any(features_or_original))
         .route(
             "/web/config/custom-providers",
-            any(factory_custom_providers::handle),
+            any(factory_custom_providers::handle).post(factory_custom_providers::save),
         )
         .route(
             "/web/config/custom-providers/{id}",

@@ -27,7 +27,7 @@ for env_file in "$lab"/.env*; do
     }
 done
 root=$(mktemp -d "$lab/model-catalog-oracle.XXXXXX")
-mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/preferences" "$root/removal"
+mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/preferences" "$root/removal" "$root/saves"
 if (($# == 3)); then
     candidate=$(realpath -e -- "$3")
     test -x "$candidate"
@@ -76,6 +76,54 @@ replay_native() {
     jq -e --argjson expected "$expected" \
         '.total == $expected and .passed == .total and .fallback.cases == 0' "$report"
 }
+
+record_provider_saves() {
+    local inputs=$source_dir/provider-save-inputs.jsonl hooks=$source_dir/provider-save-effects.sh
+    local cases=$root/saves/rust/app-cases/http hook_command
+    printf -v hook_command 'bash %q' "$hooks"
+    record saves "$inputs" --db-reset "$hook_command reset" --db-dump "$hook_command dump"
+    replay_native saves
+
+    # The original tape must include successful writes, not just matching refusals.
+    jq -e '.ok and .provider == {id:"save-oracle-shared",name:"Save Oracle Shared",
+        url:"https://fixture.example.invalid/v1",hasApiKey:true,scope:"user",authScheme:"x-api-key",
+        headers:[{name:"X-Secret",secret:true},{name:"X-Public",secret:false,value:"public-one"}],
+        models:["a","a","b"]}' "$cases/16-save-create-personal-with-secrets.body"
+    jq -e '.ok and .provider.scope == "org" and (.provider.hasApiKey | not)' \
+        "$cases/18-save-org-same-name.body"
+    jq -se '.[0].provider.lastCheck == {at:"2026-02-01T00:00:00.000Z",ok:true}
+        and (.[1].provider | has("lastCheck") | not)' "$cases/21-save-rename-seeded-keeps-last-check.body" \
+        "$cases/22-save-endpoint-change-invalidates-last-check.body"
+    jq -se '.[0].provider.hasApiKey and .[0].provider.headers == [
+        {name:"x-secret",secret:true},{name:"X-Public",secret:false,value:"public-one"}]
+        and .[1].provider.headers == [{name:"X-Public",secret:false,value:"public-one"},{name:"x-secret",secret:true}]
+        and .[1].provider.models == ["after-move"]' "$cases/23-save-rename-shared-keeps-secrets.body" \
+        "$cases/29-save-change-host-with-new-secrets.body"
+    jq -se 'map(.error) == ["header_value_required","api_key_required","api_key_required","api_key_required",
+        "header_value_required","provider_name_taken","header_refused"]' \
+        "$cases/24-save-secret-to-public-requires-new-value.body" "$cases/25-save-host-change-requires-key.body" \
+        "$cases/26-save-port-change-requires-key.body" "$cases/27-save-scheme-change-requires-key.body" \
+        "$cases/28-save-host-change-requires-secret-header.body" "$cases/31-save-rename-conflict-does-not-overwrite.body" \
+        "$cases/32-save-resolved-scheme-refuses-key-header.body"
+    jq -se '[.[0].models[].id | select(startswith("save-oracle-"))] ==
+        ["save-oracle-personal/after-move","save-oracle-renamed/renamed"]
+        and [.[1].models[].id | select(startswith("save-oracle-"))] == ["save-oracle-org-renamed/org-after-edit"]' \
+        "$cases/35-save-personal-models-after-save.body" "$cases/36-save-org-models-after-save.body"
+    "${clean_env[@]}" bash "$hooks" dump | jq -e 'length == 6
+        and ([.[] | select(.creator == "foreign-creator" or .creator == "peer-creator")
+            | [.provider,.models,.edited]] == [["save-oracle-foreign",["foreign-model"],false],
+                                             ["save-oracle-peer",["peer-model"],false]])
+        and ([.[] | select(.key == "encrypted" and .headers == "encrypted")
+            | [.org,.user,.creator,.provider,.models,.edited]] ==
+              [["local","local","local","save-oracle-personal",["after-move"],true]])
+        and all(.[]; .key != "unsealed" and .headers != "unsealed")'
+    printf 'Recorded and replayed %s provider save requests.\n' "$(jq -s length "$inputs")"
+}
+
+if [[ ${SCARLETT_PARITY_PROVIDER_SAVE_ONLY:-} == yes ]]; then
+    record_provider_saves
+    exit
+fi
 
 record empty "$inputs"
 empty=$root/empty/rust/app-cases/http
@@ -314,3 +362,4 @@ jq -se '([.[0].models[].id | select(startswith("remove-oracle-"))] == ["remove-o
 printf 'Recorded and replayed %s empty, %s populated, %s personal preference, and %s provider removal requests.\n' \
     "$(jq -s length "$inputs")" "$(jq -s length "$populated_inputs")" \
     "$(jq -s length "$preferences_inputs")" "$(jq -s length "$removal_inputs")"
+record_provider_saves

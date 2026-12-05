@@ -193,7 +193,10 @@ impl SecretKey {
         Aes256Gcm::new_from_slice(&decoded).ok().map(Self)
     }
 
-    pub(super) fn encrypt(&self, secret: &str) -> Result<String, EncryptError> {
+    pub(super) fn encrypt<T: serde::Serialize + ?Sized>(
+        &self,
+        secret: &T,
+    ) -> Result<String, EncryptError> {
         let mut nonce = Nonce::default();
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| EncryptError)?;
         let plaintext = serde_json::to_vec(secret).map_err(|_| EncryptError)?;
