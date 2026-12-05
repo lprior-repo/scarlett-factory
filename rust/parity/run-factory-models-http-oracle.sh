@@ -2,7 +2,7 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' i
+  local server=''
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -12,19 +12,21 @@ run_inner() {
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 
   start_app() {
+    local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
     env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
       DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
-      setsid npm --prefix "$APP" run dev >"$LAB/app.log" 2>&1 &
+      setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
     server=$!
-    for i in $(seq 1 120); do
+    while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
-      kill -0 "$server" || { cat "$LAB/app.log" >&2; exit 1; }
+      kill -0 "$server" || { cat "$log" >&2; return 1; }
       sleep .2
     done
-    cat "$LAB/app.log" >&2
+    printf 'Factory did not become ready within 60 seconds (%s)\n' "$1" >&2
+    cat "$log" >&2
     return 1
   }
   stop_app() {
@@ -57,13 +59,13 @@ run_inner() {
     done <"$input"
   }
 
-  start_app
+  start_app cold
   replay_inputs "$ROOT/factory-models-cold-inputs.jsonl" cold
   stop_app
 
   psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 \
     -f "$ROOT/factory-models-fixtures.sql"
-  start_app
+  start_app seeded
   replay_inputs "$ROOT/factory-models-seeded-inputs.jsonl" seeded
   [[ $(psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAtc \
     "select count(*) from model_provider_credentials where data::text like '%mastra:factory-secret:v1:%'") == 2 ]]
@@ -84,6 +86,7 @@ else
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-models-oracle.XXXXXX")
+  printf 'Oracle scratch: %s\n' "$LAB" >&2
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
@@ -94,5 +97,4 @@ else
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
     /bin/bash "$ROOT/run-factory-models-http-oracle.sh" --inner
-  printf 'Oracle scratch: %s\n' "$LAB" >&2
 fi
