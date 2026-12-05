@@ -11,6 +11,20 @@ run_inner() {
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
+  if [[ $MODE == --custom-provider-readiness ]]; then
+    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness_original
+    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness
+    local fixture="$LAB/readiness-v1"
+    SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_NODE_MODULES="$APP/node_modules" \
+      DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_custom_provider_readiness_original \
+      SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
+      node "$ROOT/factory-custom-provider-readiness-oracle.mjs"
+    SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
+      SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
+      "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored
+    return
+  fi
+
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 
   start_app() {
@@ -88,12 +102,17 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY]]}
+  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY] | --custom-provider-readiness RUST_TEST_BINARY]}
   MODE=${2:-}
-  [[ -z $MODE || $MODE == --authenticated ]] || { echo "Unknown mode: $MODE" >&2; exit 2; }
+  [[ -z $MODE || $MODE == --authenticated || $MODE == --custom-provider-readiness ]] || {
+    echo "Unknown mode: $MODE" >&2; exit 2
+  }
+  if [[ $MODE == --custom-provider-readiness && -z ${3:-} ]]; then
+    echo "--custom-provider-readiness requires a Rust test binary" >&2; exit 2
+  fi
   PROBE=''
   if [[ -n ${3:-} ]]; then
-    [[ $MODE == --authenticated ]] || { echo "Test probe requires --authenticated" >&2; exit 2; }
+    [[ -n $MODE ]] || { echo "Test probe requires an authenticated or readiness mode" >&2; exit 2; }
     PROBE=$(realpath -e -- "$3")
     [[ -f $PROBE && -x $PROBE ]] || { echo "Probe is not an executable: $PROBE" >&2; exit 2; }
   fi

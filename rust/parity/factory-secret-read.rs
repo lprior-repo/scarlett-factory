@@ -13,7 +13,7 @@ const MAX_NESTED_ENVELOPES: usize = 4;
 
 pub(in crate::units) struct ReadSecret {
     pub(in crate::units) value: Value,
-    needs_reencryption: bool,
+    pub(in crate::units) needs_reencryption: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]

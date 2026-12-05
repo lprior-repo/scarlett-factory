@@ -51,6 +51,9 @@ mod factory_card_search;
 #[cfg(test)]
 #[path = "factory-catalog-custom-reads.rs"]
 mod factory_catalog_custom_reads;
+#[cfg(test)]
+#[path = "factory-custom-provider-readiness.rs"]
+mod factory_custom_provider_readiness;
 #[path = "factory-decision-actions.rs"]
 mod factory_decision_actions;
 #[path = "factory-decision-attention.rs"]
