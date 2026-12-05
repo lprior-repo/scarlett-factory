@@ -7,6 +7,8 @@
 //! Native-only settings: `browser-parity <port> --native-settings-fixture`.
 //! Requires `SCARLETT_PARITY_DISPOSABLE_DB=yes` and the exact parity `DATABASE_URL`.
 
+mod model_settings;
+
 use base64::Engine as _;
 use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
@@ -509,7 +511,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         Ok((dark.as_bool() == Some(true)).then_some(()))
     })?;
     s.click(&link("//nav[@aria-label='Settings sections']", "Models"))?;
-    verify_model_packs(http, s, base, project)?;
+    model_settings::verify_model_packs(http, s, base, project)?;
     s.click(&link(
         "//nav[@aria-label='Settings sections']",
         "Repositories",
@@ -518,102 +520,6 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
     s.find("//input[@id='settings-setup-command']")?;
     s.wait_text("No repositories are linked to this factory.")?;
     verify_factory_details(http, s, base, project)?;
-    Ok(())
-}
-
-fn read_model_settings(http: &Client, base: &str, project: &str) -> Res<Value> {
-    let response: Value = http
-        .get(format!("{base}/web/factory/projects/{project}"))
-        .send()?
-        .error_for_status()?
-        .json()?;
-    response
-        .get("project")
-        .cloned()
-        .ok_or_else(|| "missing project".into())
-}
-
-fn verify_model_packs(http: &Client, s: &Session<'_>, base: &str, project: &str) -> Res<()> {
-    s.find("//h1[@id='settings-models']")?;
-    s.click(&button("New pack"))?;
-    s.fill(&field("Pack name"), "  Fixture first  ")?;
-    s.fill(&field("Model ID 1"), "parity/first")?;
-    s.click(&button("Add model"))?;
-    s.fill(&field("Model ID 2"), "parity/first")?;
-    s.wait_text("A pack cannot list the same model twice")?;
-    s.find(&format!("{}[@disabled]", button("Save pack")))?;
-    s.fill(&field("Model ID 2"), "parity/second")?;
-    s.click(&format!(
-        "{}//option[@value='high']",
-        field("Thinking level 2")
-    ))?;
-    s.click("//button[@aria-label='Move model 2 earlier']")?;
-    s.click(&button("Save pack"))?;
-    s.find("//button[@aria-label='Edit Fixture first']")?;
-    let saved = read_model_settings(http, base, project)?;
-    let first = saved["modelPacks"]
-        .as_array()
-        .and_then(|packs| packs.iter().find(|pack| pack["name"] == "Fixture first"))
-        .ok_or("new model pack not persisted")?;
-    if first["models"]
-        != json!([
-            {"modelId":"parity/second","thinkingLevel":"high"},
-            {"modelId":"parity/first","thinkingLevel":"medium"},
-        ])
-    {
-        return Err(format!("pack model order or thinking level not saved: {first}").into());
-    }
-    verify_model_pack_removal(http, s, base, project, &saved)
-}
-
-fn verify_model_pack_removal(
-    http: &Client,
-    s: &Session<'_>,
-    base: &str,
-    project: &str,
-    before: &Value,
-) -> Res<()> {
-    s.click(&button("New pack"))?;
-    s.fill(&field("Pack name"), "fixture FIRST")?;
-    s.wait_text("Another pack already has this name")?;
-    s.fill(&field("Pack name"), "Fixture second")?;
-    s.fill(&field("Model ID 1"), "parity/third")?;
-    s.click(&button("Save pack"))?;
-    s.click("//button[@aria-label='Edit Fixture second']")?;
-    s.fill(&field("Pack name"), "Renamed pack")?;
-    s.click(&button("Save pack"))?;
-    s.find("//button[@aria-label='Remove Renamed pack']")?;
-    s.click("//label[strong[normalize-space(.)='Renamed pack']]")?;
-    s.click(&button("Save default pack"))?;
-    s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
-    s.navigate(&format!("{base}/factories/{project}/settings/models"))?;
-    s.find("//dt[normalize-space(.)='Default pack']/following-sibling::dd[1][normalize-space(.)='Renamed pack']")?;
-    s.click("//button[@aria-label='Remove Renamed pack']")?;
-    s.click("//section[@aria-label='Confirm removing Renamed pack']//button[normalize-space(.)='Cancel']")?;
-    s.find("//button[@aria-label='Remove Renamed pack']")?;
-    s.click("//button[@aria-label='Remove Renamed pack']")?;
-    s.click(&button("Remove pack"))?;
-    until("default pack after deletion", || {
-        let saved = read_model_settings(http, base, project)?;
-        Ok((saved["modelPacks"] == before["modelPacks"]
-            && saved["defaultModelPackId"] == saved["modelPacks"][0]["id"])
-            .then_some(()))
-    })?;
-
-    let scope = if before["modelScope"] == "hybrid" {
-        "factory"
-    } else {
-        "hybrid"
-    };
-    let scope_field = field("Scope");
-    s.click(&format!(
-        "{scope_field}[not(@disabled)]//option[@value='{scope}']"
-    ))?;
-    s.click(&format!("{}[not(@disabled)]", button("Save model scope")))?;
-    until("model scope save", || {
-        let saved = read_model_settings(http, base, project)?;
-        Ok((saved["modelScope"] == scope).then_some(()))
-    })?;
     Ok(())
 }
 
@@ -946,6 +852,8 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     if org_model_visible.as_bool() != Some(false) {
         return Err("organization model appeared in the personal-scope catalog".into());
     }
+    model_settings::verify_personal_packs(http, s, base, project)?;
+    model_settings::verify_model_packs(http, s, base, project)?;
     verify_factory_details(http, s, base, project)?;
     let errors = s.browser_errors()?;
     if !errors.is_empty() {
@@ -959,7 +867,7 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     )?;
     std::fs::write("native-settings.png", png)?;
     println!(
-        "PASS: release Wasm settings deep link, theme reload, scoped Models, and persisted Factory details"
+        "PASS: release Wasm, theme reload, separate Factory and personal model packs, and persisted Factory details"
     );
     Ok(())
 }
