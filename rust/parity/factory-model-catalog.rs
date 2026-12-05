@@ -1,4 +1,4 @@
-//! Model catalog and session billing policy for the disconnected local parity profile.
+//! Model catalog for local uncredentialed reads, and disconnected session billing policy.
 
 use std::sync::OnceLock;
 
@@ -41,20 +41,33 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if storage.cold_model_catalog
-        && request.method() == Method::GET
+    if request.method() == Method::GET
         && plain_loopback_request(&request)
         && let Some(key) = storage.sandbox_env_key.as_ref()
         && let Some(pairs) = query_pairs(&request)
     {
-        let cold_session = matches!(original, Original::Disabled).then_some(storage.integrations);
-        match catalog(&storage.pool, key, classify(&pairs), cold_session).await {
-            Ok(Some((status, body))) => return native_json(status, body, request.headers()),
-            Ok(None) => {}
-            Err(error) => eprintln!("Native model catalog storage error: {error}"),
+        let query = classify(&pairs);
+        let cold_session = (storage.cold_model_catalog && matches!(original, Original::Disabled))
+            .then_some(storage.integrations);
+        if storage.cold_model_catalog
+            || (!matches!(query, Ok(CatalogQuery::Session(_)))
+                && default_catalog_available(&storage).await)
+        {
+            match catalog(&storage.pool, key, query, cold_session).await {
+                Ok(Some((status, body))) => return native_json(status, body, request.headers()),
+                Ok(None) => {}
+                Err(error) => eprintln!("Native model catalog storage error: {error}"),
+            }
         }
     }
     original::proxy(State(original), request).await
+}
+
+async fn default_catalog_available(storage: &ProjectReads) -> bool {
+    match &storage.default_model_catalog {
+        Some(environment) => environment.still_uncredentialed().await,
+        None => false,
+    }
 }
 
 pub(super) async fn provider_inventory(

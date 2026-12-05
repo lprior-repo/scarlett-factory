@@ -240,6 +240,7 @@ mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header, uri::Authority};
@@ -267,6 +268,7 @@ pub struct ProjectReads {
     pub sandbox_env_key: Option<SandboxEnvKey>,
     pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
+    pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
     pub provider_check_client: Option<reqwest::Client>,
     pub cold_sandbox_env_writes: bool,
 }

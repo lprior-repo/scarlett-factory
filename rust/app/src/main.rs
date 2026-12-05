@@ -1,5 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
+mod catalog_environment;
+
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
 #[path = "original.rs"]
@@ -11,6 +13,7 @@ mod wired;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,12 +173,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
+    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let default_model_catalog = if native_features {
+        catalog_environment::DefaultCatalog::discover(Path::new(generated_original::ROOT))
+            .await
+            .map(Arc::new)
+    } else {
+        None
+    };
     let original = if native_only {
         original::Original::Disabled
     } else {
         original::Original::Comparison(generated_original::Original::start().await)
     };
-    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let (stop, worker_shutdown) = watch::channel(false);
@@ -214,6 +224,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
                 && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
+            default_model_catalog,
             provider_check_client: (native_only
                 && native_features
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()

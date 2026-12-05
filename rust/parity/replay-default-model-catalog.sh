@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Repeatable disconnected model-catalog parity against the shipped Factory.
+set -euo pipefail
+if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
+expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
+    printf 'Requires the isolated Scarlett parity database.\n' >&2; exit 2
+fi
+while IFS=: read -r interface _; do
+    [[ $interface != *'|'* ]] || continue
+    [[ ${interface//[[:space:]]/} == lo ]] || { echo 'Use a network namespace with only loopback.' >&2; exit 2; }
+done </proc/net/dev
+source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+lab=$(realpath -e -- "$1"); recorder=$(realpath -e -- "$2"); candidate=$(realpath -e -- "$3"); test -x "$candidate"
+for file in "$lab"/.env*; do
+    [[ (! -e $file && ! -L $file) || ${file##*/} == .env.example ]] || {
+        echo 'Original lab has a runtime env file.' >&2; exit 2
+    }
+done
+root=$(mktemp -d "$lab/default-model-catalog.XXXXXX")
+printf 'Default model catalog replay: %s\n' "$root"
+mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/data"
+inputs=$root/model-inputs.jsonl
+jq -c 'select((.path | startswith("/web/config/models")) and
+    .name != "catalog-defaulted-session-address" and .name != "catalog-valid-session-precedes-scope")' \
+    "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
+count=$(jq -s length "$inputs"); [[ $count -gt 0 ]]
+port=4152; base=http://127.0.0.1:$port
+[[ -z $(ss -Hln "sport = :$port") ]] || { echo "Port $port is occupied." >&2; exit 2; }
+clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC HOST=127.0.0.1
+    "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
+    OPENAI_API_KEY=synthetic-process-key
+    FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-model-catalog)
+record() {
+    local profile=$1
+    "${clean[@]}" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
+        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json -- \
+        npm --prefix "$lab" run dev >"$root/$profile-record.json"
+    jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
+    "${clean[@]}" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
+    jq -e --argjson n "$count" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
+}
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
+    "$candidate" >"$root/run-native"
+chmod +x "$root/run-native"
+
+replay_native() {
+    local profile=$1
+    local report=$root/$profile-native.json
+    if ! "${clean[@]}" "$recorder" app replay "$root/$profile" --build "$root/run-native" --json >"$report"; then
+        jq '{total,passed,fallback,failures}' "$report" >&2; return 1
+    fi
+    jq -e --argjson n "$count" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
+    printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$count" "$count"
+}
+
+# Empty-state requests include valid scopes, malformed scopes, invalid session addresses and missing projects.
+record empty
+empty=$root/empty/rust/app-cases/http
+for name in catalog-empty-scope catalog-case-sensitive-scope catalog-first-invalid-scope; do
+    grep -Fxq 'status = 400' "$empty/$name.toml"
+    jq -e '. == {error:"invalid_model_scope"}' "$empty/$name.body" >/dev/null
+done
+for name in catalog-session-id-alone catalog-resource-id-alone catalog-thread-id-alone catalog-empty-thread-precedes-scope catalog-empty-explicit-session-id; do
+    grep -Fxq 'status = 400' "$empty/$name.toml"
+    jq -e '. == {error:"invalid_session_context"}' "$empty/$name.body" >/dev/null
+done
+grep -Fxq 'status = 404' "$empty/catalog-local-missing-factory.toml"
+jq -e '. == {error:"factory_project_not_found"}' "$empty/catalog-local-missing-factory.body" >/dev/null
+for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-valid-scope; do
+    grep -Fxq 'status = 200' "$empty/$name.toml"
+done
+jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-user-scope.body" >/dev/null
+jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-org-scope.body" >/dev/null
+jq -e '. == {models:[]}' "$empty/catalog-unscoped.body" >/dev/null
+replay_native empty
+
+# Save only synthetic check:false credentials through the original; no provider is contacted.
+server=
+stop_original() { if [[ -n ${server:-} ]]; then kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=; fi; }
+ready_original() {
+    local i; for ((i=0;i<150;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && return 0
+        kill -0 "$server" 2>/dev/null || break; sleep .2
+    done
+    echo "Original startup failed; inspect $root/original-seed.log" >&2; return 1
+}
+trap stop_original EXIT
+"${clean[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 & server=$!
+ready_original
+seed() {
+    jq -cn --arg name "$1" --argjson models "$2" --arg scope "$3" \
+        '{name:$name,url:"https://fixture.example.invalid/v1",apiKey:"synthetic-placeholder",models:$models,scope:$scope,check:false}' |
+    curl -q --noproxy '*' -fsS --max-time 5 -H 'Content-Type: application/json' -H "Origin: $base" --data-binary @- \
+        "$base/web/config/custom-providers" | jq -e --arg scope "$3" '.ok and .provider.hasApiKey and .provider.scope == $scope' >/dev/null
+}
+seed 'Zeta Oracle' '["beta","alpha","beta"]' user
+seed 'Alpha Oracle' '["omega","alpha"]' user
+seed 'Org Oracle' '["shared"]' org
+stop_original; trap - EXIT
+record populated
+populated=$root/populated/rust/app-cases/http
+jq -e '.fallbackModelId == null and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
+ and all(.models[]; .hasApiKey and .credentialHolder == "personal" and
+ (keys == ["credentialHolder","hasApiKey","id","modelName","provider"]))' "$populated/catalog-user-scope.body" >/dev/null
+jq -e '. == {fallbackModelId:null,models:[{id:"org-oracle/shared",provider:"org-oracle",modelName:"shared",hasApiKey:true,credentialHolder:"organization"}]}' \
+    "$populated/catalog-org-scope.body" >/dev/null
+jq -se '.[2] == {models:(.[0].models + .[1].models | sort_by(.id))}' \
+    "$populated/catalog-user-scope.body" "$populated/catalog-org-scope.body" "$populated/catalog-unscoped.body" >/dev/null
+for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-valid-scope; do
+    grep -Fxq 'status = 200' "$populated/$name.toml"
+done
+replay_native populated
+
+# A 501 in native-only mode proves an out-of-scope request was not answered by the native catalog.
+native_port=4153
+native_base=http://127.0.0.1:$native_port
+[[ -z $(ss -Hln "sport = :$native_port") ]] || { echo "Port $native_port is occupied." >&2; exit 2; }
+native_pid=
+fixture=
+stop_native() {
+    if [[ -n $native_pid ]]; then
+        kill -TERM -- "$native_pid" 2>/dev/null || true
+        wait "$native_pid" 2>/dev/null || true
+        native_pid=
+    fi
+}
+cleanup() {
+    stop_native
+    if [[ -n $fixture ]]; then rm -- "$fixture"; fi
+}
+trap cleanup EXIT
+start_native() {
+    local label=$1 i
+    shift
+    "${clean[@]}" env "PORT=$native_port" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
+    for ((i=0;i<100;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && return 0
+        kill -0 "$native_pid" 2>/dev/null || break
+        sleep .1
+    done
+    printf 'Native startup failed: %s\n' "$root/$label.log" >&2
+    return 1
+}
+
+response=$root/native-response.json
+request_models() {
+    local expected=$1 path=${2:-/web/config/models} status
+    status=$(curl -q --noproxy '*' -sS --max-time 5 -o "$response" -w '%{http_code}' "$native_base$path")
+    if [[ $status != "$expected" ]]; then
+        printf '%s: expected HTTP %s, got %s\n' "$path" "$expected" "$status" >&2
+        jq -c . "$response" >&2
+        return 1
+    fi
+    if [[ $expected == 501 ]]; then
+        jq -e '. == {error:"native_route_unavailable"}' "$response" >/dev/null
+    fi
+}
+
+start_native auth-appears "MASTRA_APP_DATA_DIR=$root/data"
+request_models 200
+jq -se '.[0] == .[1]' "$response" "$populated/catalog-unscoped.body" >/dev/null
+request_models 501 '/web/config/models?resourceId=resource&threadId=thread'
+printf '{}\n' >"$root/data/auth.json"
+request_models 501
+rm -- "$root/data/auth.json"
+request_models 501
+stop_native
+
+for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-placeholder' \
+    'MASTRA_DEPLOYMENT_ID=synthetic-placeholder'; do
+    start_native "${prefix%%=*}" "$prefix"
+    request_models 501
+    stop_native
+done
+
+# These paths must be relative to the original repo, not the Rust process's working directory.
+for dotenv_file in .env .env.local .env.development; do
+    (set -o noclobber; printf 'MASTRA_GATEWAY_VERSION=v2\n' >"$lab/$dotenv_file")
+    fixture=$lab/$dotenv_file
+    start_native "$dotenv_file"
+    request_models 501
+    stop_native
+    rm -- "$fixture"
+    fixture=
+done
+printf 'PASS: runtime auth file (including removal), live session, v2/key/deployment, and dotenv guards\n'
