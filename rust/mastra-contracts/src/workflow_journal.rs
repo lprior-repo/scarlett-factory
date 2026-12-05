@@ -1,5 +1,7 @@
 //! Materialization of JSON workflow state from the pinned Core journal contract.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -207,15 +209,23 @@ pub fn materialize_state(
     at: Option<&StateVersion>,
     supplied_base: Option<&Value>,
 ) -> Result<Value, WorkflowJournalError> {
+    materialize_state_resolving(entries, at, |_| supplied_base.map(Cow::Borrowed))
+}
+
+pub(crate) fn materialize_state_resolving<'a>(
+    entries: &[WorkflowRunEntry],
+    at: Option<&StateVersion>,
+    resolve_base: impl FnOnce(&StateRef) -> Option<Cow<'a, Value>>,
+) -> Result<Value, WorkflowJournalError> {
     let mut drafts = Vec::new();
     let state_chain = chain(entries, at, |ops| drafts.push(ops))?;
     let initial = match state_chain.base {
-        Some(StateBase::Full(state)) => Some(state),
-        Some(StateBase::Ref(_)) => supplied_base,
+        Some(StateBase::Full(state)) => (!state.is_null()).then(|| state.clone()),
+        Some(StateBase::Ref(reference)) => resolve_base(reference)
+            .filter(|state| !state.is_null())
+            .map(Cow::into_owned),
         None => None,
     }
-    .filter(|state| !state.is_null())
-    .cloned()
     .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
 
     let committed = state_chain

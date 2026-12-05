@@ -74,21 +74,43 @@ pub fn pick_state_keys<'a>(state: &'a Value, keys: Option<&[String]>) -> Cow<'a,
     let Some(source) = state.as_object() else {
         return Cow::Owned(Value::Object(Map::new()));
     };
+    Cow::Owned(select_state_fields(Cow::Borrowed(source), keys))
+}
+
+pub(crate) fn take_state_keys(state: Value, keys: Option<&[String]>) -> Value {
+    let Some(keys) = keys else {
+        return state;
+    };
+    let Value::Object(source) = state else {
+        return Value::Object(Map::new());
+    };
+    select_state_fields(Cow::Owned(source), keys)
+}
+
+fn select_state_fields(mut source: Cow<'_, Map<String, Value>>, keys: &[String]) -> Value {
     let mut picked = Map::new();
     let mut has_proto_setter = true;
-    keys.iter()
-        .filter_map(|key| source.get(key).map(|value| (key, value)))
-        .for_each(|(key, value)| {
-            if has_proto_setter && key == "__proto__" {
+    for key in keys {
+        if has_proto_setter && key == "__proto__" {
+            if let Some(value) = source.get(key) {
                 has_proto_setter = !(value.is_null()
                     || value
                         .as_object()
                         .is_some_and(|prototype| prototype.contains_key("__proto__")));
-            } else if !picked.contains_key(key) {
-                picked.insert(key.clone(), value.clone());
             }
-        });
-    Cow::Owned(Value::Object(js_property_order(picked)))
+        } else if !picked.contains_key(key) {
+            let property = match &mut source {
+                Cow::Borrowed(source) => source
+                    .get_key_value(key)
+                    .map(|(key, value)| (key.clone(), value.clone())),
+                Cow::Owned(source) => source.swap_remove_entry(key),
+            };
+            if let Some((key, value)) = property {
+                picked.insert(key, value);
+            }
+        }
+    }
+    Value::Object(js_property_order(picked))
 }
 
 /// Rebuild a workflow run by replacing header context and value with journal projections.

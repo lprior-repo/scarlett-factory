@@ -1,10 +1,14 @@
 //! JSON-only workflow-run projections from caller-supplied, coherent snapshots.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
-use crate::workflow_journal::{WorkflowRunEntry, materialize_state};
+use crate::workflow_journal::{
+    StateRef, StateVersion, WorkflowJournalError, WorkflowRunEntry, materialize_state,
+    materialize_state_resolving,
+};
 use crate::workflow_projection::{
-    WorkflowProjectionError, js_property_order, summarize_step_result,
+    WorkflowProjectionError, js_property_order, summarize_step_result, take_state_keys,
 };
 use crate::workflow_steps::{WorkflowStepsError, latest_step_results, latest_step_results_from};
 use serde::Deserialize;
@@ -52,6 +56,31 @@ pub fn load_workflow_run_header(snapshot: WorkflowRunSnapshot<'_>) -> Option<Val
     snapshot
         .header
         .map(|header| Value::Object(stored_header_fields(header, true)))
+}
+
+/// Load a run's state at the latest sequence or an inclusive historical sequence.
+///
+/// When that version's journal chain refers to another run, `resolve_state_base` is
+/// called with that exact historical reference. Its caller must resolve within the
+/// same coherent storage snapshot; a missing referenced run is represented by `None`
+/// and materializes as an empty base. This portable projection does not recurse into
+/// storage itself. Omitted `keys` returns the whole state; an empty list returns `{}`.
+///
+/// # Errors
+/// Returns an error when the historical chain or a state patch cannot be materialized.
+pub fn load_workflow_run_state<'a>(
+    snapshot: WorkflowRunSnapshot<'_>,
+    seq: Option<u64>,
+    keys: Option<&[String]>,
+    resolve_state_base: impl FnOnce(&StateRef) -> Option<Cow<'a, Value>>,
+) -> Result<Option<Value>, WorkflowJournalError> {
+    if snapshot.header.is_none() {
+        return Ok(None);
+    }
+    let version = seq.map(|seq| StateVersion { seq, draft: false });
+    let state =
+        materialize_state_resolving(snapshot.entries, version.as_ref(), resolve_state_base)?;
+    Ok(Some(take_state_keys(state, keys)))
 }
 
 /// Return a complete JSON-only stored run projection, or `None` when the snapshot has no run.
@@ -192,7 +221,7 @@ fn stored_header_fields(
     stored_header
 }
 
-fn steps_object(results: Vec<(&str, std::borrow::Cow<'_, Value>)>) -> Value {
+fn steps_object(results: Vec<(&str, Cow<'_, Value>)>) -> Value {
     let steps = results
         .into_iter()
         .map(|(step_id, result)| (step_id.to_owned(), result.into_owned()))
