@@ -159,7 +159,7 @@ pub(crate) fn js_property_order(properties: Map<String, Value>) -> Map<String, V
     indices.into_values().chain(ordinary).collect()
 }
 
-fn array_index(key: &str) -> Option<u32> {
+pub(crate) fn array_index(key: &str) -> Option<u32> {
     match key.as_bytes() {
         [b'0'] => Some(0),
         [b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => {

@@ -17,6 +17,7 @@ pub mod workflow_retention;
 pub mod workflow_state;
 pub mod workflow_steps;
 pub mod workflow_stored_steps;
+pub mod workflow_write_inputs;
 pub mod workspace;
 
 /// Mastra Platform's EU region aliases.
