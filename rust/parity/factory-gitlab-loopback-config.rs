@@ -7,6 +7,7 @@ use super::factory_js_text;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GitLabLoopbackConfig {
     pub(super) user_url: Url,
+    pub(super) projects_url: Url,
     pub(super) endpoint_host: String,
 }
 
@@ -44,8 +45,14 @@ pub(super) fn parse_gitlab_loopback_config(raw_base_url: &str) -> Option<GitLabL
         base_url.as_str().trim_end_matches('/')
     ))
     .ok()?;
+    let projects_url = Url::parse(&format!(
+        "{}/api/v4/projects",
+        base_url.as_str().trim_end_matches('/')
+    ))
+    .ok()?;
     Some(GitLabLoopbackConfig {
         user_url,
+        projects_url,
         endpoint_host,
     })
 }
@@ -87,5 +94,8 @@ mod tests {
         let config = parse_gitlab_loopback_config(" http://127.0.0.1:80/%C3%A9/// ");
         assert!(matches!(&config, Some(value) if value.user_url.path() == "/%C3%A9/api/v4/user"));
         assert!(matches!(&config, Some(value) if value.endpoint_host == "127.0.0.1"));
+        assert!(
+            matches!(&config, Some(value) if value.projects_url.path() == "/%C3%A9/api/v4/projects")
+        );
     }
 }

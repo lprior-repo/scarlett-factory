@@ -68,14 +68,14 @@ fn ready(endpoint_host: &str) -> StatusResponse {
     }
 }
 
-fn fetch_failure(message: impl serde::Serialize) -> StatusResponse {
+pub(super) fn fetch_failure(message: impl serde::Serialize) -> StatusResponse {
     StatusResponse {
         status: StatusCode::BAD_GATEWAY,
         body: json!({ "error": "gitlab_fetch_failed", "message": message }),
     }
 }
 
-fn extract_error(status: StatusCode, body: &[u8]) -> String {
+pub(super) fn extract_error(status: StatusCode, body: &[u8]) -> String {
     let text = fetch_json_text(body);
     let parsed = serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text));
     let message = parsed.ok().and_then(|value| {
@@ -97,12 +97,12 @@ fn extract_error(status: StatusCode, body: &[u8]) -> String {
     }
 }
 
-fn fetch_json_text(bytes: &[u8]) -> Cow<'_, str> {
+pub(super) fn fetch_json_text(bytes: &[u8]) -> Cow<'_, str> {
     // Fetch decodes UTF-8 with replacement, rather than rejecting invalid bytes.
     String::from_utf8_lossy(bytes)
 }
 
-fn redact(message: String, access_token: &str) -> String {
+pub(super) fn redact(message: String, access_token: &str) -> String {
     if message.contains(access_token) {
         message.replace(access_token, "[REDACTED]")
     } else {

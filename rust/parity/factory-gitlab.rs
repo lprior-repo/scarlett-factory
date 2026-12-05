@@ -1,9 +1,13 @@
-//! Native direct GitLab status for the disposable loopback parity profile.
+//! Native direct GitLab transport and routes for the disposable loopback profile.
 
 #[path = "factory-gitlab-loopback-config.rs"]
 mod configuration;
+#[path = "factory-gitlab-projects.rs"]
+mod projects;
 #[path = "factory-gitlab-status-result.rs"]
 mod result;
+
+pub(super) use projects::handle as handle_projects;
 
 use std::error::Error;
 use std::time::Duration;
@@ -24,24 +28,25 @@ use super::{
 const RESPONSE_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(crate) struct LoopbackStatus {
+pub(crate) struct LoopbackGitLab {
     client: Client,
     user_url: Url,
+    projects_url: Url,
     endpoint_host: String,
     token: HeaderValue,
 }
 
-impl LoopbackStatus {
+impl LoopbackGitLab {
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
         let config = parse_gitlab_loopback_config(base_url)
-            .ok_or("GitLab status parity requires a plain HTTP 127.0.0.1 URL")?;
+            .ok_or("GitLab parity requires a plain HTTP 127.0.0.1 URL")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
         if access_token.is_empty()
             || !access_token
                 .bytes()
                 .all(|byte| (b' '..=b'~').contains(&byte))
         {
-            return Err("GitLab status parity requires a nonempty printable ASCII token".into());
+            return Err("GitLab parity requires a nonempty printable ASCII token".into());
         }
         let mut token = HeaderValue::from_str(access_token)?;
         token.set_sensitive(true);
@@ -54,15 +59,16 @@ impl LoopbackStatus {
         Ok(Self {
             client,
             user_url: config.user_url,
+            projects_url: config.projects_url,
             endpoint_host: config.endpoint_host,
             token,
         })
     }
 
-    async fn request(&self) -> Result<(StatusCode, Vec<u8>), &'static str> {
+    async fn request(&self, url: Url) -> Result<(StatusCode, Vec<u8>), &'static str> {
         let mut response = self
             .client
-            .get(self.user_url.clone())
+            .get(url)
             .header(ACCEPT, "application/json")
             .header("private-token", self.token.clone())
             .send()
@@ -111,13 +117,13 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let Some(status) = storage
-        .gitlab_status
+        .gitlab
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
         return original::proxy(State(original), request).await;
     };
-    let result = status.request().await;
+    let result = status.request(status.user_url.clone()).await;
     let outcome = match &result {
         Ok((status, body)) => TransportOutcome::Response {
             status: *status,

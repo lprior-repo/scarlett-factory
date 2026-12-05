@@ -694,7 +694,8 @@ pub fn router(
             "/web/config/providers",
             any(factory_model_catalog::provider_inventory),
         )
-        .route("/web/gitlab/status", any(gitlab_status::handle))
+        .route("/web/gitlab/status", any(gitlab::handle))
+        .route("/web/gitlab/projects", any(gitlab::handle_projects))
         .route("/web/linear/status", any(integration_status_or_original))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))

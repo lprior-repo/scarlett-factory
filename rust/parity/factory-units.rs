@@ -78,6 +78,8 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[path = "factory-gitlab-project-identity-store.rs"]
+mod factory_gitlab_identity_store;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -238,8 +240,8 @@ mod factory_work_item_transition_store;
 mod factory_work_item_wire;
 #[path = "factory-work-item-working-pr.rs"]
 mod factory_work_item_working_pr;
-#[path = "factory-gitlab-status.rs"]
-pub(crate) mod gitlab_status;
+#[path = "factory-gitlab.rs"]
+pub(crate) mod gitlab;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -276,7 +278,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
     pub provider_check_client: Option<reqwest::Client>,
-    pub(crate) gitlab_status: Option<Arc<gitlab_status::LoopbackStatus>>,
+    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
     pub cold_sandbox_env_writes: bool,
 }
 
