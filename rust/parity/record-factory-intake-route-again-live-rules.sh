@@ -30,6 +30,7 @@ endpoint=$base/web/factory/projects/$project/intake/not-routed/$arrival/route-ag
 export TZ=UTC PGOPTIONS='-c timezone=UTC' FACTORY_INTAKE_EVALUATOR=route-list
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 server=
+hold_installed=no
 stop() {
     if [[ -n $server ]]; then
         kill -TERM -- "-$server" 2>/dev/null || true
@@ -37,7 +38,20 @@ stop() {
         server=
     fi
 }
-trap stop EXIT
+cleanup() {
+    local status=$?
+    stop
+    if [[ $hold_installed == yes ]]; then
+        sql <<'SQL' || status=1
+BEGIN;
+DROP TRIGGER parity_hold_route_again ON factory_deferred_decisions;
+DROP FUNCTION parity_hold_route_again();
+COMMIT;
+SQL
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 wait_for() {
     local check=$1
     for ((attempt=0; attempt<120; attempt++)); do
@@ -100,6 +114,7 @@ CREATE TRIGGER parity_hold_route_again BEFORE INSERT ON factory_deferred_decisio
     FOR EACH ROW EXECUTE FUNCTION parity_hold_route_again();
 COMMIT;
 SQL
+hold_installed=yes
 route=$(sql -c "SELECT id FROM factory_intake_routes WHERE org_id='local' AND factory_project_id='$project' AND enabled")
 post accepted 202
 jq -e --arg route "$route" '. == {status:"queued", boardKey:"alpha", phaseKey:"landing", routeId:$route}' "$proof/accepted.body" >/dev/null
