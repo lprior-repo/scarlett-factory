@@ -1,0 +1,6 @@
+{"fn":"finishRecorded","args":[1,"level","error",""],"ok":{"conditions":["\"level\" = $1"],"params":["error"],"next":2,"where":"WHERE \"level\" = $1"},"post":true}
+{"fn":"finishRecorded","args":[5,"metricType",["a","b","'quoted'"],"obs."],"ok":{"conditions":["obs.\"metricType\" IN ($5, $6, $7)"],"params":["a","b","'quoted'"],"next":8,"where":"WHERE obs.\"metricType\" IN ($5, $6, $7)"},"post":true}
+{"fn":"finishRecorded","args":[8,"level",[],"obs."],"ok":{"conditions":[],"params":[],"next":8,"where":""},"post":true}
+{"fn":"finishRecorded","args":[10,"name",["only"],""],"ok":{"conditions":["\"name\" IN ($10)"],"params":["only"],"next":11,"where":"WHERE \"name\" IN ($10)"},"post":true}
+{"fn":"finishRecorded","args":[3,"name",{"$undefined":true},"obs."],"ok":{"conditions":[],"params":[],"next":3,"where":""},"post":true}
+{"fn":"finishRecorded","args":[200,"keyword","a' b\\ c","obs."],"ok":{"conditions":["obs.\"keyword\" = $200"],"params":["a' b\\ c"],"next":201,"where":"WHERE obs.\"keyword\" = $200"},"post":true}
