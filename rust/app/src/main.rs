@@ -207,6 +207,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
+            local_custom_provider_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
+                .is_none_or(|id| id.is_empty()),
             cold_sandbox_env_writes: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
         },

@@ -48,6 +48,8 @@ mod factory_card_activity_read;
 mod factory_card_decisions;
 #[path = "factory-card-search.rs"]
 mod factory_card_search;
+#[path = "factory-custom-providers.rs"]
+mod factory_custom_providers;
 #[path = "factory-decision-actions.rs"]
 mod factory_decision_actions;
 #[path = "factory-decision-attention.rs"]
@@ -255,6 +257,7 @@ pub struct ProjectReads {
     pub cold_board_deletes: bool,
     pub cold_run_queue: bool,
     pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub local_custom_provider_settings: bool,
     pub cold_sandbox_env_writes: bool,
 }
 
