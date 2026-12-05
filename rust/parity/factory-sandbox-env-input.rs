@@ -14,6 +14,10 @@ use base64::{
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(test)]
+#[path = "factory-secret-read.rs"]
+pub(super) mod factory_secret_read;
+
 const MAX_NAME: usize = 128;
 const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
@@ -21,6 +25,7 @@ const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone)
         .with_decode_allow_trailing_bits(true),
 );
+const ENVELOPE_PREFIX: &str = "mastra:factory-secret:v1:";
 const MAX_VALUE: usize = 32_768;
 const RESERVED: [&str; 2] = ["GH_TOKEN", "MASTRA_REPOSITORY_ACCESS_TOKEN"];
 const OBJECT_PROTOTYPE: [&str; 12] = [
@@ -198,10 +203,7 @@ impl SecretKey {
             tag: URL_SAFE_NO_PAD.encode(tag),
         })
         .map_err(|_| EncryptError)?;
-        Ok(format!(
-            "mastra:factory-secret:v1:{}",
-            URL_SAFE_NO_PAD.encode(json)
-        ))
+        Ok(format!("{ENVELOPE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
     }
 }
 

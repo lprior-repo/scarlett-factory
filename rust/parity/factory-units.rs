@@ -149,6 +149,9 @@ mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
 #[cfg(test)]
+#[path = "factory-model-credential-reads.rs"]
+mod factory_model_credential_reads;
+#[cfg(test)]
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[cfg(test)]
