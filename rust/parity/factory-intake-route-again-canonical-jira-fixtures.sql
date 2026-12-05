@@ -9,10 +9,15 @@ DELETE FROM factory_rule_evaluations WHERE ingress_id IN (
     SELECT id::text FROM factory_rule_ingress WHERE identity LIKE 'intake-route-again:e3190001-0000-4000-8000-00000000040%');
 DELETE FROM factory_rule_ingress WHERE identity LIKE 'intake-route-again:e3190001-0000-4000-8000-00000000040%';
 DELETE FROM factory_intake_decisions WHERE id::text IN (
-    'e3190001-0000-4000-8000-000000000401', 'e3190001-0000-4000-8000-000000000402');
-DELETE FROM factory_work_item_sources WHERE id::text = 'e3130000-0000-4000-8000-000000000401';
-DELETE FROM factory_board_items WHERE id::text = 'e3120000-0000-4000-8000-000000000401';
-DELETE FROM factory_work_items WHERE id::text = 'e3110000-0000-4000-8000-000000000401';
+    'e3190001-0000-4000-8000-000000000401', 'e3190001-0000-4000-8000-000000000402',
+    'e3190001-0000-4000-8000-000000000405');
+DELETE FROM factory_work_item_sources WHERE id::text IN (
+    'e3130000-0000-4000-8000-000000000401', 'e3130000-0000-4000-8000-000000000402');
+DELETE FROM factory_board_items WHERE id::text IN (
+    'e3120000-0000-4000-8000-000000000401', 'e3120000-0000-4000-8000-000000000402');
+DELETE FROM factory_work_items WHERE id::text IN (
+    'e3110000-0000-4000-8000-000000000401', 'e3110000-0000-4000-8000-000000000402');
+DELETE FROM factory_board_phases WHERE id::text = 'e3150000-0000-4000-8000-000000000401';
 UPDATE factory_intake_routes SET enabled = (name = 'Work issue fallback')
 WHERE org_id = 'local' AND factory_project_id = 'e3100000-0000-4000-8000-000000000001';
 INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at)
@@ -38,6 +43,46 @@ VALUES ('e3130000-0000-4000-8000-000000000401', 'local', 'e3100000-0000-4000-800
         '[]', 'origin', '{"key":"OPS-401","project":"OPS","legacyFact":true}', 3,
         '2026-01-02T00:00:00Z',
         '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position,
+    name, kind, runner, next_phases, auto_start, tools)
+VALUES ('e3150000-0000-4000-8000-000000000401', 'local',
+    'e3100000-0000-4000-8000-000000000001', 'work', 'parked', 2,
+    'Parked', 'resting', NULL, '[]', false, '[]');
+
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at)
+VALUES ('e3110000-0000-4000-8000-000000000402', 'local',
+    'e3100000-0000-4000-8000-000000000001', 'Existing parked Jira card', 5,
+    '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+    stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at)
+VALUES ('e3120000-0000-4000-8000-000000000402', 'local',
+    'e3100000-0000-4000-8000-000000000001', 'e3110000-0000-4000-8000-000000000402',
+    'work', '["parked"]', '[]', '{}', '{}', 8, 'local', '2026-01-01T00:00:00Z',
+    '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z');
+INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider,
+    integration_id, source_type, external_id, source_key, key, url, labels, role, metadata,
+    revision, synced_at, created_at, updated_at)
+VALUES ('e3130000-0000-4000-8000-000000000402', 'local',
+    'e3100000-0000-4000-8000-000000000001', 'e3110000-0000-4000-8000-000000000402',
+    'jira', 'jira', 'issue', 'issue:canonical-jira-parked',
+    'jira:issue:canonical-jira-parked', 'OPS-402', 'https://example.invalid/retained-parked',
+    '[]', 'origin', '{"key":"OPS-402","project":"OPS","legacyFact":true}', 6,
+    '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');
+
+INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome,
+    evaluator, source_key, title, arrival, decided_at)
+VALUES ('e3190001-0000-4000-8000-000000000405', 'local',
+    'e3100000-0000-4000-8000-000000000001', 'canonical-jira-parked',
+    'not_routed', 'intake-order', 'canonical-jira-parked',
+    'Arrival title must not replace parked title',
+    jsonb_build_object('type','upsertLinkedWorkItem','source','jira-issue',
+        'sourceKey','canonical-jira-parked',
+        'title','Arrival title must not replace parked title',
+        'idempotencyKey','canonical-jira-parked',
+        'board','work','stage','landing','url','https://example.invalid/browse/OPS-402',
+        'metadata',jsonb_build_object('key','OPS-NEW','project','OTHER',
+            'labels',jsonb_build_array('parked-label'),'creator','arrival-bot')),
+    statement_timestamp());
 \endif
 
 INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome,

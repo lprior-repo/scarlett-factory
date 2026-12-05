@@ -37,6 +37,7 @@ pub(super) struct Placement {
     pub(super) destination: String,
     pub(super) route: String,
     pub(super) cold: bool,
+    resting_phases: Vec<String>,
 }
 
 pub(super) enum Resolution {
@@ -209,15 +210,26 @@ pub(super) async fn resolve(
     if let Some((rule, board)) = match_order(&rules, &order, &boards, &facts) {
         let destination = landing_phase(board, rule.target.phase_key.as_deref());
         let resting = |phase: &str| board.phase_kinds.get(phase) == Some(&PhaseKind::Resting);
+        let cold = resting(&board.initial_phase)
+            && resting(destination)
+            && board.pull_request_review.as_deref() != Some(destination)
+            && board.pull_request_review.as_deref() != Some(&board.initial_phase);
+        let resting_phases = if cold && board.id == "work" {
+            board
+                .phase_kinds
+                .iter()
+                .filter_map(|(phase, kind)| (*kind == PhaseKind::Resting).then_some(phase.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         return Ok(Some(Resolution::Placed(Placement {
             board: board.id.clone(),
             initial: board.initial_phase.clone(),
             destination: destination.into(),
             route: rule.id.clone(),
-            cold: resting(&board.initial_phase)
-                && resting(destination)
-                && board.pull_request_review.as_deref() != Some(destination)
-                && board.pull_request_review.as_deref() != Some(&board.initial_phase),
+            cold,
+            resting_phases,
         })));
     }
     let checked: Vec<_> = order
@@ -313,8 +325,7 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// An existing origin can stay in place when the original arrival already names Work's
-    /// initial resting stage. A rule's HTTP placement alone is not the dispatched placement.
+    /// An existing origin stays put when dispatch's initial placement was requested on Work.
     pub(super) async fn canonical_jira_origin(
         &self,
         connection: &mut PgConnection,
@@ -350,7 +361,8 @@ impl<'a> Source<'a> {
                 AND s.provider = 'jira' AND s.integration_id = 'jira' AND s.source_type = 'issue'
                 AND s.workspace_id IS NULL AND s.role IS DISTINCT FROM 'attached'
                 AND s.external_id = 'issue:' || $3 AND s.source_key = 'jira:issue:' || $3
-                AND b.board = 'work' AND b.stages = jsonb_build_array($4::text)
+                AND b.board = 'work' AND b.stages = jsonb_build_array(b.stages->>0)
+                AND b.stages->>0 = ANY($4::text[])
                 AND b.metadata->>'factoryRuleMaterializationKey' IS NULL
                 AND s.metadata->>'factoryRuleMaterializationKey' IS NULL
                 AND (s.metadata IS NULL OR jsonb_typeof(s.metadata) = 'object')
@@ -364,7 +376,7 @@ impl<'a> Source<'a> {
         .bind(LOCAL)
         .bind(project)
         .bind(self.key)
-        .bind(&site.initial)
+        .bind(&site.resting_phases)
         .fetch_optional(connection)
         .await
     }

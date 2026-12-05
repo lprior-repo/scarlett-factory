@@ -99,6 +99,42 @@ SELECT jsonb_build_object(
             AND a.action='factory.work_item.stage_moved'));
 SQL
 }
+parked_state() {
+    sql <<'SQL'
+SELECT jsonb_build_object(
+    'card', (SELECT jsonb_build_object('id',b.id,'board',b.board,'stages',b.stages,
+        'stageHistory',b.stage_history,'metadata',b.metadata,'revision',b.revision,
+        'changedAt',b.changed_at)
+        FROM factory_board_items b WHERE b.id::text='e3120000-0000-4000-8000-000000000402'),
+    'work', (SELECT jsonb_build_object('id',w.id,'title',w.title,'revision',w.revision)
+        FROM factory_work_items w WHERE w.id::text='e3110000-0000-4000-8000-000000000402'),
+    'source', (SELECT jsonb_build_object('id',s.id,'provider',s.provider,'integrationId',s.integration_id,
+        'sourceType',s.source_type,'externalId',s.external_id,'sourceKey',s.source_key,'key',s.key,'url',s.url,
+        'labels',s.labels,'author',s.author,'metadata',s.metadata,'role',s.role,'revision',s.revision,
+        'updatedAt',s.updated_at,'syncedAt',s.synced_at)
+        FROM factory_work_item_sources s WHERE s.id::text='e3130000-0000-4000-8000-000000000402'),
+    'decision', (SELECT jsonb_build_object('outcome',d.outcome,'resolvedAt',d.resolved_at,
+        'resolvedBy',d.resolved_by) FROM factory_intake_decisions d
+        WHERE d.id::text='e3190001-0000-4000-8000-000000000405'),
+    'receipt', (SELECT jsonb_build_object('status',d.status,'attempts',d.attempts,
+        'leaseCleared',d.lease_owner IS NULL AND d.lease_expires_at IS NULL,
+        'failure',d.failure_code,'error',d.last_error,
+        'accepted',EXISTS(SELECT FROM factory_rule_evaluations e
+            JOIN factory_rule_ingress i ON i.id::text=e.ingress_id
+            WHERE e.id::text=d.evaluation_id AND i.identity=d.idempotency_key
+                AND i.result->>'status'='accepted' AND i.result->'decisions'=jsonb_build_array(d.decision)))
+        FROM factory_deferred_decisions d
+        WHERE d.idempotency_key LIKE 'intake-route-again:e3190001-0000-4000-8000-000000000405:%'),
+    'boardVersion', (SELECT v.version FROM factory_board_versions v
+        WHERE v.org_id='local' AND v.factory_project_id='e3100000-0000-4000-8000-000000000001'),
+    'childIngress', (SELECT count(*) FROM factory_rule_ingress i
+        WHERE i.org_id='local' AND i.factory_project_id='e3100000-0000-4000-8000-000000000001'
+            AND i.identity='decision:intake-route-again:e3190001-0000-4000-8000-000000000405'),
+    'movedAudits', (SELECT count(*) FROM audit_events a
+        WHERE a.org_id='local' AND a.factory_project_id='e3100000-0000-4000-8000-000000000001'
+            AND a.action='factory.work_item.stage_moved'));
+SQL
+}
 wait_succeeded() {
     local expected_count=$1
     for ((attempt=0; attempt<150; attempt++)); do
@@ -154,6 +190,20 @@ run_case() {
         and .[0].childIngress==0 and all(.[]; .childIngress==0 and .movedAudits==0)' \
         "$proof/$selected.before.json" "$proof/$selected.after-fill.json" \
         "$proof/$selected.after-repeat.json" >/dev/null
+    parked_state > "$proof/$selected.parked-before.json"
+    post 5 parked 202
+    wait_succeeded 3
+    parked_state > "$proof/$selected.parked-after.json"
+    jq -e '.card.board=="work" and .card.stages==["parked"] and .card.stageHistory==[]
+        and .card.revision==8 and .work.title=="Existing parked Jira card" and .work.revision==5
+        and .source.provider=="jira" and .source.integrationId=="jira" and .source.role=="origin"
+        and .source.key=="OPS-402" and .source.url=="https://example.invalid/retained-parked"
+        and .source.metadata.legacyFact==true
+        and .decision.outcome=="not_routed" and .decision.resolvedAt!=null
+        and .decision.resolvedBy=="factory-rule-dispatcher"
+        and .receipt.accepted and .receipt.status=="succeeded" and .receipt.attempts==1
+        and .receipt.leaseCleared and .receipt.failure==null and .receipt.error==null
+        and .childIngress==0 and .movedAudits==0' "$proof/$selected.parked-after.json" >/dev/null
     stop
     jq -e '.source.provider=="jira" and .source.integrationId=="jira" and .source.role=="origin"
         and .source.revision==4 and .source.key=="OPS-401" and .source.state==null
@@ -190,4 +240,11 @@ cmp "$proof/original.first-entities.json" "$proof/original.repeat-entities.json"
 jq -S '{card,work,source}' "$proof/native.after-fill.json" > "$proof/native.first-entities.json"
 jq -S '{card,work,source}' "$proof/native.after-repeat.json" > "$proof/native.repeat-entities.json"
 cmp "$proof/native.first-entities.json" "$proof/native.repeat-entities.json"
-printf 'PASS canonical Jira fill-only refresh, repeated no-missing refresh, unchanged placement/work identity and matching original/native snapshots: %s\n' "$proof"
+for artifact in original native; do
+    jq -S '{card:(.card|del(.changedAt)),work,source:(.source|del(.updatedAt,.syncedAt)),decision:(.decision|del(.resolvedAt)),receipt,childIngress,movedAudits}' \
+        "$proof/$artifact.parked-after.json" > "$proof/$artifact.parked-normalized.json"
+done
+cmp "$proof/original.parked-normalized.json" "$proof/native.parked-normalized.json"
+cmp "$proof/original.parked.status" "$proof/native.parked.status"
+cmp "$proof/original.parked.json" "$proof/native.parked.json"
+printf 'PASS canonical Jira fill-only refresh, initial-stage and parked-stage Route Again, repeated no-missing refresh, resolved 409, and matching original/native snapshots: %s\n' "$proof"
