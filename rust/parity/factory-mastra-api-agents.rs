@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::{Original, local_mutation_request, native_json, original};
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
-const PROVIDERS_RESPONSE: &str = include_str!("factory-mastra-api-agents-providers.json");
+const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
 
 pub(super) fn registry() -> Option<Value> {
     serde_json::from_str(REGISTRY).ok()
@@ -606,7 +606,7 @@ pub(super) async fn list_agents(State(original): State<Original>, request: Reque
     };
     native_json(StatusCode::OK, agents, request.headers())
 }
-/// Mirrors `agents-BahA1CGQ.js:1476-1540` with a captured shipped route response.
+/// Mirrors `agents-BahA1CGQ.js:1476-1511` using the shipped provider registry.
 pub(super) async fn list_agent_providers(
     State(original): State<Original>,
     request: Request,
@@ -617,10 +617,93 @@ pub(super) async fn list_agent_providers(
     if request.method() != Method::GET || !local_mutation_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let Some(providers_response) = serde_json::from_str::<Value>(PROVIDERS_RESPONSE).ok() else {
+    let Some(providers_response) = provider_listing() else {
         return original::proxy(State(original), request).await;
     };
     native_json(StatusCode::OK, providers_response, request.headers())
+}
+
+/// `@mastra/core/dist/provider-registry.json`, parsed once.
+static PROVIDERS: std::sync::LazyLock<Option<Value>> =
+    std::sync::LazyLock::new(|| serde_json::from_str::<Value>(PROVIDER_REGISTRY).ok());
+
+fn provider_listing() -> Option<Value> {
+    let providers = PROVIDERS.as_ref()?.get("providers")?.as_object()?;
+    if matches!(
+        std::env::var("AUTO_BLOCK_EXTERNAL_PROVIDERS").as_deref(),
+        Ok("true" | "1")
+    ) {
+        return Some(json!({"providers": []}));
+    }
+    let gateway = gateway_listing_entry(providers.get("openrouter")?)?;
+    let providers = providers
+        .iter()
+        .map(|(id, provider)| provider_listing_entry(id, provider))
+        .chain(std::iter::once(gateway))
+        .collect::<Vec<_>>();
+    Some(json!({"providers": providers}))
+}
+
+fn gateway_listing_entry(openrouter: &Value) -> Option<Value> {
+    let provider = json!({
+        "apiKeyEnvVar": "MASTRA_GATEWAY_API_KEY",
+        "docUrl": "https://mastra.ai/docs/gateway",
+        "modelReleaseDates": openrouter.get("modelReleaseDates")?,
+        "models": openrouter.get("models")?,
+        "name": "Gateway"
+    });
+    Some(provider_listing_entry("mastra", &provider))
+}
+
+fn provider_listing_entry(id: &str, provider: &Value) -> Value {
+    let mut entry = serde_json::Map::new();
+    entry.insert("id".to_owned(), json!(id));
+    if let Some(name) = provider.get("name") {
+        entry.insert("name".to_owned(), name.clone());
+    }
+    let name = provider
+        .get("name")
+        .and_then(Value::as_str)
+        .map_or("", |name| name);
+    let label = provider
+        .get("label")
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+        .map_or(name, |label| label);
+    entry.insert("label".to_owned(), json!(label));
+    let description = provider
+        .get("description")
+        .and_then(Value::as_str)
+        .filter(|description| !description.is_empty())
+        .map_or("", |description| description);
+    entry.insert("description".to_owned(), json!(description));
+    if let Some(env_var) = provider.get("apiKeyEnvVar") {
+        entry.insert("envVar".to_owned(), env_var.clone());
+    }
+    entry.insert(
+        "connected".to_owned(),
+        json!(provider_env_is_configured(provider.get("apiKeyEnvVar"))),
+    );
+    for field in ["docUrl", "models", "modelReleaseDates"] {
+        if let Some(value) = provider.get(field) {
+            entry.insert(field.to_owned(), value.clone());
+        }
+    }
+    Value::Object(entry)
+}
+
+fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
+    let Some(env_vars) = env_vars else {
+        return false;
+    };
+    let names = env_vars
+        .as_array()
+        .map_or_else(|| vec![env_vars], |values| values.iter().collect());
+    names.into_iter().all(|name| {
+        name.as_str()
+            .and_then(std::env::var_os)
+            .is_some_and(|value| !value.is_empty())
+    })
 }
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
