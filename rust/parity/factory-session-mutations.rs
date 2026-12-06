@@ -76,10 +76,36 @@ async fn run_bound(
     .fetch_one(pool)
     .await
 }
+async fn transfer_owner(
+    pool: &PgPool,
+    integrations: &[&str],
+    session: &Session,
+    session_id: &str,
+    expected_owner_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query_scalar::<_, bool>(
+        "UPDATE source_control_sessions s SET user_id = $2, \
+         updated_at = date_trunc('milliseconds', clock_timestamp()) \
+         WHERE s.session_id = $1 AND s.org_id = $3 AND s.user_id = $4 \
+           AND s.visibility <> 'private' \
+           AND EXISTS (SELECT 1 FROM factory_project_repositories l \
+             JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
+             WHERE l.id = s.project_repository_id::uuid AND c.integration_id = ANY($5)) \
+         RETURNING TRUE",
+    )
+    .bind(session_id)
+    .bind(LOCAL)
+    .bind(&session.org_id)
+    .bind(expected_owner_id)
+    .bind(integrations)
+    .fetch_optional(pool)
+    .await?;
+    Ok(updated.unwrap_or(false))
+}
+
 
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
-    OwnerTransfer,
     SessionRetirement,
     ThreadMovement,
 }
@@ -87,7 +113,6 @@ enum LiveDependencyBlocker {
 impl LiveDependencyBlocker {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::OwnerTransfer => "owner_transfer",
             Self::SessionRetirement => "session_retirement",
             Self::ThreadMovement => "thread_movement",
         }
@@ -153,6 +178,8 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
+            // Retirement also tears down/releases the session sandbox and unloads live
+            // controller state; native-only mode has neither provider nor controller handle.
             unavailable(request.headers(), LiveDependencyBlocker::SessionRetirement)
         }
         Ok(_) => not_found(request.headers()),
@@ -258,7 +285,56 @@ pub(super) async fn owner(
                 StatusCode::CONFLICT,
             )
         }
-        Ok(false) => unavailable(&parts.headers, LiveDependencyBlocker::OwnerTransfer),
+        Ok(false) => match transfer_owner(
+            &storage.pool,
+            integrations,
+            &session,
+            &session_id,
+            body.get("expectedOwnerId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )
+        .await
+        {
+            Ok(true) => match find_session(&storage.pool, integrations, &session_id).await {
+                Ok(Some(updated)) => {
+                    native_json(StatusCode::OK, json!({"session": updated.value}), &parts.headers)
+                }
+                Ok(None) => not_found(&parts.headers),
+                Err(error) => internal_error(
+                    &parts.headers,
+                    "Native session ownership result lookup failed",
+                    &error,
+                ),
+            },
+            Ok(false) => match find_session(&storage.pool, integrations, &session_id).await {
+                Ok(Some(current)) if current.user_id == LOCAL => native_json(
+                    StatusCode::OK,
+                    json!({"session": current.value}),
+                    &parts.headers,
+                ),
+                Ok(Some(current)) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": "Someone else owns this session now",
+                        "reason": "stale_owner",
+                        "currentOwnerId": current.user_id
+                    }),
+                    &parts.headers,
+                ),
+                Ok(None) => not_found(&parts.headers),
+                Err(error) => internal_error(
+                    &parts.headers,
+                    "Native session ownership conflict lookup failed",
+                    &error,
+                ),
+            },
+            Err(error) => internal_error(
+                &parts.headers,
+                "Native session ownership transfer failed",
+                &error,
+            ),
+        },
         Err(error) => internal_error(
             &parts.headers,
             "Native session ownership lock lookup failed",
@@ -452,6 +528,8 @@ pub(super) async fn visibility(
     .await
     {
         Ok(VisibilityMutation::NeedsController) => {
+            // The original moveThread integration migrates controller-managed memory state;
+            // rewriting only the thread resourceId in SQL would not preserve that behavior.
             unavailable(&parts.headers, LiveDependencyBlocker::ThreadMovement)
         }
         Ok(VisibilityMutation::Missing) => not_found(&parts.headers),
