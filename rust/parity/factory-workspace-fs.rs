@@ -458,8 +458,18 @@ fn is_session_id(value: &str) -> bool {
 }
 
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
-    if request.method() == Method::OPTIONS || !local_auth_host(&request) {
-        return original::proxy(State(original_state), request).await;
+    // The filesystem routes authenticate through LocalFactoryAuth; match its
+    // loopback Host + Origin check, rather than falling through to a 501
+    // (local-auth.js:19-27,37-47).
+    if !super::factory_request_gate::local_request(&request) {
+        return match original_state {
+            Original::Disabled => native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            ),
+            original @ Original::Comparison(_) => original::proxy(State(original), request).await,
+        };
     }
     // These routes are GET-only (fs.js:1131-1290); native-only misses are
     // stopped by the route registry, while comparison runs defer to Hono.

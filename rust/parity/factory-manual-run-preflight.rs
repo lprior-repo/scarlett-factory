@@ -95,7 +95,11 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return error(StatusCode::NOT_FOUND, "Project not found", request.headers());
+        return error(
+            StatusCode::NOT_FOUND,
+            "Project not found",
+            request.headers(),
+        );
     };
     match project_exists(&storage.pool, &project).await {
         Ok(true) => {}
@@ -159,9 +163,8 @@ pub(super) async fn handle(
                 &parts.headers,
             );
         }
-        Ok(None) => {}
-    // Accepted requests are handed to the shipped start coordinator, whose
-    // prepare operation creates the live session/run state (work-items.js:332-355).
+        Ok(None) => {} // Accepted requests are handed to the shipped start coordinator, whose
+                       // prepare operation creates the live session/run state (work-items.js:332-355).
     }
     original::proxy(
         State(original),
