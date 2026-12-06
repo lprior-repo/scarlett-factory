@@ -38,17 +38,7 @@ pub(super) async fn describe(
     vector_missing(&vector_name, request.headers())
 }
 
-pub(super) async fn vectors(State(original_state): State<Original>, request: Request) -> Response {
-    if !local_auth_host(&request) {
-        return original::proxy(State(original_state), request).await;
-    }
-    if !factory_catalog_routes::local_origin(request.headers()) {
-        return cors_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
+pub(super) async fn vectors(State(_original_state): State<Original>, request: Request) -> Response {
     cors_json(StatusCode::OK, json!({"vectors":[]}), request.headers())
 }
 

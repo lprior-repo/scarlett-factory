@@ -83,7 +83,7 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
     if is_observability_path(&path) {
         return observability_unavailable(request.uri().query(), headers);
     }
-    original::proxy(State(original), request).await
+    not_found()
 }
 fn not_found() -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
