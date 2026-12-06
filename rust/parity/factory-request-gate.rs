@@ -272,17 +272,30 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
     }
-    let route = CONTRACT_ROUTES
+    // Hono tries every registered route for the request method, so a parameter route such as
+    // `intake-routes/{route_id}` must not shadow a literal sibling (`intake-routes/reorder`)
+    // that accepts the method (`hono/dist/hono-base.js:261-270`).
+    let path = request.uri().path();
+    let method = request.method().as_str();
+    let allows = |route: &Route| {
+        route.methods.contains(&method) || method == "HEAD" && route.methods.contains(&"GET")
+    };
+    let mut matching = CONTRACT_ROUTES
         .iter()
         .chain(ROUTES.iter())
-        .find(|route| route_matches(route.path, request.uri().path()))?;
-    if let Some(mode) = auth_mode(route.path)
+        .filter(|route| route_matches(route.path, path));
+    let first = matching.next()?;
+    let allowed = if allows(first) {
+        Some(first)
+    } else {
+        matching.find(|route| allows(route))
+    };
+    if let Some(mode) = auth_mode(allowed.unwrap_or(first).path)
         && !local_request(request)
     {
         return Some(unauthorized(mode, request.headers()));
     }
-    let method = request.method().as_str();
-    if route.methods.contains(&method) || method == "HEAD" && route.methods.contains(&"GET") {
+    if allowed.is_some() {
         return None;
     }
     // Preserve the deployer GET catch-all for SPA paths when the route method misses.
@@ -459,4 +472,47 @@ fn not_found(request: &Request) -> Response {
         .into_response();
     add_gate_cors(request.headers(), response.headers_mut());
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::response;
+    use axum::body::Body;
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+
+    fn local(method: &str, path: &str) -> Request {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:4111")
+            .body(Body::empty())
+            .expect("valid request")
+    }
+
+    const PROJECT: &str = "/web/factory/projects/a1000000-0000-4000-8000-000000000001";
+
+    #[test]
+    fn literal_route_is_not_shadowed_by_parameter_sibling() {
+        for tail in ["reorder", "reroute"] {
+            let request = local("POST", &format!("{PROJECT}/intake-routes/{tail}"));
+            assert!(
+                response(&request).is_none(),
+                "POST {tail} must reach its handler"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_route_still_dispatches_its_own_methods() {
+        let request = local("PATCH", &format!("{PROJECT}/intake-routes/some-route"));
+        assert!(response(&request).is_none());
+    }
+
+    #[test]
+    fn method_missing_on_every_matching_route_is_hono_404() {
+        let request = local("PUT", &format!("{PROJECT}/intake-routes/reorder"));
+        let gated = response(&request).expect("PUT reorder has no route");
+        assert_eq!(gated.status(), StatusCode::NOT_FOUND);
+    }
 }
