@@ -419,7 +419,7 @@ mod tests {
             .and_then(Value::as_array)
             .map(|values| parse_strings(values))
             .transpose()?;
-        let exclude = exclude.map_or_else(Vec::new, |values| values);
+        let exclude = exclude.into_iter().flatten().collect();
         Ok(JiraIntakeScope {
             project_id,
             include,
