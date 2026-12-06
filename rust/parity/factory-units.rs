@@ -415,7 +415,6 @@ pub struct ProjectReads {
     pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
     pub provider_check_client: Option<reqwest::Client>,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
-    pub cold_sandbox_env_writes: bool,
 }
 
 #[derive(serde::Deserialize)]

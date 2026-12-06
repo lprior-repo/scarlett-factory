@@ -301,8 +301,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .transpose()?,
             local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
-            cold_sandbox_env_writes: native_only
-                && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
         },
         feed,
         stage_wake,

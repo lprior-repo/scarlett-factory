@@ -473,7 +473,11 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     }
     // These routes are GET-only (fs.js:1131-1290).
     if request.method() != Method::GET {
-        return response_error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed", &request);
+        return response_error(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Method not allowed",
+            &request,
+        );
     }
     let session_path =
         query_value(&request, "workspacePath").is_some_and(|workspace| is_session_id(&workspace));
