@@ -105,7 +105,9 @@ FROM generate_series(1,206) i;
 INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, created_by, created_at, updated_at)
 SELECT ('e3120000-0000-4000-8000-' || right(w.id::text,12))::uuid, w.org_id, w.factory_project_id, w.id::text,
     CASE WHEN right(w.id::text, 12)::integer >= 205 THEN 'review' ELSE 'work' END,
-    CASE WHEN right(w.id::text, 12)::integer = 205 THEN '["review"]'::jsonb ELSE '["done"]'::jsonb END, '[]', '{}', 'local',
+    CASE WHEN right(w.id::text, 12)::integer = 205 THEN '["review"]'::jsonb
+         WHEN right(w.id::text, 12)::integer = 8 THEN '["landing","done"]'::jsonb
+         ELSE '["done"]'::jsonb END, '[]', '{}', 'local',
     w.created_at, w.updated_at
 FROM factory_work_items w WHERE w.id::text LIKE 'e3110000-%';
 
@@ -116,4 +118,11 @@ SELECT gen_random_uuid(), w.org_id, w.factory_project_id, w.id::text, 'github', 
          THEN 'pull-request' ELSE 'issue' END,
     w.id::text, '["parity"]', 'origin', '{"authorTrusted":true}', w.created_at, w.updated_at
 FROM factory_work_items w WHERE w.id::text LIKE 'e3110000-%' AND right(w.id::text, 12)::integer < 206;
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+VALUES ('e3110000-0000-4000-8000-000000000999','local','e3100000-0000-4000-8000-000000000009',
+    'Route id only','2026-01-01','2026-01-02');
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+    stage_history, sessions, created_by, created_at, updated_at)
+VALUES ('e3120000-0000-4000-8000-000000000999','local','e3100000-0000-4000-8000-000000000009',
+    'e3110000-0000-4000-8000-000000000999','alpha','["landing"]','[]','{}','local','2026-01-01','2026-01-02');
 COMMIT;

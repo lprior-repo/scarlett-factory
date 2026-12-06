@@ -57,13 +57,29 @@ FROM (VALUES
     (17, 'linear-repository', 'Linear repository'),
     (18, 'linear-assignee', 'Linear assignee')
 ) sample(n, key, title);
+INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome, evaluator,
+    board_key, route_id, source_key, title, arrival, decided_at)
+VALUES ('e3170005-0000-4000-8000-000000000001','local',
+    'e3100000-0000-4000-8000-000000000009','route-id-only','placed','intake-order',
+    'alpha','e3170000-0000-4000-8000-900000000001','route-id-only','Route id only',
+    jsonb_build_object('title','Route id only','source','github-issue','sourceKey','route-id-only',
+        'url','https://github.com/acme/repo/issues/9',
+        'metadata',jsonb_build_object('author','casey','authorTrusted',true)),
+    '2026-01-02');
+
 
 -- Pull request metadata is read from today's scoped card; even a closed attachment counts.
 INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider, integration_id,
     source_type, external_id, labels, role, state, metadata, created_at, updated_at)
 VALUES ('e3170002-0000-4000-8000-000000000001','local','e3100000-0000-4000-8000-000000000001',
     'e3110000-0000-4000-8000-000000000003','github','github','pull-request','pull-request:closed-attachment',
-    '[]','attached','closed','{"githubPullRequestNumber":7}','2026-01-02','2026-01-02');
+    '[]','attached','closed','{"githubPullRequestNumber":7}','2026-01-02','2026-01-02'),
+    ('e3170002-0000-4000-8000-000000000002','local','e3100000-0000-4000-8000-000000000001',
+    'e3110000-0000-4000-8000-000000000008','github','github','pull-request','pull-request:closed-multi-stage',
+    '[]','attached','closed','{"githubPullRequestNumber":8}','2026-01-02','2026-01-02'),
+    ('e3170002-0000-4000-8000-000000000003','local','e3100000-0000-4000-8000-000000000009',
+    'e3110000-0000-4000-8000-000000000999','github','github','issue','route-id-only',
+    '[]','origin',NULL,'{"author":"casey","authorTrusted":true}','2026-01-02','2026-01-02');
 
 INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome, evaluator,
     board_key, route_id, title, decided_at)

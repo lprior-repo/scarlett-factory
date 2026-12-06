@@ -63,6 +63,7 @@ jq -cn '
     def project($n): "e3100000-0000-4000-8000-00000000000"+($n|tostring);
     def run($name;$n;$body): request($name;project($n);($body|tojson));
     def check($name;$body): run($name;1;$body);
+    def check9($name;$body): run($name;9;$body);
     def rule($name): {name:$name,target:{}};
     def board($key;$routes): {boardKey:$key,routes:$routes};
     def draft($key;$routes): {boards:[board($key;$routes)]};
@@ -73,10 +74,14 @@ jq -cn '
     run("legacy";2;{}),
     run("unresolved-limit-before-filter";7;{}),
     check("explicit-empty-draft";{boards:[]}),
-    check("reversed-order";{order:["zebra","work","new","alpha"]}),
+    run("reversed-order";9;{order:["zebra","work","new","alpha"]}),
     check("empty-board-replacement";draft("alpha";[])),
-    check("only-route-id-changes";draft("alpha";[matches("New rule";[leaf("item.title";"contains";"Match")])+{on:["work_item.opened"]}])),
-    check("same-board-and-other-board-loss";draft("alpha";[rule("Winner"),rule("Intra-board loss"),rule("Disabled")+{enabled:false}])),
+    check9("only-route-id-changes";draft("alpha";[rule("New rule")])),
+    run("same-board-and-other-board-loss";9;{
+        order:["alpha","work","new","zebra"],
+        boards:[board("alpha";[rule("Winner"),rule("Intra-board loss"),rule("Disabled")+{enabled:false}]),
+            board("work";[rule("Other board")])]
+    }),
     check("includes-count-for-drafted-id";draft("alpha";[rule("Renamed")+{id:"e3170000-0000-4000-8000-100000000002"}])),
     check("closed-scoped-facts";draft("alpha";[
         matches("Open linked issue";[leaf("pullRequest.closesIssue";"equals";true),leaf("closedIssue.phase";"equals";"landing"),leaf("closedIssue.hasPullRequest";"equals";true)]),
@@ -195,40 +200,75 @@ run_replay forced-route-list route-list "$proof/forced.jsonl"
 run_replay cold '' "$proof/cold.jsonl" true
 
 cases=$proof/saved/rust/app-cases/http
-# Node `boards/card-facts.js:5-11,47` reads shared assignee fields; `work-items/providers/linear.js:5-22` does not alias `linearAssignee`.
-jq -e 'any(.items[]; .key == "linear-assignee" and .kind == "not_routed" and .placement == null)' \
-    "$cases/linear-assignee.body" >/dev/null
-linear_native_recording=$proof/native-linear-assignee
-linear_native_inputs=$proof/linear-assignee-native.jsonl
-mkdir -- "$linear_native_recording"
+native_assertion_recording=$proof/native-assertions
+native_assertion_inputs=$proof/native-assertions.jsonl
+mkdir -- "$native_assertion_recording"
 prepare
-jq -c 'select(.name == "linear-assignee")' "$proof/inputs.jsonl" > "$linear_native_inputs"
-"$recorder" app record "$linear_native_recording" --name factory-intake-linear-assignee-native \
-    --http --no-traps --inputs "$linear_native_inputs" --ready 'GET /health' --ready-timeout 30 -- "$native"
-jq -e 'any(.items[]; .key == "linear-assignee" and .kind == "not_routed" and .placement == null)' \
-    "$linear_native_recording/rust/app-cases/http/linear-assignee.body" >/dev/null
-jq -e '.sampled == 200 and (has("changed")|not) and .evaluator == "intake-order"
-    and any(.items[]; .kind == "card")' "$cases/saved.body" >/dev/null
-jq -e '(.items | map(.key) | unique | length) == 200
+jq -c 'select(.name == "saved" or .name == "unresolved-limit-before-filter"
+    or .name == "only-route-id-changes" or .name == "explicit-empty-draft"
+    or .name == "reversed-order" or .name == "same-board-and-other-board-loss"
+    or .name == "closed-scoped-facts" or .name == "linear-author"
+    or .name == "linear-state" or .name == "linear-key" or .name == "linear-repository"
+    or .name == "linear-assignee" or .name == "linear-invalid-filter")' \
+    "$proof/inputs.jsonl" > "$native_assertion_inputs"
+"$recorder" app record "$native_assertion_recording" --name factory-intake-native-assertions \
+    --http --no-traps --inputs "$native_assertion_inputs" --ready 'GET /health' \
+    --ready-timeout 30 -- "$native"
+native_cases=$native_assertion_recording/rust/app-cases/http
+assert_both() {
+    local node_body=$1 native_body=$2 predicate=$3
+    jq -e "$predicate" "$node_body" >/dev/null
+    jq -e "$predicate" "$native_body" >/dev/null
+    cmp -- "$node_body" "$native_body"
+}
+assert_both "$cases/saved.body" "$native_cases/saved.body" \
+    '.sampled == 200 and (has("changed")|not) and .evaluator == "intake-order" and any(.items[]; .kind == "card")'
+assert_both "$cases/saved.body" "$native_cases/saved.body" \
+    '(.items | map(.key) | unique | length) == 200
     and ([.items[] | select(.key == "e3110000-0000-4000-8000-000000000203") | .kind] == ["card"])
     and ([.items[] | select(.key == "e3110000-0000-4000-8000-000000000202") | .kind] == ["not_routed"])
     and all(.items[]; .key != "foreign-arrival" and .key != "resolved-arrival" and .key != "missing-arrival")
-    and ([.boards[] | select(.boardKey == "alpha") | .rules[].filed] == [2])' "$cases/saved.body" >/dev/null
-jq -e '.sampled == 199 and .items[0].key == "window-200" and .items[-1].key == "window-2"' "$cases/unresolved-limit-before-filter.body" >/dev/null
-jq -e '.changed == 0 and any(.items[]; .placement != null and .before.routeId != .placement.routeId)' "$cases/only-route-id-changes.body" >/dev/null
-jq -e '.changed == 0 and all(.items[]; .before == .placement)' "$cases/explicit-empty-draft.body" >/dev/null
-jq -e '.changed > 0 and any(.items[]; .placement.boardKey != .before.boardKey)' "$cases/reversed-order.body" >/dev/null
-jq -e '.boards[0].rules[1].lost[0].boardKey == "alpha" and .boards[0].lostTo == []
-    and any(.boards[1:][]; any(.lostTo[]; .boardKey == "alpha" and (.keys|length) > 0))' "$cases/same-board-and-other-board-loss.body" >/dev/null
-jq -e '([.items[] | select(.placement.boardKey == "alpha") | .key] | sort)
-    == ["closed-open","closed-with-many-stages","closed-with-pr","jira-arrival"]' "$cases/closed-scoped-facts.body" >/dev/null
-jq -e '.evaluator == "route-list" and any(.items[]; .placement.boardKey == "work")' "$proof/forced-route-list/rust/app-cases/http/reversed-order.body" >/dev/null
-for case in linear-author linear-state linear-key linear-repository; do
-    jq -e 'any(.items[]; .key | startswith("linear-")) and
-        any(.items[]; .key == ("linear-" + $case) and .placement.boardKey == "alpha")' \
-        --arg case "$case" "$cases/$case.body" >/dev/null
+    and ([.boards[] | select(.boardKey == "alpha") | .rules[].filed] == [2])'
+assert_both "$cases/unresolved-limit-before-filter.body" "$native_cases/unresolved-limit-before-filter.body" \
+    '.sampled == 199 and .items[0].key == "window-200" and .items[-1].key == "window-2"'
+assert_both "$cases/only-route-id-changes.body" "$native_cases/only-route-id-changes.body" \
+    '.changed == 0 and any(.items[]; .before.boardKey == "alpha" and .placement.boardKey == "alpha"
+        and .before.phase == .placement.phase and .before.routeId != .placement.routeId)'
+assert_both "$cases/explicit-empty-draft.body" "$native_cases/explicit-empty-draft.body" \
+    '.changed == 0 and all(.items[]; .before == .placement)'
+assert_both "$cases/reversed-order.body" "$native_cases/reversed-order.body" \
+    '.changed > 0 and any(.items[]; .before.boardKey == "alpha" and .placement.boardKey == "work")'
+assert_both "$cases/same-board-and-other-board-loss.body" "$native_cases/same-board-and-other-board-loss.body" \
+    '.boards[0].rules[1].lost[0].boardKey == "alpha" and .boards[0].lostTo == []
+    and any(.boards[1:][]; any(.lostTo[]; .boardKey == "alpha" and (.keys|length) > 0))'
+# Node `boards/intake-routing.js:110-116` exposes a closed issue phase only for one current stage.
+assert_both "$cases/closed-scoped-facts.body" "$native_cases/closed-scoped-facts.body" \
+    '([.items[] | select(.placement.boardKey == "alpha") | .key] | sort)
+    == ["closed-open","closed-with-pr","jira-arrival"]
+    and any(.items[]; .key == "closed-with-many-stages" and .placement == null)'
+# Node `boards/card-facts.js:5-11,47` reads shared assignee fields; `work-items/providers/linear.js:5-22` does not alias `linearAssignee`.
+for field in author state key repository; do
+    jq -e --arg field "$field" 'any(.items[]; .key == ("linear-" + $field) and .placement.boardKey == "alpha")' \
+        "$cases/linear-$field.body" >/dev/null
+    jq -e --arg field "$field" 'any(.items[]; .key == ("linear-" + $field) and .placement.boardKey == "alpha")' \
+        "$native_cases/linear-$field.body" >/dev/null
+    cmp -- "$cases/linear-$field.body" "$native_cases/linear-$field.body"
 done
-jq -e '.error == "invalid_intake_route"' "$cases/linear-invalid-filter.body" >/dev/null
+assert_both "$cases/linear-assignee.body" "$native_cases/linear-assignee.body" \
+    'any(.items[]; .key == "linear-assignee" and .kind == "not_routed" and .placement == null)'
+assert_both "$cases/linear-invalid-filter.body" "$native_cases/linear-invalid-filter.body" \
+    '.error == "invalid_intake_route"'
+native_route_list_recording=$proof/native-route-list-assertions
+native_route_list_inputs=$proof/native-route-list-assertions.jsonl
+mkdir -- "$native_route_list_recording"
+prepare
+jq -c 'select(.name == "reversed-order")' "$proof/inputs.jsonl" > "$native_route_list_inputs"
+FACTORY_INTAKE_EVALUATOR=route-list "$recorder" app record "$native_route_list_recording" \
+    --name factory-intake-native-route-list-assertion --http --no-traps --inputs "$native_route_list_inputs" \
+    --ready 'GET /health' --ready-timeout 30 -- "$native"
+assert_both "$proof/forced-route-list/rust/app-cases/http/reversed-order.body" \
+    "$native_route_list_recording/rust/app-cases/http/reversed-order.body" \
+    '.evaluator == "route-list" and any(.items[]; .key == "route-id-only" and .placement.boardKey == "work")'
 
 legacy_recording=$proof/legacy-sample
 legacy_inputs=$proof/legacy-inputs.jsonl
@@ -261,7 +301,7 @@ MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run "$recorder" app record "$legacy_recording
 jq -e '.total == 1 and .passed == 1 and .fallback.names == []' "$legacy_recording/native.json" >/dev/null
 jq -e '.sampled == 1 and (.items|length) == 1 and .items[0].key == "legacy-issue"
     and .items[0].kind == "card" and .items[0].title == "Pending legacy issue"
-    and .items[0].url == "https://github.com/acme/repo/issues/32"'
+    and .items[0].url == "https://github.com/acme/repo/issues/32"' \
     "$legacy_recording/actual/rust/app-cases/http/legacy-sourced-card.body" >/dev/null
 printf 'PASS native-only split adapter merges the pending legacy source card\n'
 printf 'PASS candidate cap, tie breaking, filed and closed-issue facts, and draft trace invariants\n'
