@@ -86,7 +86,6 @@ fn body_error(parts: &axum::http::request::Parts, status: StatusCode, message: &
     native_json(status, json!({"error": message}), &parts.headers)
 }
 
-
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     let Some(tail) = request.uri().path().strip_prefix("/api/workspaces") else {
         return error(StatusCode::NOT_FOUND, "Not found", &request);
