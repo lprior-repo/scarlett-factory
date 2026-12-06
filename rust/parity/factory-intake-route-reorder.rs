@@ -6,7 +6,7 @@ use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -16,6 +16,7 @@ use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_input::{type_error, unrecognized_keys};
 use super::factory_intake_order_store::{forget_derived_order, lock_order};
 use super::factory_intake_registry::registry;
+use super::factory_intake_route_edit;
 use super::factory_intake_rules::{
     IntakeRouteError, present_routes, project_not_found_body, route_rows,
 };
@@ -128,6 +129,19 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
+    if request.method() != Method::POST {
+        // Only POST is the reorder route (intake-routes.js:466-479). Hono matches every other
+        // method on `.../intake-routes/reorder` to `.../intake-routes/{routeId}` with
+        // routeId "reorder" (intake-routes.js:480-541): project first, then the non-UUID id
+        // refusal.
+        return factory_intake_route_edit::handle(
+            State(original),
+            Extension(storage),
+            Ok(Path((project, "reorder".to_owned()))),
+            request,
+        )
+        .await;
+    }
     let pool = &storage.pool;
     match project_exists(pool, LOCAL, &project).await {
         Ok(true) => {}

@@ -12,6 +12,11 @@
 {"name":"list-after-delete","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
 {"name":"reorder-rules","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reorder","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"ids\":[\"{second_route_id}\"]}"}
 {"name":"list-after-reorder","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"patch-reorder-path","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reorder","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"reorder\"}"}
+{"name":"delete-reorder-path","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reorder","headers":{"Origin":"http://localhost:9001"}}
+{"name":"get-reorder-path","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reorder"}
+{"name":"patch-reorder-unknown-project","method":"PATCH","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-routes/reorder","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"reorder\"}"}
+{"name":"delete-reorder-unknown-project","method":"DELETE","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-routes/reorder?expectedRevision=1","headers":{"Origin":"http://localhost:9001"}}
 {"name":"foreign-origin","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"https://untrusted.invalid"},"body":"{\"name\":\"Foreign rule\",\"target\":{\"boardKey\":\"work\",\"phaseKey\":\"intake\"},\"on\":[\"work_item.created\"]}"}
 {"name":"unknown-project","method":"GET","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-routes"}
 {"name":"malformed-project-id","method":"GET","path":"/web/factory/projects/not-a-project/intake-routes"}
