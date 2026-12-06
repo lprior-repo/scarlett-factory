@@ -1,10 +1,8 @@
 //! Native empty-manager event stream for Scarlett's shipped Mastra configuration.
 //!
-//! `background-tasks-B9YLamYP.js:101-135` keeps an empty-manager ReadableStream
-//! open without task frames; the deployed route also emits the LocalFactoryAuth
-//! identity as its initial response bytes. The deployer adapter
-//! (`@mastra/deployer/dist/server/index.js:3702-3753`) supplies the SSE headers
-//! but does not add a periodic keepalive.
+//! `background-tasks-B9YLamYP.js:112-125` returns an empty `ReadableStream` when no
+//! task manager exists. Keep the response open and let the deployer adapter
+//! (`@mastra/deployer/dist/server/index.js:3702-3753`) provide SSE headers.
 use std::convert::Infallible;
 
 use axum::{
@@ -13,14 +11,11 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::Response,
 };
-use futures_util::{StreamExt, stream};
+use futures_util::stream;
 use tokio_util::bytes::Bytes;
 
 pub(super) async fn handle(request: Request) -> Response {
-    let first_frame = Ok::<Bytes, Infallible>(Bytes::from_static(
-        br#"{"authenticated":true,"telemetryEnabled":false,"user":{"userId":"local","name":"Local user","organizationId":"local"},"provider":"local"}"#,
-    ));
-    let body = Body::from_stream(stream::iter([first_frame]).chain(stream::pending()));
+    let body = Body::from_stream(stream::pending::<Result<Bytes, Infallible>>());
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
     response.headers_mut().insert(

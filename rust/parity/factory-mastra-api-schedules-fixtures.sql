@@ -19,3 +19,38 @@ INSERT INTO "mastra_schedule_triggers" (
   1700000000000, 1700000000100, 'succeeded', NULL, 'manual', NULL,
   '{"source":"oracle"}'::jsonb
 );
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-run-fixture',
+  '{"type":"workflow","workflowId":"code-agent-input-processor","inputData":{}}'::jsonb,
+  '0 0 1 JAN *', 'UTC', 'active', 1798761600000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  NULL, NULL, NULL, NULL
+);
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-agent-run-fixture',
+  '{"type":"agent","agentId":"schedule-static-agent","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb,
+  '0 0 1 JAN *', 'UTC', 'active', 1798761600000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  'agent', 'schedule-static-agent', NULL, NULL
+);
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-code-agent-run-fixture',
+  '{"type":"agent","agentId":"code-agent","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb,
+  '0 0 1 JAN *', 'UTC', 'active', 1798761600000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  'agent', 'code-agent', NULL, NULL
+);

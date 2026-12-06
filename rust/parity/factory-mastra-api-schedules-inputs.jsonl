@@ -2,6 +2,7 @@
 {"name":"system-packages","method":"GET","path":"/api/system/packages"}
 {"name":"system-packages-foreign-origin","method":"GET","path":"/api/system/packages","headers":{"Origin":"https://outside.example"}}
 {"name":"background-tasks-empty","method":"GET","path":"/api/background-tasks"}
+{"name":"background-tasks-stream","method":"GET","path":"/api/background-tasks/stream"}
 {"name":"background-tasks-invalid-query","method":"GET","path":"/api/background-tasks?page=invalid"}
 {"name":"background-task-unknown","method":"GET","path":"/api/background-tasks/unknown-task-id"}
 {"name":"background-task-resume-unknown","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","body":"{\"resumeData\":{\"answer\":\"ok\"}}"}

@@ -16,6 +16,8 @@ use sqlx::types::Json;
 use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 #[path = "factory-mastra-api-schedule-cron.rs"]
 mod schedule_cron;
+#[path = "factory-mastra-api-schedules-run.rs"]
+mod schedule_run;
 use super::{Original, ProjectReads, local_mutation_request, native_json, native_raw_json};
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
@@ -883,9 +885,7 @@ async fn schedule_action(
         Err(_) => return database_error(&headers),
     };
     if action == "run" {
-        // `Schedules.run` publishes a workflow event before recording the trigger;
-        // that runtime event bus is not part of the native schedule adapter.
-        return super::original::proxy(original, request).await;
+        return schedule_run::handle(pool, row, original, request, headers).await;
     }
     if action == "resume" {
         if row.status == "active" {
