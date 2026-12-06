@@ -309,6 +309,7 @@ fn elapsed(now: u64, then: u64) -> u64 {
 }
 
 #[cfg(test)]
+#[allow(clippy::panic, reason = "test helpers fail loudly on missing tickets")]
 mod tests {
     use super::*;
 
@@ -325,8 +326,8 @@ mod tests {
         let gateway = remote("models.dev");
         let mut cache = CatalogCache::<&str>::new([gateway.clone()]);
         let first = cache.request(0);
-        assert_eq!(first.start_remote, [gateway.clone()]);
-        assert_eq!(first.wait_for_remote, [gateway.clone()]);
+        assert_eq!(first.start_remote, std::slice::from_ref(&gateway));
+        assert_eq!(first.wait_for_remote, std::slice::from_ref(&gateway));
         let second = cache.request(0);
         assert_eq!(second.start_remote, []);
         assert_eq!(second.build, first.build);
@@ -357,7 +358,7 @@ mod tests {
 
         let refresh_build = cache.request(300_001);
         assert!(refresh_build.cached.is_none());
-        assert_eq!(refresh_build.start_remote, [gateway.clone()]);
+        assert_eq!(refresh_build.start_remote, std::slice::from_ref(&gateway));
         let Some(refresh_ticket) = refresh_build.build else {
             panic!("refresh build ticket missing")
         };
@@ -384,7 +385,7 @@ mod tests {
         cache.finish_build(initial_merge, 5, "cold-empty");
         assert_eq!(cache.request(10_003).start_remote, []);
         let retry = cache.request(10_004);
-        assert_eq!(retry.start_remote, [gateway.clone()]);
+        assert_eq!(retry.start_remote, std::slice::from_ref(&gateway));
         let Some(retry_ticket) = retry.build else {
             panic!("retry build ticket missing")
         };
@@ -393,7 +394,7 @@ mod tests {
         cache.finish_build(retry_merge, 10_005, "warm");
 
         let refresh = cache.request(310_004);
-        assert_eq!(refresh.start_remote, [gateway.clone()]);
+        assert_eq!(refresh.start_remote, std::slice::from_ref(&gateway));
         cache.complete_remote(&gateway, RemoteOutcome::Failure, 310_005);
         assert_eq!(cache.request(370_004).start_remote, []);
         assert_eq!(cache.request(370_005).start_remote, [gateway]);
@@ -435,7 +436,7 @@ mod tests {
         let Some(pending_ticket) = pending.build else {
             panic!("pending build ticket missing")
         };
-        assert_eq!(pending.start_remote, [late_remote.clone()]);
+        assert_eq!(pending.start_remote, std::slice::from_ref(&late_remote));
 
         cache.configure_remote_gateways([]);
         let during_build = cache.request(3);
@@ -485,7 +486,7 @@ mod tests {
         let gateway = remote("new-remote");
         cache.configure_remote_gateways([gateway.clone()]);
         let plan = cache.request(1);
-        assert_eq!(plan.start_remote, [gateway.clone()]);
+        assert_eq!(plan.start_remote, std::slice::from_ref(&gateway));
         assert_eq!(plan.wait_for_remote, [gateway]);
         assert!(plan.build.is_some());
     }

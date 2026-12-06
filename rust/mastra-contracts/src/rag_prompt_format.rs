@@ -66,9 +66,15 @@ mod tests {
     use super::format_prompt;
     use std::borrow::Cow;
 
+    type Case = (
+        &'static str,
+        &'static [(&'static str, &'static str)],
+        &'static str,
+    );
+
     #[test]
     fn preserves_source_formatter_substitution_contract() {
-        let cases: [(&str, &[(&str, &str)], &str); 10] = [
+        let cases: [Case; 10] = [
             (
                 "Hello {name}; again {name}.",
                 &[("name", "Ada")],
