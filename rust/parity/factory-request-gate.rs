@@ -4,11 +4,11 @@
 //! (`@mastra/factory/dist/local-auth.js:8-27,37-56`). Factory auth responses
 //! come from its auth gate and per-route handlers (`@mastra/factory/dist/auth.js:657-684`);
 //! deployer CORS wraps routes before dispatch (`@mastra/deployer/dist/server/index.js:5141-5156`).
-//! Route methods come from Factory contracts; Hono dispatches by method and
+//! Route methods come from Factory contracts and direct route-module registrations; Hono dispatches by method and
 //! returns its default 404 on a miss (`@mastra/factory/dist/routes/contracts.js:1115-1231,1319-1358,1366-1472,1480-1706`;
 //! `hono/dist/hono-base.js:13-15,261-270`). Some route registrations opt out
-//! of auth; skill catalog and session-title use route-specific denials
-//! (`routes/skills.js:166-171`; `routes/source-control-sessions.js:130-136`).
+//! of auth; skill catalog, session reads, and session-title use route-specific denials
+//! (`routes/skills.js:166-171`; `routes/source-control-sessions.js:359-364,443-450,130-136`).
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -301,13 +301,16 @@ pub(super) fn response(request: &Request) -> Option<Response> {
 enum AuthMode {
     Standard,
     SkillCatalog,
-    SessionTitle,
+    AuthRequired,
 }
 
 fn auth_mode(path: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
-        "/web/user-sessions/{session_id}/title" => Some(AuthMode::SessionTitle),
+        // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:359-364,443-450.
+        "/web/factory/projects/{id}/sessions"
+        | "/web/user-sessions/{session_id}"
+        | "/web/user-sessions/{session_id}/title" => Some(AuthMode::AuthRequired),
         "/health"
         | "/web/config/features"
         | "/web/config/default-model"
@@ -432,7 +435,7 @@ fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
         AuthMode::SkillCatalog => {
             r#"{"error":"unauthorized","message":"Authentication required."}"#
         }
-        AuthMode::SessionTitle => r#"{"error":"unauthorized","reason":"auth_required"}"#,
+        AuthMode::AuthRequired => r#"{"error":"unauthorized","reason":"auth_required"}"#,
     };
     let mut response = (
         StatusCode::UNAUTHORIZED,

@@ -66,3 +66,7 @@
 {"name":"decision-retry-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/d1000000-0000-4000-8000-000000000001/retry","headers":{"Accept":"text/html"}}
 {"name":"automation-runs-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/b2000000-0000-4000-8000-000000000001/automation-runs","headers":{"Accept":"text/html"}}
 {"name":"attention-read-all-get-json-not-spa","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/attention/read-all","headers":{"Accept":"application/json"}}
+{"name":"project-sessions-post-method-miss","method":"POST","path":"/web/factory/projects/p/sessions"}
+{"name":"project-sessions-get-foreign-origin","method":"GET","path":"/web/factory/projects/p/sessions","headers":{"Origin":"https://foreign.example"}}
+{"name":"user-session-post-method-miss","method":"POST","path":"/web/user-sessions/s"}
+{"name":"user-session-get-foreign-origin","method":"GET","path":"/web/user-sessions/s","headers":{"Origin":"https://foreign.example"}}
