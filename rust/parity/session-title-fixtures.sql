@@ -17,9 +17,11 @@ DROP TRIGGER IF EXISTS parity_title_fail_session_update ON source_control_sessio
 DROP FUNCTION IF EXISTS parity_title_fail_session_update();
 DELETE FROM factory_run_bindings WHERE id BETWEEN
   '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000002';
+DELETE FROM mastra_messages WHERE thread_id LIKE 'parity-title-%';
 DELETE FROM mastra_threads WHERE id LIKE 'parity-title-%';
+DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.session.owner_transferred';
 DELETE FROM source_control_sessions WHERE id BETWEEN
-  '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000009';
+  '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000011';
 
 INSERT INTO source_control_sessions (
   id, session_id, project_repository_id, factory_project_id, org_id, user_id,
@@ -33,10 +35,12 @@ INSERT INTO source_control_sessions (
   ('76500000-0000-4000-8000-000000000006','parity-title-other-org','e1000000-0000-4000-8000-000000000012','a1000000-0000-4000-8000-000000000011','other-org','local','fixture/title-other-org','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
   ('76500000-0000-4000-8000-000000000007','parity-title-no-thread','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-no-thread','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
   ('76500000-0000-4000-8000-000000000008','parity-title-late-failure','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-late-failure','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
-  ('76500000-0000-4000-8000-000000000009','parity-title-trim','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-trim','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+  ('76500000-0000-4000-8000-000000000009','parity-title-trim','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','local','fixture/title-trim','main','Fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000010','parity-title-transfer','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','peer-user','fixture/title-transfer','main','Transfer fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+  ('76500000-0000-4000-8000-000000000011','parity-title-transfer-bare','e1000000-0000-4000-8000-000000000014','a1000000-0000-4000-8000-000000000012','local','peer-user','fixture/title-transfer-bare','main','Transfer bare fixture title','org','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
 
 UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
-WHERE id BETWEEN '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000009';
+WHERE id BETWEEN '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000011';
 
 -- The newest eligible stamped thread for main wins. The own thread, older stamp,
 -- unstamped peer, and newest wrong-resource stamp must not be changed.
@@ -55,7 +59,8 @@ INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "upd
   ('parity-title-late-failure','a1000000-0000-4000-8000-000000000012','Late failure before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z'),
   -- JavaScript Date sees these as a tie; the own thread entered the list first.
   ('parity-title-trim','a1000000-0000-4000-8000-000000000012','Trim before','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000100Z'),
-  ('parity-title-trim-stamp','a1000000-0000-4000-8000-000000000012','Same millisecond decoy','{"factorySessionId":"parity-title-trim"}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000600Z');
+  ('parity-title-trim-stamp','a1000000-0000-4000-8000-000000000012','Same millisecond decoy','{"factorySessionId":"parity-title-trim"}','2026-01-01T00:00:00Z','2026-01-01T00:00:05.000600Z'),
+  ('parity-title-transfer','a1000000-0000-4000-8000-000000000012','Transfer thread','{"factorySessionId":"parity-title-transfer"}','2026-01-01T00:00:00Z','2026-01-01T00:00:01Z');
 
 -- Shim columns default to the current clock when omitted on insert. Deliberately
 -- seed both mirrors with the same values so the oracle really exercises recency.

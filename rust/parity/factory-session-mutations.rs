@@ -76,13 +76,29 @@ async fn run_bound(
     .fetch_one(pool)
     .await
 }
+enum OwnerTransfer {
+    Transferred,
+    Conflict,
+    NeedsSignal,
+}
+
+/// source-control-sessions.js:94-110 (markOwnerChange) appends a "took ownership" signal to
+/// every session thread after a transfer. Native memory writes are not ported, so a transfer
+/// that would need one rolls back. SHARE mode conflicts with the ROW EXCLUSIVE lock every
+/// thread insert, update, and delete takes (create, clone, metadata edit, transfer), so it waits
+/// out in-flight thread writes and holds new ones until commit: no matching thread can appear
+/// between the check and the owner change.
 async fn transfer_owner(
     pool: &PgPool,
     integrations: &[&str],
     session: &Session,
     session_id: &str,
     expected_owner_id: &str,
-) -> Result<bool, sqlx::Error> {
+) -> Result<OwnerTransfer, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("LOCK TABLE mastra_threads IN SHARE MODE")
+        .execute(&mut *transaction)
+        .await?;
     let updated = sqlx::query_scalar::<_, bool>(
         "UPDATE source_control_sessions s SET user_id = $2, \
          updated_at = date_trunc('milliseconds', clock_timestamp()) \
@@ -98,15 +114,67 @@ async fn transfer_owner(
     .bind(&session.org_id)
     .bind(expected_owner_id)
     .bind(integrations)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .is_some();
+    if !updated {
+        transaction.rollback().await?;
+        return Ok(OwnerTransfer::Conflict);
+    }
+    if has_session_threads(&mut transaction, session_id).await? {
+        transaction.rollback().await?;
+        return Ok(OwnerTransfer::NeedsSignal);
+    }
+    transaction.commit().await?;
+    Ok(OwnerTransfer::Transferred)
+}
+
+struct OwnerTransferAudit {
+    org_id: String,
+    actor_id: String,
+    session_db_id: String,
+    session_title: Option<String>,
+    session_branch: String,
+    expected_owner_id: String,
+    new_owner_id: String,
+    factory_project_id: Option<String>,
+    project_repository_id: Option<String>,
+}
+
+async fn record_owner_transfer_audit(
+    pool: &PgPool,
+    audit: OwnerTransferAudit,
+) -> Result<(), sqlx::Error> {
+    let target_name = audit
+        .session_title
+        .as_deref()
+        .unwrap_or(&audit.session_branch);
+    let targets = json!([{"type": "session", "id": audit.session_db_id, "name": target_name}]);
+    let metadata = json!({"toOwnerId": audit.new_owner_id, "fromOwnerId": audit.expected_owner_id});
+    // The original passes no actor profile or request context for this event, so the store
+    // writes them as absent/empty (storage/domains/audit/base.js:163-177).
+    sqlx::query(
+        "INSERT INTO audit_events (id, org_id, actor_id, actor_type, action, targets, metadata, \
+         factory_project_id, project_repository_id, context, occurred_at) \
+         VALUES (gen_random_uuid(), $1, $2, 'human', 'factory.session.owner_transferred', $3, $4, \
+         $5, $6, '{}'::jsonb, date_trunc('milliseconds', statement_timestamp()))",
+    )
+    .bind(&audit.org_id)
+    .bind(&audit.actor_id)
+    .bind(targets)
+    .bind(metadata)
+    .bind(audit.factory_project_id.as_deref())
+    .bind(audit.project_repository_id.as_deref())
+    .execute(pool)
     .await?;
-    Ok(updated.unwrap_or(false))
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
     SessionRetirement,
     ThreadMovement,
+    OwnerSignal,
 }
 
 impl LiveDependencyBlocker {
@@ -114,6 +182,7 @@ impl LiveDependencyBlocker {
         match self {
             Self::SessionRetirement => "session_retirement",
             Self::ThreadMovement => "thread_movement",
+            Self::OwnerSignal => "owner_change_signal",
         }
     }
 }
@@ -342,56 +411,104 @@ pub(super) async fn owner(
                 StatusCode::CONFLICT,
             )
         }
-        Ok(false) => match transfer_owner(
-            &storage.pool,
-            integrations,
-            &session,
-            &session_id,
-            body.get("expectedOwnerId")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        )
-        .await
-        {
-            Ok(true) => match find_session(&storage.pool, integrations, &session_id).await {
-                Ok(Some(updated)) => native_json(
-                    StatusCode::OK,
-                    json!({"session": updated.value}),
-                    &parts.headers,
-                ),
-                Ok(None) => not_found(&parts.headers),
-                Err(error) => internal_error(
-                    &parts.headers,
-                    "Native session ownership result lookup failed",
-                    &error,
-                ),
-            },
-            Ok(false) => match find_session(&storage.pool, integrations, &session_id).await {
-                Ok(Some(current)) if current.user_id == LOCAL => {
-                    owner_session_response(&parts.headers, &current.value)
+        Ok(false) => {
+            match transfer_owner(
+                &storage.pool,
+                integrations,
+                &session,
+                &session_id,
+                body.get("expectedOwnerId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
+            .await
+            {
+                Ok(OwnerTransfer::Transferred) => {
+                    let expected_owner_id = body
+                        .get("expectedOwnerId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let session_id_str = session
+                        .value
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let session_title = session
+                        .value
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    let project_repo_id = session
+                        .value
+                        .get("projectRepositoryId")
+                        .and_then(Value::as_str)
+                        .map(String::from);
+                    if let Err(error) = record_owner_transfer_audit(
+                        &storage.pool,
+                        OwnerTransferAudit {
+                            org_id: session.org_id.clone(),
+                            actor_id: LOCAL.to_owned(),
+                            session_db_id: session_id_str,
+                            session_title,
+                            session_branch: session.branch.clone(),
+                            expected_owner_id,
+                            new_owner_id: LOCAL.to_owned(),
+                            factory_project_id: session.factory_project_id.clone(),
+                            project_repository_id: project_repo_id,
+                        },
+                    )
+                    .await
+                    {
+                        eprintln!("Native session ownership audit record failed: {error}");
+                    }
+                    match find_session(&storage.pool, integrations, &session_id).await {
+                        Ok(Some(updated)) => native_json(
+                            StatusCode::OK,
+                            json!({"session": updated.value}),
+                            &parts.headers,
+                        ),
+                        Ok(None) => not_found(&parts.headers),
+                        Err(error) => internal_error(
+                            &parts.headers,
+                            "Native session ownership result lookup failed",
+                            &error,
+                        ),
+                    }
                 }
-                Ok(Some(current)) => native_json(
-                    StatusCode::CONFLICT,
-                    json!({
-                        "error": "Someone else owns this session now",
-                        "reason": "stale_owner",
-                        "currentOwnerId": current.user_id
-                    }),
-                    &parts.headers,
-                ),
-                Ok(None) => not_found(&parts.headers),
+                Ok(OwnerTransfer::Conflict) => {
+                    match find_session(&storage.pool, integrations, &session_id).await {
+                        Ok(Some(current)) if current.user_id == LOCAL => {
+                            owner_session_response(&parts.headers, &current.value)
+                        }
+                        Ok(Some(current)) => native_json(
+                            StatusCode::CONFLICT,
+                            json!({
+                                "error": "Someone else owns this session now",
+                                "reason": "stale_owner",
+                                "currentOwnerId": current.user_id
+                            }),
+                            &parts.headers,
+                        ),
+                        Ok(None) => not_found(&parts.headers),
+                        Err(error) => internal_error(
+                            &parts.headers,
+                            "Native session ownership conflict lookup failed",
+                            &error,
+                        ),
+                    }
+                }
+                Ok(OwnerTransfer::NeedsSignal) => {
+                    unavailable(&parts.headers, LiveDependencyBlocker::OwnerSignal)
+                }
                 Err(error) => internal_error(
                     &parts.headers,
-                    "Native session ownership conflict lookup failed",
+                    "Native session ownership transfer failed",
                     &error,
                 ),
-            },
-            Err(error) => internal_error(
-                &parts.headers,
-                "Native session ownership transfer failed",
-                &error,
-            ),
-        },
+            }
+        }
         Err(error) => internal_error(
             &parts.headers,
             "Native session ownership lock lookup failed",
@@ -438,6 +555,21 @@ async fn visibility_preflight(
         ));
     }
     Ok(session)
+}
+
+/// Threads `listFactorySessionThreads` (session-threads.js:91-104) could return: the session's
+/// own thread, threads stamped with its id, and legacy threads keyed by it.
+async fn has_session_threads(
+    connection: &mut sqlx::PgConnection,
+    session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM mastra_threads t WHERE t.id = $1 OR t.\"resourceId\" = $1 \
+         OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1))",
+    )
+    .bind(session_id)
+    .fetch_one(connection)
+    .await
 }
 
 async fn has_movable_threads(

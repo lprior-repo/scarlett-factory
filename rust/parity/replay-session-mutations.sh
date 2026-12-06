@@ -38,6 +38,8 @@ make_inputs() {
   add owner-invalid-id POST "$base/parity-title-main/owner" '{"expectedOwnerId":"  "}'
   add owner-not-found POST "$base/parity-title-missing/owner" '{"expectedOwnerId":"peer-user"}'
   add owner-denied-run-bound POST "$base/parity-title-other-user/owner" '{"expectedOwnerId":"peer-user"}'
+  # A stale owner is answered before any transcript concern, and changes nothing.
+  add owner-stale-transfer POST "$base/parity-title-transfer/owner" '{"expectedOwnerId":"someone-else"}'
   add delete-foreign-user DELETE "$base/parity-title-other-user" ''
   add delete-foreign-org DELETE "$base/parity-title-other-org" ''
   add delete-missing DELETE "$base/parity-title-missing" ''
@@ -48,7 +50,16 @@ make_inputs() {
   add visibility-missing PUT "$base/parity-title-missing/visibility" '{"visibility":"private"}'
   add visibility-denied-run-bound PUT "$base/parity-title-main/visibility" '{"visibility":"private"}'
 }
+make_transfer_inputs() {
+  local out=$1 base=/web/user-sessions
+  : >"$out"
+  add() { jq -cn --arg name "$1" --arg path "$base/parity-title-$2/owner" --arg owner "$3" \
+    '{name:$name,method:"POST",path:$path,body:({expectedOwnerId:$owner}|tojson),headers:{"Content-Type":"application/json",accept:"application/json"}}' >>"$out"; }
+  add owner-transfer transfer peer-user
+  add owner-transfer-bare transfer-bare peer-user
+}
 make_inputs "$root/inputs.jsonl"
+make_transfer_inputs "$root/transfer-inputs.jsonl"
 load_fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-title-fixtures.sql"
@@ -62,6 +73,19 @@ SELECT to_jsonb(r) FROM factory_run_bindings r
 WHERE r.id BETWEEN '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000004' ORDER BY r.id;
 SQL
 }
+# Owner-transfer effects, without per-run ids and clocks.
+transfer_state() {
+  pg <<'SQL'
+SELECT 'session', s.session_id, s.user_id, s.visibility FROM source_control_sessions s
+WHERE s.session_id LIKE 'parity-title-transfer%' ORDER BY s.session_id;
+SELECT 'audit', a.org_id, a.actor_id, a.actor_type, a.action, a.targets, a.metadata,
+  a.factory_project_id, a.project_repository_id, a.context
+FROM audit_events a WHERE a.action = 'factory.session.owner_transferred' ORDER BY a.targets::text;
+SELECT 'message', m.thread_id, m."resourceId", m.role, m.type, m.content FROM mastra_messages m
+WHERE m.thread_id LIKE 'parity-title-transfer%' ORDER BY m.thread_id, m.content;
+SQL
+}
+normalize_session() { jq -S 'del(.session.updatedAt)'; }
 load_fixtures
 snapshot >"$root/before.tsv"
 PORT=4137 "$recorder" app record "$root" --name session-mutations --http --no-traps \
@@ -79,6 +103,7 @@ assert_case owner-invalid-json 400 '{"error":"Invalid JSON body"}'
 assert_case owner-invalid-id 400 '{"error":"Invalid expectedOwnerId"}'
 assert_case owner-not-found 404 '{"error":"Session not found"}'
 assert_case owner-denied-run-bound 409 '{"error":"Only user sessions can change owner"}'
+assert_case owner-stale-transfer 409 '{"error":"Someone else owns this session now","reason":"stale_owner","currentOwnerId":"peer-user"}'
 assert_case delete-foreign-user 404 '{"error":"Session not found"}'
 assert_case delete-foreign-org 404 '{"error":"Session not found"}'
 assert_case delete-missing 404 '{"error":"Session not found"}'
@@ -91,6 +116,22 @@ assert_case visibility-denied-run-bound 409 '{"error":"Only user sessions can ch
 wrapper="$root/native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
+native_port=4138
+wait_native() {
+  local _
+  for _ in $(seq 1 150); do
+    curl -fsS "http://127.0.0.1:$native_port/health" >/dev/null 2>&1 && return 0
+    kill -0 "$native_server" 2>/dev/null || { cat -- "$root/native-transfer.log" >&2; return 1; }
+    sleep 0.2
+  done
+  printf 'Native candidate never became healthy.\n' >&2
+  return 1
+}
+native_owner() {
+  curl -sS -o "$root/native-$1.body" -w '%{http_code}' -X POST \
+    -H 'Content-Type: application/json' -H 'accept: application/json' \
+    --data "{\"expectedOwnerId\":\"$3\"}" "http://127.0.0.1:$native_port/web/user-sessions/parity-title-$2/owner"
+}
 load_fixtures
 report="$root/replay.json"
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || { cat -- "$report"; exit 1; }
@@ -98,4 +139,42 @@ jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \
   '.passed == $count and .total == $count and .fallback.names == []' "$report" >/dev/null
 snapshot >"$root/native-after.tsv"
 cmp -- "$root/before.tsv" "$root/native-after.tsv"
-printf 'PASS: exact original/native-only responses for 13 user-session mutation validation, not-found, and ownership-denied requests; state unchanged. Replay directory: %s\n' "$root"
+# Successful transfers: the original runs them for real, so record on fresh fixtures.
+load_fixtures
+transfer_state >"$root/transfer-before.tsv"
+PORT=4137 "$recorder" app record "$root" --name session-transfer --http --no-traps \
+  --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
+  npm --prefix "$lab" run dev
+transfer_state >"$root/original-transfer-after.tsv"
+grep -Fxq "status = 200" "$http/owner-transfer-bare.toml"
+grep -Fxq "status = 200" "$http/owner-transfer.toml"
+jq -e '.session.userId == "local"' "$http/owner-transfer-bare.body" >/dev/null
+# The original audits each transfer and signals the threaded session (markOwnerChange).
+[[ $(grep -c '^audit|' "$root/original-transfer-after.tsv") == 2 ]]
+grep -q '^message|parity-title-transfer|' "$root/original-transfer-after.tsv"
+load_fixtures
+setsid env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes \
+  PORT=$native_port "$candidate" >"$root/native-transfer.log" 2>&1 &
+native_server=$!
+trap 'kill -TERM -- "-$native_server" 2>/dev/null || true' EXIT
+wait_native
+signal_status=$(native_owner transfer transfer peer-user)
+bare_status=$(native_owner transfer-bare transfer-bare peer-user)
+kill -TERM -- "-$native_server" 2>/dev/null || true
+wait "$native_server" 2>/dev/null || true
+trap - EXIT
+transfer_state >"$root/native-transfer-after.tsv"
+[[ $bare_status == 200 ]]
+cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_session <"$root/native-transfer-bare.body")
+# Native transcript signals are not ported: the threaded session must be refused untouched.
+[[ $signal_status == 501 ]]
+[[ $(<"$root/native-transfer.body") == '{"error":"native_route_unavailable","blocker":"owner_change_signal"}' ]]
+# Expected native end state: the bare transfer exactly as the original left it, the
+# threaded session exactly as before.
+{
+  grep '^session|parity-title-transfer-bare|' "$root/original-transfer-after.tsv"
+  grep '^session|parity-title-transfer|' "$root/transfer-before.tsv"
+  grep '^audit|' "$root/original-transfer-after.tsv" | grep -F '"Transfer bare fixture title"'
+} | sort >"$root/native-transfer-expected.tsv"
+sort "$root/native-transfer-after.tsv" | diff -u "$root/native-transfer-expected.tsv" -
+printf 'PASS: exact original/native-only responses for 14 user-session mutation validation, not-found, ownership-denied, and stale-owner requests (state unchanged); owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
