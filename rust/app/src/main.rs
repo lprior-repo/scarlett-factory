@@ -11,6 +11,8 @@ mod units;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
+#[path = "../../parity/factory-pg-mastra-schemas.rs"]
+mod mastra_schemas;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -198,6 +200,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     eprintln!("public schema startup: {schema_outcome:?}");
+    let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
+    eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
         let migrated: bool =

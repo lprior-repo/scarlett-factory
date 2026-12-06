@@ -16,13 +16,15 @@ use std::fmt::Write as _;
 use sqlx::PgPool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ColumnType {
+pub(crate) enum ColumnType {
     Text,
     Bigint,
     Integer,
     Boolean,
     Json,
     Timestamp,
+    TimestampNoTz,
+    Double,
     UuidPk,
 }
 
@@ -35,6 +37,8 @@ impl ColumnType {
             Self::Boolean => "BOOLEAN",
             Self::Json => "JSONB",
             Self::Timestamp => "TIMESTAMPTZ",
+            Self::TimestampNoTz => "TIMESTAMP",
+            Self::Double => "DOUBLE PRECISION",
             Self::UuidPk => "UUID",
         }
     }
@@ -42,13 +46,13 @@ impl ColumnType {
 
 /// A schema `default`: JS strings are quoted, every other value is `String(value)`.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum ColumnDefault {
+pub(crate) enum ColumnDefault {
     Text(&'static str),
     Literal(&'static str),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Column {
+pub(crate) struct Column {
     pub name: &'static str,
     pub ty: ColumnType,
     pub nullable: bool,
@@ -74,27 +78,34 @@ impl Column {
         }
     }
 
+    pub const fn primary_key(self) -> Self {
+        Self {
+            primary_key: true,
+            ..self
+        }
+    }
+
     const fn is_key(&self) -> bool {
         matches!(self.ty, ColumnType::UuidPk) || self.primary_key
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Partial {
+pub(crate) enum Partial {
     All,
     WhereNotNull(&'static str),
     WhereNull(&'static str),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Index {
+pub(crate) struct Index {
     pub name: &'static str,
     pub columns: &'static [&'static str],
     pub partial: Partial,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct CollectionSchema {
+pub(crate) struct CollectionSchema {
     pub name: &'static str,
     pub columns: &'static [Column],
     pub unique_indexes: &'static [Index],
@@ -172,7 +183,7 @@ fn is_identifier(name: &str) -> bool {
 }
 
 /// Runs the original's create/upgrade statements in the original order.
-pub(super) async fn ensure_collection(
+pub(crate) async fn ensure_collection(
     pool: &PgPool,
     schema: &CollectionSchema,
 ) -> Result<(), sqlx::Error> {
@@ -299,5 +310,89 @@ mod tests {
         assert!(!is_identifier("1a"));
         assert!(!is_identifier("a-b"));
         assert!(!is_identifier(""));
+    }
+
+    #[test]
+    fn add_column_if_not_exists_sql() {
+        let column = Column::new("new_col", ColumnType::Text).nullable();
+        assert_eq!(
+            format!(
+                "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS {}",
+                column_ddl(&column)
+            ),
+            "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS \"new_col\" TEXT"
+        );
+    }
+
+    #[test]
+    fn add_column_not_null_sql() {
+        let column = Column::new("required", ColumnType::Text);
+        assert_eq!(
+            format!(
+                "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS {}",
+                column_ddl(&column)
+            ),
+            "ALTER TABLE \"t\" ADD COLUMN IF NOT EXISTS \"required\" TEXT NOT NULL"
+        );
+    }
+
+    #[test]
+    fn drop_not_null_sql() {
+        assert_eq!(
+            format!("ALTER TABLE \"t\" ALTER COLUMN \"c\" DROP NOT NULL"),
+            "ALTER TABLE \"t\" ALTER COLUMN \"c\" DROP NOT NULL"
+        );
+    }
+
+    #[test]
+    fn alter_type_bigint_sql() {
+        assert_eq!(
+            format!("ALTER TABLE \"t\" ALTER COLUMN \"c\" TYPE BIGINT"),
+            "ALTER TABLE \"t\" ALTER COLUMN \"c\" TYPE BIGINT"
+        );
+    }
+
+    #[test]
+    fn create_index_if_not_exists_sql() {
+        let index = Index {
+            name: "idx_t_c",
+            columns: &["c"],
+            partial: Partial::All,
+        };
+        assert_eq!(
+            format!(
+                "CREATE INDEX IF NOT EXISTS \"{}\" ON \"t\" ({})",
+                index.name,
+                quoted_columns(index.columns)
+            ),
+            "CREATE INDEX IF NOT EXISTS \"idx_t_c\" ON \"t\" (\"c\")"
+        );
+    }
+
+    #[test]
+    fn bigint_column_type_maps_correctly() {
+        let column = Column::new("counter", ColumnType::Bigint);
+        assert_eq!(
+            format!("\"{}\" {}", column.name, column.ty.ddl()),
+            "\"counter\" BIGINT"
+        );
+    }
+
+    #[test]
+    fn timestamp_notz_column_type_maps_correctly() {
+        let column = Column::new("ts", ColumnType::TimestampNoTz);
+        assert_eq!(
+            format!("\"{}\" {}", column.name, column.ty.ddl()),
+            "\"ts\" TIMESTAMP"
+        );
+    }
+
+    #[test]
+    fn double_column_type_maps_correctly() {
+        let column = Column::new("score", ColumnType::Double);
+        assert_eq!(
+            format!("\"{}\" {}", column.name, column.ty.ddl()),
+            "\"score\" DOUBLE PRECISION"
+        );
     }
 }

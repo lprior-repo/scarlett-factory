@@ -233,7 +233,7 @@ mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
-mod factory_pg_collection;
+pub(crate) mod factory_pg_collection;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]

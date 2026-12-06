@@ -3,6 +3,9 @@ use std::error::Error;
 use sqlx::{Connection, PgConnection};
 
 use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
+use crate::units::factory_pg_collection::{
+    CollectionSchema, Column, ColumnType, ensure_collection,
+};
 
 #[test]
 fn statement_count_and_tables_match_the_pinned_manifest() {
@@ -53,11 +56,11 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
 
     assert_eq!(
         ensure_public_schema(&mut connection).await?,
-        StartupSchemaOutcome::Created
+        StartupSchemaOutcome::Created { altered: 0 }
     );
     assert_eq!(
         ensure_public_schema(&mut connection).await?,
-        StartupSchemaOutcome::AlreadyPresent
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
     );
 
     let actual: Vec<String> = sqlx::query_scalar(
@@ -123,7 +126,10 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
     // Apply the full schema - should complete without errors
     let outcome = ensure_public_schema(&mut connection).await?;
     match &outcome {
-        StartupSchemaOutcome::Completed { missing } => {
+        StartupSchemaOutcome::Completed {
+            missing,
+            altered: _,
+        } => {
             eprintln!("Completed with {} missing tables created", missing);
         }
         other => {
@@ -158,7 +164,119 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
 
     // Second boot should return AlreadyPresent
     let outcome2 = ensure_public_schema(&mut connection).await?;
-    assert_eq!(outcome2, StartupSchemaOutcome::AlreadyPresent);
+    assert_eq!(
+        outcome2,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_RECONCILE_DB=yes for reconciliation integration test"]
+async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>> {
+    if std::env::var("SCARLETT_PARITY_RECONCILE_DB").as_deref() != Ok("yes") {
+        eprintln!("ignored: set SCARLETT_PARITY_RECONCILE_DB=yes to opt in");
+        return Ok(());
+    }
+
+    // Create a disposable database for this test.
+    let database_url = std::env::var("RECONCILE_DATABASE_URL").unwrap_or_else(|_| {
+        "postgres://postgres:postgres@127.0.0.1:54361/reconcile_test".to_string()
+    });
+    let pool = sqlx::postgres::PgPool::connect(&database_url).await?;
+
+    // Clean up any previous test state.
+    sqlx::query("DROP TABLE IF EXISTS mastra_reconcile_test CASCADE")
+        .execute(&pool)
+        .await?;
+
+    // Pre-create a mastra table with legacy schema:
+    // - missing column "added_later"
+    // - extra column "legacy_col" with NOT NULL constraint
+    // - integer column "counter" that should be widened to bigint
+    sqlx::query(
+        "CREATE TABLE mastra_reconcile_test (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            legacy_col TEXT NOT NULL DEFAULT '',
+            counter INTEGER NOT NULL DEFAULT 0
+        )",
+    )
+    .execute(&pool)
+    .await?;
+
+    // Insert a row to verify data preservation.
+    sqlx::query("INSERT INTO mastra_reconcile_test (id, status, legacy_col, counter) VALUES ('1', 'active', 'legacy', 42)")
+        .execute(&pool)
+        .await?;
+
+    // Define the expected schema (with the missing column).
+    static TEST_COLUMNS: &[Column] = &[
+        Column::new("id", ColumnType::Text).primary_key(),
+        Column::new("status", ColumnType::Text),
+        Column::new("added_later", ColumnType::Text).nullable(),
+        Column::new("counter", ColumnType::Bigint),
+    ];
+    let expected_schema = CollectionSchema {
+        name: "mastra_reconcile_test",
+        columns: TEST_COLUMNS,
+        unique_indexes: &[],
+        indexes: &[],
+    };
+
+    // Run reconciliation.
+    ensure_collection(&pool, &expected_schema).await?;
+
+    // Verify the table now has the expected columns.
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' ORDER BY ordinal_position",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert!(
+        columns.contains(&"added_later".to_string()),
+        "added_later column should exist"
+    );
+    assert!(
+        columns.contains(&"counter".to_string()),
+        "counter column should exist"
+    );
+
+    // Verify the legacy column was relaxed (no longer NOT NULL).
+    let legacy_nullable: String = sqlx::query_scalar(
+        "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'legacy_col'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        legacy_nullable, "YES",
+        "legacy_col should be nullable after reconciliation"
+    );
+
+    // Verify the counter column was widened to bigint.
+    let counter_type: String = sqlx::query_scalar(
+        "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'counter'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        counter_type, "bigint",
+        "counter should be widened to bigint"
+    );
+
+    // Verify data was preserved.
+    let row: (String, String) =
+        sqlx::query_as("SELECT id, status FROM mastra_reconcile_test WHERE id = '1'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(row.0, "1");
+    assert_eq!(row.1, "active");
+
+    // Cleanup.
+    sqlx::query("DROP TABLE mastra_reconcile_test CASCADE")
+        .execute(&pool)
+        .await?;
 
     Ok(())
 }

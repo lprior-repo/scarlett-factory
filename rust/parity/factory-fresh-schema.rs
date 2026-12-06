@@ -3,6 +3,11 @@
 //!
 //! This module does not seed rows or run upgrade migrations. Fresh-create DDL is embedded in
 //! `whole-schema-*.sql`; all statements are executed independently, in dependency order.
+//!
+//! After creating missing tables, the reconciler upgrades every existing `mastra_*`
+//! table to the pinned column set: missing columns are added, legacy extra NOT NULL
+//! columns are relaxed, and integer columns are widened to bigint when expected.
+//! Non-mastra tables are not reconciled.
 
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
@@ -20,9 +25,9 @@ pub enum StartupSchemaError {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum StartupSchemaOutcome {
-    Created,
-    AlreadyPresent,
-    Completed { missing: usize },
+    Created { altered: usize },
+    AlreadyPresent { altered: usize },
+    Completed { missing: usize, altered: usize },
 }
 
 /// Creates missing tables, indexes, and constraints idempotently on a partial
@@ -60,20 +65,48 @@ pub async fn ensure_public_schema(
         });
     }
 
-    let outcome = if expected.is_empty() || missing.len() == expected.len() {
+    // Create any missing tables idempotently first.
+    if expected.is_empty() || missing.len() == expected.len() {
         apply(&mut transaction, &statements).await?;
-        StartupSchemaOutcome::Created
+        transaction.commit().await?;
+        Ok(StartupSchemaOutcome::Created { altered: 0 })
     } else if missing.is_empty() {
-        StartupSchemaOutcome::AlreadyPresent
+        transaction.commit().await?;
+        Ok(StartupSchemaOutcome::AlreadyPresent { altered: 0 })
     } else {
         let missing_count = missing.len();
         apply(&mut transaction, &statements).await?;
-        StartupSchemaOutcome::Completed {
+        transaction.commit().await?;
+        Ok(StartupSchemaOutcome::Completed {
             missing: missing_count,
+            altered: 0,
+        })
+    }
+}
+
+/// Reconciles existing mastra tables to the expected column set.
+pub async fn reconcile_mastra_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
+    let schemas = mastra_schemas::all_mastra_schemas();
+    let mut altered = 0;
+    for schema in schemas {
+        let before = table_column_names(pool, schema.name).await?;
+        pg_collection::ensure_collection(pool, &schema).await?;
+        let after = table_column_names(pool, schema.name).await?;
+        if before != after {
+            altered += 1;
         }
-    };
-    transaction.commit().await?;
-    Ok(outcome)
+    }
+    Ok(altered)
+}
+
+/// Returns the set of column names currently on `table`.
+async fn table_column_names(pool: &sqlx::PgPool, table: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
+    )
+    .bind(table)
+    .fetch_all(pool)
+    .await
 }
 
 /// Executes all fresh-schema DDL inside the caller's transaction.
@@ -89,6 +122,8 @@ async fn apply(
 
 #[path = "factory-fresh-schema/sources.rs"]
 mod sources;
+
+use crate::{mastra_schemas, units::factory_pg_collection as pg_collection};
 
 /// Number of independent DDL statements in the pinned composition.
 pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
