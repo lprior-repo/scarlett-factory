@@ -218,6 +218,8 @@ mod factory_session_cards;
 mod factory_session_model_context;
 #[path = "factory-session-model-policy.rs"]
 mod factory_session_model_policy;
+#[path = "factory-session-mutations.rs"]
+mod factory_session_mutations;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-reads-project.rs"]
