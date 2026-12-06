@@ -14,11 +14,18 @@ public_dir=$(realpath -e -- "$4")
 [[ -x $recorder ]] || { printf 'Rust Anything CLI is not executable: %s\n' "$recorder" >&2; exit 2; }
 [[ -x $candidate ]] || { printf 'Candidate is not executable: %s\n' "$candidate" >&2; exit 2; }
 [[ -f $public_dir/index.html ]] || { printf 'Dioxus public index.html is missing: %s\n' "$public_dir" >&2; exit 2; }
-for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid npm; do
+for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
 
-node_bin=$(dirname -- "$recorder")
+node_path=$(realpath -e -- "$(command -v node)")
+node_version=$("$node_path" -p 'process.versions.node')
+IFS=. read -r node_major node_minor _ <<<"$node_version"
+if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
+  printf 'The shipped lab requires Node >=22.19.0; found %s\n' "$node_version" >&2
+  exit 2
+fi
+node_bin=$(dirname -- "$node_path")
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
