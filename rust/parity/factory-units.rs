@@ -1,6 +1,7 @@
 //! Native HTTP handlers and shared boundary for disposable Factory replays.
-
 #![forbid(unsafe_code)]
+#[path = "factory-mastra-api-auth.rs"]
+mod factory_mastra_api_auth;
 
 #[path = "factory-attention-bulk.rs"]
 mod factory_attention_bulk;
@@ -106,6 +107,8 @@ mod factory_intake_dry_sample;
 mod factory_intake_history;
 #[path = "factory-intake-history-routes.rs"]
 mod factory_intake_history_routes;
+#[path = "factory-intake-mutation-route.rs"]
+mod factory_intake_mutation_route;
 #[path = "factory-intake-order-compare.rs"]
 mod factory_intake_order_compare;
 #[path = "factory-intake-order-input.rs"]
@@ -152,10 +155,24 @@ mod factory_js_text;
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
+#[path = "factory-mastra-api-builder.rs"]
+mod factory_mastra_api_builder;
+#[path = "factory-mastra-api-datasets.rs"]
+mod factory_mastra_api_datasets;
+#[path = "factory-mastra-api-mcp.rs"]
+mod factory_mastra_api_mcp;
+#[path = "factory-mastra-api-observability.rs"]
+mod factory_mastra_api_observability;
+#[path = "factory-mastra-api-schedules.rs"]
+mod factory_mastra_api_schedules;
+#[path = "factory-mastra-api-scores.rs"]
+mod factory_mastra_api_scores;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
 #[path = "factory-mastra-api-workflows.rs"]
 mod factory_mastra_api_workflows;
+#[path = "factory-mastra-api-workspaces.rs"]
+mod factory_mastra_api_workspaces;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]

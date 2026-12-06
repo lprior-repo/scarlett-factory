@@ -10,8 +10,53 @@ run_inner() {
   }
   trap cleanup EXIT
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  psql() {
+    command psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity "$@"
+  }
+  seed_provider_and_thread() {
+    local status
+    status=$(curl -sS --max-time 10 -X PUT -H 'Content-Type: application/json' \
+      --data-binary '{"key":"parity-session-model-fake-key"}' \
+      -o "$LAB/credential-seed.body" -w '%{http_code}' \
+      http://127.0.0.1:4127/web/config/providers/openai/key)
+    [[ $status == 200 ]] || { cat "$LAB/credential-seed.body" >&2; printf 'Credential seed returned HTTP %s\n' "$status" >&2; return 1; }
+    psql -v ON_ERROR_STOP=1 -c "
+      INSERT INTO mastra_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\")
+      VALUES ('thread', 'local', 'Session model oracle fixture', '{\"preserve\":\"before\"}',
+              '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00')
+      ON CONFLICT (id) DO UPDATE SET metadata = EXCLUDED.metadata"
+    pg_dump -h 127.0.0.1 -p 54339 -U factory --no-owner --no-privileges \
+      --format=custom --table=public.model_provider_credentials --table=public.mastra_threads \
+      scarlett_rust_parity >"$LAB/seed.dump"
+  }
+  snapshot_rows() {
+    local output=$1 table exists rows
+    : >"$output"
+    for table in model_provider_credentials mastra_threads user_default_models; do
+      exists=$(psql -Atc "SELECT to_regclass('public.$table') IS NOT NULL")
+      case $table in
+        model_provider_credentials)
+          rows='[]'
+          [[ $exists != t ]] || rows=$(psql -Atc "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'org_id', org_id, 'user_id', user_id, 'provider', provider, 'type', type, 'data', data, 'refresh_failed_at', refresh_failed_at) ORDER BY id), '[]'::jsonb) FROM model_provider_credentials")
+          ;;
+        mastra_threads)
+          rows='[]'
+          [[ $exists != t ]] || rows=$(psql -Atc "SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'resourceId', \"resourceId\", 'title', title, 'metadata', metadata) ORDER BY id), '[]'::jsonb) FROM mastra_threads")
+          ;;
+        user_default_models)
+          rows='[]'
+          [[ $exists != t ]] || rows=$(psql -Atc "SELECT COALESCE(jsonb_agg(jsonb_build_object('org_id', org_id, 'user_id', user_id, 'model_id', model_id, 'thinking_level', thinking_level, 'model_packs', model_packs, 'default_model_pack_id', default_model_pack_id) ORDER BY org_id, user_id), '[]'::jsonb) FROM user_default_models")
+          ;;
+      esac
+      jq -nc --arg table "$table" --argjson rows "$rows" '{table:$table,rows:$rows}' >>"$output"
+    done
+  }
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+    if [[ $kind == native && -f $LAB/seed.dump ]]; then
+      pg_restore -h 127.0.0.1 -p 54339 -U factory --no-owner --no-privileges \
+        --dbname=scarlett_rust_parity "$LAB/seed.dump"
+    fi
     if [[ $kind == original ]]; then
       setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
@@ -59,11 +104,17 @@ run_inner() {
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
+    if [[ $kind == original ]]; then seed_provider_and_thread; fi
     replay >"$LAB/$kind.jsonl"
+    snapshot_rows "$LAB/$kind.rows.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
     printf 'Native session model HTTP diverged from the shipped original\n' >&2
+    return 1
+  fi
+  if ! diff -u <(jq -cS . "$LAB/original.rows.jsonl") <(jq -cS . "$LAB/native.rows.jsonl"); then
+    printf 'Native session model database rows diverged from the shipped original\n' >&2
     return 1
   fi
   cat "$LAB/original.jsonl"
@@ -81,7 +132,7 @@ else
   for file in "$APP"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
   done
-  for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql pg_dump pg_restore curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-session-model.XXXXXX")

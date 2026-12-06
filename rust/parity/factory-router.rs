@@ -524,6 +524,22 @@ async fn intake_or_original(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    let intake_mutation = matches!(
+        (request.method().as_str(), request.uri().path()),
+        ("PUT", "/web/intake/config")
+            | ("PUT", "/web/intake/bindings")
+            | ("DELETE", "/web/intake/bindings")
+    );
+    if intake_mutation && local_auth_host(&request) && !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
+    }
+    if intake_mutation && local_mutation_request(&request) {
+        return factory_intake_mutation_route::handle(&storage, request).await;
+    }
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
@@ -669,7 +685,79 @@ pub fn router(
             "/api/workflows/{*path}",
             any(factory_mastra_api_workflows::handle),
         )
+        .route(
+            "/api/auth/capabilities",
+            any(factory_mastra_api_auth::capabilities),
+        )
+        .route("/api/auth/me", any(factory_mastra_api_auth::current_user))
+        .route(
+            "/api/channels/platforms",
+            any(factory_mastra_api_auth::platforms),
+        )
+        .route(
+            "/api/channels/{platform}/installations",
+            any(factory_mastra_api_auth::installations),
+        )
+        .route(
+            "/api/system/api-schema",
+            any(factory_mastra_api_schedules::handle),
+        )
+        .route(
+            "/api/system/packages",
+            any(factory_mastra_api_schedules::handle),
+        )
+        .route("/api/mcp/v0/servers", any(factory_mastra_api_mcp::handle))
+        .route(
+            "/api/mcp/v0/servers/{id}",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/.well-known/{agent_id}/agent-card.json",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/workspaces",
+            any(factory_mastra_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}",
+            any(factory_mastra_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}/{*rest}",
+            any(factory_mastra_api_workspaces::handle),
+        )
         .route("/health", any(health_or_original))
+        .route(
+            "/api/observability/{*path}",
+            any(factory_mastra_api_observability::handle),
+        )
+        .route("/api/logs", any(factory_mastra_api_observability::handle))
+        .route(
+            "/api/logs/transports",
+            any(factory_mastra_api_observability::handle),
+        )
+        .route(
+            "/api/logs/{run_id}",
+            any(factory_mastra_api_observability::handle),
+        )
+        .route("/api/datasets", any(factory_mastra_api_datasets::handle))
+        .route(
+            "/api/datasets/{dataset_id}",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/items",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/items/{item_id}",
+            any(factory_mastra_api_datasets::handle),
+        )
         .route("/web/fs/list", any(factory_workspace_fs::handle))
         .route("/web/artifacts/list", any(factory_workspace_fs::handle))
         .route(
@@ -827,6 +915,26 @@ pub fn router(
             any(run_queue_or_original),
         )
         .route(
+            "/api/scores/scorers",
+            any(factory_mastra_api_scores::handle),
+        )
+        .route(
+            "/api/scores/scorers/{scorer_id}",
+            any(factory_mastra_api_scores::handle),
+        )
+        .route(
+            "/api/scores/run/{run_id}",
+            any(factory_mastra_api_scores::handle),
+        )
+        .route(
+            "/api/scores/scorer/{scorer_id}",
+            any(factory_mastra_api_scores::handle),
+        )
+        .route(
+            "/api/scores/entity/{entity_type}/{entity_id}",
+            any(factory_mastra_api_scores::handle),
+        )
+        .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),
         )
@@ -938,6 +1046,110 @@ pub fn router(
         .route(
             "/api/vector/{vector_name}/indexes/{index_name}",
             any(factory_mastra_api_vector::describe),
+        )
+        .route(
+            "/api/agent-builder",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/runs",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/runs/{run_id}",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/create-run",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/stream",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/stream-legacy",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/start-async",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/start",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/observe",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/observe-stream-legacy",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-async",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-no-wait",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/resume-stream",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/agent-builder/{action_id}/runs/{run_id}/cancel",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/settings",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/workflow-builder/settings",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/workflow-builder/stream",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/models/available",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/infrastructure",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/search",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/popular",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/preview",
+            any(factory_mastra_api_builder::handle),
+        )
+        .route(
+            "/api/editor/builder/registries/{registry_id}/install",
+            any(factory_mastra_api_builder::handle),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),

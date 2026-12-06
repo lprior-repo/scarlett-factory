@@ -1,0 +1,13 @@
+{"name":"datasets-empty-list","method":"GET","path":"/api/datasets"}
+{"name":"datasets-create","method":"POST","path":"/api/datasets","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"oracle-dataset\",\"description\":\"dataset parity\",\"inputSchema\":{\"type\":\"object\"},\"groundTruthSchema\":{\"type\":\"object\"},\"requestContextSchema\":{\"type\":\"object\"}}"}
+{"name":"datasets-get-created","method":"GET","path":"/api/datasets/@datasetId"}
+{"name":"datasets-patch","method":"PATCH","path":"/api/datasets/@datasetId","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"oracle-dataset-updated\",\"metadata\":{\"source\":\"parity\"}}"}
+{"name":"datasets-list-after-patch","method":"GET","path":"/api/datasets"}
+{"name":"datasets-items-empty","method":"GET","path":"/api/datasets/@datasetId/items"}
+{"name":"datasets-add-item","method":"POST","path":"/api/datasets/@datasetId/items","headers":{"Content-Type":"application/json"},"body":"{\"externalId\":\"item-one\",\"input\":{\"prompt\":\"hello\"},\"groundTruth\":{\"answer\":\"hi\"}}"}
+{"name":"datasets-items-after-add","method":"GET","path":"/api/datasets/@datasetId/items"}
+{"name":"datasets-get-item","method":"GET","path":"/api/datasets/@datasetId/items/@itemId"}
+{"name":"datasets-delete-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@itemId"}
+{"name":"datasets-items-after-delete","method":"GET","path":"/api/datasets/@datasetId/items"}
+{"name":"datasets-delete","method":"DELETE","path":"/api/datasets/@datasetId"}
+{"name":"datasets-get-deleted","method":"GET","path":"/api/datasets/@datasetId"}

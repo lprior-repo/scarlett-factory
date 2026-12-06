@@ -1,0 +1,2 @@
+{"name":"system-api-schema","method":"GET","path":"/api/system/api-schema"}
+{"name":"system-packages","method":"GET","path":"/api/system/packages"}

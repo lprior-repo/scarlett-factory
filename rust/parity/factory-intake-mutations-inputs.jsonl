@@ -1,0 +1,16 @@
+{"name":"config-invalid-json","method":"PUT","path":"/web/intake/config","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"config-invalid-shape","method":"PUT","path":"/web/intake/config","headers":{"Content-Type":"application/json"},"body":"{\"ghost\":{\"enabled\":true,\"sourceIds\":[\"s\"]}}"}
+{"name":"config-invalid-linear-map","method":"PUT","path":"/web/intake/config","headers":{"Content-Type":"application/json"},"body":"{\"linear\":{\"enabled\":false,\"sourceIds\":null,\"repositoryByLinearProject\":{\"p\":\"  \"}}}"}
+{"name":"config-update","method":"PUT","path":"/web/intake/config","headers":{"Content-Type":"application/json"},"body":"{\"gitlab\":{\"enabled\":true,\"sourceIds\":[\"repo-a\"]}}"}
+{"name":"config-followup-get","method":"GET","path":"/web/intake/config"}
+{"name":"binding-invalid-json","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"binding-invalid-integration","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{\"integrationId\":\"ghost\",\"sourceId\":\"s\",\"factoryProjectId\":\"00000000-0000-4000-8000-000000000001\"}"}
+{"name":"binding-invalid-labels","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{\"integrationId\":\"gitlab\",\"sourceId\":\"repo-a\",\"factoryProjectId\":\"00000000-0000-4000-8000-000000000099\",\"labels\":[\"label with spaces\"]}"}
+{"name":"binding-labels-unsupported","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{\"integrationId\":\"gitlab\",\"sourceId\":\"repo-a\",\"factoryProjectId\":\"00000000-0000-4000-8000-000000000099\",\"labels\":[\"label-a\"]}"}
+{"name":"binding-unknown-project","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{\"integrationId\":\"gitlab\",\"sourceId\":\"repo-missing\",\"factoryProjectId\":\"00000000-0000-4000-8000-000000000001\"}"}
+{"name":"binding-set","method":"PUT","path":"/web/intake/bindings","headers":{"Content-Type":"application/json"},"body":"{\"integrationId\":\"gitlab\",\"sourceId\":\"repo-a\",\"factoryProjectId\":\"00000000-0000-4000-8000-000000000099\"}"}
+{"name":"binding-after-set-get","method":"GET","path":"/web/intake/bindings"}
+{"name":"binding-delete","method":"DELETE","path":"/web/intake/bindings?integrationId=gitlab&sourceId=repo-a&factoryProjectId=00000000-0000-4000-8000-000000000099"}
+{"name":"binding-after-delete-get","method":"GET","path":"/web/intake/bindings"}
+{"name":"binding-delete-invalid","method":"DELETE","path":"/web/intake/bindings?integrationId=ghost&sourceId=s&factoryProjectId=00000000-0000-4000-8000-000000000001"}
+{"name":"foreign-origin-config","method":"PUT","path":"/web/intake/config","headers":{"Origin":"https://untrusted.invalid","Content-Type":"application/json"},"body":"{}"}

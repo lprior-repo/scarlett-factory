@@ -1,0 +1,11 @@
+{"name":"scorers-list","method":"GET","path":"/api/scores/scorers"}
+{"name":"scorer-detail-missing","method":"GET","path":"/api/scores/scorers/not-registered"}
+{"name":"scores-run-empty","method":"GET","path":"/api/scores/run/no-such-run"}
+{"name":"scores-run-empty-page","method":"GET","path":"/api/scores/run/run-alpha?page=0&perPage=2"}
+{"name":"scores-run-empty-next-page","method":"GET","path":"/api/scores/run/run-alpha?page=1&perPage=2"}
+{"name":"scores-scorer-empty-page","method":"GET","path":"/api/scores/scorer/scorer-alpha?page=0&perPage=2&entityType=CUSTOM"}
+{"name":"scores-entity-empty-page","method":"GET","path":"/api/scores/entity/CUSTOM/agent-alpha?page=0&perPage=1"}
+{"name":"scores-entity-missing","method":"GET","path":"/api/scores/entity/CUSTOM/not-found"}
+{"name":"scores-malformed-page","method":"GET","path":"/api/scores/run/run-alpha?page=bad"}
+{"name":"scores-negative-page","method":"GET","path":"/api/scores/run/run-alpha?page=-1"}
+{"name":"scores-foreign-origin","method":"GET","path":"/api/scores/scorers","headers":{"Origin":"https://example.com"}}

@@ -60,8 +60,8 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
         Ok("github,gitlab") => Ok(&["github", "gitlab"]),
         Ok("github") => Ok(&["github"]),
-        Ok("gitlab") => Ok(&["gitlab"]),
-        Err(std::env::VarError::NotPresent) => Ok(&[]),
+        Ok("gitlab") => Ok(&["github", "gitlab"]),
+        Err(std::env::VarError::NotPresent) => Ok(&["github"]),
         _ => Err("unknown disposable source-control fixture configuration".into()),
     }
 }

@@ -1,0 +1,7 @@
+{"name":"auth-capabilities-local","method":"GET","path":"/api/auth/capabilities"}
+{"name":"auth-me-local","method":"GET","path":"/api/auth/me"}
+{"name":"channels-platforms-local","method":"GET","path":"/api/channels/platforms"}
+{"name":"auth-capabilities-origin-local","method":"GET","path":"/api/auth/capabilities","headers":{"Origin":"http://localhost:5173"}}
+{"name":"auth-me-foreign-origin","method":"GET","path":"/api/auth/me","headers":{"Origin":"https://example.invalid"}}
+{"name":"channels-platforms-foreign-origin","method":"GET","path":"/api/channels/platforms","headers":{"Origin":"https://example.invalid"}}
+{"name":"channels-installations-unknown","method":"GET","path":"/api/channels/slack/installations"}
