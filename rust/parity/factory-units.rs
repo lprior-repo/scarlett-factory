@@ -251,6 +251,10 @@ mod factory_skill_write_validation;
 mod factory_skill_yaml;
 #[path = "factory-source-control-reads.rs"]
 mod factory_source_control_reads;
+#[path = "factory-source-control-settings-write.rs"]
+mod factory_source_control_settings_write;
+#[path = "factory-source-control-settings-write-route.rs"]
+mod factory_source_control_settings_write_route;
 #[path = "factory-stage-message.rs"]
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]

@@ -139,6 +139,21 @@ async fn source_control_settings_or_original(
     }
 }
 
+async fn source_control_settings_write_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::POST || !local_mutation_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(repository_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
+}
+
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
     use factory_project_patch::ProjectPatch;
 
@@ -1049,7 +1064,9 @@ pub fn router(
         )
         .route(
             "/web/source-control/projects/{id}/settings",
-            any(original::proxy).get(source_control_settings_or_original),
+            any(original::proxy)
+                .get(source_control_settings_or_original)
+                .post(source_control_settings_write_or_original),
         )
         .fallback(factory_web_not_found::handle)
         .layer(Extension(Arc::new(
