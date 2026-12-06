@@ -3,6 +3,8 @@
 #[path = "factory-mastra-api-auth.rs"]
 mod factory_mastra_api_auth;
 
+#[path = "factory-agent-skills.rs"]
+mod factory_agent_skills;
 #[path = "factory-attention-bulk.rs"]
 mod factory_attention_bulk;
 #[path = "factory-attention-cursor.rs"]
@@ -57,6 +59,8 @@ mod factory_catalog_routes;
 mod factory_controller_catalog_runtime;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
+#[path = "factory-custom-providers.rs"]
+mod factory_custom_providers;
 #[path = "factory-decision-actions.rs"]
 mod factory_decision_actions;
 #[path = "factory-decision-attention.rs"]
@@ -85,6 +89,8 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
+#[path = "factory-gitlab-project-identity-store.rs"]
+mod factory_gitlab_identity_store;
 #[path = "factory-health.rs"]
 mod factory_health;
 #[path = "factory-http-snapshot.rs"]
@@ -195,10 +201,14 @@ mod factory_metrics;
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
+#[path = "factory-model-catalog.rs"]
+mod factory_model_catalog;
 #[path = "factory-model-credential-readiness.rs"]
 mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-pack-input.rs"]
+mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
 #[path = "factory-model-projection.rs"]
@@ -210,6 +220,10 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-parked-approval.rs"]
+mod factory_parked_approval;
+#[path = "factory-personal-models.rs"]
+mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
 mod factory_pg_collection;
 #[path = "factory-project-create.rs"]
@@ -250,6 +264,10 @@ mod factory_session_cards;
 #[cfg(test)]
 #[path = "factory-session-model-context.rs"]
 mod factory_session_model_context;
+#[path = "factory-session-model-policy.rs"]
+mod factory_session_model_policy;
+#[path = "factory-session-mutations.rs"]
+mod factory_session_mutations;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-reads-project.rs"]
@@ -276,6 +294,12 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
+#[path = "factory-source-control-reads.rs"]
+mod factory_source_control_reads;
+#[path = "factory-source-control-settings-write.rs"]
+mod factory_source_control_settings_write;
+#[path = "factory-source-control-settings-write-route.rs"]
+mod factory_source_control_settings_write_route;
 #[path = "factory-stage-message.rs"]
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
@@ -285,6 +309,10 @@ mod factory_status_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
+#[path = "factory-web-not-found.rs"]
+mod factory_web_not_found;
+#[path = "factory-webhooks.rs"]
+mod factory_webhooks;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]
@@ -319,8 +347,11 @@ mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 #[path = "factory-workspace-fs.rs"]
 mod factory_workspace_fs;
+#[path = "factory-gitlab.rs"]
+pub(crate) mod gitlab;
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -357,16 +388,25 @@ pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 
+#[path = "factory-mcp-metadata.rs"]
+pub(crate) mod mcp_metadata;
+
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
     pub integrations: &'static [&'static str],
     pub native_features: bool,
+    pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_board_deletes: bool,
     pub cold_run_queue: bool,
     pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub local_factory_settings: bool,
+    pub cold_model_catalog: bool,
+    pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
+    pub provider_check_client: Option<reqwest::Client>,
+    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
     pub cold_sandbox_env_writes: bool,
 }
 
@@ -399,7 +439,7 @@ fn local_mutation_request(request: &Request) -> bool {
 }
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
+    add_cors(headers, response.headers_mut());
     response
 }
 
@@ -410,7 +450,7 @@ fn native_raw_json(
 ) -> Response {
     let body = body.into();
     let mut response = (status, [(header::CONTENT_TYPE, "application/json")], body).into_response();
-    factory_health::add_cors(headers, response.headers_mut());
+    add_cors(headers, response.headers_mut());
     response
 }
 

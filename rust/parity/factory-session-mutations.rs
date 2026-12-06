@@ -1,0 +1,602 @@
+//! Database-only preflight and mutations for user-session lifecycle routes.
+
+use axum::Extension;
+use axum::body::to_bytes;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, Request, State};
+use axum::http::{Method, StatusCode};
+use axum::response::Response;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use super::{Original, ProjectReads, local_mutation_request, native_json};
+
+const LOCAL: &str = "local";
+const BODY_LIMIT: usize = 4_718_592;
+const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branch, \
+    s.origin_session_id, CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility, \
+    jsonb_build_object( \
+      'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
+      'factoryProjectId', s.factory_project_id, 'orgId', s.org_id, 'userId', s.user_id, \
+      'branch', s.branch, 'title', s.title, \
+      'visibility', CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END, \
+      'originSessionId', s.origin_session_id, 'originThreadId', s.origin_thread_id, \
+      'originMutedAt', to_char(s.origin_muted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+      'baseBranch', s.base_branch, 'sandboxId', s.sandbox_id, 'sandboxWorkdir', s.sandbox_workdir, \
+      'materializedAt', to_char(s.materialized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+      'firstMessageAt', to_char(s.first_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+      'firstMeaningfulExecAt', to_char(s.first_meaningful_exec_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+      'createdAt', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+      'updatedAt', to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+    ) AS value \
+    FROM source_control_sessions s \
+    JOIN factory_project_repositories l ON l.id = s.project_repository_id::uuid \
+    JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2) AND s.org_id = $3";
+
+#[derive(sqlx::FromRow)]
+struct Session {
+    org_id: String,
+    user_id: String,
+    factory_project_id: Option<String>,
+    branch: String,
+    origin_session_id: Option<String>,
+    visibility: String,
+    value: Value,
+}
+
+async fn find_session(
+    pool: &PgPool,
+    integrations: &[&str],
+    session_id: &str,
+) -> Result<Option<Session>, sqlx::Error> {
+    sqlx::query_as::<_, Session>(SESSION)
+        .bind(session_id)
+        .bind(integrations)
+        .bind(LOCAL)
+        .fetch_optional(pool)
+        .await
+}
+
+async fn run_bound(
+    pool: &PgPool,
+    session: &Session,
+    session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(project_id) = session.factory_project_id.as_deref() else {
+        return Ok(false);
+    };
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM factory_run_bindings \
+         WHERE org_id = $1 AND factory_project_id = $2 AND session_id = $3)",
+    )
+    .bind(&session.org_id)
+    .bind(project_id)
+    .bind(session_id)
+    .fetch_one(pool)
+    .await
+}
+async fn transfer_owner(
+    pool: &PgPool,
+    integrations: &[&str],
+    session: &Session,
+    session_id: &str,
+    expected_owner_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query_scalar::<_, bool>(
+        "UPDATE source_control_sessions s SET user_id = $2, \
+         updated_at = date_trunc('milliseconds', clock_timestamp()) \
+         WHERE s.session_id = $1 AND s.org_id = $3 AND s.user_id = $4 \
+           AND s.visibility <> 'private' \
+           AND EXISTS (SELECT 1 FROM factory_project_repositories l \
+             JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
+             WHERE l.id = s.project_repository_id::uuid AND c.integration_id = ANY($5)) \
+         RETURNING TRUE",
+    )
+    .bind(session_id)
+    .bind(LOCAL)
+    .bind(&session.org_id)
+    .bind(expected_owner_id)
+    .bind(integrations)
+    .fetch_optional(pool)
+    .await?;
+    Ok(updated.unwrap_or(false))
+}
+
+#[derive(Clone, Copy)]
+enum LiveDependencyBlocker {
+    SessionRetirement,
+    ThreadMovement,
+}
+
+impl LiveDependencyBlocker {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::SessionRetirement => "session_retirement",
+            Self::ThreadMovement => "thread_movement",
+        }
+    }
+}
+
+fn unavailable(headers: &axum::http::HeaderMap, blocker: LiveDependencyBlocker) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error": "native_route_unavailable", "blocker": blocker.as_str()}),
+        headers,
+    )
+}
+
+fn not_found(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "Session not found"}),
+        headers,
+    )
+}
+
+fn error_response(headers: &axum::http::HeaderMap, message: &str, status: StatusCode) -> Response {
+    native_json(status, json!({"error": message}), headers)
+}
+const OWNER_SESSION_FIELDS: [&str; 20] = [
+    "id",
+    "sessionId",
+    "projectRepositoryId",
+    "factoryProjectId",
+    "orgId",
+    "userId",
+    "branch",
+    "title",
+    "visibility",
+    "originSessionId",
+    "originThreadId",
+    "originMutedAt",
+    "baseBranch",
+    "sandboxId",
+    "sandboxWorkdir",
+    "materializedAt",
+    "firstMessageAt",
+    "firstMeaningfulExecAt",
+    "createdAt",
+    "updatedAt",
+];
+
+fn owner_session_response(headers: &axum::http::HeaderMap, value: &Value) -> Response {
+    let Some(object) = value.as_object() else {
+        return error_response(
+            headers,
+            "Native session ownership response failed",
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let mut body = String::from("{\"session\":{");
+    for (index, field) in OWNER_SESSION_FIELDS.iter().enumerate() {
+        let Some(value) = object.get(*field) else {
+            return error_response(
+                headers,
+                "Native session ownership response failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        };
+        let Ok(value) = serde_json::to_string(value) else {
+            return error_response(
+                headers,
+                "Native session ownership response failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        };
+        if index > 0 {
+            body.push(',');
+        }
+        body.push('"');
+        body.push_str(field);
+        body.push_str("\":");
+        body.push_str(&value);
+    }
+    body.push_str("}}");
+    super::native_raw_json(StatusCode::OK, body, headers)
+}
+
+fn internal_error(headers: &axum::http::HeaderMap, context: &str, error: &sqlx::Error) -> Response {
+    eprintln!("{context}: {error}");
+    error_response(
+        headers,
+        "Internal server error",
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+}
+
+async fn read_json(
+    request: Request,
+) -> Result<(axum::http::request::Parts, Value), (axum::http::request::Parts, StatusCode)> {
+    let (parts, body) = request.into_parts();
+    let bytes = to_bytes(body, BODY_LIMIT)
+        .await
+        .map_err(|_| (parts.clone(), StatusCode::PAYLOAD_TOO_LARGE))?;
+    let value =
+        serde_json::from_slice(&bytes).map_err(|_| (parts.clone(), StatusCode::BAD_REQUEST))?;
+    Ok((parts, value))
+}
+
+async fn delete_preflight(
+    original: Original,
+    storage: ProjectReads,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::DELETE
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return super::original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
+    else {
+        return super::original::proxy(State(original), request).await;
+    };
+    match find_session(&storage.pool, integrations, &session_id).await {
+        Ok(Some(session)) if session.user_id == LOCAL => {
+            // Retirement also tears down/releases the session sandbox and unloads live
+            // controller state; native-only mode has neither provider nor controller handle.
+            unavailable(request.headers(), LiveDependencyBlocker::SessionRetirement)
+        }
+        Ok(_) => not_found(request.headers()),
+        Err(error) => internal_error(
+            request.headers(),
+            "Native session deletion preflight failed",
+            &error,
+        ),
+    }
+}
+
+pub(super) async fn delete(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    delete_preflight(original, storage, path, request).await
+}
+
+pub(super) async fn owner(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::POST
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return super::original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
+    else {
+        return super::original::proxy(State(original), request).await;
+    };
+    let (parts, body) = match read_json(request).await {
+        Ok(parsed) => parsed,
+        Err((parts, StatusCode::PAYLOAD_TOO_LARGE)) => {
+            return error_response(
+                &parts.headers,
+                "Request body too large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+            );
+        }
+        Err((parts, _)) => {
+            return error_response(&parts.headers, "Invalid JSON body", StatusCode::BAD_REQUEST);
+        }
+    };
+    if body
+        .get("expectedOwnerId")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.trim().is_empty())
+    {
+        return error_response(
+            &parts.headers,
+            "Invalid expectedOwnerId",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let session = match find_session(&storage.pool, integrations, &session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return not_found(&parts.headers),
+        Err(error) => {
+            return internal_error(
+                &parts.headers,
+                "Native session ownership preflight failed",
+                &error,
+            );
+        }
+    };
+    let readable = session.user_id == LOCAL
+        || (session.visibility == "org" && session.factory_project_id.is_some());
+    if !readable {
+        return not_found(&parts.headers);
+    }
+    if session.user_id == LOCAL {
+        return native_json(
+            StatusCode::OK,
+            json!({"session": session.value}),
+            &parts.headers,
+        );
+    }
+    if session.factory_project_id.is_none() {
+        return error_response(
+            &parts.headers,
+            "This session isn't linked to a Factory, so it can't change owner.",
+            StatusCode::CONFLICT,
+        );
+    }
+    match run_bound(&storage.pool, &session, &session_id).await {
+        Ok(true) => error_response(
+            &parts.headers,
+            "Only user sessions can change owner",
+            StatusCode::CONFLICT,
+        ),
+        Ok(false)
+            if session.branch.starts_with("slack/") || session.origin_session_id.is_some() =>
+        {
+            error_response(
+                &parts.headers,
+                "Only user sessions can change owner",
+                StatusCode::CONFLICT,
+            )
+        }
+        Ok(false) => match transfer_owner(
+            &storage.pool,
+            integrations,
+            &session,
+            &session_id,
+            body.get("expectedOwnerId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )
+        .await
+        {
+            Ok(true) => match find_session(&storage.pool, integrations, &session_id).await {
+                Ok(Some(updated)) => native_json(
+                    StatusCode::OK,
+                    json!({"session": updated.value}),
+                    &parts.headers,
+                ),
+                Ok(None) => not_found(&parts.headers),
+                Err(error) => internal_error(
+                    &parts.headers,
+                    "Native session ownership result lookup failed",
+                    &error,
+                ),
+            },
+            Ok(false) => match find_session(&storage.pool, integrations, &session_id).await {
+                Ok(Some(current)) if current.user_id == LOCAL => {
+                    owner_session_response(&parts.headers, &current.value)
+                }
+                Ok(Some(current)) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "error": "Someone else owns this session now",
+                        "reason": "stale_owner",
+                        "currentOwnerId": current.user_id
+                    }),
+                    &parts.headers,
+                ),
+                Ok(None) => not_found(&parts.headers),
+                Err(error) => internal_error(
+                    &parts.headers,
+                    "Native session ownership conflict lookup failed",
+                    &error,
+                ),
+            },
+            Err(error) => internal_error(
+                &parts.headers,
+                "Native session ownership transfer failed",
+                &error,
+            ),
+        },
+        Err(error) => internal_error(
+            &parts.headers,
+            "Native session ownership lock lookup failed",
+            &error,
+        ),
+    }
+}
+
+enum VisibilityFailure {
+    NotFound,
+    Refused(&'static str),
+    Storage(sqlx::Error),
+}
+
+async fn visibility_preflight(
+    pool: &PgPool,
+    integrations: &[&str],
+    session_id: &str,
+    target: &str,
+) -> Result<Session, VisibilityFailure> {
+    let session = find_session(pool, integrations, session_id)
+        .await
+        .map_err(VisibilityFailure::Storage)?
+        .ok_or(VisibilityFailure::NotFound)?;
+    if session.user_id != LOCAL {
+        return Err(VisibilityFailure::NotFound);
+    }
+    if session.branch.starts_with("slack/") {
+        return Err(VisibilityFailure::Refused(
+            "Only user sessions can change visibility",
+        ));
+    }
+    if run_bound(pool, &session, session_id)
+        .await
+        .map_err(VisibilityFailure::Storage)?
+    {
+        return Err(VisibilityFailure::Refused(
+            "Only user sessions can change visibility",
+        ));
+    }
+    if target == "org" && session.factory_project_id.is_none() {
+        return Err(VisibilityFailure::Refused(
+            "This session isn't linked to a Factory, so it can't be shared.",
+        ));
+    }
+    Ok(session)
+}
+
+async fn has_movable_threads(
+    pool: &PgPool,
+    session: &Session,
+    session_id: &str,
+    target: &str,
+) -> Result<bool, sqlx::Error> {
+    let resource_id = match (target, session.factory_project_id.as_deref()) {
+        ("org", Some(project_id)) => project_id,
+        _ => LOCAL,
+    };
+    let movable_resources = session
+        .factory_project_id
+        .as_deref()
+        .map_or_else(|| vec![LOCAL], |project_id| vec![LOCAL, project_id]);
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM mastra_threads t \
+         WHERE (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)) \
+           AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3)",
+    )
+    .bind(session_id)
+    .bind(&movable_resources)
+    .bind(resource_id)
+    .fetch_one(pool)
+    .await
+}
+
+async fn update_visibility(
+    pool: &PgPool,
+    integrations: &[&str],
+    session: &Session,
+    session_id: &str,
+    target: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar::<_, Value>(
+        "UPDATE source_control_sessions s SET visibility = $2, \
+         updated_at = date_trunc('milliseconds', clock_timestamp()) \
+         WHERE s.session_id = $1 AND s.user_id = $3 AND s.org_id = $4 \
+           AND EXISTS (SELECT 1 FROM factory_project_repositories l \
+             JOIN factory_project_source_control_connections c ON c.id = l.connection_id::uuid \
+             WHERE l.id = s.project_repository_id::uuid AND c.integration_id = ANY($5)) \
+         RETURNING jsonb_build_object( \
+           'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
+           'factoryProjectId', s.factory_project_id, 'orgId', s.org_id, 'userId', s.user_id, \
+           'branch', s.branch, 'title', s.title, \
+           'visibility', CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END, \
+           'originSessionId', s.origin_session_id, 'originThreadId', s.origin_thread_id, \
+           'originMutedAt', to_char(s.origin_muted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+           'baseBranch', s.base_branch, 'sandboxId', s.sandbox_id, 'sandboxWorkdir', s.sandbox_workdir, \
+           'materializedAt', to_char(s.materialized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+           'firstMessageAt', to_char(s.first_message_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+           'firstMeaningfulExecAt', to_char(s.first_meaningful_exec_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+           'createdAt', to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+           'updatedAt', to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))",
+    )
+    .bind(session_id)
+    .bind(target)
+    .bind(LOCAL)
+    .bind(&session.org_id)
+    .bind(integrations)
+    .fetch_optional(pool)
+    .await
+}
+
+enum VisibilityMutation {
+    NeedsController,
+    Missing,
+    Updated(Value),
+}
+
+async fn mutate_visibility(
+    pool: &PgPool,
+    integrations: &[&str],
+    session: &Session,
+    session_id: &str,
+    target: &str,
+) -> Result<VisibilityMutation, sqlx::Error> {
+    if has_movable_threads(pool, session, session_id, target).await? {
+        return Ok(VisibilityMutation::NeedsController);
+    }
+    update_visibility(pool, integrations, session, session_id, target)
+        .await
+        .map_or_else(Err, |value| {
+            Ok(value.map_or(VisibilityMutation::Missing, VisibilityMutation::Updated))
+        })
+}
+
+pub(super) async fn visibility(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::PUT
+        || !matches!(original, Original::Disabled)
+        || !local_mutation_request(&request)
+    {
+        return super::original::proxy(State(original), request).await;
+    }
+    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
+    else {
+        return super::original::proxy(State(original), request).await;
+    };
+    let (parts, body) = match read_json(request).await {
+        Ok(parsed) => parsed,
+        Err((parts, _)) => {
+            return error_response(
+                &parts.headers,
+                "visibility must be 'private' or 'org'",
+                StatusCode::BAD_REQUEST,
+            );
+        }
+    };
+    let Some(visibility @ ("private" | "org")) = body.get("visibility").and_then(Value::as_str)
+    else {
+        return error_response(
+            &parts.headers,
+            "visibility must be 'private' or 'org'",
+            StatusCode::BAD_REQUEST,
+        );
+    };
+    let session =
+        match visibility_preflight(&storage.pool, integrations, &session_id, visibility).await {
+            Ok(session) => session,
+            Err(VisibilityFailure::NotFound) => return not_found(&parts.headers),
+            Err(VisibilityFailure::Refused(message)) => {
+                return error_response(&parts.headers, message, StatusCode::CONFLICT);
+            }
+            Err(VisibilityFailure::Storage(error)) => {
+                return internal_error(
+                    &parts.headers,
+                    "Native session visibility preflight failed",
+                    &error,
+                );
+            }
+        };
+    match mutate_visibility(
+        &storage.pool,
+        integrations,
+        &session,
+        &session_id,
+        visibility,
+    )
+    .await
+    {
+        Ok(VisibilityMutation::NeedsController) => {
+            // The original moveThread integration migrates controller-managed memory state;
+            // rewriting only the thread resourceId in SQL would not preserve that behavior.
+            unavailable(&parts.headers, LiveDependencyBlocker::ThreadMovement)
+        }
+        Ok(VisibilityMutation::Missing) => not_found(&parts.headers),
+        Ok(VisibilityMutation::Updated(value)) => {
+            native_json(StatusCode::OK, json!({"session": value}), &parts.headers)
+        }
+        Err(error) => internal_error(
+            &parts.headers,
+            "Native session visibility update failed",
+            &error,
+        ),
+    }
+}

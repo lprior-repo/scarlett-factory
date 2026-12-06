@@ -1,0 +1,10 @@
+{"name":"mcp-metadata-default-request","method":"GET","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"mcp-metadata-query","method":"GET","path":"/.well-known/oauth-protected-resource/mcp?next=ignored"}
+{"name":"mcp-metadata-foreign-host","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Host":"alias.example.invalid:4162"}}
+{"name":"mcp-metadata-navigation","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Accept":"text/html"}}
+{"name":"mcp-metadata-cross-origin","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid"}}
+{"name":"mcp-metadata-null-origin","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"null"}}
+{"name":"mcp-metadata-ignores-bearer","method":"GET","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Authorization":"Bearer synthetic-fixture-token"}}
+{"name":"mcp-metadata-head","method":"HEAD","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid"}}
+{"name":"mcp-feature-enabled","method":"GET","path":"/web/config/features"}
+{"name":"mcp-feature-query","method":"GET","path":"/web/config/features?unused=1"}

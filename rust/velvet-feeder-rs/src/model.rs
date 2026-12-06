@@ -4,11 +4,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub(crate) const PROJECT: &str = "25f2524e-439f-4a78-b524-c13801228534";
-pub(crate) const LEGACY: &str = "21db83eb-7ae8-4284-a973-e454bb48c0ef";
-pub(crate) const MODELS: [&str; 2] = [
-    "local-5090/qwen3.8-27b-uncensored",
-    "local-3090/qwen3.8-27b-uncensored",
-];
 pub(crate) const ACTOR: &str = "scarlett-factory";
 pub(crate) const OWNER: &str = "Lewis";
 
@@ -61,7 +56,6 @@ pub(crate) struct Card {
     #[serde(flatten)]
     pub reference: CardRef,
     pub title: String,
-    pub metadata: Option<Value>,
     stages: Vec<String>,
     stage_history: Option<Vec<Map<String, Value>>>,
     work_item: Option<WorkItem>,
@@ -81,10 +75,6 @@ struct Source {
 }
 
 impl Card {
-    pub fn model(&self) -> Option<&str> {
-        self.metadata.as_ref()?.get("workerModelId")?.as_str()
-    }
-
     pub fn has_stage(&self, stage: &str) -> bool {
         self.stages.iter().any(|current| current == stage)
     }
@@ -152,12 +142,6 @@ pub(crate) struct Decision {
     pub failure_code: Option<String>,
     pub last_error: Option<String>,
     pub created_at: String,
-}
-
-impl Decision {
-    pub fn in_flight(&self) -> bool {
-        matches!(self.status.as_str(), "pending" | "leased" | "retry")
-    }
 }
 
 fn timestamp(date: &str) -> Option<i64> {

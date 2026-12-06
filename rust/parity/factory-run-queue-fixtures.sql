@@ -3,6 +3,11 @@ BEGIN;
 SET LOCAL TIME ZONE 'UTC';
 
 DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-run-queue-%';
+DELETE FROM factory_board_items WHERE id IN (
+    '72000000-0000-4000-8000-000000000123',
+    '72000000-0000-4000-8000-000000000321',
+    '72000000-0000-4000-8000-000000000111'
+);
 
 INSERT INTO factory_deferred_decisions (
     id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
@@ -39,6 +44,57 @@ SELECT ('76000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
     'pending', 0, '2024-02-02T00:00:00Z',
     '2024-02-02T00:00:00Z'::timestamptz + n * interval '1 second', '2024-02-03T00:00:00Z'
 FROM generate_series(101, 155) AS n;
+INSERT INTO factory_board_items (
+    id, org_id, factory_project_id, work_item_id, board, stages,
+    stage_history, sessions, created_by, created_at, updated_at
+) VALUES (
+    '72000000-0000-4000-8000-000000000123', 'local',
+    'a1000000-0000-4000-8000-000000000004',
+    '71000000-0000-4000-8000-000000000123', 'work', '["planning"]',
+    '[]', '{}', 'parity-corrupt-link',
+    '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
+);
+INSERT INTO factory_board_items (
+    id, org_id, factory_project_id, work_item_id, board, stages,
+    stage_history, sessions, created_by, created_at, updated_at
+) VALUES
+    ('72000000-0000-4000-8000-000000000321', 'local',
+     'a1000000-0000-4000-8000-000000000004',
+     '71000000-0000-4000-8000-000000000321', 'work', '["planning"]',
+     '[]', '{}', 'parity-corrupt-link',
+     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
+    ('72000000-0000-4000-8000-000000000111', 'local',
+     'a1000000-0000-4000-8000-000000000004',
+     '71000000-0000-4000-8000-000000000111', 'work', '["planning"]',
+     '[]', '{}', 'parity-corrupt-link',
+     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z');
+INSERT INTO factory_deferred_decisions (
+    id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
+    causal_chain, decision, status, attempts, available_at, created_at, updated_at
+) VALUES
+    ('76000000-0000-4000-8000-000000001001', 'local',
+     'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
+     '72000000-0000-4000-8000-000000000321', 'parity-run-queue-corrupt-link-321',
+     '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
+     'pending', 0, '2024-02-01T00:00:00Z',
+     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
+    ('76000000-0000-4000-8000-000000001002', 'local',
+     'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
+     '72000000-0000-4000-8000-000000000111', 'parity-run-queue-corrupt-link-111',
+     '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
+     'pending', 0, '2024-02-01T00:00:00Z',
+     '2024-02-02T00:00:00Z', '2024-02-02T00:00:00Z');
+INSERT INTO factory_deferred_decisions (
+    id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
+    causal_chain, decision, status, attempts, available_at, created_at, updated_at
+) VALUES (
+    '76000000-0000-4000-8000-000000000999', 'local',
+    'a1000000-0000-4000-8000-000000000004', 'queue-evaluation',
+    '72000000-0000-4000-8000-000000000123', 'parity-run-queue-corrupt-link',
+    '[]', '{"type":"invokeSkill","skillName":"corrupt-link-probe"}',
+    'pending', 0, '2024-02-01T00:00:00Z',
+    '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
+);
 
 -- Suppress the legacy dispatcher's changes to only these synthetic decisions.
 -- The real HTTP server still boots and reads the real scoped work-item store.

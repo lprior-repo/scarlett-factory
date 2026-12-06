@@ -1,4 +1,4 @@
-//! Validation and authenticated encryption for the installed Factory sandbox-env contract.
+//! Sandbox-env validation and shared authenticated encryption for Factory storage.
 
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
@@ -11,7 +11,6 @@ use base64::{
         general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD},
     },
 };
-use serde::Serialize;
 use serde_json::Value;
 
 #[path = "factory-secret-read.rs"]
@@ -152,14 +151,32 @@ pub(super) fn parse(value: &Value, set: bool) -> Result<(Option<&str>, AppliesTo
     Ok((secret, applies))
 }
 
-/// Scarlett currently configures only the primary `v1` key. This edge writes the
-/// existing Factory ciphertext envelope; it never decrypts a value for HTTP.
+/// Scarlett configures a single primary `v1` key for its Factory storage.
 #[derive(Clone)]
 pub(crate) struct SecretKey(Aes256Gcm);
 
 #[derive(Debug, thiserror::Error)]
 #[error("could not encrypt sandbox environment value")]
 pub(super) struct EncryptError;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Envelope<T> {
+    key_id: T,
+    iv: T,
+    ciphertext: T,
+    tag: T,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum DecryptError {
+    #[error("[FactorySecretEncryption] Invalid encrypted value.")]
+    Envelope,
+    #[error("[FactorySecretEncryption] Unknown key id.")]
+    Key,
+    #[error("[FactorySecretEncryption] Unable to decrypt encrypted value.")]
+    Decode,
+}
 
 impl SecretKey {
     pub(crate) fn from_config(raw: &str) -> Option<Self> {
@@ -178,31 +195,77 @@ impl SecretKey {
         Aes256Gcm::new_from_slice(&decoded).ok().map(Self)
     }
 
-    pub(super) fn encrypt<T: Serialize + ?Sized>(&self, value: &T) -> Result<String, EncryptError> {
+    pub(super) fn encrypt<T: serde::Serialize + ?Sized>(
+        &self,
+        secret: &T,
+    ) -> Result<String, EncryptError> {
         let mut nonce = Nonce::default();
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| EncryptError)?;
-        let plaintext = serde_json::to_vec(value).map_err(|_| EncryptError)?;
+        let plaintext = serde_json::to_vec(secret).map_err(|_| EncryptError)?;
         let bytes = self
             .0
             .encrypt(&nonce, plaintext.as_slice())
             .map_err(|_| EncryptError)?;
         let (ciphertext, tag) = bytes.split_at(bytes.len() - 16);
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Envelope {
-            key_id: &'static str,
-            iv: String,
-            ciphertext: String,
-            tag: String,
-        }
+        let iv = URL_SAFE_NO_PAD.encode(nonce);
+        let ciphertext = URL_SAFE_NO_PAD.encode(ciphertext);
+        let tag = URL_SAFE_NO_PAD.encode(tag);
         let json = serde_json::to_vec(&Envelope {
             key_id: "v1",
-            iv: URL_SAFE_NO_PAD.encode(nonce),
-            ciphertext: URL_SAFE_NO_PAD.encode(ciphertext),
-            tag: URL_SAFE_NO_PAD.encode(tag),
+            iv: iv.as_str(),
+            ciphertext: ciphertext.as_str(),
+            tag: tag.as_str(),
         })
         .map_err(|_| EncryptError)?;
         Ok(format!("{ENVELOPE_PREFIX}{}", URL_SAFE_NO_PAD.encode(json)))
+    }
+
+    pub(super) fn decrypt(&self, stored: &str) -> Result<Value, DecryptError> {
+        self.decrypt_at_depth(stored, 0)
+    }
+
+    fn decrypt_at_depth(&self, stored: &str, depth: u8) -> Result<Value, DecryptError> {
+        let value = match stored.strip_prefix(ENVELOPE_PREFIX) {
+            Some(encoded) => self.decrypt_envelope(encoded)?,
+            None => serde_json::from_str(stored).unwrap_or_else(|_| Value::from(stored)),
+        };
+        // Old rows can hold an envelope wrapped in JSON text or in another envelope.
+        if depth < 4
+            && let Some(nested) = value.as_str().filter(|s| s.starts_with(ENVELOPE_PREFIX))
+            && let Ok(decoded) = self.decrypt_at_depth(nested, depth + 1)
+        {
+            return Ok(decoded);
+        }
+        Ok(value)
+    }
+
+    fn decrypt_envelope(&self, encoded: &str) -> Result<Value, DecryptError> {
+        let envelope = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| DecryptError::Envelope)?;
+        let envelope: Envelope<String> =
+            serde_json::from_slice(&envelope).map_err(|_| DecryptError::Envelope)?;
+        if envelope.key_id != "v1" {
+            return Err(DecryptError::Key);
+        }
+        let decode = |text| {
+            URL_SAFE_NO_PAD
+                .decode(text)
+                .map_err(|_| DecryptError::Decode)
+        };
+        let iv: [u8; 12] = decode(envelope.iv)?
+            .try_into()
+            .map_err(|_| DecryptError::Decode)?;
+        let tag: [u8; 16] = decode(envelope.tag)?
+            .try_into()
+            .map_err(|_| DecryptError::Decode)?;
+        let mut ciphertext = decode(envelope.ciphertext)?;
+        ciphertext.extend_from_slice(&tag);
+        let plaintext = self
+            .0
+            .decrypt(&Nonce::from(iv), ciphertext.as_slice())
+            .map_err(|_| DecryptError::Decode)?;
+        serde_json::from_slice(&plaintext).map_err(|_| DecryptError::Decode)
     }
 }
 

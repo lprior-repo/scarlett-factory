@@ -40,6 +40,23 @@ FROM (VALUES
     (12,'local','closed-with-pr','Closed linked issue','github-pr',2,'2026-01-02 00:00:03',false),
     (13,'local','closed-with-many-stages','Closed multi-stage issue','github-pr',8,'2026-01-02 00:00:04',false)
 ) sample(n,org_id,key,title,source,closes,decided_at,resolved);
+INSERT INTO factory_intake_decisions (id, org_id, factory_project_id, idempotency_key, outcome, evaluator,
+    source_key, title, arrival, decided_at)
+SELECT ('e3170001-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+    'local', 'e3100000-0000-4000-8000-000000000001', 'linear-' || key, 'not_routed',
+    'intake-order', key, title,
+    jsonb_build_object('title', title, 'source', 'linear-issue', 'sourceKey', key,
+        'metadata', jsonb_build_object('creator', 'alex', 'identifier', 'ENG-42',
+            'teamKey', 'ENG', 'linearState', 'Todo', 'linearAssignee', 'Sam',
+            'labels', jsonb_build_array('frontend'))),
+    '2030-01-01'::timestamptz + (n - 14) * interval '1 second'
+FROM (VALUES
+    (14, 'linear-author', 'Linear author'),
+    (15, 'linear-state', 'Linear state'),
+    (16, 'linear-key', 'Linear key'),
+    (17, 'linear-repository', 'Linear repository'),
+    (18, 'linear-assignee', 'Linear assignee')
+) sample(n, key, title);
 
 -- Pull request metadata is read from today's scoped card; even a closed attachment counts.
 INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider, integration_id,

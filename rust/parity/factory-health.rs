@@ -20,7 +20,6 @@ pub(crate) fn add_cors(origin: &HeaderMap, response: &mut HeaderMap) {
 }
 
 pub(super) fn get(request: &HeaderMap) -> Response {
-    // The deployed endpoint reports that the HTTP process answered, not database readiness.
     let mut response = (
         [(header::CONTENT_TYPE, "application/json")],
         r#"{"success":true}"#,
@@ -38,9 +37,12 @@ pub(super) fn options(request: &HeaderMap) -> Response {
         header::VARY,
         HeaderValue::from_static("Origin, Access-Control-Request-Headers"),
     );
-    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static(
-        "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
-    ));
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(
+            "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        ),
+    );
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
         HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS"),

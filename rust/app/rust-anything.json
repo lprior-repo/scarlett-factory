@@ -2,10 +2,23 @@
   "schema": "rust-anything/front-door@1",
   "name": "scarlett",
   "commands": [],
-  "units": [],
+  "units": [
+    {
+      "name": "scarlett-health",
+      "crate": "scarlett-health-rs",
+      "path": "../scarlett-health-rs",
+      "commands": [],
+      "routes": [
+        "GET /health",
+        "OPTIONS /health"
+      ],
+      "switch": "RUST_ANYTHING_UNIT_SCARLETT_HEALTH"
+    }
+  ],
   "kind": "http",
   "routes": [
     "GET /health",
+    "OPTIONS /health",
     "GET /web/config/models",
     "GET /web/factory/projects",
     "GET /",

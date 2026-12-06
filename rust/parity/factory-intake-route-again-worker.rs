@@ -161,7 +161,7 @@ async fn settle(
             let event = Event {
                 org: LOCAL,
                 actor: DISPATCHER,
-                project,
+                project: project.as_str(),
                 action: "factory.work_item.stage_moved",
                 targets: json!([{"type":"work_item","id":filed.card,"name":arrival["title"]}]),
                 metadata: json!({

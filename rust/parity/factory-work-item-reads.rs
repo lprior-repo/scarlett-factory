@@ -26,22 +26,29 @@ const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const LEGACY_TABLE_EXISTS: &str = "SELECT to_regclass('work_items') IS NOT NULL";
-
-// The oracle assembles all cards before selecting IDs; an unmatched work row anywhere in
-// this project makes that assembly fail. Review cards also need the legacy board projection.
-const NEEDS_ORACLE: &str = "SELECT EXISTS (\
-    SELECT 1 FROM factory_board_items b \
+const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
+    FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id \
+    WHERE b.org_id = $1 AND b.factory_project_id = $2 AND w.id IS NULL \
+    ORDER BY b.created_at DESC, b.id DESC LIMIT 1";
+
+// The original assembles the project before applying read filters. Prefer the
+// first genuinely missing work row in board order to delegation for a Review placement.
+const SPECIAL_CARD: &str = "SELECT b.id::text, b.work_item_id, w.id IS NULL \
+    FROM factory_board_items b \
+    LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 \
-        AND (w.id IS NULL OR b.board = 'review'))";
+        AND (w.id IS NULL OR b.board = 'review') \
+        AND ($3::timestamptz IS NULL OR b.changed_at > $3) \
+    ORDER BY (w.id IS NULL) DESC, \
+        CASE WHEN $3 IS NOT NULL THEN b.changed_at END ASC, \
+        b.created_at DESC, b.id DESC LIMIT 1";
 
 const CARD_COLUMNS: &str = "SELECT to_jsonb(b) AS board, to_jsonb(w) AS work, \
     (SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
         FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id) AS sources";
 const CARD_TABLES: &str = " FROM factory_board_items b \
-    JOIN factory_work_items w ON w.id::text = b.work_item_id \
-        AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id WHERE b.org_id = ";
+    JOIN factory_work_items w ON w.id::text = b.work_item_id WHERE b.org_id = ";
 const SOURCE_FILTER: &str = " AND EXISTS (SELECT 1 FROM factory_work_item_sources s \
     CROSS JOIN LATERAL (SELECT s.source_type || ':' || \
         COALESCE(NULLIF(s.workspace_id, '') || ':', '') AS prefix) scope \
@@ -75,6 +82,11 @@ pub(super) enum WorkItemReadError {
     Wire(#[from] CardWireError),
     #[error("the source aggregate is not an array")]
     Sources,
+    #[error("Board item {board_id} has no work item {work_item_id}.")]
+    MissingWorkItem {
+        board_id: String,
+        work_item_id: String,
+    },
     #[error("the board cursor is outside the supported time range")]
     CursorTimestamp,
 }
@@ -290,7 +302,15 @@ async fn read(
     if legacy {
         return Ok(WorkItemRead::Delegate);
     }
+    // The original builds the full activity board before applying `since`; an orphan therefore
+    // fails even when it predates the cursor and the seeded-board fast path cannot serve it.
     if matches!(filter, Filter::Activity(_)) {
+        let orphan = sqlx::query_as::<_, (String, String)>(ORPHAN_ACTIVITY_CARD)
+            .bind(org_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        activity_orphan_error(orphan)?;
         match require_seeded_work(&mut *tx, org_id, project_id).await {
             Ok(()) => {}
             Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
@@ -308,9 +328,13 @@ async fn read(
         let board = match previous {
             Some(board) if board.version == version => board,
             previous => {
-                if requires_oracle(&mut tx, scope).await? {
-                    cache.remove(scope);
-                    return Ok(WorkItemRead::Delegate);
+                match requires_oracle(&mut tx, scope, previous.as_deref()).await {
+                    Ok(false) => {}
+                    result => {
+                        cache.remove(scope);
+                        result?;
+                        return Ok(WorkItemRead::Delegate);
+                    }
                 }
                 let Some(board) = refresh(&mut tx, scope, version, previous.as_deref()).await?
                 else {
@@ -335,7 +359,7 @@ async fn read(
         return Ok(read_cached(&board, filter, since, removed));
     }
     cache.remove(scope);
-    if requires_oracle(&mut tx, scope).await? {
+    if requires_oracle(&mut tx, scope, None).await? {
         return Ok(WorkItemRead::Delegate);
     }
     let uncached_board_id = if matches!(filter, Filter::Whole) {
@@ -468,12 +492,34 @@ fn board_query<'a>(scope: (&'a str, &'a str), counted: bool) -> QueryBuilder<'a,
 async fn requires_oracle(
     tx: &mut PgConnection,
     (org_id, project_id): (&str, &str),
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(NEEDS_ORACLE)
+    previous: Option<&Board>,
+) -> Result<bool, WorkItemReadError> {
+    let card = sqlx::query_as::<_, (String, String, bool)>(SPECIAL_CARD)
         .bind(org_id)
         .bind(project_id)
-        .fetch_one(tx)
-        .await
+        .bind(
+            previous
+                .map(|previous| cutoff(previous.cursor))
+                .transpose()?,
+        )
+        .fetch_optional(tx)
+        .await?;
+    match card {
+        Some((board_id, work_item_id, true)) => Err(WorkItemReadError::MissingWorkItem {
+            board_id,
+            work_item_id,
+        }),
+        Some((_, _, false)) => Ok(true),
+        None => Ok(false),
+    }
+}
+fn activity_orphan_error(orphan: Option<(String, String)>) -> Result<(), WorkItemReadError> {
+    orphan.map_or(Ok(()), |(board_id, work_item_id)| {
+        Err(WorkItemReadError::MissingWorkItem {
+            board_id,
+            work_item_id,
+        })
+    })
 }
 
 async fn snapshot_id(tx: &mut PgConnection) -> Result<String, sqlx::Error> {
@@ -726,7 +772,7 @@ pub(super) async fn project_cards(
     let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
         .fetch_one(&mut *connection)
         .await?;
-    if legacy || requires_oracle(connection, (org_id, project_id)).await? {
+    if legacy || requires_oracle(connection, (org_id, project_id), None).await? {
         return Ok(None);
     }
     let rows = board_query((org_id, project_id), false)
@@ -738,4 +784,66 @@ pub(super) async fn project_cards(
     rows.iter()
         .map(|row| wire_row(row, (org_id, project_id)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WorkItemReadError, activity_orphan_error};
+
+    #[test]
+    fn activity_orphan_keeps_original_missing_work_item_error() {
+        let result = activity_orphan_error(Some((
+            "72000000-0000-4000-8000-000000000123".to_owned(),
+            "72000000-0000-4000-8000-000000000321".to_owned(),
+        )));
+        assert!(matches!(
+            result,
+            Err(WorkItemReadError::MissingWorkItem {
+                board_id,
+                work_item_id,
+            }) if board_id == "72000000-0000-4000-8000-000000000123"
+                && work_item_id == "72000000-0000-4000-8000-000000000321"
+        ));
+    }
+    #[test]
+    fn split_card_wire_preserves_existing_work_rows_outside_board_scope() {
+        let board = serde_json::json!({
+            "id": "board-id",
+            "org_id": "local",
+            "factory_project_id": "board-project",
+            "parent_board_item_id": null,
+            "board": "work",
+            "metadata": null,
+            "stages": [],
+            "stage_history": [],
+            "sessions": {},
+            "triage_type": null,
+            "autonomy_armed_at": null,
+            "accepted_at": null,
+            "revision": 1,
+            "created_by": "test",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "changed_at": "2026-01-01T00:00:00Z"
+        });
+        let work = serde_json::json!({
+            "id": "work-id",
+            "org_id": "other",
+            "factory_project_id": "foreign-project",
+            "title": "cross-scope work item",
+            "description": null,
+            "parent_work_item_id": null,
+            "revision": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z"
+        });
+
+        let wire = super::card_wire(&board, &work, &[])
+            .expect("a present split work row can be serialized across scopes");
+
+        assert_eq!(wire["workItem"]["orgId"], "other");
+        assert_eq!(wire["workItem"]["factoryProjectId"], "foreign-project");
+        assert_eq!(wire["id"], "board-id");
+        assert_eq!(wire["factoryProjectId"], "board-project");
+    }
 }

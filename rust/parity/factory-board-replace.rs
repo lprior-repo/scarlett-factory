@@ -147,7 +147,7 @@ pub(super) async fn handle(
             let event = Event {
                 org: LOCAL,
                 actor: LOCAL,
-                project: &project,
+                project: project.as_str(),
                 action: if reset {
                     "factory.board.reset"
                 } else {

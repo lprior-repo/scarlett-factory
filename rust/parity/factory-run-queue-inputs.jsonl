@@ -1,5 +1,6 @@
 {"name":"run-queue-claimed-and-waiting","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/run-queue","headers":{"Accept":"application/json"}}
 {"name":"run-queue-capped-lanes","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/run-queue","headers":{"Accept":"application/json"}}
+{"name":"run-queue-corrupt-linked-work-item","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000004/run-queue","headers":{"Accept":"application/json"}}
 {"name":"run-queue-empty","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/run-queue","headers":{"Accept":"application/json"}}
 {"name":"run-queue-other-org","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/run-queue","headers":{"Accept":"application/json"}}
 {"name":"run-queue-missing-project","method":"GET","path":"/web/factory/projects/00000000-0000-4000-8000-000000000001/run-queue","headers":{"Accept":"application/json"}}

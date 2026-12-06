@@ -1,0 +1,26 @@
+{"provenance":{"source":"packages/core/src/agent/durable/utils/resume-generate-args.ts","revision":"f342fd8c07f68339b254d15efa4ce91028efb116","capture":"Actual original function evaluated in Node 26.13.1 after erasing only TypeScript annotations; bwrap --unshare-net --unshare-pid --ro-bind / /; synthetic arguments only. $undefined marks explicit/missing JavaScript undefined in captured JSON."}}
+{"name":"new-nonstring-resume-options","args":[{"task":"x"},{"runId":"r1","temperature":0.2}],"ok":{"runId":"r1","resumeData":{"task":"x"},"options":{"temperature":0.2}}}
+{"name":"new-null-resume","args":[null,{"runId":"r2","flag":true}],"ok":{"runId":"r2","resumeData":null,"options":{"flag":true}}}
+{"name":"new-undefined-resume","args":[{"$undefined":true},{"runId":"r3"}],"ok":{"runId":"r3","resumeData":{"$undefined":true},"options":{}}}
+{"name":"new-string-resume-disambiguated-by-third","args":["payload",{"runId":"r4"},{}],"ok":{"runId":"payload","resumeData":{"runId":"r4"},"options":{}}}
+{"name":"new-string-resume-third-null","args":["payload",{"runId":"r5"},null],"ok":{"runId":"payload","resumeData":{"runId":"r5"},"options":{}}}
+{"name":"new-string-resume-three-args-options-object","args":["payload",{"runId":"r6","keep":1},{"tail":true}],"ok":{"runId":"payload","resumeData":{"runId":"r6","keep":1},"options":{"tail":true}}}
+{"name":"legacy-basic","args":["r7",{"task":7},{"temperature":0.7}],"ok":{"runId":"r7","resumeData":{"task":7},"options":{"temperature":0.7}}}
+{"name":"legacy-null-options","args":["r8",null,null],"ok":{"runId":"r8","resumeData":null,"options":{}}}
+{"name":"legacy-undefined-options","args":["r9",null,{"$undefined":true}],"ok":{"runId":"r9","resumeData":null,"options":{}}}
+{"name":"legacy-second-null","args":["r10",null],"ok":{"runId":"r10","resumeData":null,"options":{}}}
+{"name":"new-runid-only","args":[{"resume":true},{"runId":"r11"}],"ok":{"runId":"r11","resumeData":{"resume":true},"options":{}}}
+{"name":"null-second-legacy-string","args":["r12",null],"ok":{"runId":"r12","resumeData":null,"options":{}}}
+{"name":"missing-runid","args":[{"resume":true},{"other":1}],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"missing-runid-null-second","args":[{"resume":true},null],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"missing-all","args":[],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"missing-second","args":[{"resume":true}],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"nonstring-first-with-runid-second-plus-extra","args":[{"resume":true},{"runId":"r13"},{}],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"string-first-runid-second-no-third","args":["ambiguous",{"runId":"r14"}],"error":"Error: resumeGenerate received a string as the first argument and an object with runId as the second, which matches both call forms. Use resumeGenerate(resumeData, { runId }) with non-string resume data, or pass the deprecated form with an explicit options argument: resumeGenerate(runId, resumeData, {})."}
+{"name":"string-first-runid-second-explicit-undefined","args":["ambiguous",{"runId":"r15"},{"$undefined":true}],"ok":{"runId":"ambiguous","resumeData":{"runId":"r15"},"options":{}}}
+{"name":"string-first-runid-second-explicit-null","args":["ambiguous",{"runId":"r16"},null],"ok":{"runId":"ambiguous","resumeData":{"runId":"r16"},"options":{}}}
+{"name":"new-empty-runid","args":[{"x":1},{"runId":"","keep":true}],"ok":{"runId":"","resumeData":{"x":1},"options":{"keep":true}}}
+{"name":"nonstring-runid-property","args":[{"x":1},{"runId":42,"keep":true}],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}
+{"name":"legacy-number-options","args":["rid",{"x":1},0],"ok":{"runId":"rid","resumeData":{"x":1},"options":0}}
+{"name":"legacy-false-options","args":["rid",{"x":1},false],"ok":{"runId":"rid","resumeData":{"x":1},"options":false}}
+{"name":"runid-options-extra-argument","args":[{"x":1},{"runId":"rid"},null],"error":"Error: resumeGenerate requires a runId: call resumeGenerate(resumeData, { runId, ...options })"}

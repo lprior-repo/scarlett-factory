@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
+use mastra_contracts::js_json::write_js_object;
 use serde_json::{Map, Value};
 
-use super::factory_http_snapshot::write_js_object;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 

@@ -1,5 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
+mod catalog_environment;
+
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
 #[path = "original.rs"]
@@ -7,8 +9,12 @@ mod generated_original;
 #[path = "../../parity/factory-units.rs"]
 mod units;
 
+#[path = "../../parity/factory-fresh-schema.rs"]
+mod fresh_schema;
+
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -173,7 +179,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_lazy(LAB_DATABASE)?;
+        .connect(LAB_DATABASE)
+        .await?;
+    let mut connection = pool.acquire().await?;
+    let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("native startup schema check failed: {error}");
+            return Err(error.into());
+        }
+    };
+    eprintln!("public schema startup: {schema_outcome:?}");
+    drop(connection);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?
         .tap_io(|connection| {
@@ -196,12 +213,31 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .is_ok_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
     let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
+    let mcp_configuration =
+        units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
+    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let default_model_catalog = if native_features {
+        catalog_environment::DefaultCatalog::discover(Path::new(generated_original::ROOT))
+            .await
+            .map(Arc::new)
+    } else {
+        None
+    };
+    let gitlab = (native_only
+        && native_features
+        && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+        && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
+    .then(|| {
+        let base_url = std::env::var("GITLAB_BASE_URL")?;
+        let token = std::env::var("GITLAB_ACCESS_TOKEN")?;
+        units::gitlab::LoopbackGitLab::new(&base_url, &token).map(Arc::new)
+    })
+    .transpose()?;
     let original = if native_only {
         original::Original::Disabled
     } else {
         original::Original::Comparison(generated_original::Original::start().await)
     };
-    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
@@ -234,6 +270,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             pool,
             integrations,
             native_features,
+            mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
                 .as_deref()
                 == Ok("yes"),
@@ -243,6 +280,27 @@ async fn main() -> Result<(), Box<dyn Error>> {
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,
+            cold_model_catalog: native_features
+                && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
+                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+                && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
+                && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
+            default_model_catalog,
+            gitlab,
+            provider_check_client: (native_only
+                && native_features
+                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+                && std::env::var("SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS").as_deref() == Ok("yes"))
+            .then(|| {
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .build()
+            })
+            .transpose()?,
+            local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
+                .is_none_or(|id| id.is_empty()),
             cold_sandbox_env_writes: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_SANDBOX_ENVS").as_deref() == Ok("yes"),
         },
@@ -250,8 +308,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         stage_wake,
         original.clone(),
     )
-    .layer(axum::Extension(route_again_wake));
-    let app = app.layer(axum::Extension(Arc::clone(&custom_providers)));
+    .layer(axum::Extension(route_again_wake))
+    .layer(axum::Extension(Arc::clone(&custom_providers)));
+    let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
         None => app,

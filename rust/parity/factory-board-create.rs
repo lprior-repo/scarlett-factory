@@ -153,7 +153,7 @@ pub(super) async fn handle(
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
-        project: &project,
+        project: project.as_str(),
         action: "factory.board.created",
         targets: json!([{"type":"board","id":board.key,"name":board.name}]),
         metadata: json!({}),
