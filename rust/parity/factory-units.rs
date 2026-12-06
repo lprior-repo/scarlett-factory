@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "factory-agent-skills.rs"]
+mod factory_agent_skills;
 #[path = "factory-attention-bulk.rs"]
 mod factory_attention_bulk;
 #[path = "factory-attention-cursor.rs"]
