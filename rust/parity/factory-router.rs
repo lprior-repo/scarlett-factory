@@ -1006,27 +1006,6 @@ pub fn router(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),
         )
-        .route("/api/memory/status", get(factory_mastra_api_memory::handle))
-        .route(
-            "/api/memory/threads",
-            get(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/threads/{thread_id}",
-            get(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/threads/{thread_id}/messages",
-            get(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/working-memory",
-            get(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/threads/{thread_id}/working-memory",
-            get(factory_mastra_api_memory::handle),
-        )
         .route(
             "/api/agent-controller",
             any(factory_mastra_api_agent_controller::handle),
