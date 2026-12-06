@@ -38,3 +38,7 @@
 {"name":"workflow-observe-stream-legacy-missing-run-id","method":"POST","path":"/api/workflows/code-agent-input-processor/observe-stream-legacy","body":{}}
 {"name":"workflow-start-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/start?runId=no-such-run","body":{}}
 {"name":"workflow-resume-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume?runId=no-such-run","body":{}}
+{"name":"workflow-create-run-custom-id","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-created-run","body":{}}
+{"name":"workflow-cancel-created-run","method":"POST","path":"/api/workflows/code-agent-input-processor/runs/oracle-created-run/cancel","body":{}}
+{"name":"workflow-delete-created-run","method":"DELETE","path":"/api/workflows/code-agent-input-processor/runs/oracle-created-run"}
+{"name":"workflow-stream-terminal-run-conflict","method":"POST","path":"/api/workflows/code-agent-input-processor/stream?runId=oracle-seeded-run","body":{}}
