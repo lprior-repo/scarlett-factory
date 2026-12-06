@@ -61,3 +61,17 @@
 {"name":"workflow-time-travel-existing-run","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel?runId=oracle-time-travel-only","headers":{"content-type":"application/json"},"body":{"step":"processor:task-state"}}
 {"name":"workflow-restart-all-active","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs"}
 {"name":"workflow-restart-all-active-async","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs-async"}
+{"name":"workflow-time-travel-missing-step","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel?runId=oracle-seeded-run","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-start-async-unknown-workflow","method":"POST","path":"/api/workflows/no-such-workflow/start-async","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-resume-async-terminal-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume-async?runId=oracle-seeded-run","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-restart-async-terminal-run","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-async?runId=oracle-seeded-run","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-resume-no-wait-terminal-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume-no-wait?runId=oracle-seeded-run","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-start-async-missing-input","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-seeded-run","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-create-processor-input-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-processor-input","body":{}}
+{"name":"workflow-start-async-processor-input","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-processor-input","headers":{"content-type":"application/json"},"body":{"inputData":{"phase":"input","messages":[],"systemMessages":[],"messageList":{}}}}
+{"name":"workflow-create-processor-missing-list-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-processor-missing-list","body":{}}
+{"name":"workflow-start-async-processor-missing-list","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-processor-missing-list","headers":{"content-type":"application/json"},"body":{"inputData":{"phase":"input","messages":[],"systemMessages":[]}}}
+{"name":"workflow-create-board-run","method":"POST","path":"/api/workflows/factory-board/create-run?runId=oracle-board","body":{}}
+{"name":"workflow-start-async-board-suspend","method":"POST","path":"/api/workflows/factory-board/start-async?runId=oracle-board","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-create-empty-processor-input-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-empty-processor-input","body":{}}
+{"name":"workflow-start-async-empty-processor-input","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-empty-processor-input","headers":{"content-type":"application/json"},"body":{"inputData":{}}}

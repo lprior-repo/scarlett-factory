@@ -39,6 +39,34 @@ run_inner() {
     wait "$server" 2>/dev/null || true
     server=''
   }
+  seed_snapshot() {
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
+TRUNCATE mastra_workflow_snapshot;
+INSERT INTO mastra_workflow_snapshot
+  (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+VALUES
+  ('code-agent-input-processor', 'oracle-seeded-run', NULL,
+   '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
+   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z');
+SQL
+  }
+  capture_snapshots() {
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAt -v ON_ERROR_STOP=1 \
+      -c "SELECT COALESCE(jsonb_agg(jsonb_build_object('workflowName', workflow_name, 'runId', run_id, 'resourceId', \"resourceId\", 'snapshot', snapshot) ORDER BY workflow_name, run_id), '[]'::jsonb) FROM mastra_workflow_snapshot"
+  }
+  normalize_json() {
+    # The only intentionally ignored values are generated workflow timestamps:
+    # startedAt, endedAt, and the run snapshot's timestamp (including per-step times).
+    jq -cS '
+      def norm:
+        if type == "object" then
+          with_entries(if (.key == "startedAt" or .key == "endedAt" or .key == "timestamp")
+            then .value = "<generated-timestamp>" else .value |= norm end)
+        elif type == "array" then map(norm) else . end;
+      if type == "object" and has("body") then .body |= norm else norm end
+    ' "$1"
+  }
+
   replay() {
     local input=${1:-$ROOT/factory-mastra-api-workflows-inputs.jsonl}
     while IFS= read -r line; do
@@ -57,24 +85,26 @@ run_inner() {
     done <"$input"
   }
   start_app original
-  psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO mastra_workflow_snapshot
-  (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-VALUES
-  ('code-agent-input-processor', 'oracle-seeded-run', NULL,
-   '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
-   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z');
-SQL
+  seed_snapshot
   replay >"$LAB/original.jsonl"
   stop_app
+  capture_snapshots >"$LAB/original-db.json"
+  seed_snapshot
   start_app native
   replay >"$LAB/native.jsonl"
   stop_app
-  if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
+  capture_snapshots >"$LAB/native-db.json"
+  local failed=0
+  if ! diff -u <(normalize_json "$LAB/original.jsonl") <(normalize_json "$LAB/native.jsonl"); then
     printf 'Native Mastra workflow HTTP diverged from the shipped original\n' >&2
-    return 1
+    failed=1
   fi
-  printf 'Mastra workflow HTTP oracle passed (%s cases).\n' "$(wc -l <"$LAB/original.jsonl" | tr -d ' ')"
+  if ! diff -u <(normalize_json "$LAB/original-db.json") <(normalize_json "$LAB/native-db.json"); then
+    printf 'Native Mastra workflow snapshots diverged from the shipped original\n' >&2
+    failed=1
+  fi
+  (( failed == 0 )) || return 1
+  printf 'Mastra workflow HTTP oracle passed (%s cases, including persisted snapshots).\n' "$(wc -l <"$LAB/original.jsonl" | tr -d ' ')"
 }
 
 if [[ ${1:-} == --inner ]]; then

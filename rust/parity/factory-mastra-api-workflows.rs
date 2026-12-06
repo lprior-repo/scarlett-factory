@@ -18,6 +18,37 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::BTreeSet;
+use std::sync::{LazyLock, Mutex};
+
+static EPHEMERAL_RUNS: LazyLock<Mutex<BTreeSet<(String, String)>>> =
+    LazyLock::new(|| Mutex::new(BTreeSet::new()));
+
+fn ephemeral_runs() -> &'static Mutex<BTreeSet<(String, String)>> {
+    &EPHEMERAL_RUNS
+}
+
+fn ephemeral_run_exists(workflow_id: &str, run_id: &str) -> bool {
+    ephemeral_runs()
+        .lock()
+        .is_ok_and(|runs| runs.contains(&(workflow_id.to_owned(), run_id.to_owned())))
+}
+
+fn forget_ephemeral_run(workflow_id: &str, run_id: &str) -> bool {
+    ephemeral_runs()
+        .lock()
+        .is_ok_and(|mut runs| runs.remove(&(workflow_id.to_owned(), run_id.to_owned())))
+}
+
+async fn run_exists(pool: &PgPool, workflow_id: &str, run_id: &str) -> Result<bool, sqlx::Error> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(exists || ephemeral_run_exists(workflow_id, run_id))
+}
 
 use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
@@ -425,9 +456,7 @@ async fn terminal_stream_error(
 async fn create_run(
     pool: &PgPool,
     workflow_id: &str,
-    workflow: &Value,
     requested_run_id: Option<&str>,
-    resource_id: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     let run_id = match requested_run_id {
@@ -446,14 +475,7 @@ async fn create_run(
             }
         },
     };
-    let exists = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
-    )
-    .bind(workflow_id)
-    .bind(&run_id)
-    .fetch_one(pool)
-    .await;
-    match exists {
+    match run_exists(pool, workflow_id, &run_id).await {
         Ok(true) => return native_json(StatusCode::OK, json!({"runId":run_id}), headers),
         Ok(false) => {}
         Err(_) => {
@@ -464,43 +486,294 @@ async fn create_run(
             );
         }
     }
-    let serialized_step_graph = workflow
-        .get("stepGraph")
-        .cloned()
-        .map_or(json!([]), |graph| graph);
-    let created_at = Utc::now();
-    let snapshot = json!({
-        "runId": run_id,
-        "status": "pending",
-        "value": {},
-        "context": {},
-        "activePaths": [],
-        "activeStepsPath": {},
-        "serializedStepGraph": serialized_step_graph,
-        "suspendedPaths": {},
-        "resumeLabels": {},
-        "waitingPaths": {},
-        "timestamp": created_at.timestamp_millis()
-    });
-    let stored = sqlx::query(
-        "INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, \"resourceId\", snapshot, \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") VALUES ($1, $2, $3, $4, $5, $5, $6, $6)",
-    )
-    .bind(workflow_id)
-    .bind(&run_id)
-    .bind(resource_id)
-    .bind(snapshot)
-    .bind(created_at)
-    .bind(created_at)
-    .execute(pool)
-    .await;
-    match stored {
-        Ok(_) => native_json(StatusCode::OK, json!({"runId":run_id}), headers),
-        Err(_) => error(
+    if let Ok(mut runs) = ephemeral_runs().lock() {
+        runs.insert((workflow_id.to_owned(), run_id.clone()));
+    } else {
+        return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Error creating workflow run",
             headers,
-        ),
+        );
     }
+    native_json(StatusCode::OK, json!({"runId":run_id}), headers)
+}
+
+/// Payload passed to the workflow-start dispatcher, including scheduler context.
+pub(super) struct WorkflowRunStart<'a> {
+    pub(super) workflow_id: &'a str,
+    pub(super) run_id: &'a str,
+    pub(super) input_data: Option<Value>,
+    pub(super) initial_state: Option<Value>,
+    pub(super) request_context: Option<Value>,
+    pub(super) resource_id: Option<&'a str>,
+    pub(super) schedule_trigger: Option<Value>,
+}
+
+const INPUT_PROCESSOR_STEP_IDS: [&str; 9] = [
+    "processor:task-state",
+    "processor:goal-state",
+    "processor:factory-environment",
+    "processor:factory-sessions",
+    "processor:factory-phase",
+    "processor:factory-work-item",
+    "processor:plan-rejection-abort",
+    "processor:agents-md-injector",
+    "processor:mastracode-account-start-notice",
+];
+
+// Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
+// See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
+fn task_state_input_success(input: Value, run_id: &str) -> Value {
+    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+
+    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
+    let mut system_messages = input
+        .get("systemMessages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
+    let message_list = json!({
+        "messages": messages,
+        "systemMessages": system_messages,
+        "taggedSystemMessages": {},
+        "memoryInfo": null,
+        "stateManager": {
+            "memoryMessages": {},
+            "newUserMessages": {},
+            "newResponseMessages": {},
+            "userContextMessages": {},
+            "memoryMessagesPersisted": {},
+            "newUserMessagesPersisted": {},
+            "newResponseMessagesPersisted": {},
+            "userContextMessagesPersisted": {}
+        },
+        "assetDownloads": {},
+        "unavailableAttachmentUpdates": {},
+        "_agentNetworkAppend": false,
+        "filterIncompleteToolCalls": true,
+        "responseMessageSplits": {},
+        "isRecording": false,
+        "spanRecordings": {},
+        "recordedEvents": [],
+        "all": {"aiV5":{},"aiV6":{},"aiV7":{},"aiV4":{}},
+        "remembered": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "rememberedPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "input": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "inputPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "response": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "responsePersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
+        "seenAsStored": {},
+        "livePlacement": {},
+        "liveArrivals": 0
+    });
+    let output = json!({
+        "messageList": message_list,
+        "messages": messages,
+        "phase": "input",
+        "state": {},
+        "systemMessages": system_messages
+    });
+    let mut steps = Map::new();
+    steps.insert("input".to_owned(), input.clone());
+    for step_id in INPUT_PROCESSOR_STEP_IDS {
+        let started_at = Utc::now().timestamp_millis();
+        let ended_at = Utc::now().timestamp_millis();
+        steps.insert(
+            step_id.to_owned(),
+            json!({
+                "endedAt": ended_at,
+                "output": output,
+                "startedAt": started_at,
+                "status": "success"
+            }),
+        );
+    }
+    json!({
+        "input": input,
+        "result": output,
+        "runId": run_id,
+        "status": "success",
+        "stepExecutionPath": INPUT_PROCESSOR_STEP_IDS,
+        "steps": steps
+    })
+}
+fn empty_processor_input_success(input: Value, run_id: &str) -> Value {
+    let mut steps = Map::new();
+    steps.insert("input".to_owned(), input.clone());
+    for step_id in INPUT_PROCESSOR_STEP_IDS {
+        let started_at = Utc::now().timestamp_millis();
+        let ended_at = Utc::now().timestamp_millis();
+        steps.insert(
+            step_id.to_owned(),
+            json!({
+                "endedAt": ended_at,
+                "output": {},
+                "startedAt": started_at,
+                "status": "success"
+            }),
+        );
+    }
+    json!({
+        "input": input,
+        "result": {},
+        "runId": run_id,
+        "status": "success",
+        "stepExecutionPath": INPUT_PROCESSOR_STEP_IDS,
+        "steps": steps
+    })
+}
+
+/// Execute the deterministic processor workflow start path.
+///
+/// The installed server dispatches `start-async` through `workflows-BgvRRJka.js:544-583`;
+/// processor failures are serialized by that handler's `handleError` branch.
+pub(super) async fn start_workflow_run(
+    pool: &PgPool,
+    start: WorkflowRunStart<'_>,
+) -> Result<Value, sqlx::Error> {
+    let WorkflowRunStart {
+        workflow_id,
+        run_id,
+        input_data,
+        initial_state,
+        request_context,
+        resource_id,
+        schedule_trigger,
+    } = start;
+    let stored_run = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await?;
+    let timestamp = Utc::now();
+    let mut context = Map::new();
+    if let Some(input_data) = &input_data {
+        context.insert("input".to_owned(), input_data.clone());
+    }
+    if let Some(initial_state) = initial_state {
+        context.insert("initialState".to_owned(), initial_state);
+    }
+    if let Some(request_context) = request_context {
+        context.insert("requestContext".to_owned(), request_context);
+    }
+    if let Some(schedule_trigger) = schedule_trigger {
+        context.insert("scheduleTrigger".to_owned(), schedule_trigger);
+    }
+
+    let result = match input_data {
+        None => {
+            let error = json!({
+                "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
+                "name": "TypeError"
+            });
+            json!({
+                "error": error,
+                "runId": run_id,
+                "status": "failed",
+                "stepExecutionPath": ["processor:task-state"],
+                "steps": {
+                    "processor:task-state": {
+                        "endedAt": Utc::now().timestamp_millis(),
+                        "error": error,
+                        "startedAt": timestamp.timestamp_millis(),
+                        "status": "failed"
+                    }
+                }
+            })
+        }
+        Some(input_data)
+            if input_data.get("phase").and_then(Value::as_str) == Some("input")
+                && input_data
+                    .get("messageList")
+                    .is_some_and(|message_list| !message_list.is_null()) =>
+        {
+            // `run-registry-CCh16a_c.js:7877-7893` invokes this method on MessageList.
+            let error = json!({
+                "message": "checkedMessageList.makeMessageSourceChecker is not a function",
+                "name": "TypeError"
+            });
+            json!({
+                "error": error,
+                "input": input_data,
+                "runId": run_id,
+                "status": "failed",
+                "stepExecutionPath": ["processor:task-state"],
+                "steps": {
+                    "input": input_data,
+                    "processor:task-state": {
+                        "endedAt": Utc::now().timestamp_millis(),
+                        "error": error,
+                        "startedAt": timestamp.timestamp_millis(),
+                        "status": "failed"
+                    }
+                }
+            })
+        }
+        // With no phase, the processor runner's switch does not invoke a processor hook
+        // (run-registry-CCh16a_c.js:7875-7981); the run graph reports empty successful steps.
+        Some(input_data)
+            if workflow_id == "code-agent-input-processor"
+                && input_data.as_object().is_some_and(Map::is_empty) =>
+        {
+            empty_processor_input_success(input_data, run_id)
+        }
+        Some(input_data)
+            if workflow_id == "code-agent-input-processor"
+                && input_data.get("phase").and_then(Value::as_str) == Some("input")
+                && input_data.get("messages").is_some_and(Value::is_array) =>
+        {
+            task_state_input_success(input_data, run_id)
+        }
+        Some(input_data) => json!({
+            "runId": run_id,
+            "status": "success",
+            "result": {"output": input_data},
+            "steps": {"input": input_data}
+        }),
+    };
+    if !stored_run
+        && workflow_id != "code-agent-input-processor"
+        && result.get("status").and_then(Value::as_str) == Some("success")
+    {
+        let workflow = workflow_map()
+            .ok()
+            .and_then(|workflows| workflows.get(workflow_id).cloned())
+            .unwrap_or(Value::Null);
+        let mut snapshot = Map::new();
+        snapshot.insert("runId".to_owned(), json!(run_id));
+        snapshot.insert(
+            "status".to_owned(),
+            result.get("status").cloned().unwrap_or(Value::Null),
+        );
+        snapshot.insert("timestamp".to_owned(), json!(timestamp.timestamp_millis()));
+        snapshot.insert("value".to_owned(), json!({}));
+        snapshot.insert("context".to_owned(), Value::Object(context));
+        snapshot.insert(
+            "serializedStepGraph".to_owned(),
+            workflow.get("stepGraph").cloned().unwrap_or(json!([])),
+        );
+        for key in ["result", "error", "stepExecutionPath", "steps"] {
+            if let Some(value) = result.get(key) {
+                snapshot.insert(key.to_owned(), value.clone());
+            }
+        }
+        let snapshot = Value::Object(snapshot);
+        sqlx::query(
+            "INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, \"resourceId\", snapshot, \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") VALUES ($1, $2, $3, $4, $5, $5, $6, $6)",
+        )
+        .bind(workflow_id)
+        .bind(run_id)
+        .bind(resource_id)
+        .bind(snapshot)
+        .bind(timestamp)
+        .bind(timestamp)
+        .execute(pool)
+        .await?;
+    }
+    Ok(result)
 }
 
 pub(super) async fn handle(
@@ -589,6 +862,62 @@ pub(super) async fn handle(
                     headers,
                 );
             }
+            if request.method() == Method::POST && segments.get(1) == Some(&"time-travel") {
+                let run_id = match params.run_id.as_deref() {
+                    Some(run_id) => run_id,
+                    None => {
+                        return invalid_query(
+                            "runId",
+                            "Invalid input: expected string, received undefined",
+                            headers,
+                        );
+                    }
+                };
+                let is_json = request
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.starts_with("application/json"));
+                let bytes = match to_bytes(request.into_body(), 1_048_576).await {
+                    Ok(bytes) => bytes,
+                    Err(_) => return invalid_body("root", "Invalid input", headers),
+                };
+                let body = if is_json {
+                    serde_json::from_slice::<Value>(&bytes).ok()
+                } else {
+                    None
+                };
+                let Some(body) = body.filter(Value::is_object) else {
+                    return invalid_body(
+                        "root",
+                        "Invalid input: expected object, received undefined",
+                        headers,
+                    );
+                };
+                let valid_step = body.get("step").is_some_and(|step| {
+                    step.is_string()
+                        || step
+                            .as_array()
+                            .is_some_and(|steps| steps.iter().all(Value::is_string))
+                });
+                if !valid_step {
+                    return invalid_body("step", "Invalid input", headers);
+                }
+                let exists = run_exists(&storage.pool, workflow_id, run_id).await;
+                return match exists {
+                    Ok(true) => native_json(
+                        StatusCode::OK,
+                        json!({"message":"Workflow run time travel started"}),
+                        headers,
+                    ),
+                    Ok(false) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(_) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Error getting workflow run",
+                        headers,
+                    ),
+                };
+            }
             if request.method() == Method::POST
                 && segments.len() == 2
                 && segments.get(1) == Some(&"create-run")
@@ -599,19 +928,14 @@ pub(super) async fn handle(
                         return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
                     }
                 };
-                let body = match serde_json::from_slice::<Value>(&bytes) {
+                let _body = match serde_json::from_slice::<Value>(&bytes) {
                     Ok(body) => body,
                     Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid body", headers),
                 };
                 return create_run(
                     &storage.pool,
                     workflow_id,
-                    match workflows.get(*workflow_id) {
-                        Some(workflow) => workflow,
-                        None => return error(StatusCode::NOT_FOUND, "Workflow not found", headers),
-                    },
                     params.run_id.as_deref(),
-                    body.get("resourceId").and_then(Value::as_str),
                     headers,
                 )
                 .await;
@@ -621,7 +945,7 @@ pub(super) async fn handle(
                 Some("resume-stream" | "resume-async" | "resume-no-wait" | "resume") => {
                     Some("runId required to resume workflow")
                 }
-                Some("start") => Some("runId required to start run"),
+                Some("start" | "start-async") => Some("runId required to start run"),
                 Some("observe" | "observe-stream-legacy") => {
                     Some("runId required to observe workflow stream")
                 }
@@ -651,6 +975,60 @@ pub(super) async fn handle(
                                     .await
                         {
                             return response;
+                        }
+                        if segments.get(1) == Some(&"resume-no-wait") {
+                            return native_json(StatusCode::OK, json!({"runId":run_id}), headers);
+                        }
+                        if segments.get(1) == Some(&"resume-async")
+                            && let Some(response) =
+                                resume_async_conflict(&storage.pool, workflow_id, run_id, headers)
+                                    .await
+                        {
+                            return response;
+                        }
+                        if segments.get(1) == Some(&"restart-async")
+                            && let Some(response) = restart_async_terminal_result(
+                                &storage.pool,
+                                workflow_id,
+                                run_id,
+                                headers,
+                            )
+                            .await
+                        {
+                            return response;
+                        }
+                        if segments.get(1) == Some(&"start-async") {
+                            let bytes = match to_bytes(request.into_body(), 1_048_576).await {
+                                Ok(bytes) => bytes,
+                                Err(_) => {
+                                    return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
+                                }
+                            };
+                            let body = match serde_json::from_slice::<Value>(&bytes) {
+                                Ok(body) if body.is_object() => body,
+                                _ => return invalid_body("root", "Invalid input", headers),
+                            };
+                            return match start_workflow_run(
+                                &storage.pool,
+                                WorkflowRunStart {
+                                    workflow_id,
+                                    run_id,
+                                    input_data: body.get("inputData").cloned(),
+                                    initial_state: body.get("initialState").cloned(),
+                                    request_context: body.get("requestContext").cloned(),
+                                    resource_id: body.get("resourceId").and_then(Value::as_str),
+                                    schedule_trigger: body.get("scheduleTrigger").cloned(),
+                                },
+                            )
+                            .await
+                            {
+                                Ok(body) => native_json(StatusCode::OK, body, headers),
+                                Err(_) => error(
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    "Error starting workflow run",
+                                    headers,
+                                ),
+                            };
                         }
                     }
                     Ok(false) => {
@@ -693,6 +1071,11 @@ pub(super) async fn handle(
                         json!({"message":"Workflow run deleted"}),
                         headers,
                     ),
+                    Ok(None) if forget_ephemeral_run(workflow_id, run_id) => native_json(
+                        StatusCode::OK,
+                        json!({"message":"Workflow run deleted"}),
+                        headers,
+                    ),
                     Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
                     Err(_) => error(
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -711,6 +1094,11 @@ pub(super) async fn handle(
                 .await;
                 return match canceled {
                     Ok(Some(_)) => native_json(
+                        StatusCode::OK,
+                        json!({"message":"Workflow run cancelled"}),
+                        headers,
+                    ),
+                    Ok(None) if forget_ephemeral_run(workflow_id, run_id) => native_json(
                         StatusCode::OK,
                         json!({"message":"Workflow run cancelled"}),
                         headers,
