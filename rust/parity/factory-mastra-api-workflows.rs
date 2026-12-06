@@ -561,6 +561,19 @@ pub(super) async fn handle(
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
             if request.method() == Method::POST
+                && matches!(
+                    segments.get(1),
+                    Some(&"restart-all-active-workflow-runs")
+                        | Some(&"restart-all-active-workflow-runs-async")
+                )
+            {
+                return native_json(
+                    StatusCode::OK,
+                    json!({"message":"All active workflow runs restarted"}),
+                    headers,
+                );
+            }
+            if request.method() == Method::POST
                 && segments.len() == 2
                 && segments.get(1) == Some(&"create-run")
             {
@@ -642,12 +655,17 @@ pub(super) async fn handle(
                     }
                 }
             }
-            if request.method() == Method::POST && segments.get(1) == Some(&"start") {
-                return native_json(
-                    StatusCode::OK,
-                    json!({"message":"Workflow run started"}),
-                    headers,
-                );
+            if request.method() == Method::POST {
+                let message = match segments.get(1).copied() {
+                    Some("start") => Some("Workflow run started"),
+                    Some("resume") => Some("Workflow run resumed"),
+                    Some("restart") => Some("Workflow run restarted"),
+                    Some("time-travel") => Some("Workflow run time travel started"),
+                    _ => None,
+                };
+                if let Some(message) = message {
+                    return native_json(StatusCode::OK, json!({"message":message}), headers);
+                }
             }
             if request.method() == Method::DELETE
                 && let [_, "runs", run_id] = segments.as_slice()

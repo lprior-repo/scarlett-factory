@@ -53,3 +53,11 @@
 {"name":"workflow-get-seeded-run","method":"GET","path":"/api/workflows/code-agent-input-processor/runs/oracle-seeded-run"}
 {"name":"workflow-create-start-only-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-start-only","body":{}}
 {"name":"workflow-start-existing-run","method":"POST","path":"/api/workflows/code-agent-input-processor/start?runId=oracle-start-only","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-create-resume-only-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-resume-only","body":{}}
+{"name":"workflow-resume-existing-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume?runId=oracle-resume-only","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-create-restart-only-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-restart-only","body":{}}
+{"name":"workflow-restart-existing-run","method":"POST","path":"/api/workflows/code-agent-input-processor/restart?runId=oracle-restart-only","headers":{"content-type":"application/json"},"body":{}}
+{"name":"workflow-create-time-travel-only-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-time-travel-only","body":{}}
+{"name":"workflow-time-travel-existing-run","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel?runId=oracle-time-travel-only","headers":{"content-type":"application/json"},"body":{"step":"processor:task-state"}}
+{"name":"workflow-restart-all-active","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs"}
+{"name":"workflow-restart-all-active-async","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-all-active-workflow-runs-async"}
