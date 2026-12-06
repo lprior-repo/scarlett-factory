@@ -211,6 +211,14 @@ async fn local_build_unavailable_or_original(
     }
 }
 
+fn native_local_request(original: &Original, request: &Request) -> bool {
+    if matches!(original, Original::Disabled) {
+        super::factory_request_gate::local_request(request)
+    } else {
+        plain_loopback_request(request)
+    }
+}
+
 async fn audit_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -219,7 +227,7 @@ async fn audit_or_original(
 ) -> Response {
     use factory_audit_read::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if request.method() != Method::GET || !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
@@ -432,7 +440,7 @@ async fn thresholds_or_original(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if request.method() != Method::GET || !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
@@ -534,7 +542,7 @@ async fn metrics_or_original(
 ) -> Response {
     use factory_metrics_route::Overview;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if request.method() != Method::GET || !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
