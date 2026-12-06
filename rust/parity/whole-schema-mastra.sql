@@ -378,7 +378,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_agents (
     "authorId" text,
     visibility text,
     metadata jsonb,
-    "favoriteCount" integer DEFAULT 0,
+    "favoriteCount" integer,
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),

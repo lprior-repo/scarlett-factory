@@ -1,5 +1,5 @@
 -- Fresh schema composed from pinned source-family fragments. Order: base Mastra/factory, board, project/run, work-item, intake/integration/source-control, provider/model, spans/function/trigger.
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_clients (
+CREATE TABLE IF NOT EXISTS public.mastra_mcp_clients (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_clients (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_client_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_mcp_client_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpClientId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_client_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_client_versions_client_version"
     ON public.mastra_mcp_client_versions ("mcpClientId", "versionNumber");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_servers (
+CREATE TABLE IF NOT EXISTS public.mastra_mcp_servers (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_servers (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_server_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_mcp_server_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpServerId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -78,9 +78,9 @@ CREATE TABLE IF NOT EXISTS factory_intake_routes (
     updated_by text NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE UNIQUE INDEX factory_intake_routes_project_position
+CREATE UNIQUE INDEX IF NOT EXISTS factory_intake_routes_project_position
     ON factory_intake_routes (org_id, factory_project_id, "position");
-CREATE INDEX factory_intake_routes_project
+CREATE INDEX IF NOT EXISTS factory_intake_routes_project
     ON factory_intake_routes (org_id, factory_project_id);
 CREATE TABLE IF NOT EXISTS factory_intake_route_locks (
     id uuid PRIMARY KEY,
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS factory_intake_route_locks (
     intake_order_origin text,
     intake_evaluator text
 );
-CREATE UNIQUE INDEX factory_intake_route_locks_project
+CREATE UNIQUE INDEX IF NOT EXISTS factory_intake_route_locks_project
     ON factory_intake_route_locks (org_id, factory_project_id);
 CREATE TABLE IF NOT EXISTS factory_intake_decisions (
     id uuid PRIMARY KEY,
@@ -112,11 +112,11 @@ CREATE TABLE IF NOT EXISTS factory_intake_decisions (
     resolved_at timestamp with time zone,
     resolved_by text
 );
-CREATE UNIQUE INDEX factory_intake_decisions_key
+CREATE UNIQUE INDEX IF NOT EXISTS factory_intake_decisions_key
     ON factory_intake_decisions (org_id, factory_project_id, idempotency_key);
-CREATE INDEX factory_intake_decisions_project
+CREATE INDEX IF NOT EXISTS factory_intake_decisions_project
     ON factory_intake_decisions (org_id, factory_project_id, outcome, decided_at);
-CREATE INDEX factory_intake_decisions_source
+CREATE INDEX IF NOT EXISTS factory_intake_decisions_source
     ON factory_intake_decisions (org_id, factory_project_id, source_key);
 CREATE TABLE IF NOT EXISTS public.factory_attention_receipts (
     id uuid NOT NULL,
@@ -139,11 +139,11 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.factory_attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
     END IF;
 END $$;
-CREATE INDEX factory_attention_receipts_source_idx
+CREATE INDEX IF NOT EXISTS factory_attention_receipts_source_idx
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
-CREATE UNIQUE INDEX factory_attention_receipts_user_source_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_attention_receipts_user_source_unique
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
-CREATE INDEX factory_attention_receipts_user_state_idx
+CREATE INDEX IF NOT EXISTS factory_attention_receipts_user_state_idx
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, state);
 CREATE TABLE IF NOT EXISTS public.factory_deferred_decisions (
     id uuid NOT NULL,
@@ -178,17 +178,17 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.factory_deferred_decisions ADD CONSTRAINT factory_deferred_decisions_pkey PRIMARY KEY (id);
     END IF;
 END $$;
-CREATE INDEX factory_deferred_decisions_claim_idx
+CREATE INDEX IF NOT EXISTS factory_deferred_decisions_claim_idx
     ON public.factory_deferred_decisions USING btree (status, created_at);
-CREATE INDEX factory_deferred_decisions_tenant_evaluation_idx
+CREATE INDEX IF NOT EXISTS factory_deferred_decisions_tenant_evaluation_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, evaluation_id);
-CREATE UNIQUE INDEX factory_deferred_decisions_tenant_key_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_deferred_decisions_tenant_key_unique
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, idempotency_key);
-CREATE INDEX factory_deferred_decisions_tenant_status_created_idx
+CREATE INDEX IF NOT EXISTS factory_deferred_decisions_tenant_status_created_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, status, created_at, id);
-CREATE INDEX factory_deferred_decisions_tenant_status_failed_idx
+CREATE INDEX IF NOT EXISTS factory_deferred_decisions_tenant_status_failed_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, status, updated_at, id);
-CREATE INDEX factory_deferred_decisions_tenant_work_item_idx
+CREATE INDEX IF NOT EXISTS factory_deferred_decisions_tenant_work_item_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, work_item_id, created_at);
 CREATE TABLE IF NOT EXISTS public.factory_rule_evaluations (
     id uuid NOT NULL,
@@ -202,7 +202,7 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.factory_rule_evaluations ADD CONSTRAINT factory_rule_evaluations_pkey PRIMARY KEY (id);
     END IF;
 END $$;
-CREATE INDEX factory_rule_evaluations_ingress_idx
+CREATE INDEX IF NOT EXISTS factory_rule_evaluations_ingress_idx
     ON public.factory_rule_evaluations USING btree (ingress_id);
 CREATE TABLE IF NOT EXISTS public.factory_rule_ingress (
     id uuid NOT NULL,
@@ -219,7 +219,7 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.factory_rule_ingress ADD CONSTRAINT factory_rule_ingress_pkey PRIMARY KEY (id);
     END IF;
 END $$;
-CREATE UNIQUE INDEX factory_rule_ingress_tenant_identity_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_rule_ingress_tenant_identity_unique
     ON public.factory_rule_ingress USING btree (org_id, factory_project_id, identity);
 CREATE TABLE IF NOT EXISTS public.mastra_channel_config (
     platform text NOT NULL,
@@ -243,9 +243,9 @@ CREATE TABLE IF NOT EXISTS public.mastra_channel_installations (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_channel_installations_pkey PRIMARY KEY (id)
 );
-CREATE INDEX idx_channel_installations_platform_agent
+CREATE INDEX IF NOT EXISTS idx_channel_installations_platform_agent
     ON public.mastra_channel_installations USING btree (platform, "agentId");
-CREATE UNIQUE INDEX idx_channel_installations_webhook
+CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_installations_webhook
     ON public.mastra_channel_installations USING btree ("webhookId");
 CREATE TABLE IF NOT EXISTS public.mastra_notifications (
     id text NOT NULL,
@@ -291,14 +291,14 @@ CREATE TABLE IF NOT EXISTS public.mastra_notifications (
     "lastDeliveryAttemptAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_notifications_pkey PRIMARY KEY ("threadId", id)
 );
-CREATE INDEX idx_notifications_coalescing
+CREATE INDEX IF NOT EXISTS idx_notifications_coalescing
     ON public.mastra_notifications USING btree
        ("threadId", source, kind, status, "agentId", "resourceId", "dedupeKey", "coalesceKey");
-CREATE INDEX idx_notifications_due
+CREATE INDEX IF NOT EXISTS idx_notifications_due
     ON public.mastra_notifications USING btree (status, "deliverAt", "summaryAt");
-CREATE INDEX idx_notifications_thread_status_updated
+CREATE INDEX IF NOT EXISTS idx_notifications_thread_status_updated
     ON public.mastra_notifications USING btree ("threadId", status, "updatedAt");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspaces" (
+CREATE TABLE IF NOT EXISTS "mastra_workspaces" (
     "id" TEXT PRIMARY KEY,
     "status" TEXT NOT NULL,
     "activeVersionId" TEXT,
@@ -309,7 +309,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspaces" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now(),
     "updatedAtZ" TIMESTAMPTZ DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspace_versions" (
+CREATE TABLE IF NOT EXISTS "mastra_workspace_versions" (
     "id" TEXT PRIMARY KEY,
     "workspaceId" TEXT NOT NULL,
     "versionNumber" INTEGER NOT NULL,
@@ -330,7 +330,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspace_versions" (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_workspace_versions_workspace_version"
     ON "mastra_workspace_versions" ("workspaceId", "versionNumber");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_favorites" (
+CREATE TABLE IF NOT EXISTS "mastra_favorites" (
     "userId" TEXT NOT NULL,
     "entityType" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -379,7 +379,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_agents (
     "authorId" text,
     visibility text,
     metadata jsonb,
-    "favoriteCount" integer DEFAULT 0,
+    "favoriteCount" integer,
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
@@ -405,7 +405,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_workflow_definitions (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_workflow_definitions_pkey PRIMARY KEY (id)
 );
-CREATE INDEX idx_workflow_definitions_status
+CREATE INDEX IF NOT EXISTS idx_workflow_definitions_status
     ON public.mastra_workflow_definitions USING btree (status);
 CREATE TABLE IF NOT EXISTS factory_run_bindings (
     id uuid NOT NULL,
@@ -423,13 +423,13 @@ CREATE TABLE IF NOT EXISTS factory_run_bindings (
     stop_requested_at timestamp with time zone,
     PRIMARY KEY (id)
 );
-CREATE INDEX factory_run_bindings_session_idx
+CREATE INDEX IF NOT EXISTS factory_run_bindings_session_idx
     ON factory_run_bindings (factory_project_id, thread_id, resource_id, session_id);
-CREATE INDEX factory_run_bindings_org_thread_idx
+CREATE INDEX IF NOT EXISTS factory_run_bindings_org_thread_idx
     ON factory_run_bindings (org_id, thread_id, resource_id, session_id);
-CREATE INDEX factory_run_bindings_org_session_idx
+CREATE INDEX IF NOT EXISTS factory_run_bindings_org_session_idx
     ON factory_run_bindings (org_id, session_id);
-CREATE INDEX factory_run_bindings_status_idx
+CREATE INDEX IF NOT EXISTS factory_run_bindings_status_idx
     ON factory_run_bindings (status);
 CREATE TABLE IF NOT EXISTS factory_tool_result_cursors (
     binding_id text NOT NULL,
@@ -455,11 +455,11 @@ CREATE TABLE IF NOT EXISTS factory_pending_starts (
     updated_at timestamp with time zone NOT NULL,
     PRIMARY KEY (id)
 );
-CREATE INDEX factory_pending_starts_claim_idx
+CREATE INDEX IF NOT EXISTS factory_pending_starts_claim_idx
     ON factory_pending_starts (status, created_at);
-CREATE UNIQUE INDEX factory_pending_starts_tenant_kickoff_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_pending_starts_tenant_kickoff_unique
     ON factory_pending_starts (org_id, factory_project_id, kickoff_key);
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_blocks (
+CREATE TABLE IF NOT EXISTS public.mastra_prompt_blocks (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -470,7 +470,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_blocks (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_block_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_prompt_block_versions (
     id text PRIMARY KEY NOT NULL,
     "blockId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -486,7 +486,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_block_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_prompt_block_versions_block_version"
     ON public.mastra_prompt_block_versions ("blockId", "versionNumber");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skills (
+CREATE TABLE IF NOT EXISTS public.mastra_skills (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -498,7 +498,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skills (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_skill_versions (
     id text PRIMARY KEY NOT NULL,
     "skillId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -521,7 +521,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_skill_versions_skill_version"
     ON public.mastra_skill_versions ("skillId", "versionNumber");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_blobs (
+CREATE TABLE IF NOT EXISTS public.mastra_skill_blobs (
     hash text PRIMARY KEY NOT NULL,
     content text NOT NULL,
     size integer NOT NULL,
@@ -529,7 +529,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_blobs (
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_datasets" (
+CREATE TABLE IF NOT EXISTS "mastra_datasets" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
     "description" TEXT,
@@ -551,7 +551,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_datasets" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_dataset_items" (
+CREATE TABLE IF NOT EXISTS "mastra_dataset_items" (
     "id" TEXT NOT NULL,
     "datasetId" TEXT NOT NULL,
     "datasetVersion" INTEGER NOT NULL,
@@ -575,14 +575,14 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_dataset_items" (
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     PRIMARY KEY ("id", "datasetVersion")
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_dataset_versions" (
+CREATE TABLE IF NOT EXISTS "mastra_dataset_versions" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "datasetId" TEXT NOT NULL,
     "version" INTEGER NOT NULL,
     "createdAt" TIMESTAMP WITHOUT TIME ZONE NOT NULL,
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_experiments" (
+CREATE TABLE IF NOT EXISTS "mastra_experiments" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT,
     "description" TEXT,
@@ -616,7 +616,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_experiments" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_experiment_results" (
+CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "experimentId" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
@@ -658,7 +658,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "
 CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "mastra_experiments" ("organizationId", "projectId");
 CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "mastra_experiment_results" ("organizationId", "projectId");
 CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "mastra_experiment_results" USING gin ("tags");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_threads (
+CREATE TABLE IF NOT EXISTS public.mastra_threads (
     id text PRIMARY KEY NOT NULL,
     "resourceId" text NOT NULL,
     title text NOT NULL,
@@ -668,7 +668,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_threads (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_messages (
+CREATE TABLE IF NOT EXISTS public.mastra_messages (
     id text PRIMARY KEY NOT NULL,
     thread_id text NOT NULL,
     content text NOT NULL,
@@ -678,7 +678,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_messages (
     "resourceId" text,
     "createdAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_resources (
+CREATE TABLE IF NOT EXISTS public.mastra_resources (
     id text PRIMARY KEY NOT NULL,
     "workingMemory" text,
     metadata jsonb,
@@ -687,7 +687,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_resources (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_observational_memory (
+CREATE TABLE IF NOT EXISTS public.mastra_observational_memory (
     id text PRIMARY KEY NOT NULL,
     "lookupKey" text NOT NULL,
     scope text NOT NULL,
@@ -729,7 +729,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_observational_memory (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_memory_run_fences (
+CREATE TABLE IF NOT EXISTS public.mastra_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
@@ -743,7 +743,7 @@ CREATE INDEX IF NOT EXISTS mastra_messages_thread_id_createdat_idx
     ON public.mastra_messages (thread_id, "createdAt" DESC);
 CREATE INDEX IF NOT EXISTS idx_om_lookup_key
     ON public.mastra_observational_memory ("lookupKey");
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_background_tasks" (
+CREATE TABLE IF NOT EXISTS "public"."mastra_background_tasks" (
     id text NOT NULL PRIMARY KEY,
     tool_call_id text NOT NULL,
     tool_name text NOT NULL,
@@ -782,7 +782,7 @@ CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_thread_idx"
     ON public.mastra_background_tasks (thread_id, "createdAt");
 CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_tool_call_idx"
     ON public.mastra_background_tasks (tool_call_id);
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_schedules" (
+CREATE TABLE IF NOT EXISTS "public"."mastra_schedules" (
     id text NOT NULL PRIMARY KEY,
     target jsonb NOT NULL,
     cron text NOT NULL,
@@ -801,7 +801,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_schedules" (
 );
 CREATE INDEX IF NOT EXISTS "idx_mastra_schedules_status_next_fire"
     ON public.mastra_schedules (status, next_fire_at);
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_schedule_triggers" (
+CREATE TABLE IF NOT EXISTS "public"."mastra_schedule_triggers" (
     id text NOT NULL PRIMARY KEY,
     schedule_id text NOT NULL,
     run_id text,
@@ -887,11 +887,11 @@ CREATE TABLE IF NOT EXISTS public.mastra_scorers (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_scorers_pkey PRIMARY KEY (id)
 );
-CREATE UNIQUE INDEX idx_scorer_definition_versions_def_version
+CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version
     ON public.mastra_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
-CREATE INDEX mastra_scores_trace_id_span_id_created_at_idx
+CREATE INDEX IF NOT EXISTS mastra_scores_trace_id_span_id_created_at_idx
     ON public.mastra_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_thread_state (
+CREATE TABLE IF NOT EXISTS public.mastra_thread_state (
     "threadId" text NOT NULL,
     type text NOT NULL,
     value jsonb NOT NULL,
@@ -901,7 +901,7 @@ CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_thread_state (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     PRIMARY KEY ("threadId", type)
 );
-CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_tool_provider_connections (
+CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections (
     "authorId" text NOT NULL,
     "providerId" text NOT NULL,
     "connectionId" text NOT NULL,
@@ -991,14 +991,14 @@ DO $$ BEGIN
     END IF;
 END $$;
 ALTER TABLE ONLY public.mastra_workflow_snapshot REPLICA IDENTITY USING INDEX public_mastra_workflow_snapshot_workflow_name_run_id_key;
-CREATE INDEX mastra_workflow_run_entries_state_base_idx ON public.mastra_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
-CREATE INDEX mastra_workflow_run_entries_step_idx ON public.mastra_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
-CREATE INDEX mastra_workflow_runs_name_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX mastra_workflow_runs_name_status_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
-CREATE INDEX mastra_workflow_runs_threadid_idx ON public.mastra_workflow_runs USING btree ("threadId");
-CREATE INDEX mastra_workflow_snapshot_name_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX mastra_workflow_snapshot_name_status_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
-CREATE INDEX mastra_workflow_snapshot_threadid_idx ON public.mastra_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
+CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_state_base_idx ON public.mastra_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
+CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_step_idx ON public.mastra_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
+CREATE INDEX IF NOT EXISTS mastra_workflow_runs_name_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_workflow_runs_name_status_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_workflow_runs_threadid_idx ON public.mastra_workflow_runs USING btree ("threadId");
+CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_name_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_name_status_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_threadid_idx ON public.mastra_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
 --
 -- PostgreSQL database dump
 --
@@ -1205,77 +1205,77 @@ END $$;
 -- Name: factory_board_definition_versions_project; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX factory_board_definition_versions_project ON public.factory_board_definition_versions USING btree (org_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_board_definition_versions_project ON public.factory_board_definition_versions USING btree (org_id, factory_project_id);
 
 
 --
 -- Name: factory_board_item_tombstones_project_deleted_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_board_item_tombstones_project_deleted_at_idx ON public.factory_board_item_tombstones USING btree (org_id, factory_project_id, deleted_at);
+CREATE INDEX IF NOT EXISTS factory_board_item_tombstones_project_deleted_at_idx ON public.factory_board_item_tombstones USING btree (org_id, factory_project_id, deleted_at);
 
 
 --
 -- Name: factory_board_items_org_project_created_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_board_items_org_project_created_at_id_idx ON public.factory_board_items USING btree (org_id, factory_project_id, created_at, id);
+CREATE INDEX IF NOT EXISTS factory_board_items_org_project_created_at_id_idx ON public.factory_board_items USING btree (org_id, factory_project_id, created_at, id);
 
 
 --
 -- Name: factory_board_items_project_changed_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_board_items_project_changed_at_idx ON public.factory_board_items USING btree (org_id, factory_project_id, changed_at);
+CREATE INDEX IF NOT EXISTS factory_board_items_project_changed_at_idx ON public.factory_board_items USING btree (org_id, factory_project_id, changed_at);
 
 
 --
 -- Name: factory_board_items_project_parent_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_board_items_project_parent_idx ON public.factory_board_items USING btree (org_id, factory_project_id, parent_board_item_id);
+CREATE INDEX IF NOT EXISTS factory_board_items_project_parent_idx ON public.factory_board_items USING btree (org_id, factory_project_id, parent_board_item_id);
 
 
 --
 -- Name: factory_board_items_work_item_unique; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX factory_board_items_work_item_unique ON public.factory_board_items USING btree (work_item_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_board_items_work_item_unique ON public.factory_board_items USING btree (work_item_id);
 
 
 --
 -- Name: factory_board_phases_project; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_board_phases_project ON public.factory_board_phases USING btree (org_id, factory_project_id);
+CREATE INDEX IF NOT EXISTS factory_board_phases_project ON public.factory_board_phases USING btree (org_id, factory_project_id);
 
 
 --
 -- Name: factory_board_phases_project_board_phase; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX factory_board_phases_project_board_phase ON public.factory_board_phases USING btree (org_id, factory_project_id, board_key, phase_key);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_board_phases_project_board_phase ON public.factory_board_phases USING btree (org_id, factory_project_id, board_key, phase_key);
 
 
 --
 -- Name: factory_board_versions_scope_unique; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX factory_board_versions_scope_unique ON public.factory_board_versions USING btree (org_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_board_versions_scope_unique ON public.factory_board_versions USING btree (org_id, factory_project_id);
 
 
 --
 -- Name: factory_boards_project; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX factory_boards_project ON public.factory_boards USING btree (org_id, factory_project_id);
+CREATE INDEX IF NOT EXISTS factory_boards_project ON public.factory_boards USING btree (org_id, factory_project_id);
 
 
 --
 -- Name: factory_boards_project_key; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX factory_boards_project_key ON public.factory_boards USING btree (org_id, factory_project_id, board_key);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_boards_project_key ON public.factory_boards USING btree (org_id, factory_project_id, board_key);
 
 
 --
@@ -1484,25 +1484,25 @@ DO $$ BEGIN
     END IF;
 END $$;
 
-CREATE INDEX factory_open_runs_thread ON factory_open_runs USING btree (thread_id);
+CREATE INDEX IF NOT EXISTS factory_open_runs_thread ON factory_open_runs USING btree (thread_id);
 
-CREATE INDEX factory_project_repositories_connection_idx ON factory_project_repositories USING btree (connection_id);
+CREATE INDEX IF NOT EXISTS factory_project_repositories_connection_idx ON factory_project_repositories USING btree (connection_id);
 
-CREATE UNIQUE INDEX factory_project_repositories_connection_repository_unique ON factory_project_repositories USING btree (connection_id, repository_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_project_repositories_connection_repository_unique ON factory_project_repositories USING btree (connection_id, repository_id);
 
-CREATE INDEX factory_project_source_control_connections_project_idx ON factory_project_source_control_connections USING btree (factory_project_id);
+CREATE INDEX IF NOT EXISTS factory_project_source_control_connections_project_idx ON factory_project_source_control_connections USING btree (factory_project_id);
 
-CREATE UNIQUE INDEX factory_project_source_control_connections_project_integration_ ON factory_project_source_control_connections USING btree (factory_project_id, integration_id, installation_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_project_source_control_connections_project_integration_ ON factory_project_source_control_connections USING btree (factory_project_id, integration_id, installation_id);
 
-CREATE INDEX factory_projects_org_updated_at_idx ON factory_projects USING btree (org_id, updated_at);
+CREATE INDEX IF NOT EXISTS factory_projects_org_updated_at_idx ON factory_projects USING btree (org_id, updated_at);
 
-CREATE UNIQUE INDEX factory_sandbox_env_revisions_org_project_key ON factory_sandbox_env_revisions USING btree (org_id, project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_sandbox_env_revisions_org_project_key ON factory_sandbox_env_revisions USING btree (org_id, project_id);
 
-CREATE UNIQUE INDEX factory_sandbox_envs_org_project_name_key ON factory_sandbox_envs USING btree (org_id, project_id, name);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_sandbox_envs_org_project_name_key ON factory_sandbox_envs USING btree (org_id, project_id, name);
 
-CREATE UNIQUE INDEX factory_skill_override_revisions_scope_key ON factory_skill_override_revisions USING btree (org_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_skill_override_revisions_scope_key ON factory_skill_override_revisions USING btree (org_id, factory_project_id);
 
-CREATE UNIQUE INDEX factory_skill_overrides_scope_key ON factory_skill_overrides USING btree (org_id, factory_project_id, skill_name);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_skill_overrides_scope_key ON factory_skill_overrides USING btree (org_id, factory_project_id, skill_name);
 
 CREATE TABLE IF NOT EXISTS public.factory_work_item_sources (
     id uuid NOT NULL,
@@ -1563,17 +1563,17 @@ CREATE TABLE IF NOT EXISTS public.factory_work_items (
     CONSTRAINT factory_work_items_pkey PRIMARY KEY (id)
 );
 
-CREATE UNIQUE INDEX factory_work_item_sources_project_provider_external_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_work_item_sources_project_provider_external_unique
     ON public.factory_work_item_sources USING btree (org_id, factory_project_id, provider, external_id);
-CREATE INDEX factory_work_item_sources_source_key_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_sources_source_key_idx
     ON public.factory_work_item_sources USING btree (source_key);
-CREATE INDEX factory_work_item_sources_work_item_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_sources_work_item_idx
     ON public.factory_work_item_sources USING btree (work_item_id);
-CREATE UNIQUE INDEX factory_work_item_subscriptions_item_session_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_work_item_subscriptions_item_session_unique
     ON public.factory_work_item_subscriptions USING btree (work_item_id, session_id);
-CREATE INDEX factory_work_item_subscriptions_session_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_subscriptions_session_idx
     ON public.factory_work_item_subscriptions USING btree (org_id, factory_project_id, session_id);
-CREATE INDEX factory_work_items_org_project_idx
+CREATE INDEX IF NOT EXISTS factory_work_items_org_project_idx
     ON public.factory_work_items USING btree (org_id, factory_project_id);
 CREATE TABLE IF NOT EXISTS public.intake_data_migrations (
     name text NOT NULL,
@@ -1894,53 +1894,53 @@ DO $$ BEGIN
     END IF;
 END $$;
 
-CREATE UNIQUE INDEX intake_org_settings_org_unique ON public.intake_org_settings USING btree (org_id);
+CREATE UNIQUE INDEX IF NOT EXISTS intake_org_settings_org_unique ON public.intake_org_settings USING btree (org_id);
 
-CREATE UNIQUE INDEX intake_source_subscriptions_org_integration_source_project_uniq ON public.intake_source_subscriptions USING btree (org_id, integration_id, source_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS intake_source_subscriptions_org_integration_source_project_uniq ON public.intake_source_subscriptions USING btree (org_id, integration_id, source_id, factory_project_id);
 
-CREATE INDEX intake_source_subscriptions_project_idx ON public.intake_source_subscriptions USING btree (org_id, factory_project_id);
+CREATE INDEX IF NOT EXISTS intake_source_subscriptions_project_idx ON public.intake_source_subscriptions USING btree (org_id, factory_project_id);
 
-CREATE UNIQUE INDEX integration_connections_integration_org_unique ON public.integration_connections USING btree (integration_id, org_id);
+CREATE UNIQUE INDEX IF NOT EXISTS integration_connections_integration_org_unique ON public.integration_connections USING btree (integration_id, org_id);
 
-CREATE UNIQUE INDEX integration_settings_integration_org_user_unique ON public.integration_settings USING btree (integration_id, org_id, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS integration_settings_integration_org_user_unique ON public.integration_settings USING btree (integration_id, org_id, user_id);
 
-CREATE INDEX integration_subscriptions_org_idx ON public.integration_subscriptions USING btree (integration_id, org_id);
+CREATE INDEX IF NOT EXISTS integration_subscriptions_org_idx ON public.integration_subscriptions USING btree (integration_id, org_id);
 
-CREATE INDEX integration_subscriptions_target_idx ON public.integration_subscriptions USING btree (integration_id, target_key);
+CREATE INDEX IF NOT EXISTS integration_subscriptions_target_idx ON public.integration_subscriptions USING btree (integration_id, target_key);
 
-CREATE UNIQUE INDEX memory_settings_org_user_key ON public.memory_settings USING btree (org_id, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS memory_settings_org_user_key ON public.memory_settings USING btree (org_id, user_id);
 
-CREATE UNIQUE INDEX queue_health_settings_org_project_unique ON public.queue_health_settings USING btree (org_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS queue_health_settings_org_project_unique ON public.queue_health_settings USING btree (org_id, factory_project_id);
 
-CREATE UNIQUE INDEX voice_settings_org_user_key ON public.voice_settings USING btree (org_id, user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS voice_settings_org_user_key ON public.voice_settings USING btree (org_id, user_id);
 
-CREATE UNIQUE INDEX source_control_installations_integration_org_external_unique ON public.source_control_installations USING btree (integration_id, org_id, external_id);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_installations_integration_org_external_unique ON public.source_control_installations USING btree (integration_id, org_id, external_id);
 
-CREATE UNIQUE INDEX source_control_repositories_installation_external_unique ON public.source_control_repositories USING btree (installation_id, external_id);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_repositories_installation_external_unique ON public.source_control_repositories USING btree (installation_id, external_id);
 
-CREATE INDEX source_control_repositories_installation_slug_idx ON public.source_control_repositories USING btree (installation_id, slug);
+CREATE INDEX IF NOT EXISTS source_control_repositories_installation_slug_idx ON public.source_control_repositories USING btree (installation_id, slug);
 
-CREATE INDEX source_control_session_repositories_session_idx ON public.source_control_session_repositories USING btree (session_id);
+CREATE INDEX IF NOT EXISTS source_control_session_repositories_session_idx ON public.source_control_session_repositories USING btree (session_id);
 
-CREATE UNIQUE INDEX source_control_session_repositories_session_link_unique ON public.source_control_session_repositories USING btree (session_id, project_repository_id);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_session_repositories_session_link_unique ON public.source_control_session_repositories USING btree (session_id, project_repository_id);
 
-CREATE INDEX source_control_sessions_origin_idx ON public.source_control_sessions USING btree (origin_session_id);
+CREATE INDEX IF NOT EXISTS source_control_sessions_origin_idx ON public.source_control_sessions USING btree (origin_session_id);
 
-CREATE INDEX source_control_sessions_project_idx ON public.source_control_sessions USING btree (factory_project_id);
+CREATE INDEX IF NOT EXISTS source_control_sessions_project_idx ON public.source_control_sessions USING btree (factory_project_id);
 
-CREATE UNIQUE INDEX source_control_sessions_project_user_branch_unique ON public.source_control_sessions USING btree (factory_project_id, user_id, branch);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_sessions_project_user_branch_unique ON public.source_control_sessions USING btree (factory_project_id, user_id, branch);
 
-CREATE UNIQUE INDEX source_control_sessions_repository_user_branch_unique ON public.source_control_sessions USING btree (project_repository_id, user_id, branch);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_sessions_repository_user_branch_unique ON public.source_control_sessions USING btree (project_repository_id, user_id, branch);
 
-CREATE UNIQUE INDEX source_control_sessions_session_id_unique ON public.source_control_sessions USING btree (session_id);
+CREATE UNIQUE INDEX IF NOT EXISTS source_control_sessions_session_id_unique ON public.source_control_sessions USING btree (session_id);
 
-CREATE INDEX channel_account_links_org_linked_at_id_idx ON public.channel_account_links USING btree (org_id, linked_at, id);
+CREATE INDEX IF NOT EXISTS channel_account_links_org_linked_at_id_idx ON public.channel_account_links USING btree (org_id, linked_at, id);
 
-CREATE UNIQUE INDEX channel_account_links_sender_key ON public.channel_account_links USING btree (platform, external_team_id, external_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS channel_account_links_sender_key ON public.channel_account_links USING btree (platform, external_team_id, external_user_id);
 
-CREATE INDEX audit_events_org_occurred_idx ON public.audit_events USING btree (org_id, occurred_at);
+CREATE INDEX IF NOT EXISTS audit_events_org_occurred_idx ON public.audit_events USING btree (org_id, occurred_at);
 
-CREATE INDEX audit_events_org_project_occurred_idx ON public.audit_events USING btree (org_id, factory_project_id, occurred_at);
+CREATE INDEX IF NOT EXISTS audit_events_org_project_occurred_idx ON public.audit_events USING btree (org_id, factory_project_id, occurred_at);
 -- Fresh-create DDL for the four factory initializer tables missing from earlier fragments.
 -- Types/nullability and unique indexes follow the pinned @mastra/factory initializer schemas.
 CREATE TABLE IF NOT EXISTS public.custom_providers (
@@ -1958,7 +1958,7 @@ CREATE TABLE IF NOT EXISTS public.custom_providers (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE UNIQUE INDEX custom_providers_org_provider_key
+CREATE UNIQUE INDEX IF NOT EXISTS custom_providers_org_provider_key
     ON public.custom_providers USING btree (org_id, provider_id);
 CREATE TABLE IF NOT EXISTS public.user_custom_providers (
     id uuid PRIMARY KEY,
@@ -1976,7 +1976,7 @@ CREATE TABLE IF NOT EXISTS public.user_custom_providers (
     updated_at timestamp with time zone NOT NULL,
     user_id text NOT NULL
 );
-CREATE UNIQUE INDEX user_custom_providers_owner_provider_key
+CREATE UNIQUE INDEX IF NOT EXISTS user_custom_providers_owner_provider_key
     ON public.user_custom_providers USING btree (org_id, user_id, provider_id);
 CREATE TABLE IF NOT EXISTS public.user_default_models (
     id uuid PRIMARY KEY,
@@ -1988,7 +1988,7 @@ CREATE TABLE IF NOT EXISTS public.user_default_models (
     default_model_pack_id text,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE UNIQUE INDEX user_default_models_org_user_key
+CREATE UNIQUE INDEX IF NOT EXISTS user_default_models_org_user_key
     ON public.user_default_models USING btree (org_id, user_id);
 CREATE TABLE IF NOT EXISTS public.model_provider_credentials (
     id uuid PRIMARY KEY,
@@ -2001,14 +2001,14 @@ CREATE TABLE IF NOT EXISTS public.model_provider_credentials (
     updated_at timestamp with time zone NOT NULL,
     refresh_failed_at timestamp with time zone
 );
-CREATE UNIQUE INDEX model_provider_credentials_user_unique
+CREATE UNIQUE INDEX IF NOT EXISTS model_provider_credentials_user_unique
     ON public.model_provider_credentials USING btree (org_id, user_id, provider)
     WHERE (user_id IS NOT NULL);
-CREATE UNIQUE INDEX model_provider_credentials_org_unique
+CREATE UNIQUE INDEX IF NOT EXISTS model_provider_credentials_org_unique
     ON public.model_provider_credentials USING btree (org_id, provider)
     WHERE (user_id IS NULL);
 -- Fresh-database DDL; exact declarations extracted from pinned original bootstrap.
-CREATE FUNCTION public.trigger_set_timestamps() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -2108,57 +2108,57 @@ END $$;
 
 --
 
-CREATE INDEX mastra_ai_spans_entitytype_entityid_idx ON public.mastra_ai_spans USING btree ("entityType", "entityId");
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityid_idx ON public.mastra_ai_spans USING btree ("entityType", "entityId");
 
 
 --
 
-CREATE INDEX mastra_ai_spans_entitytype_entityname_idx ON public.mastra_ai_spans USING btree ("entityType", "entityName");
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityname_idx ON public.mastra_ai_spans USING btree ("entityType", "entityName");
 
 
 --
 
-CREATE INDEX mastra_ai_spans_metadata_gin_idx ON public.mastra_ai_spans USING gin (metadata);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_metadata_gin_idx ON public.mastra_ai_spans USING gin (metadata);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_name_idx ON public.mastra_ai_spans USING btree (name);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_name_idx ON public.mastra_ai_spans USING btree (name);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_orgid_userid_idx ON public.mastra_ai_spans USING btree ("organizationId", "userId");
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_orgid_userid_idx ON public.mastra_ai_spans USING btree ("organizationId", "userId");
 
 
 --
 
-CREATE INDEX mastra_ai_spans_parentspanid_startedat_idx ON public.mastra_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_parentspanid_startedat_idx ON public.mastra_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_root_spans_idx ON public.mastra_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_root_spans_idx ON public.mastra_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_spantype_startedat_idx ON public.mastra_ai_spans USING btree ("spanType", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_spantype_startedat_idx ON public.mastra_ai_spans USING btree ("spanType", "startedAt" DESC);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_tags_gin_idx ON public.mastra_ai_spans USING gin (tags);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_tags_gin_idx ON public.mastra_ai_spans USING gin (tags);
 
 
 --
 
-CREATE INDEX mastra_ai_spans_traceid_startedat_idx ON public.mastra_ai_spans USING btree ("traceId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS mastra_ai_spans_traceid_startedat_idx ON public.mastra_ai_spans USING btree ("traceId", "startedAt" DESC);
 
 
 --
 
-CREATE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
+CREATE OR REPLACE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
 
 
 --
