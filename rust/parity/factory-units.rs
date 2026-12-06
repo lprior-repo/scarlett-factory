@@ -50,6 +50,12 @@ mod factory_card_activity_read;
 mod factory_card_decisions;
 #[path = "factory-card-search.rs"]
 mod factory_card_search;
+#[path = "factory-catalog-custom-reads.rs"]
+mod factory_catalog_custom_reads;
+#[path = "factory-catalog-routes.rs"]
+mod factory_catalog_routes;
+#[path = "factory-custom-provider-readiness.rs"]
+mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
 mod factory_custom_providers;
 #[path = "factory-decision-actions.rs"]
@@ -82,6 +88,8 @@ mod factory_feed_events;
 mod factory_filter_options;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
+#[path = "factory-health.rs"]
+mod factory_health;
 #[path = "factory-http-snapshot.rs"]
 mod factory_http_snapshot;
 #[path = "factory-intake-bindings.rs"]
@@ -116,6 +124,14 @@ mod factory_intake_registry;
 mod factory_intake_reroute_store;
 #[path = "factory-intake-route-again.rs"]
 mod factory_intake_route_again;
+#[path = "factory-intake-route-again-arrival.rs"]
+mod factory_intake_route_again_arrival;
+#[path = "factory-intake-route-again-file.rs"]
+mod factory_intake_route_again_file;
+#[path = "factory-intake-route-again-queue.rs"]
+mod factory_intake_route_again_queue;
+#[path = "factory-intake-route-again-worker.rs"]
+mod factory_intake_route_again_worker;
 #[path = "factory-intake-route-edit.rs"]
 mod factory_intake_route_edit;
 #[path = "factory-intake-route-edit-input.rs"]
@@ -146,10 +162,26 @@ mod factory_metrics_route;
 mod factory_metrics_storage;
 #[path = "factory-model-catalog.rs"]
 mod factory_model_catalog;
+#[cfg(test)]
+#[path = "factory-model-credential-reads.rs"]
+mod factory_model_credential_reads;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
+#[path = "factory-model-preferences.rs"]
+mod factory_model_preferences;
+#[cfg(test)]
+#[path = "factory-model-projection.rs"]
+mod factory_model_projection;
+#[cfg(test)]
+#[path = "factory-model-reasoning.rs"]
+mod factory_model_reasoning;
+#[cfg(test)]
+#[path = "factory-model-selection.rs"]
+mod factory_model_selection;
 #[path = "factory-personal-models.rs"]
 mod factory_personal_models;
+#[path = "factory-pg-collection.rs"]
+mod factory_pg_collection;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -158,6 +190,9 @@ mod factory_project_delete;
 mod factory_project_patch;
 #[path = "factory-projects.rs"]
 mod factory_projects;
+#[cfg(test)]
+#[path = "factory-provider-config.rs"]
+mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
 #[path = "factory-route-dispatch-supervisor.rs"]
@@ -178,10 +213,15 @@ mod factory_sandbox_env_routes;
 mod factory_sandbox_env_store;
 #[path = "factory-session-cards.rs"]
 mod factory_session_cards;
+#[cfg(test)]
+#[path = "factory-session-model-context.rs"]
+mod factory_session_model_context;
 #[path = "factory-session-model-policy.rs"]
 mod factory_session_model_policy;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
+#[path = "factory-session-reads-project.rs"]
+mod factory_session_reads_project;
 #[path = "factory-session-repository.rs"]
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
@@ -210,6 +250,11 @@ mod factory_source_control_reads;
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
+#[path = "factory-status-voice.rs"]
+mod factory_status_voice;
+#[cfg(test)]
+#[path = "factory-tenant-model-fallback.rs"]
+mod factory_tenant_model_fallback;
 #[path = "factory-web-not-found.rs"]
 mod factory_web_not_found;
 #[path = "factory-work-item-create-route.rs"]
@@ -244,6 +289,8 @@ mod factory_work_item_transition_store;
 mod factory_work_item_wire;
 #[path = "factory-work-item-working-pr.rs"]
 mod factory_work_item_working_pr;
+#[path = "factory-workspace-fs.rs"]
+mod factory_workspace_fs;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -258,11 +305,14 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
+pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
+pub(crate) use factory_health::add_cors;
+pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
+pub(crate) use factory_intake_route_again_worker::run as run_route_again;
 pub(crate) use factory_router::router;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
-pub(crate) use scarlett_health_rs::add_cors;
 
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;

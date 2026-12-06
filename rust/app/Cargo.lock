@@ -1208,6 +1208,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "ryu-js",
+ "serde",
  "serde_json",
  "sha2",
  "subtle",

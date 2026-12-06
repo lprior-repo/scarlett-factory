@@ -1,0 +1,197 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use mastra_pg::workflow_header_writes::{WorkflowHeaderWriteError, update_workflow_run_header};
+use mastra_pg::workflow_owner_leases::{claim_run_ownership, release_run_ownership};
+use mastra_pg::workflow_write_fence::RunWriteFence;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+mod support;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
+
+fn run_id() -> String {
+    format!(
+        "header-write-{}-{}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+async fn seed_run(
+    pool: &PgPool,
+    workflow_name: &str,
+    run_id: &str,
+    stored_status: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let header = match stored_status {
+        Some(status) => {
+            json!({"workflowName": workflow_name, "runId": run_id, "status": status, "nested": {"keep": true}})
+        }
+        None => json!({"workflowName": workflow_name, "runId": run_id, "nested": {"keep": true}}),
+    };
+    sqlx::query(&format!(
+        "INSERT INTO {RUNS_TABLE} \
+         (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
+          \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
+          \"stateBytes\", \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\", \"resourceId\") \
+         VALUES ($1, $2, 'sql-status-must-not-guard', $3, 7, 2, false, 5, 3, 11, NULL, 'write-token', NOW(), NOW(), NOW(), NOW(), 'private-resource')"
+    ))
+    .bind(workflow_name)
+    .bind(run_id)
+    .bind(header)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+async fn cleanup(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1")
+        .bind(run_id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE run_id = $1")
+        .bind(run_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn header_update_guards_fences_expected_status_and_workflow_key()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = support::pool().await?;
+    let id = run_id();
+    let flow = format!("{id}-flow");
+    let other_flow = format!("{id}-other-flow");
+    seed_run(&pool, &flow, &id, Some("running")).await?;
+    seed_run(&pool, &other_flow, &id, Some("other-running")).await?;
+    let initial = claim_run_ownership(&pool, &id, "owner-a", 60_000, false, Some(0)).await?;
+    let claim = initial.record.ok_or("claim yields owner record")?;
+    let matching_fence = RunWriteFence {
+        run_id: &id,
+        generation: claim.generation,
+        owner_id: "owner-a",
+    };
+    let patch = serde_json::from_value::<serde_json::Map<String, Value>>(
+        json!({"status": "finished", "nested": {"replace": true}, "newField": 9}),
+    )?;
+
+    assert_eq!(
+        update_workflow_run_header(&pool, &flow, &id, &patch, Some(&["queued"]), None).await?,
+        None,
+        "mismatch is checked against header.status rather than SQL status"
+    );
+    assert_eq!(
+        update_workflow_run_header(&pool, &flow, &id, &patch, Some(&[]), None).await?,
+        None
+    );
+    assert_eq!(
+        update_workflow_run_header(&pool, &flow, "missing", &patch, None, None).await?,
+        None
+    );
+
+    let wrong_owner = RunWriteFence {
+        run_id: &id,
+        generation: claim.generation,
+        owner_id: "owner-b",
+    };
+    assert!(matches!(
+        update_workflow_run_header(&pool, &flow, &id, &patch, None, Some(wrong_owner)).await,
+        Err(WorkflowHeaderWriteError::Fence(_))
+    ));
+    let wrong_run = RunWriteFence {
+        run_id: "different-run",
+        generation: claim.generation,
+        owner_id: "owner-a",
+    };
+    assert!(matches!(
+        update_workflow_run_header(&pool, &flow, &id, &patch, None, Some(wrong_run)).await,
+        Err(WorkflowHeaderWriteError::Fence(_))
+    ));
+
+    release_run_ownership(&pool, &id, claim.generation, "owner-a").await?;
+    let updated = update_workflow_run_header(
+        &pool,
+        &flow,
+        &id,
+        &patch,
+        Some(&["running"]),
+        Some(matching_fence),
+    )
+    .await?
+    .ok_or("matching stored header status updates")?;
+    assert_eq!(
+        updated,
+        json!({
+            "header": {"workflowName": flow, "runId": id, "status": "finished", "nested": {"replace": true}, "newField": 9},
+            "lastSeq": 7, "startStateSeq": 2, "runToken": "write-token", "stateSeq": 5,
+            "statePatchCount": 3, "statePatchBytes": 11, "stateBytes": null
+        })
+    );
+    assert!(updated.get("resourceId").is_none());
+    let (sql_status, timestamps_match): (String, bool) = sqlx::query_as(&format!(
+        "SELECT status, \"updatedAt\" = \"updatedAtZ\" FROM {RUNS_TABLE} \
+         WHERE workflow_name = $1 AND run_id = $2"
+    ))
+    .bind(&flow)
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(sql_status, "finished");
+    assert!(timestamps_match);
+
+    let other = update_workflow_run_header(
+        &pool,
+        &other_flow,
+        &id,
+        &patch,
+        Some(&["other-running"]),
+        None,
+    )
+    .await?
+    .ok_or("same run id under another workflow is independent")?;
+    assert_eq!(other["header"]["workflowName"], other_flow);
+    assert_eq!(other["header"]["status"], "finished");
+
+    let missing_status_id = format!("{id}-missing-status");
+    seed_run(&pool, &flow, &missing_status_id, None).await?;
+    assert!(
+        update_workflow_run_header(&pool, &flow, &missing_status_id, &patch, None, None)
+            .await?
+            .is_some()
+    );
+    assert_eq!(
+        update_workflow_run_header(
+            &pool,
+            &flow,
+            &missing_status_id,
+            &patch,
+            Some(&["running"]),
+            None
+        )
+        .await?,
+        None
+    );
+
+    let takeover =
+        claim_run_ownership(&pool, &id, "owner-b", 60_000, true, Some(claim.generation)).await?;
+    let newer = takeover
+        .record
+        .ok_or("forced takeover yields owner record")?;
+    assert!(newer.generation > claim.generation);
+    let stale_fence = RunWriteFence {
+        run_id: &id,
+        generation: claim.generation,
+        owner_id: "owner-a",
+    };
+    assert!(matches!(
+        update_workflow_run_header(&pool, &flow, &id, &patch, None, Some(stale_fence)).await,
+        Err(WorkflowHeaderWriteError::Fence(_))
+    ));
+    cleanup(&pool, &id).await?;
+    cleanup(&pool, &missing_status_id).await?;
+    Ok(())
+}

@@ -5,15 +5,13 @@ use std::borrow::Cow;
 use axum::Extension;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
-};
+use super::{Original, ProjectReads, local_mutation_request, native_json, original};
 
 #[path = "factory-custom-provider-check-client.rs"]
 mod check_client;
@@ -152,52 +150,6 @@ fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Res
         persist::SaveError::Storage(error) => return storage_error(&error, headers),
     };
     native_json(status, value, headers)
-}
-
-pub(super) async fn handle(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
-    let Some(key) = storage.sandbox_env_key.as_ref().filter(|_| {
-        storage.local_factory_settings
-            && request.method() == Method::GET
-            && plain_loopback_request(&request)
-    }) else {
-        return original::proxy(State(original), request).await;
-    };
-    let (parts, _) = request.into_parts();
-    let headers = parts.headers;
-    let reply = |status, body| native_json(status, body, &headers);
-    // LocalFactoryAuth selects the local organization and member; request inputs
-    // cannot supply an owner. Keep member rows first, each scope sorted by name.
-    let rows = sqlx::query_as::<_, ProviderRow>(
-        "SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, id::text AS row_id, updated_at, true AS personal \
-         FROM user_custom_providers WHERE org_id = $1 AND user_id = $2 \
-         UNION ALL \
-         SELECT provider_id, name, url, api_key, auth_scheme, headers, last_check, models, id::text AS row_id, updated_at, false AS personal \
-         FROM custom_providers WHERE org_id = $1 \
-         ORDER BY personal DESC, name ASC",
-    )
-    .bind("local")
-    .bind("local")
-    .fetch_all(&storage.pool)
-    .await;
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(error) => return storage_error(&error, &headers),
-    };
-    match rows
-        .into_iter()
-        .map(|row| row.settings(key))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(providers) => reply(StatusCode::OK, json!({"providers": providers})),
-        Err(error) => reply(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": error.to_string()}),
-        ),
-    }
 }
 
 pub(super) async fn remove(

@@ -1,0 +1,5 @@
+{"name":"cold-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sessions","headers":{"Accept":"application/json"}}
+{"name":"missing-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000099/sessions","headers":{"Accept":"application/json"}}
+{"name":"foreign-origin","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sessions","headers":{"Origin":"https://foreign.invalid","Accept":"application/json"}}
+{"name":"foreign-origin-user-session","method":"GET","path":"/web/user-sessions/scarlett-session-linked-owner","headers":{"Origin":"https://foreign.invalid","Accept":"application/json"}}
+{"name":"owner-session","method":"GET","path":"/web/user-sessions/scarlett-session-linked-owner","headers":{"Accept":"application/json"}}

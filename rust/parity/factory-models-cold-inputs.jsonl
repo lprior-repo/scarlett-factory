@@ -1,0 +1,13 @@
+{"name":"models-normal","method":"GET","path":"/web/config/models"}
+{"name":"models-org","method":"GET","path":"/web/config/models?scope=org"}
+{"name":"models-user","method":"GET","path":"/web/config/models?scope=user"}
+{"name":"models-invalid-scope","method":"GET","path":"/web/config/models?scope=invalid"}
+{"name":"models-project-unknown","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000099"}
+{"name":"models-session-partial","method":"GET","path":"/web/config/models?resourceId=r"}
+{"name":"models-session-partial-beats-invalid-scope","method":"GET","path":"/web/config/models?resourceId=r&scope=invalid"}
+{"name":"models-session-resource-thread","method":"GET","path":"/web/config/models?resourceId=r&threadId=t"}
+{"name":"models-session-beats-invalid-scope","method":"GET","path":"/web/config/models?resourceId=r&threadId=t&scope=invalid"}
+{"name":"models-session-complete-beats-invalid-scope","method":"GET","path":"/web/config/models?resourceId=r&threadId=t&sessionId=s&scope=invalid"}
+{"name":"models-session-beats-unknown-factory","method":"GET","path":"/web/config/models?resourceId=r&threadId=t&sessionId=s&factoryId=00000000-0000-4000-8000-000000000099"}
+{"name":"models-cors-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}
+{"name":"models-cors-preflight","method":"OPTIONS","path":"/web/config/models","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"GET"}}

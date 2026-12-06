@@ -45,13 +45,6 @@ pub(super) fn model_id(value: Option<&Value>) -> Result<&str, String> {
     }
 }
 
-pub(super) fn parse(value: &Value) -> Result<PackSet, String> {
-    if !value.is_object() {
-        return Err(expected("object", Some(value)));
-    }
-    parse_fields(value.get("modelPacks"), value.get("defaultModelPackId"))
-}
-
 pub(super) fn parse_fields(
     packs: Option<&Value>,
     default: Option<&Value>,

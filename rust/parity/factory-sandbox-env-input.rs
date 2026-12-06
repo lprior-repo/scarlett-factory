@@ -13,6 +13,9 @@ use base64::{
 };
 use serde_json::Value;
 
+#[path = "factory-secret-read.rs"]
+pub(super) mod factory_secret_read;
+
 const MAX_NAME: usize = 128;
 const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
@@ -20,6 +23,7 @@ const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone)
         .with_decode_allow_trailing_bits(true),
 );
+const ENVELOPE_PREFIX: &str = "mastra:factory-secret:v1:";
 const MAX_VALUE: usize = 32_768;
 const RESERVED: [&str; 2] = ["GH_TOKEN", "MASTRA_REPOSITORY_ACCESS_TOKEN"];
 const OBJECT_PROTOTYPE: [&str; 12] = [
@@ -154,8 +158,6 @@ pub(crate) struct SecretKey(Aes256Gcm);
 #[derive(Debug, thiserror::Error)]
 #[error("could not encrypt sandbox environment value")]
 pub(super) struct EncryptError;
-
-const ENVELOPE_PREFIX: &str = "mastra:factory-secret:v1:";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

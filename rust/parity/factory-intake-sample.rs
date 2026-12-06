@@ -433,36 +433,13 @@ fn normalized_provider(
                 .collect(),
         ),
     );
-    let field = |key| nonempty_string(metadata.get(key));
-    let provider_author = match integration {
-        "linear" => field("creator").or_else(|| field("linearCreator")),
-        "jira" | "incidentio" => field("creator"),
-        _ => None,
-    };
-    if let Some(author) = field("author").or(provider_author) {
+    let LinkedDisplay { key, state, author } = linked_display(integration, kind, url, metadata);
+    if let Some(author) = author {
         result.insert("author".into(), Value::String(author.into()));
     }
-    let state = match integration {
-        _ if kind == "slack-thread" => None,
-        "github" | "gitlab" if metadata.get("merged") == Some(&Value::Bool(true)) => Some("merged"),
-        "linear" => field("linearState").or_else(|| field("state")),
-        "incidentio" => field("incidentioState").or_else(|| field("state")),
-        "slack" => None,
-        _ => field("state"),
-    };
     if let Some(state) = state {
         result.insert("state".into(), Value::String(state.into()));
     }
-    let key = match integration {
-        _ if kind == "slack-thread" => None,
-        "github" => github_key(url, metadata, kind),
-        "gitlab" => gitlab_key(url, metadata, kind),
-        "jira" => field("identifier")
-            .or_else(|| field("key"))
-            .map(str::to_owned),
-        "slack" => None,
-        _ => field("identifier").map(str::to_owned),
-    };
     if let Some(key) = key {
         result.insert("key".into(), Value::String(key));
     }
@@ -475,6 +452,46 @@ fn normalized_provider(
         result.insert("metadata".into(), Value::Object(provider));
     }
     result
+}
+
+pub(super) struct LinkedDisplay<'a> {
+    pub(super) key: Option<String>,
+    pub(super) state: Option<&'a str>,
+    pub(super) author: Option<&'a str>,
+}
+
+pub(super) fn linked_display<'a>(
+    integration: &str,
+    kind: &str,
+    url: &str,
+    metadata: &'a Map<String, Value>,
+) -> LinkedDisplay<'a> {
+    let field = |key| nonempty_string(metadata.get(key));
+    let provider_author = match integration {
+        "linear" => field("creator").or_else(|| field("linearCreator")),
+        "jira" | "incidentio" => field("creator"),
+        _ => None,
+    };
+    let author = field("author").or(provider_author);
+    let state = match integration {
+        _ if kind == "slack-thread" => None,
+        "github" | "gitlab" if metadata.get("merged") == Some(&Value::Bool(true)) => Some("merged"),
+        "linear" => field("linearState").or_else(|| field("state")),
+        "incidentio" => field("incidentioState").or_else(|| field("state")),
+        "slack" => None,
+        _ => field("state"),
+    };
+    let key = match integration {
+        _ if kind == "slack-thread" => None,
+        "github" => github_key(url, metadata, kind),
+        "gitlab" => gitlab_key(url, metadata, kind),
+        "jira" => field("identifier")
+            .or_else(|| field("key"))
+            .map(str::to_owned),
+        "slack" => None,
+        _ => field("identifier").map(str::to_owned),
+    };
+    LinkedDisplay { key, state, author }
 }
 
 fn github_key(url: &str, metadata: &Map<String, Value>, kind: &str) -> Option<String> {

@@ -75,7 +75,11 @@ bash rust/parity/run-worker-service.sh /path/to/node \
   rust/velvet-feeder-rs/target/debug/velvet-feeder
 ```
 
-This checks immediate execution and idle SIGTERM/reaping with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. The active-gate check sends SIGTERM to the worker itself after the gate starts: both workers exit without changing remote `main` or saving state, and both leave gate descendants alive until the fixture cleans them up. Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. The full two- or five-minute cadence, service-manager group cancellation, and live provider behavior are not covered.
+This checks immediate execution and idle SIGTERM with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
+
+Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. This does not exercise real systemd units, the full two- or five-minute cadence, or live providers.
+
+The service check also omits `FACTORY_URL`: merge must reach the listener on `127.0.0.1:4111` and complete both local gates, and feeder must request the model catalog there once per start and preserve state after a `503`. These startup checks also run against the older lane-based TypeScript scripts; they do not establish full feeder dispatch parity between baseline versions.
 
 ## HTTP baseline
 
@@ -251,10 +255,12 @@ projects, and revision and audit changes even when the definition is identical. 
 also checks occupied phases, including cards implicitly on Work, and verifies that a
 late storage failure preserves the board, phases, version, and audit history.
 
-`replay-board-phases.sh` matched 18 requests with no Node fallback. It covers all four
-sort orders, per-phase limits and windows, anchored positions, and related cards across
-boards. It also checks conditional requests for both the default view and `cards=true`.
-Search and filters, legacy placements, and nonlocal authorization still use the original.
+`replay-board-phases.sh` compares native responses with the original for all four sort
+orders, per-phase limits and windows, anchored positions, and related cards across boards.
+It also covers text search, labels, source and Linear project picks, pull-request presence,
+author trust, and person filters for involvement, authors, assignees, reviewers, and people
+who worked on a card. Conditional requests cover the default view, `cards=true`, and search.
+Legacy placements and nonlocal authorization still use the original.
 
 ### Whole-board and scoped work-item reads
 
@@ -408,7 +414,26 @@ To check **Route Again** refusals in the same lab:
 bash rust/parity/replay-factory-intake-route-again.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The native loopback route rejects a missing or already-filed decision and reports the boards checked when no current rule takes the arrival, even with route-list forced. A matched arrival still needs the original dispatcher; this candidate does not claim it was queued or filed.
+The native loopback route rejects a missing or already-filed decision and reports the boards checked when no current rule takes the arrival, even with route-list forced.
+
+To replay accepted requests, run each command against a separate fresh disposable database:
+
+```bash
+bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab"
+bash rust/parity/record-factory-intake-route-again-live-rules.sh "$lab" "$candidate"
+```
+
+The second command uses the original to initialize the schema, then runs the Rust candidate without Node on its `PATH`. Both replays verify that a receipt survives restart and uses the current rule: disabling the rule leaves a fresh arrival unresolved, while two accepted requests for a new Jira arrival file one card through two resting phases, with one move audit and one transition history.
+
+For an existing Jira origin whose stored key matches but whose integration id differs, both replays check three card locations: the proposed phase, another phase on that board, and another board. All three requests queue successfully without changing the card, provider facts, or unresolved arrivals.
+
+To compare **Route Again** for a canonical Jira issue already in Work's initial resting phase, run against a fresh disposable database:
+
+```bash
+bash rust/parity/replay-factory-intake-route-again-canonical-jira.sh "$lab" "$candidate"
+```
+
+This replay drives the original and native HTTP routes, then checks that the first request fills missing Jira facts, invalidates the board read, and resolves the arrival without moving or rewriting the card. A repeat with no missing facts leaves the card and source unchanged. Working-phase filing, other existing-card reconciliation, and nonlocal authorization still require the original.
 
 ### Factory intake order
 

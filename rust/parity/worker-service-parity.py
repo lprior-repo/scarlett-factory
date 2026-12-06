@@ -12,6 +12,7 @@ import threading
 import time
 
 MODE, FLAVOR = sys.argv[1:3]
+IS_FEEDER = MODE in ('feeder', 'feeder-default')
 HOME = pathlib.Path(os.environ['HOME'])
 SOURCE = pathlib.Path('/lab/source')
 WORK = HOME / 'src/isoloated/vb-automerge'
@@ -19,7 +20,8 @@ PROJECT = '25f2524e-439f-4a78-b524-c13801228534'
 LEGACY = '21db83eb-7ae8-4284-a973-e454bb48c0ef'
 OBSERVE = 2
 STARTUP = 15
-TICK = 120 if MODE == 'feeder' else 300
+DEFAULT_FACTORY_PORT = 4111
+TICK = 120 if IS_FEEDER else 300
 
 
 def run(args, cwd, env):
@@ -99,7 +101,7 @@ def merge_repo(env):
     gh.chmod(0o700)
     moon = HOME / 'bin/moon'
     script = '#!/bin/sh\nset -eu\nprintf "gate start\\n" >> "$FIXTURE_ROOT/effects"\n'
-    if MODE == 'merge-active':
+    if MODE in ('merge-active', 'merge-group-active'):
         script += (
             'sleep 60 &\n'
             'child=$!\n'
@@ -119,6 +121,9 @@ def merge_repo(env):
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.events.append((time.monotonic(), self.path))
+        if MODE == 'feeder-default' and self.path == '/web/config/models':
+            self.send_error(503)
+            return
         if self.path not in (f'/web/factory/projects/{PROJECT}/work-items',
                              f'/web/factory/projects/{LEGACY}/work-items'):
             self.send_error(404)
@@ -154,7 +159,10 @@ def wait_for(predicate, label):
 
 def active_merge(command, coord, env, state):
     remote = ['/usr/bin/git', '--git-dir', str(HOME / 'origin.git'), 'rev-parse', 'main']
+    remote_refs = ['/usr/bin/git', '--git-dir', str(HOME / 'origin.git'), 'for-each-ref',
+                   '--format=%(refname) %(objectname)']
     before = run(remote, HOME, env)
+    refs_before = run(remote_refs, HOME, env)
     proc = start(command, cwd=coord, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                  text=True, start_new_session=True)
     pid_file = HOME / 'gate.pids'
@@ -164,12 +172,21 @@ def active_merge(command, coord, env, state):
         gate_pids = [int(pid) for pid in pid_file.read_text().split()]
         if len(gate_pids) != 2 or proc.poll() is not None:
             raise AssertionError(f'{FLAVOR} worker not running with the expected gate tree')
-        proc.send_signal(signal.SIGTERM)
+        if MODE == 'merge-group-active' and any(os.getpgid(pid) != proc.pid for pid in gate_pids):
+            raise AssertionError(f'{FLAVOR} active gate is outside the worker process group')
+        if MODE == 'merge-group-active':
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.send_signal(signal.SIGTERM)
         if proc.wait(timeout=5) != -signal.SIGTERM:
             raise AssertionError(f'{FLAVOR} SIGTERM status={proc.returncode}')
+        if MODE == 'merge-group-active':
+            wait_for(lambda: all(not pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids),
+                     f'{FLAVOR} gate group termination and reaping')
         gate_alive, child_alive = (pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids)
         effects = (HOME / 'effects').read_text().splitlines()
-        if effects != ['view 1', 'gate start'] or state.exists() or run(remote, HOME, env) != before:
+        if (effects != ['view 1', 'gate start'] or state.exists()
+                or run(remote, HOME, env) != before or run(remote_refs, HOME, env) != refs_before):
             raise AssertionError(f'{FLAVOR} active gate changed remote/state or ran extra work: {effects}')
         parents = run(['/usr/bin/git', 'rev-list', '--parents', '-n', '1', 'HEAD'], WORK, env).split()
         if len(parents) != 3 or parents[1:] != [before, env['FIXTURE_HEAD']]:
@@ -184,31 +201,35 @@ def active_merge(command, coord, env, state):
         PROCESSES.remove(proc)
         wait_for(lambda: all(not pathlib.Path(f'/proc/{pid}').exists() for pid in gate_pids),
                  f'{FLAVOR} gate fixture cleanup')
-    result = {'gateAliveAfterWorker': gate_alive, 'childAliveAfterWorker': child_alive,
+    result = {'gateAliveAfterSignal': gate_alive, 'childAliveAfterSignal': child_alive,
               'stdoutReachedWorkerOutput': 'gate stdout marker' in output,
               'stderrReachedWorkerOutput': 'gate stderr marker' in output}
     if FLAVOR == 'typescript':
-        expected = {'gateAliveAfterWorker': True, 'childAliveAfterWorker': True,
+        expected_alive = MODE != 'merge-group-active'
+        expected = {'gateAliveAfterSignal': expected_alive, 'childAliveAfterSignal': expected_alive,
                     'stdoutReachedWorkerOutput': False, 'stderrReachedWorkerOutput': False}
         if result != expected:
             raise AssertionError(f'shipped active-gate behavior changed: {result}')
     (HOME / 'active-gate.json').write_text(json.dumps(result, sort_keys=True) + '\n')
-    print(f'{FLAVOR} active merge: SIGTERM=reaped remote_unchanged=yes no_state_write=yes {result}')
+    print(f'{FLAVOR} {MODE}: SIGTERM=reaped remote_refs_unchanged=yes no_state_write=yes '
+          f'no_spurious_completion=yes {result}')
 
 
 def merge(env):
     coord, head = merge_repo(env)
-    fixture = Fixture(('127.0.0.1', 0), Handler)
+    port = DEFAULT_FACTORY_PORT if MODE == 'merge-default' else 0
+    fixture = Fixture(('127.0.0.1', port), Handler)
     fixture.events = []
     fixture.head = head
     threading.Thread(target=fixture.serve_forever, daemon=True).start()
-    env.update(FACTORY_URL=f'http://127.0.0.1:{fixture.server_port}', FIXTURE_HEAD=head,
-               TMPDIR=str(WORK / 'target/t'))
+    env.update(FIXTURE_HEAD=head, TMPDIR=str(WORK / 'target/t'))
+    if MODE != 'merge-default':
+        env['FACTORY_URL'] = f'http://127.0.0.1:{fixture.server_port}'
     command = (['/runtime/node', '/lab/source/scripts/velvet-merge.ts', 'merge']
                if FLAVOR == 'typescript' else ['/runtime/worker', 'merge'])
     state = HOME / '.local/state/scarlett/velvet-merge.json'
     try:
-        if MODE == 'merge-active':
+        if MODE in ('merge-active', 'merge-group-active'):
             active_merge(command, coord, env, state)
             return
         started = time.monotonic()
@@ -246,7 +267,7 @@ def merge(env):
             if restarted.poll() is None:
                 restarted.kill()
                 restarted.communicate()
-        print(f'{FLAVOR} merge: immediate_pass={elapsed:.3f}s deferred_key={key} restart_no_repeat=yes observe={OBSERVE}s SIGTERM=reaped')
+        print(f'{FLAVOR} {MODE}: immediate_pass={elapsed:.3f}s deferred_key={key} restart_no_repeat=yes observe={OBSERVE}s SIGTERM=reaped')
     finally:
         fixture.shutdown()
         fixture.server_close()
@@ -263,7 +284,13 @@ def feeder(env):
     state.write_text(json.dumps(expected, indent=2) + '\n')
     command = (['/runtime/node', '/lab/source/scripts/velvet-factory.ts', 'feed']
                if FLAVOR == 'typescript' else ['/runtime/worker', 'feed'])
-    env['FACTORY_URL'] = 'http://127.0.0.1:9'
+    fixture = None
+    if MODE == 'feeder-default':
+        fixture = Fixture(('127.0.0.1', DEFAULT_FACTORY_PORT), Handler)
+        fixture.events = []
+        threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    else:
+        env['FACTORY_URL'] = 'http://127.0.0.1:9'
     env['TMPDIR'] = str(WORK / 'target/t')
     proc = None
     try:
@@ -300,26 +327,34 @@ def feeder(env):
             if state_after_pass <= before:
                 raise AssertionError(f'{FLAVOR} feeder did not persist state on {turn}')
             stop(proc, f'{FLAVOR} feeder {turn}')
+            if fixture is not None:
+                paths = [path for _, path in fixture.events]
+                expected_paths = ['/web/config/models'] * (1 if turn == 'first start' else 2)
+                if paths != expected_paths:
+                    raise AssertionError(f'{FLAVOR} {MODE} expected {expected_paths}, got {paths}')
             actual = json.loads(state.read_text())
             for key, value in expected.items():
                 if actual.get(key) != value:
                     raise AssertionError(f'{FLAVOR} feeder lost {key}: {actual}')
-            print(f'{FLAVOR} feeder {turn}: immediate_pass=yes no_second_pass_observed={OBSERVE}s state_preserved=yes SIGTERM=reaped; full cadence not verified')
+            print(f'{FLAVOR} {MODE} {turn}: immediate_pass=yes no_second_pass_observed={OBSERVE}s state_preserved=yes SIGTERM=reaped; full cadence not verified')
     finally:
         if proc is not None and proc.poll() is None:
             proc.kill()
             proc.communicate()
+        if fixture is not None:
+            fixture.shutdown()
+            fixture.server_close()
 
 
 def main():
-    source_name = 'scripts/velvet-factory.ts' if MODE == 'feeder' else 'scripts/velvet-merge.ts'
+    source_name = 'scripts/velvet-factory.ts' if IS_FEEDER else 'scripts/velvet-merge.ts'
     digest = hashlib.sha256((SOURCE / source_name).read_bytes()).hexdigest()
     print(f'{FLAVOR} {MODE}: staged_source_sha256={digest}', flush=True)
     try:
         env = environment()
-        if MODE in ('merge', 'merge-active'):
+        if MODE in ('merge', 'merge-default', 'merge-active', 'merge-group-active'):
             merge(env)
-        elif MODE == 'feeder':
+        elif IS_FEEDER:
             feeder(env)
         else:
             raise ValueError(f'unknown worker mode: {MODE}')

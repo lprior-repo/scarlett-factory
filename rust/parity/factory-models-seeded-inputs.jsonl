@@ -1,0 +1,5 @@
+{"name":"models-project-known","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000042"}
+{"name":"models-project-unknown","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000099"}
+{"name":"models-project-invalid-scope-precedence","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000042&scope=invalid"}
+{"name":"models-org","method":"GET","path":"/web/config/models?scope=org"}
+{"name":"models-user","method":"GET","path":"/web/config/models?scope=user"}

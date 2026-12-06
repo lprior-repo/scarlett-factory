@@ -1,0 +1,51 @@
+{
+  "phases": {
+    "plan": {"name":"Plan","kind":"working","nextPhases":["plan","review","done"],"outcomes":[{"key":"approve","label":"Ready for review","to":"review"},{"key":"advance","label":"Finish","to":"done"}],"exitTool":{"id":"submit_plan"}},
+    "review":{"name":"Review","kind":"working","nextPhases":["review","done","implement"],"exitTool":{"id":"approve_review"}},
+    "implement":{"name":"Implement","kind":"working","nextPhases":["test","review"],"exitTool":{"id":"verified"}},
+    "test":{"name":"Test","kind":"working","nextPhases":[],"outcomes":[]},
+    "done":{"name":"Done","kind":"terminal"}
+  },
+  "cases": [
+    {
+      "name":"latest declared report uses the board target, not the stamp target",
+      "card":{"stages":["plan"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseOutcome":{"phase":"plan","outcome":"approve","to":"done","reason":"ready","source":"agent","at":"2026-02-02T00:00:02Z","bindingId":"x"},"phaseExit":{"phase":"plan","tool":"submit_plan","at":"2026-02-02T00:00:01Z"}}},
+      "expected":{"outcome":"approve","label":"Ready for review","to":"review","reason":"ready","at":"2026-02-02T00:00:02Z"}
+    },
+    {
+      "name":"newer exit tool prefers advance even when its target is terminal",
+      "card":{"stages":["plan"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseOutcome":{"phase":"plan","outcome":"approve","to":"review","reason":"before exit","source":"agent","at":"2026-02-02T00:00:01Z","bindingId":"x"},"phaseExit":{"phase":"plan","tool":"submit_plan","at":"2026-02-02T00:00:02Z"}}},
+      "expected":{"outcome":"advance","label":"Finish","to":"done","reason":"submit_plan succeeded.","at":"2026-02-02T00:00:02Z","exitTool":"submit_plan"}
+    },
+    {
+      "name":"verdict wins exact tie and preserves a target outside declared outcomes",
+      "card":{"stages":["plan"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-01"}],"metadata":{"phaseOutcome":{"phase":"plan","outcome":"override","to":"test","reason":"explicit verdict","source":"verdict","at":"2026-02-02T00:00:01Z","bindingId":"x"},"phaseExit":{"phase":"plan","tool":"submit_plan","at":"2026-02-02T01:00:01+01:00"}}},
+      "expected":{"outcome":"override","label":"override","to":"test","reason":"explicit verdict","at":"2026-02-02T00:00:01Z"}
+    },
+    {
+      "name":"unrecognized newer ordinary outcome suppresses an earlier exit",
+      "card":{"stages":["plan"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseOutcome":{"phase":"plan","outcome":"removed","to":"review","reason":"after exit","source":"agent","at":"2026-02-02T00:00:02Z","bindingId":"x"},"phaseExit":{"phase":"plan","tool":"submit_plan","at":"2026-02-02T00:00:01Z"}}},
+      "expected":null
+    },
+    {
+      "name":"self-edge and terminal target are not implicit exits; stale report is ignored",
+      "card":{"stages":["review"],"stageHistory":[{"stage":"review","enteredAt":"2026-02-02T00:00:00Z","exitedAt":"2026-02-02T00:00:03Z"},{"stage":"review","enteredAt":"2026-02-02T00:00:04Z"}],"metadata":{"phaseOutcome":{"phase":"review","outcome":"done","to":"done","reason":"previous visit","source":"agent","at":"2026-02-02T00:00:02Z","bindingId":"x"},"phaseExit":{"phase":"review","tool":"approve_review","at":"2026-02-02T00:00:05Z"}}},
+      "expected":{"outcome":"implement","label":"Implement","to":"implement","reason":"approve_review succeeded.","at":"2026-02-02T00:00:05Z","exitTool":"approve_review"}
+    },
+    {
+      "name":"multiple implicit working targets require an explicit outcome",
+      "card":{"stages":["implement"],"stageHistory":[{"stage":"implement","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseExit":{"phase":"implement","tool":"verified","at":"2026-02-02T00:00:01Z"}}},
+      "expected":null
+    },
+    {
+      "name":"wrong exit tool and invalid report are ignored",
+      "card":{"stages":["plan"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseExit":{"phase":"plan","tool":"verified","at":"2026-02-02T00:00:01Z"},"phaseOutcome":{"phase":"plan","outcome":"advance","to":"done","reason":"missing binding id","source":"agent","at":"2026-02-02T00:00:02Z"}}},
+      "expected":null
+    },
+    {
+      "name":"no outcome when there is no unique current phase",
+      "card":{"stages":["plan","review"],"stageHistory":[{"stage":"plan","enteredAt":"2026-02-02T00:00:00Z"}],"metadata":{"phaseExit":{"phase":"plan","tool":"submit_plan","at":"2026-02-02T00:00:02Z"}}},
+      "expected":null
+    }
+  ]
+}

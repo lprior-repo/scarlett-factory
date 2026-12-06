@@ -8,10 +8,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use axum::{
-    Router,
-    routing::{MethodFilter, any},
-};
+use axum::{Router, routing::any};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -68,6 +65,13 @@ async fn project_or_original(
             eprintln!("Native project storage error: {error}");
             original::proxy(State(original), request).await
         }
+    }
+}
+async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
+    match *request.method() {
+        Method::GET => factory_health::get(request.headers()),
+        Method::OPTIONS => factory_health::options(request.headers()),
+        _ => original::proxy(State(original), request).await,
     }
 }
 async fn source_control_connections_or_original(
@@ -744,15 +748,7 @@ pub fn router(
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
-        .route(
-            "/health",
-            any(original::proxy)
-                .on_service(
-                    MethodFilter::GET.or(MethodFilter::OPTIONS),
-                    crate::wired::router().with_state(original.clone()),
-                )
-                .head(original::proxy),
-        )
+        .route("/health", any(health_or_original))
         .route("/web/config/features", any(features_or_original))
         .route(
             "/web/telemetry/activity",
@@ -760,7 +756,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers",
-            any(factory_custom_providers::handle).post(factory_custom_providers::save),
+            any(factory_catalog_routes::custom_providers).post(factory_custom_providers::save),
         )
         .route(
             "/web/config/custom-providers/{id}",
@@ -770,12 +766,12 @@ pub fn router(
         )
         .route(
             "/web/config/default-model",
-            any(super::factory_personal_models::handle),
+            any(factory_model_preferences::handle),
         )
         .route("/web/config/models", any(factory_model_catalog::handle))
         .route(
             "/web/config/model-packs",
-            any(super::factory_personal_models::handle),
+            any(factory_model_preferences::handle),
         )
         .route(
             "/web/config/providers",
@@ -796,7 +792,26 @@ pub fn router(
             "/web/gitlab/projects/{id}/prs/{number}",
             any(gitlab::handle_merge_request),
         )
+        .route("/web/fs/list", any(factory_workspace_fs::handle))
+        .route("/web/artifacts/list", any(factory_workspace_fs::handle))
+        .route(
+            "/web/workspace/rendered/list",
+            any(factory_workspace_fs::handle),
+        )
+        .route("/web/workspace/changes", any(factory_workspace_fs::handle))
+        .route(
+            "/web/workspace/changes/patches",
+            any(factory_workspace_fs::handle),
+        )
+        .route("/web/workspace/tree", any(factory_workspace_fs::handle))
+        .route("/web/workspace/files", any(factory_workspace_fs::handle))
+        .route("/web/workspace/file", any(factory_workspace_fs::handle))
+        .route("/web/codebase/resolve", any(factory_workspace_fs::handle))
+        .route("/web/config/versions", any(factory_status_voice::handle))
         .route("/web/linear/status", any(integration_status_or_original))
+        .route("/web/github/status", any(factory_status_voice::handle))
+        .route("/web/status", any(factory_status_voice::handle))
+        .route("/web/voice/settings", any(factory_status_voice::handle))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(intake_or_original))
@@ -932,6 +947,14 @@ pub fn router(
             any(transcript_or_original),
         )
         .route(
+            "/web/factory/projects/{id}/sessions",
+            any(factory_session_reads_project::handle),
+        )
+        .route(
+            "/web/user-sessions/{session_id}",
+            any(factory_session_reads_project::user_session_handle),
+        )
+        .route(
             "/web/user-sessions/{session_id}/title",
             any(factory_session_title::handle),
         )
@@ -1008,6 +1031,9 @@ pub fn router(
             any(original::proxy).get(source_control_settings_or_original),
         )
         .fallback(factory_web_not_found::handle)
+        .layer(Extension(Arc::new(
+            factory_model_preferences::Readiness::default(),
+        )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))

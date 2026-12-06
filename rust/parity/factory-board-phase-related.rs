@@ -7,67 +7,74 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-/// Return the related cards in the oracle's listed-card order, plus the exact unique count.
-/// `limit` applies separately to each listed card before output deduplication.
-pub(super) fn related_cards(
-    cards: &[Value],
-    listed: &[usize],
-    limit: usize,
-) -> (Vec<usize>, usize) {
-    if listed.is_empty() {
-        return (Vec::new(), 0);
-    }
-    let relations = RelationIndex::new(cards);
-    let listed_set = listed.iter().copied().collect::<HashSet<_>>();
-    let mut named = HashSet::new();
-    let mut every_related = HashSet::new();
-    let mut output = Vec::new();
-    for &index in listed {
-        let mut related = relations.for_card(&cards[index]);
-        related.sort_unstable();
-        for (offset, other) in related
-            .into_iter()
-            .filter(|other| !listed_set.contains(other))
-            .enumerate()
-        {
-            every_related.insert(other);
-            if offset < limit && named.insert(other) {
-                output.push(other);
-            }
-        }
-    }
-    (output, every_related.len())
-}
-
-struct RelationIndex<'a> {
+pub(super) struct RelationIndex<'a> {
+    cards: &'a [Value],
     by_id: HashMap<&'a str, usize>,
     children: HashMap<&'a str, Vec<usize>>,
     branch_authors: HashMap<&'a str, Vec<usize>>,
     branch_pull_requests: HashMap<&'a str, Vec<usize>>,
     closing_holders: HashMap<&'a str, Vec<usize>>,
     closed_cards: HashMap<&'a str, Vec<usize>>,
+    closing_sources: Option<HashMap<&'a str, Vec<&'a Value>>>,
 }
 
 impl<'a> RelationIndex<'a> {
-    fn new(cards: &'a [Value]) -> Self {
+    pub(super) fn new(cards: &'a [Value], search: bool) -> Self {
         let by_id = cards
             .iter()
             .enumerate()
             .filter_map(|(index, card)| card["id"].as_str().map(|id| (id, index)))
             .collect::<HashMap<_, _>>();
         let mut index = Self {
+            cards,
             by_id,
             children: HashMap::new(),
             branch_authors: HashMap::new(),
             branch_pull_requests: HashMap::new(),
             closing_holders: HashMap::new(),
             closed_cards: HashMap::new(),
+            closing_sources: search.then(HashMap::new),
         };
         cards
             .iter()
             .enumerate()
             .for_each(|(position, card)| index.add(card, position));
         index
+    }
+
+    /// Related cards in listed-card order, plus the exact unique count.
+    /// `limit` applies separately to each listed card before output deduplication.
+    pub(super) fn related_cards(&self, listed: &[usize], limit: usize) -> (Vec<usize>, usize) {
+        let listed_set = listed.iter().copied().collect::<HashSet<_>>();
+        let mut named = HashSet::new();
+        let mut every_related = HashSet::new();
+        let mut output = Vec::new();
+        for &index in listed {
+            let mut related = self.for_card(&self.cards[index]);
+            related.sort_unstable();
+            for (offset, other) in related
+                .into_iter()
+                .filter(|other| !listed_set.contains(other))
+                .enumerate()
+            {
+                every_related.insert(other);
+                if offset < limit && named.insert(other) {
+                    output.push(other);
+                }
+            }
+        }
+        (output, every_related.len())
+    }
+
+    pub(super) fn closing_sources(&self, id: &str) -> &[&'a Value] {
+        self.closing_sources
+            .as_ref()
+            .and_then(|sources| sources.get(id))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn has_closing_pull_request(&self, id: &str) -> bool {
+        self.closing_holders.contains_key(id)
     }
 
     fn add(&mut self, card: &'a Value, position: usize) {
@@ -97,13 +104,22 @@ impl<'a> RelationIndex<'a> {
             .into_iter()
             .flatten()
             .filter(|source| source["sourceType"].as_str() == Some("pull-request"))
-            .flat_map(closed_work_item_ids)
-            .filter_map(|id| self.by_id.get(id).map(|closed| (id, *closed)))
-            .filter(|(_, closed)| *closed != position)
-            .for_each(|(id, closed)| {
+            .flat_map(|source| closed_work_item_ids(source).map(move |id| (id, source)))
+            .filter_map(|(id, source)| self.by_id.get(id).map(|closed| (id, *closed, source)))
+            .filter(|(_, closed, _)| *closed != position)
+            .for_each(|(id, closed, source)| {
                 self.closing_holders.entry(id).or_default().push(position);
                 if let Some(holder_id) = holder_id {
                     self.closed_cards.entry(holder_id).or_default().push(closed);
+                }
+                if let Some(index) = &mut self.closing_sources {
+                    let sources = index.entry(id).or_default();
+                    if sources
+                        .last()
+                        .is_none_or(|last| !std::ptr::eq(*last, source))
+                    {
+                        sources.push(source);
+                    }
                 }
             });
     }
@@ -174,24 +190,17 @@ fn head_branch(card: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-fn is_pull_request(card: &Value) -> bool {
-    matches!(
-        card.pointer("/externalSource/integrationId")
-            .and_then(Value::as_str),
-        Some("github")
-    ) && card.pointer("/externalSource/type").and_then(Value::as_str) == Some("pull-request")
-        || matches!(
-            card.pointer("/externalSource/integrationId")
-                .and_then(Value::as_str),
-            Some("gitlab")
-        ) && card.pointer("/externalSource/type").and_then(Value::as_str) == Some("pull-request")
+pub(super) fn is_pull_request(card: &Value) -> bool {
+    let source = &card["externalSource"];
+    matches!(source["integrationId"].as_str(), Some("github" | "gitlab"))
+        && source["type"].as_str() == Some("pull-request")
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::related_cards;
+    use super::RelationIndex;
 
     #[test]
     fn orders_related_by_listed_card_then_full_list_and_limits_each_card() {
@@ -207,9 +216,10 @@ mod tests {
                 "sessions":{}}),
         ];
 
-        assert_eq!(related_cards(&cards, &[0, 2], 10), (vec![3, 1], 2));
-        assert_eq!(related_cards(&cards, &[2, 0], 10), (vec![1, 3], 2));
-        assert_eq!(related_cards(&cards, &[0], 1), (vec![2], 2));
+        let related = RelationIndex::new(&cards, false);
+        assert_eq!(related.related_cards(&[0, 2], 10), (vec![3, 1], 2));
+        assert_eq!(related.related_cards(&[2, 0], 10), (vec![1, 3], 2));
+        assert_eq!(related.related_cards(&[0], 1), (vec![2], 2));
     }
 
     #[test]
@@ -221,14 +231,18 @@ mod tests {
             json!({"id":"unrelated", "parentWorkItemId":null, "externalSource":null}),
         ];
 
-        assert_eq!(related_cards(&cards, &[0], 10), (vec![1], 1));
-        assert_eq!(related_cards(&cards, &[1], 10), (vec![0], 1));
-        assert_eq!(related_cards(&cards, &[2], 10), (vec![], 0));
+        let related = RelationIndex::new(&cards, false);
+        assert_eq!(related.related_cards(&[0], 10), (vec![1], 1));
+        assert_eq!(related.related_cards(&[1], 10), (vec![0], 1));
+        assert_eq!(related.related_cards(&[2], 10), (vec![], 0));
     }
 
     #[test]
     fn excludes_self_relations() {
         let cards = vec![json!({"id":"self", "parentWorkItemId":"self"})];
-        assert_eq!(related_cards(&cards, &[0], 10), (vec![], 0));
+        assert_eq!(
+            RelationIndex::new(&cards, false).related_cards(&[0], 10),
+            (vec![], 0)
+        );
     }
 }

@@ -9,13 +9,17 @@ use mastra_contracts::js_json::{write_js_object, write_js_value};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_board_reads::{self, BoardRead};
 use super::factory_boards::valid_board_key;
+use super::factory_card_search::CardSearch;
 use super::factory_http_snapshot;
 use super::factory_js_text::is_whitespace;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_work_item_reads::{self, BoardPhaseCards, WorkItemReadError};
+#[path = "factory-board-people.rs"]
+mod factory_board_people;
 
 pub(super) enum BoardPhasesRead {
     Native(Response),
@@ -45,13 +49,63 @@ enum Sort {
     CreatedOldest,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FactFilter {
+    All,
+    None,
+    Require(bool),
+}
+
+impl FactFilter {
+    fn accepts(self, fact: impl FnOnce() -> bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Require(expected) => expected == fact(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct FactPicks {
+    count: u8,
+    yes: bool,
+    no: bool,
+}
+
+impl FactPicks {
+    fn add(&mut self, value: &str, yes: &str, no: &str) -> Option<()> {
+        if self.count == 100 || !valid_picked_value(value) {
+            return None;
+        }
+        self.count += 1;
+        self.yes |= value == yes;
+        self.no |= value == no;
+        Some(())
+    }
+
+    fn filter(self) -> FactFilter {
+        match (self.yes, self.no, self.count) {
+            (true, true, _) | (false, false, 0) => FactFilter::All,
+            (false, false, _) => FactFilter::None,
+            (yes, _, _) => FactFilter::Require(yes),
+        }
+    }
+}
+
 struct View<'a> {
     sort: Sort,
     limit: usize,
     windows: HashMap<&'a str, usize>,
     item: Option<&'a str>,
+    search: Option<&'a str>,
+    labels: Vec<&'a str>,
+    sources: Vec<&'a str>,
+    linear_projects: Vec<&'a str>,
+    people: factory_board_people::PersonPicks<'a>,
+    pull_requests: FactFilter,
+    trust: FactFilter,
     cards: bool,
-    delegate: bool,
 }
 pub(super) async fn get(
     pool: &PgPool,
@@ -71,9 +125,6 @@ pub(super) async fn get(
     let Some(view) = parse_view(query) else {
         return Ok(BoardPhasesRead::InvalidQuery);
     };
-    if view.delegate {
-        return Ok(BoardPhasesRead::Delegate);
-    }
     match factory_board_reads::get(pool, org_id, project_id, Some(board_key)).await? {
         BoardRead::ProjectNotFound => Ok(BoardPhasesRead::ProjectNotFound),
         BoardRead::BoardNotFound(_) => Ok(BoardPhasesRead::BoardNotFound),
@@ -122,8 +173,13 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
     let mut limit = None;
     let mut item = None;
     let mut windows = Vec::new();
-    let mut unsupported = false;
-    let mut q_seen = false;
+    let mut q = None;
+    let mut labels = Vec::new();
+    let mut sources = Vec::new();
+    let mut linear_projects = Vec::new();
+    let mut people = factory_board_people::PersonPicks::default();
+    let mut pull_requests = FactPicks::default();
+    let mut trust = FactPicks::default();
     let mut cards_seen = false;
     for (key, value) in query {
         let key = key.as_ref();
@@ -158,24 +214,33 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
                 continue;
             }
             "q" => {
-                if !q_seen {
-                    if value.encode_utf16().take(201).count() > 200 {
+                if q.is_none() {
+                    if value.chars().take(201).count() > 200 {
                         return None;
                     }
-                    q_seen = true;
-                    unsupported = true;
+                    q = Some(value);
                 }
                 continue;
             }
-            "source" | "linearProject" | "label" | "pullRequest" | "trust" | "teammate"
-            | "author" | "assignee" | "reviewer" | "worked" => {
-                if !valid_picked_values(query, key) {
+            "label" | "source" | "linearProject" => {
+                let picked = match key {
+                    "label" => &mut labels,
+                    "source" => &mut sources,
+                    _ => &mut linear_projects,
+                };
+                if picked.len() == 100 || !valid_picked_value(value) {
                     return None;
                 }
-                unsupported = true;
+                picked.push(value);
                 continue;
             }
-            _ => continue,
+            "pullRequest" => pull_requests.add(value, "with", "without")?,
+            "trust" => trust.add(value, "trusted", "untrusted")?,
+            "teammate" | "author" | "assignee" | "reviewer" | "worked" => {
+                people.add(key, value)?;
+                continue;
+            }
+            _ => {}
         }
     }
     let sort = match sort {
@@ -203,19 +268,111 @@ fn parse_view<'a>(query: &'a [(Cow<'_, str>, Cow<'_, str>)]) -> Option<View<'a>>
         limit: phase_limit(limit),
         windows,
         item,
+        search: q,
+        labels,
+        sources,
+        linear_projects,
+        people,
+        pull_requests: pull_requests.filter(),
+        trust: trust.filter(),
         cards: cards_seen,
-        delegate: unsupported,
     })
 }
 
-fn valid_picked_values(query: &[(Cow<'_, str>, Cow<'_, str>)], key: &str) -> bool {
-    let values = query.iter().filter(|(candidate, _)| candidate == key);
-    let count = values.clone().count();
-    count <= 100
-        && values.into_iter().all(|(_, value)| {
-            let value = value.as_ref();
-            !value.is_empty() && value.encode_utf16().take(513).count() <= 512
-        })
+fn valid_picked_value(value: &str) -> bool {
+    !value.is_empty() && value.chars().take(513).count() <= 512
+}
+
+fn card_matches_labels(card: &Value, picked: &[&str]) -> bool {
+    if picked.is_empty() {
+        return true;
+    }
+    let work_item = &card["workItem"];
+    let labels = if work_item["provider"].as_str() == Some("factory") {
+        source_metadata(card, "labels").as_array()
+    } else {
+        work_item["labels"].as_array()
+    };
+    let Some(labels) = labels else {
+        return false;
+    };
+    picked.iter().all(|picked| {
+        labels
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|label| label == *picked)
+    })
+}
+
+fn source_metadata<'a>(card: &'a Value, key: &str) -> &'a Value {
+    let item = &card["workItem"];
+    if item["provider"].as_str() == Some("factory")
+        && let Some(value) = card["metadata"].get(key)
+    {
+        return value;
+    }
+    &item["metadata"][key]
+}
+
+fn card_matches_source(
+    card: &Value,
+    relations: Option<&RelationIndex<'_>>,
+    picked_sources: &[&str],
+    picked_projects: &[&str],
+) -> bool {
+    if picked_sources.is_empty() && picked_projects.is_empty() {
+        return true;
+    }
+    let source = card_board_source(card);
+    let accepted = if picked_sources.is_empty() {
+        picked_projects.is_empty() || source == "linear"
+    } else {
+        picked_sources.contains(&source)
+            || (picked_sources.contains(&"pull-request") && card_has_pull_request(card, relations))
+    };
+    if !accepted || source != "linear" || picked_projects.is_empty() {
+        return accepted;
+    }
+    source_metadata(card, "linearProjectId")
+        .as_str()
+        .is_some_and(|project| picked_projects.contains(&project))
+}
+
+fn card_board_source(card: &Value) -> &str {
+    // The shipped provider source names collapse to these board filter names,
+    // including incidentio-follow-up and Slack's board-only slack-thread.
+    match card["externalSource"]["integrationId"].as_str() {
+        Some(
+            source @ ("github" | "gitlab" | "linear" | "jira" | "incidentio" | "vanta" | "detail"
+            | "slack"),
+        ) => source,
+        _ => "manual",
+    }
+}
+
+fn card_has_pull_request(card: &Value, relations: Option<&RelationIndex<'_>>) -> bool {
+    is_pull_request(card)
+        || card["workItem"]["sources"]
+            .as_array()
+            .is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|source| source["sourceType"].as_str() == Some("pull-request"))
+            })
+        || relations
+            .zip(card["id"].as_str())
+            .is_some_and(|(index, id)| index.has_closing_pull_request(id))
+}
+fn card_is_trusted(card: &Value) -> bool {
+    let source = &card["externalSource"];
+    let checks_author_stamp = match source["integrationId"].as_str() {
+        Some("gitlab") => true,
+        Some("github") => source["type"].as_str() != Some("dependabot-alert"),
+        _ => false,
+    };
+    !checks_author_stamp
+        || card["metadata"]["authorTrusted"].as_bool() == Some(true)
+        || card["metadata"]["factoryAuthored"].as_bool() == Some(true)
 }
 
 fn parse_window(value: &str) -> Option<(&str, usize)> {
@@ -266,6 +423,54 @@ fn snapshot(
             (card["board"].as_str().unwrap_or("work") == board).then_some(index)
         })
         .collect::<Vec<_>>();
+    let search = view
+        .search
+        .filter(|query| !query.chars().all(is_whitespace))
+        .map(CardSearch::new);
+    let relations =
+        (!board_indices.is_empty()).then(|| RelationIndex::new(cards, search.is_some()));
+    let matched;
+    let matching_indices =
+        if view.pull_requests == FactFilter::None || view.trust == FactFilter::None {
+            &[][..]
+        } else if search.is_some()
+            || !view.labels.is_empty()
+            || !view.sources.is_empty()
+            || !view.linear_projects.is_empty()
+            || !view.people.is_empty()
+            || view.pull_requests != FactFilter::All
+            || view.trust != FactFilter::All
+        {
+            matched = board_indices
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let card = &cards[*index];
+                    card_matches_labels(card, &view.labels)
+                        && card_matches_source(
+                            card,
+                            relations.as_ref(),
+                            &view.sources,
+                            &view.linear_projects,
+                        )
+                        && view
+                            .pull_requests
+                            .accepts(|| card_has_pull_request(card, relations.as_ref()))
+                        && view.trust.accepts(|| card_is_trusted(card))
+                        && view.people.matches(card)
+                        && search.as_ref().is_none_or(|search| {
+                            let sources = relations
+                                .as_ref()
+                                .zip(card["id"].as_str())
+                                .map_or(&[][..], |(relations, id)| relations.closing_sources(id));
+                            search.matches_with_closing_sources(card, sources)
+                        })
+                })
+                .collect::<Vec<_>>();
+            &matched
+        } else {
+            &board_indices
+        };
     let item = view.item.and_then(|id| {
         board_indices
             .iter()
@@ -285,7 +490,7 @@ fn snapshot(
     for (phase_index, phase) in phases.iter().enumerate() {
         let entries = phase_entries(
             cards,
-            &board_indices,
+            matching_indices,
             phases,
             phase_index,
             view.sort,
@@ -323,13 +528,15 @@ fn snapshot(
         item["places"] = Value::Array(places);
         body.insert("item".into(), item);
     }
-    let (related, related_total) =
-        super::factory_board_phase_related::related_cards(cards, &listed, view.limit);
+    let (related, related_total) = relations.map_or_else(
+        || (Vec::new(), 0),
+        |relations| relations.related_cards(&listed, view.limit),
+    );
     let related_stamps = related.iter().map(|&index| stamp(index)).collect();
     body.insert("related".into(), Value::Array(related_stamps));
     body.insert("relatedTotal".into(), json!(related_total));
     body.insert("boardTotal".into(), json!(board_indices.len()));
-    body.insert("matchingTotal".into(), json!(board_indices.len()));
+    body.insert("matchingTotal".into(), json!(matching_indices.len()));
     let mut names = String::new();
     write_js_object(&body, &mut names);
     if !view.cards {
@@ -445,4 +652,256 @@ fn array_index(key: &str) -> Option<u32> {
     }
     let value = key.parse::<u32>().ok()?;
     (value != u32::MAX && value.to_string() == key).then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn query<'a>(pairs: &'a [(&'a str, &'a str)]) -> Vec<(Cow<'a, str>, Cow<'a, str>)> {
+        pairs
+            .iter()
+            .map(|(key, value)| (Cow::Borrowed(*key), Cow::Borrowed(*value)))
+            .collect()
+    }
+
+    #[test]
+    fn search_uses_first_q_and_parses_person_filter_natively() {
+        let pairs = query(&[
+            ("q", "first"),
+            ("q", "ignored"),
+            ("teammate", "github:trusted"),
+        ]);
+        let view = parse_view(&pairs);
+        let Some(view) = view else {
+            panic!("valid search query was rejected");
+        };
+        assert_eq!(view.search, Some("first"));
+        assert!(!view.people.is_empty());
+    }
+
+    #[test]
+    fn search_limit_matches_schema_code_point_length() {
+        let accepted = "😀".repeat(200);
+        let rejected = "😀".repeat(201);
+        assert!(parse_view(&query(&[("q", &accepted)])).is_some());
+        assert!(parse_view(&query(&[("q", &rejected)])).is_none());
+    }
+
+    #[test]
+    fn picked_labels_are_native_case_sensitive_and_and_combined() {
+        let pairs = query(&[("label", "Bug"), ("label", "café"), ("q", "todo")]);
+        let parsed = parse_view(&pairs);
+        let Some(view) = parsed else {
+            panic!("valid label and search query was rejected");
+        };
+        assert_eq!(view.labels, ["Bug", "café"]);
+        assert!(view.people.is_empty());
+        let card = json!({
+            "workItem": {"provider":"github", "labels":["Bug","café"]},
+            "metadata": {"labels":["unrelated"]}
+        });
+        assert!(card_matches_labels(&card, &view.labels));
+        assert!(!card_matches_labels(&card, &["bug"]));
+        assert!(!card_matches_labels(&card, &["Bug", "Urgent"]));
+    }
+
+    #[test]
+    fn person_filters_are_native_alongside_other_phase_picks() {
+        let pairs = query(&[
+            ("label", "Bug"),
+            ("pullRequest", "with"),
+            ("trust", "trusted"),
+            ("teammate", "github:lewis"),
+        ]);
+        let view = parse_view(&pairs);
+        let Some(view) = view else {
+            panic!("valid mixed filter query was rejected");
+        };
+        assert!(!view.people.is_empty());
+        assert_eq!(view.pull_requests, FactFilter::Require(true));
+        assert_eq!(view.trust, FactFilter::Require(true));
+        let supported = query(&[("pullRequest", "unknown"), ("trust", "unknown")]);
+        assert!(parse_view(&supported).is_some_and(|view| view.people.is_empty()));
+    }
+
+    #[test]
+    fn pull_request_picks_use_link_index_and_or_exact_values() {
+        let cards = [
+            json!({
+                "id":"issue", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"sources":[]}
+            }),
+            json!({
+                "id":"pr-holder", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"sources":[{"sourceType":"pull-request","metadata":{"closesWorkItemIds":["issue"]}}]}
+            }),
+            json!({
+                "id":"no-pr", "externalSource":null, "workItem":{"sources":[]}
+            }),
+        ];
+        let relations = RelationIndex::new(&cards, false);
+        let keeps = |card: &Value, values: &[&str]| {
+            let pairs = values
+                .iter()
+                .map(|value| ("pullRequest", *value))
+                .collect::<Vec<_>>();
+            parse_view(&query(&pairs)).is_some_and(|view| {
+                view.pull_requests
+                    .accepts(|| card_has_pull_request(card, Some(&relations)))
+            })
+        };
+        assert!(keeps(&cards[0], &["with"]));
+        assert!(keeps(&cards[1], &["with"]));
+        assert!(keeps(&cards[2], &["without"]));
+        assert!(!keeps(&cards[2], &["with"]));
+        assert!(!keeps(&cards[0], &["unknown"]));
+        assert!(keeps(&cards[0], &["unknown", "with"]));
+        assert!(cards.iter().all(|card| keeps(card, &["with", "without"])));
+        assert!(keeps(&cards[0], &[]));
+    }
+
+    #[test]
+    fn trust_uses_only_true_outer_stamps_for_classified_sources() {
+        let true_author = json!({
+            "externalSource":{"integrationId":"github","type":"issue"},
+            "metadata":{"authorTrusted":true}
+        });
+        let false_author = json!({
+            "externalSource":{"integrationId":"github","type":"issue"},
+            "metadata":{"authorTrusted":false}
+        });
+        let github_pull_request = json!({
+            "externalSource":{"integrationId":"github","type":"pull-request"},
+            "metadata":{}
+        });
+        let factory_authored = json!({
+            "externalSource":{"integrationId":"gitlab","type":"pull-request"},
+            "metadata":{"factoryAuthored":true}
+        });
+        let missing_stamp = json!({
+            "externalSource":{"integrationId":"gitlab","type":"issue"},
+            "metadata":{}
+        });
+        let gitlab_other_type = json!({
+            "externalSource":{"integrationId":"gitlab","type":"custom"},
+            "metadata":{}
+        });
+        let github_other_type = json!({
+            "externalSource":{"integrationId":"github","type":"custom"},
+            "metadata":{"authorTrusted":"true"}
+        });
+        let dependabot = json!({
+            "externalSource":{"integrationId":"github","type":"dependabot-alert"},
+            "metadata":{"authorTrusted":false}
+        });
+        let other = json!({"externalSource":{"integrationId":"jira","type":"issue"}});
+        let unclassified = json!({"externalSource":{"integrationId":"unknown","type":"issue"}});
+        assert!(card_is_trusted(&true_author));
+        assert!(!card_is_trusted(&false_author));
+        assert!(!card_is_trusted(&github_pull_request));
+        assert!(card_is_trusted(&factory_authored));
+        assert!(!card_is_trusted(&missing_stamp));
+        assert!(!card_is_trusted(&gitlab_other_type));
+        assert!(!card_is_trusted(&github_other_type));
+        assert!(card_is_trusted(&dependabot));
+        assert!(card_is_trusted(&other));
+        assert!(card_is_trusted(&unclassified));
+        let keeps = |card: &Value, values: &[&str]| {
+            let pairs = values
+                .iter()
+                .map(|value| ("trust", *value))
+                .collect::<Vec<_>>();
+            parse_view(&query(&pairs))
+                .is_some_and(|view| view.trust.accepts(|| card_is_trusted(card)))
+        };
+        assert!(keeps(&true_author, &["trusted"]));
+        assert!(keeps(&missing_stamp, &["untrusted"]));
+        assert!(!keeps(&true_author, &["unknown"]));
+        assert!(keeps(&true_author, &["unknown", "trusted"]));
+        assert!(keeps(&missing_stamp, &["trusted", "untrusted"]));
+        assert!(keeps(&missing_stamp, &[]));
+    }
+
+    #[test]
+    fn source_and_linear_project_filters_use_card_facts() {
+        let cards = [
+            json!({
+                "id":"linear-alpha", "externalSource":{"integrationId":"linear","type":"issue"},
+                "workItem":{"metadata":{"linearProjectId":"alpha"},"sources":[]}
+            }),
+            json!({
+                "id":"linear-beta", "externalSource":{"integrationId":"linear","type":"issue"},
+                "workItem":{"metadata":{"linearProjectId":"beta"},"sources":[]}
+            }),
+            json!({
+                "id":"manual-pr", "externalSource":null,
+                "workItem":{"metadata":{},"sources":[]}
+            }),
+            json!({
+                "id":"pull-holder", "externalSource":{"integrationId":"github","type":"issue"},
+                "workItem":{"metadata":{},"sources":[
+                    {"sourceType":"pull-request","metadata":{"closesWorkItemIds":["manual-pr"]}}
+                ]}
+            }),
+        ];
+        let relations = RelationIndex::new(&cards, false);
+        assert!(card_matches_source(&cards[0], None, &[], &["alpha"]));
+        assert!(!card_matches_source(&cards[1], None, &[], &["alpha"]));
+        assert!(!card_matches_source(
+            &cards[1],
+            None,
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        assert!(card_matches_source(
+            &cards[0],
+            None,
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        let github = json!({
+            "id":"github-issue", "externalSource":{"integrationId":"github","type":"issue"},
+            "workItem":{"metadata":{},"sources":[]}
+        });
+        assert!(card_matches_source(
+            &github,
+            Some(&relations),
+            &["linear", "github"],
+            &["alpha"]
+        ));
+        assert!(!card_matches_source(
+            &github,
+            Some(&relations),
+            &["pull-request"],
+            &[]
+        ));
+        assert!(!card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["linear"],
+            &[]
+        ));
+        assert!(card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["pull-request"],
+            &[]
+        ));
+        assert!(!card_matches_source(
+            &cards[2],
+            Some(&relations),
+            &["unknown"],
+            &[]
+        ));
+    }
+
+    #[test]
+    fn board_sources_keep_incidentio_and_slack_filters() {
+        for (integration, kind) in [("incidentio", "issue"), ("slack", "slack-thread")] {
+            let card = json!({"externalSource":{"integrationId":integration,"type":kind}});
+            assert!(card_matches_source(&card, None, &[integration], &[]));
+            assert!(!card_matches_source(&card, None, &["manual"], &[]));
+        }
+    }
 }

@@ -64,9 +64,9 @@ run_case() {
     '
 }
 
-for mode in merge merge-active feeder; do
+for mode in merge merge-default merge-active merge-group-active feeder feeder-default; do
   for flavor in typescript native; do
-    if [[ $mode == feeder ]]; then binary=$feeder_bin; else binary=$merge_bin; fi
+    if [[ $mode == feeder* ]]; then binary=$feeder_bin; else binary=$merge_bin; fi
     home="$lab/homes/$mode-$flavor"
     mkdir -p "$home"
     if [[ $flavor == typescript ]]; then
@@ -77,3 +77,4 @@ for mode in merge merge-active feeder; do
   done
 done
 cmp "$lab/homes/merge-active-typescript/active-gate.json" "$lab/homes/merge-active-native/active-gate.json"
+cmp "$lab/homes/merge-group-active-typescript/active-gate.json" "$lab/homes/merge-group-active-native/active-gate.json"

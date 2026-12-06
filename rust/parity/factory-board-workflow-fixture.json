@@ -1,0 +1,9 @@
+{
+  "runId": "factory-board:fixture-work-item",
+  "initialInput": { "state": "resting", "phase": "intake", "board": "fixture-board", "probes": 0 },
+  "unregisteredInput": "00000000-0000-4000-8000-000000000099",
+  "registeredInputs": [
+    { "inputId": "00000000-0000-4000-8000-000000000001", "nextState": { "state": "running", "phase": "build", "board": "fixture-board", "probes": 1, "lastOutcome": "started" } },
+    { "inputId": "00000000-0000-4000-8000-000000000002", "nextState": { "state": "awaiting_approval", "phase": "review", "board": "fixture-board", "probes": 2, "lastOutcome": "ready" } }
+  ]
+}

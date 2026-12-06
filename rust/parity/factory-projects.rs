@@ -159,6 +159,46 @@ pub(super) async fn get(
     Ok(row.map(|row| json!({ "project": project_dto(row) })))
 }
 
+#[cfg(test)]
+#[derive(sqlx::FromRow)]
+pub(super) struct ProjectModelSettings {
+    pub id: String,
+    pub org_id: String,
+    pub model_scope: Option<String>,
+    default_model_id: Option<String>,
+    default_thinking_level: Option<String>,
+    model_packs: Option<Value>,
+    default_model_pack_id: Option<String>,
+}
+
+#[cfg(test)]
+impl ProjectModelSettings {
+    pub(super) fn take_models(&mut self) -> (Option<Value>, PackSet) {
+        let packs = pack_set(
+            self.model_packs.take(),
+            self.default_model_pack_id.take(),
+            self.default_model_id.take(),
+            column_thinking_level(self.default_thinking_level.as_deref()),
+        );
+        let model = nullish(default_model(&packs).and_then(|model| model.get("modelId")));
+        (model, packs)
+    }
+}
+
+#[cfg(test)]
+pub(super) async fn model_settings(
+    pool: &PgPool,
+    id: &str,
+) -> Result<Option<ProjectModelSettings>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id::text AS id, org_id, model_scope, default_model_id, default_thinking_level, \
+         model_packs, default_model_pack_id FROM factory_projects WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
 pub(super) async fn create(
     pool: &PgPool,
     org: &str,
@@ -375,6 +415,53 @@ impl PackSet {
             packs: Value::Array(Vec::new()),
             default_id: Value::Null,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_person(
+        packs: Option<Value>,
+        default_id: Option<String>,
+        model_id: &str,
+        level: &str,
+    ) -> Self {
+        let packs = match packs {
+            Some(packs) if !packs.is_null() => packs,
+            _ => pack_set(None, None, Some(model_id.to_owned()), level).packs,
+        };
+        Self {
+            packs,
+            default_id: Value::String(
+                default_id.unwrap_or_else(|| LEGACY_MODEL_PACK_ID.to_owned()),
+            ),
+        }
+    }
+
+    #[cfg(test)]
+    fn default_pack(&self) -> Option<&Value> {
+        self.packs
+            .as_array()?
+            .iter()
+            .find(|pack| pack.get("id").and_then(Value::as_str) == self.default_id.as_str())
+    }
+
+    #[cfg(test)]
+    pub(super) fn selected_pack(&self, pack_id: Option<&str>) -> Option<&Value> {
+        pack_id
+            .and_then(|id| {
+                self.packs
+                    .as_array()?
+                    .iter()
+                    .find(|pack| pack.get("id").and_then(Value::as_str) == Some(id))
+            })
+            .or_else(|| self.default_pack())
+    }
+}
+
+#[cfg(test)]
+pub(super) fn thinking_level(value: Option<String>) -> String {
+    match value {
+        Some(level) if THINKING_LEVELS.contains(&level.as_str()) => level,
+        _ => column_thinking_level(None).to_owned(),
     }
 }
 

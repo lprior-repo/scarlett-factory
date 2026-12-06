@@ -1,0 +1,23 @@
+[
+  {"name":"shared-owner-default","source":{"project":"interactive","userId":"user-fixture-owner"}},
+  {"name":"bound-hybrid-selects-historical-project","source":{"project":"interactive"},"bindings":["factory"],"historical":true},
+  {"name":"wrong-address-binding-cannot-select-project","source":{"project":"interactive"},"bindings":["factory"],"mismatchedBinding":true},
+  {"name":"same-project-historical-bindings","source":{"project":"interactive"},"bindings":["factory","factory"],"historical":true},
+  {"name":"factory-scope-session-uses-legacy-pack","source":{"project":"fixed"}},
+  {"name":"user-scope-run-uses-owner-pack","source":{"project":"interactive","userId":"user-fixture-owner"},"bindings":["personal"]},
+  {"name":"no-personal-defaults","source":{"project":"interactive","userId":"user-fixture-missing"}},
+  {"name":"missing-repository-does-not-resolve-owner","source":{"project":"interactive","missingRepository":true}},
+  {"name":"private-other-user","source":{"project":"interactive","userId":"user-fixture-owner","visibility":"private"}},
+  {"name":"private-owner","source":{"project":"interactive","visibility":"private"}},
+  {"name":"cross-org-source","source":{"project":"other","orgId":"org-fixture-other"}},
+  {"name":"binding-does-not-replace-missing-source-project","source":{},"bindings":["factory"]},
+  {"name":"own-resource-without-source","resourceId":"user-fixture-principal","implicitSession":true},
+  {"name":"channel-resource-without-source","resourceId":"channel:fixture"},
+  {"name":"project-resource-uppercase-uuid","projectResource":"factory"},
+  {"name":"project-resource-factory-scope","projectResource":"fixed"},
+  {"name":"project-resource-cross-org","projectResource":"other"},
+  {"name":"source-project-cross-org","source":{"project":"other"}},
+  {"name":"ambiguous-historical-bindings","source":{"project":"interactive"},"bindings":["factory","interactive"]},
+  {"name":"unconfigured-source-control-partition","source":{"project":"interactive","unconfiguredPartition":true}},
+  {"name":"incomplete-address","missingThread":true}
+]
