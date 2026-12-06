@@ -69,3 +69,6 @@
 {"name":"url-encoded-special-chars","method":"GET","path":"/api/observability/traces?entityId=test%40example.com"}
 {"name":"space-in-query-value","method":"GET","path":"/api/observability/traces?entityId=test%20value"}
 {"name":"unicode-in-query","method":"GET","path":"/api/observability/traces?entityId=test%E2%9C%93"}
+{"name":"unknown-discovery-path","method":"GET","path":"/api/observability/discovery/unknown"}
+{"name":"extra-path-segment","method":"GET","path":"/api/observability/traces/extra"}
+{"name":"double-slash-path","method":"GET","path":"/api/observability/traces//double"}
