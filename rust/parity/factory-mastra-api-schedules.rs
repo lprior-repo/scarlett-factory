@@ -918,15 +918,14 @@ async fn schedule_action(
             };
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let (status, next_fire_at) = match schedule_cron::next_fire_at(
-            &row.cron,
-            row.timezone.as_deref(),
-            now,
-        ) {
-            Ok(Some(next)) if row.end_at.is_none_or(|end_at| next <= end_at) => ("active", next),
-            Ok(_) => ("completed", row.next_fire_at),
-            Err(()) => return super::original::proxy(original, request).await,
-        };
+        let (status, next_fire_at) =
+            match schedule_cron::next_fire_at(&row.cron, row.timezone.as_deref(), now) {
+                Ok(Some(next)) if row.end_at.is_none_or(|end_at| next <= end_at) => {
+                    ("active", next)
+                }
+                Ok(_) => ("completed", row.next_fire_at),
+                Err(()) => return super::original::proxy(original, request).await,
+            };
         if sqlx::query(
             "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",
         )

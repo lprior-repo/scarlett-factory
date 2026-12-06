@@ -62,7 +62,10 @@ fn shifted_gap_occurrence(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz
             .checked_sub(before.offset().fix().local_minus_utc())?;
         (offset_delta > 0).then_some(offset_delta)
     })?;
-    resolve_existing_local(zone, local.checked_add_signed(Duration::seconds(gap_seconds.into()))?)
+    resolve_existing_local(
+        zone,
+        local.checked_add_signed(Duration::seconds(gap_seconds.into()))?,
+    )
 }
 
 fn resolve_existing_local(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz>> {
@@ -159,24 +162,14 @@ mod tests {
             ("0 9 * * 7", "UTC", 1772971200000, 1773565200000),
             ("0 9 * * 5-7", "UTC", 1772971200000, 1773392400000),
             ("*/15 * * * * *", "UTC", 1772971200000, 1772971215000),
-            (
-                "0 0 12 1 JAN * 2027",
-                "UTC",
-                1772971200000,
-                1798804800000,
-            ),
+            ("0 0 12 1 JAN * 2027", "UTC", 1772971200000, 1798804800000),
             (
                 "0 0 9 1 JAN *",
                 "Europe/Paris",
                 1798718400000,
                 1798790400000,
             ),
-            (
-                "0 0 9 13 * MON",
-                "UTC",
-                1775988000000,
-                1776070800000,
-            ),
+            ("0 0 9 13 * MON", "UTC", 1775988000000, 1776070800000),
             (
                 "30 1 * * *",
                 "America/New_York",
@@ -189,15 +182,15 @@ mod tests {
                 1772952000000,
                 1772955000000,
             ),
-            (
-                "0 0 0 * * *",
-                "Asia/Kolkata",
-                1767292199999,
-                1767292200000,
-            ),
+            ("0 0 0 * * *", "Asia/Kolkata", 1767292199999, 1767292200000),
         ];
-        vectors.into_iter().for_each(|(expression, zone, after, expected)| {
-            assert_eq!(next_fire_at(expression, Some(zone), after), Ok(Some(expected)));
-        });
+        vectors
+            .into_iter()
+            .for_each(|(expression, zone, after, expected)| {
+                assert_eq!(
+                    next_fire_at(expression, Some(zone), after),
+                    Ok(Some(expected))
+                );
+            });
     }
 }
