@@ -768,7 +768,7 @@ pub fn router(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
-        .route("/web/config/models", any(factory_model_catalog::handle))
+        .route("/web/config/models", any(factory_models_route::models))
         .route(
             "/web/config/model-packs",
             any(factory_model_preferences::handle),
@@ -808,6 +808,10 @@ pub fn router(
         .route("/web/workspace/file", any(factory_workspace_fs::handle))
         .route("/web/codebase/resolve", any(factory_workspace_fs::handle))
         .route("/web/config/versions", any(factory_status_voice::handle))
+        .route(
+            "/web/config/session-model",
+            any(factory_model_preferences::handle),
+        )
         .route("/web/linear/status", any(integration_status_or_original))
         .route("/web/github/status", any(factory_status_voice::handle))
         .route("/web/status", any(factory_status_voice::handle))

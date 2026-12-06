@@ -2,7 +2,7 @@
 
 use axum::{
     Extension,
-    body::{HttpBody, to_bytes},
+    body::{Body, HttpBody, to_bytes},
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
@@ -91,7 +91,8 @@ pub(super) async fn handle(
     let path = request.uri().path().to_owned();
     let supported = (path == "/web/config/default-model"
         && matches!(*request.method(), Method::GET | Method::PUT))
-        || (path == "/web/config/model-packs" && *request.method() == Method::PUT);
+        || (path == "/web/config/model-packs" && *request.method() == Method::PUT)
+        || (path == "/web/config/session-model" && *request.method() == Method::PUT);
     if !supported || !local_auth_host(&request) {
         return original::proxy(State(original), request).await;
     }
@@ -101,6 +102,12 @@ pub(super) async fn handle(
             json!({"error":"unauthorized"}),
             request.headers(),
         );
+    }
+    if path == "/web/config/session-model" {
+        if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
+            return response;
+        }
+        return set_session_model(&storage.pool, original, request).await;
     }
     if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
         return response;
@@ -139,6 +146,214 @@ pub(super) async fn handle(
         return set_default_model(&storage.pool, &parts.headers, &value).await;
     }
     set_model_packs(&storage.pool, &parts.headers, &value).await
+}
+
+async fn set_session_model(pool: &PgPool, original: Original, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    if body
+        .size_hint()
+        .upper()
+        .is_some_and(|size| size > BODY_LIMIT as u64)
+    {
+        return bad_body(
+            headers,
+            "Request body too large",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        );
+    }
+    let bytes = match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return bad_body(
+                headers,
+                "Request body too large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+            );
+        }
+    };
+    let parsed = String::from_utf8_lossy(&bytes);
+    let parsed = parsed.strip_prefix('\u{feff}').unwrap_or(&parsed);
+    let Ok(value) = serde_json::from_str::<Value>(parsed) else {
+        return bad_body(headers, "Invalid JSON body", StatusCode::BAD_REQUEST);
+    };
+    if let Some(message) = session_model_validation_error(&value) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_session_model","message":message}),
+            headers,
+        );
+    }
+    // A configured local provider can produce a live controller session; preserve
+    // that controller-owned switch and thread-setting transaction in the original.
+    let has_provider = match has_local_model_provider(pool).await {
+        Ok(has_provider) => has_provider,
+        Err(error) => return storage_error(error, headers),
+    };
+    if has_provider {
+        return original::proxy(
+            State(original),
+            Request::from_parts(parts, Body::from(bytes)),
+        )
+        .await;
+    }
+    // LocalFactoryAuth fixes the user id at "local" (local-auth.js:3-6), and
+    // credential-policy.js:17-18,27 accepts that resource without a source session.
+    // Unresolvable owners throw in credential-policy.js:38; config.js:704-705
+    // maps that policy failure to this 403.
+    if value["resourceId"].as_str() != Some("local") {
+        return native_json(
+            StatusCode::FORBIDDEN,
+            json!({"error":"session_model_policy_unavailable"}),
+            headers,
+        );
+    }
+    // A model choice is always a target (model-pack-routes.js:48-54); without
+    // an active controller thread the original returns 409 (lines 221-231).
+    if value["selection"]["kind"] == "model" {
+        return session_not_running(headers);
+    }
+    // resolveRoutedModelDefaults.js:34-45 reads this user's persisted model packs.
+    let record = match load(pool, "local", "local").await {
+        Ok(record) => record,
+        Err(error) => return storage_error(error, headers),
+    };
+    // For a missing pack target the original returns 404 (model-pack-routes.js:216-219).
+    if !session_pack_exists(record, &value["selection"]) {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({
+                "error":"model_pack_not_found",
+                "message":"That model pack no longer exists. Reopen the model menu to see the current packs."
+            }),
+            headers,
+        );
+    }
+    session_not_running(headers)
+}
+
+fn session_not_running(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({
+            "error":"session_not_running",
+            "message":"This session is not running yet. Try again once it has started."
+        }),
+        headers,
+    )
+}
+
+fn session_pack_exists(record: Option<Record>, selection: &Value) -> bool {
+    let defaults = personal_defaults(record);
+    let pack_id = match selection["kind"].as_str() {
+        Some("default") => defaults.get("defaultModelPackId").and_then(Value::as_str),
+        Some("pack") => selection.get("packId").and_then(Value::as_str),
+        _ => return true,
+    };
+    defaults
+        .get("modelPacks")
+        .and_then(Value::as_array)
+        .is_some_and(|packs| {
+            packs.iter().any(|pack| {
+                pack.get("id").and_then(Value::as_str) == pack_id
+                    && pack
+                        .get("models")
+                        .and_then(Value::as_array)
+                        .is_some_and(|models| !models.is_empty())
+            })
+        })
+}
+// Shipped storage/domains/credentials/base.js:8-39 scopes provider rows by org/user.
+async fn has_local_model_provider(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    let collection_exists = sqlx::query_scalar::<_, bool>(
+        "SELECT to_regclass('public.model_provider_credentials') IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !collection_exists {
+        return Ok(false);
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM model_provider_credentials WHERE org_id = 'local' AND (user_id = 'local' OR user_id IS NULL))",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+fn session_model_validation_error(value: &Value) -> Option<&'static str> {
+    let Some(object) = value.as_object() else {
+        return Some(object_type_error(value));
+    };
+    if let Some(message) = required_nonempty_string_error(object.get("resourceId")) {
+        return Some(message);
+    }
+    if let Some(message) = required_nonempty_string_error(object.get("threadId")) {
+        return Some(message);
+    }
+    if let Some(session) = object.get("sessionId")
+        && !session.is_string()
+    {
+        return Some(string_type_error(Some(session)));
+    }
+    let Some(selection_value) = object.get("selection") else {
+        return Some("Invalid input: expected object, received undefined");
+    };
+    let Some(selection) = selection_value.as_object() else {
+        return Some(object_type_error(selection_value));
+    };
+    match selection.get("kind").and_then(Value::as_str) {
+        Some("default") => None,
+        Some("pack") => required_nonempty_string_error(selection.get("packId")),
+        Some("model") => {
+            let Some(model_id) = selection.get("modelId") else {
+                return Some(string_type_error(None));
+            };
+            if !model_id.is_string() {
+                return Some(string_type_error(Some(model_id)));
+            }
+            if parse_model_id(model_id).is_none() {
+                return Some("Use a provider/model ID, e.g. \"anthropic/claude-opus-5.5\"");
+            }
+            match selection.get("thinkingLevel") {
+                None => None,
+                Some(Value::String(level)) if LEVELS.contains(&level.as_str()) => None,
+                Some(_) => Some(
+                    "Invalid option: expected one of \"off\"|\"low\"|\"medium\"|\"high\"|\"xhigh\"|\"max\"",
+                ),
+            }
+        }
+        _ => Some("Invalid discriminator value. Expected 'default' | 'pack' | 'model'"),
+    }
+}
+
+fn required_nonempty_string_error(value: Option<&Value>) -> Option<&'static str> {
+    match value {
+        Some(Value::String(text)) if !text.is_empty() => None,
+        Some(Value::String(_)) => Some("Too small: expected string to have >=1 characters"),
+        other => Some(string_type_error(other)),
+    }
+}
+
+fn string_type_error(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "Invalid input: expected string, received undefined",
+        Some(Value::Null) => "Invalid input: expected string, received null",
+        Some(Value::Bool(_)) => "Invalid input: expected string, received boolean",
+        Some(Value::Number(_)) => "Invalid input: expected string, received number",
+        Some(Value::Array(_)) => "Invalid input: expected string, received array",
+        Some(Value::Object(_)) => "Invalid input: expected string, received object",
+        Some(Value::String(_)) => "Invalid input: expected string, received string",
+    }
+}
+fn object_type_error(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "Invalid input: expected object, received null",
+        Value::Bool(_) => "Invalid input: expected object, received boolean",
+        Value::Number(_) => "Invalid input: expected object, received number",
+        Value::String(_) => "Invalid input: expected object, received string",
+        Value::Array(_) => "Invalid input: expected object, received array",
+        Value::Object(_) => "Invalid input",
+    }
 }
 
 async fn get(pool: &PgPool, headers: &HeaderMap) -> Response {

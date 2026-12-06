@@ -34,5 +34,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
+tracing = { version = "0.1", features = ["attributes"] }
 
 [workspace]
