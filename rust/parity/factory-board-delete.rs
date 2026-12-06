@@ -18,7 +18,6 @@ use super::factory_projects::is_uuid;
 use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
 
 const WORK_KEY: &str = "work";
-const REVIEW_KEY: &str = "review";
 const WORK_DELETE_MESSAGE: &str =
     "Board \"work\" is defined in code and can't be deleted; reset it to its default instead.";
 
@@ -27,9 +26,10 @@ const PROJECT_EXISTS: &str =
 const BOARD_REVISION: &str = "SELECT revision::bigint FROM factory_boards \
     WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3";
 
-// Occupancy first assembles the whole collection, which can throw on an orphan.
+// BoardWrites.remove counts every work item on the target board before refusing occupied boards
+// (board-writes.js:182-192, 244-257); only an orphan makes the native census incomplete.
 const CENSUS: &str = "SELECT COUNT(*) FILTER (WHERE b.board = $3), \
-    COALESCE(bool_or(w.id IS NULL OR b.board = 'review'), false) \
+    COALESCE(bool_or(w.id IS NULL), false) \
     FROM factory_board_items b LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
     WHERE b.org_id = $1 AND b.factory_project_id = $2";
 
@@ -124,9 +124,7 @@ async fn preflight(
             json!({"error":"board_not_found"}),
         ));
     }
-    if board_key == REVIEW_KEY {
-        return Ok(Preflight::Delegate);
-    }
+    // The retired Review board follows the same occupied-board refusal (board-writes.js:182-192).
     if board_key == WORK_KEY {
         return Ok(refuse(
             StatusCode::CONFLICT,
