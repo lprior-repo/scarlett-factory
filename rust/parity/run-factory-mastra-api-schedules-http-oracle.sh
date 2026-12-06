@@ -198,11 +198,6 @@ else
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-schedules.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/snapshots" "$LAB/shipped"
-  node "$ROOT/regen-factory-mastra-system-snapshots.mjs" "$APP_SOURCE" "$LAB/snapshots"
-  diff -u "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"
-  diff -u "$ROOT/factory-mastra-packages.json" "$LAB/snapshots/factory-mastra-packages.json"
-  jq -e --slurpfile packages "$ROOT/factory-mastra-packages.json" '.packages == $packages[0]' \
-    "$ROOT/factory-mastra-packages-response.json" >/dev/null
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --ro-bind "$APP_SOURCE" "$LAB/shipped" --bind "$LAB/mastra" "$LAB/shipped/.mastra" --proc /proc --dev /dev \
@@ -211,4 +206,10 @@ else
     --setenv FAKE_PROVIDER_SERVER "$fake_provider_server" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     /bin/bash "$ROOT/run-factory-mastra-api-schedules-http-oracle.sh" --inner
+  # The lab's original run wrote its package manifest into the bound $LAB/mastra.
+  node "$ROOT/regen-factory-mastra-system-snapshots.mjs" "$APP_SOURCE" "$LAB/snapshots" "$LAB/mastra/mastra-packages.json"
+  diff -u "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"
+  diff -u "$ROOT/factory-mastra-packages.json" "$LAB/snapshots/factory-mastra-packages.json"
+  jq -e --slurpfile packages "$ROOT/factory-mastra-packages.json" '.packages == $packages[0]' \
+    "$ROOT/factory-mastra-packages-response.json" >/dev/null
 fi
