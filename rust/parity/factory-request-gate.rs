@@ -329,6 +329,9 @@ fn auth_mode(path: &str) -> Option<AuthMode> {
         | "/web/config/default-model"
         | "/web/config/model-packs"
         | "/web/config/custom-providers"
+        // config.js:1257-1262 registers it with requiresAuth: false; without a tenant the
+        // credential lookup yields no keys (provider-credentials.js:130-137).
+        | "/web/config/models"
         // Integration status routes answer their own auth (`auth_required` when configured);
         // see factory-status-voice.rs.
         | "/web/github/status"
