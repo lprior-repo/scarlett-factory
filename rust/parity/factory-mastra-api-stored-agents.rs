@@ -277,7 +277,7 @@ async fn create(pool: &PgPool, request: Request, headers: &axum::http::HeaderMap
         .get("visibility")
         .and_then(Value::as_str)
         .unwrap_or("private");
-    match sqlx::query("INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,$4,now(),now()) ON CONFLICT (id) DO NOTHING")
+    match sqlx::query("INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"favoriteCount\",\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,$4,0,now(),now()) ON CONFLICT (id) DO NOTHING")
         .bind(&id).bind(body.get("authorId").and_then(Value::as_str).or(Some("local"))).bind(visibility).bind(metadata).execute(pool).await {
         Ok(result) if result.rows_affected() == 1 => (),
         Ok(_) => return response(StatusCode::CONFLICT,format!("Agent with id {id} already exists"),headers),
