@@ -22,7 +22,7 @@ use super::{Original, local_mutation_request, native_json, original};
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDERS_RESPONSE: &str = include_str!("factory-mastra-api-agents-providers.json");
 
-fn registry() -> Option<Value> {
+pub(super) fn registry() -> Option<Value> {
     serde_json::from_str(REGISTRY).ok()
 }
 

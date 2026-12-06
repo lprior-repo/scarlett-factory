@@ -26,17 +26,26 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some((agent_id, action)) = parse_path(&path) else {
         return original::proxy(State(original), request).await;
     };
-    if agent_id != "workflow-builder" {
+    let Some(agent) = super::factory_mastra_api_agents::registry().and_then(|registry| {
+        registry
+            .get("agents")
+            .and_then(|agents| agents.get(agent_id))
+            .cloned()
+    }) else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),
             &headers,
         );
+    };
+    // Code SDK processors derive prompts and memory from per-request session context.
+    if agent_id == "code-agent" {
+        return original::proxy(State(original), request).await;
     }
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
-    let body = request.into_body();
+    let (parts, body) = request.into_parts();
     let invalid_body = || {
         native_json(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -69,35 +78,28 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     {
         return invalid_request(&headers, "messages", "Invalid input");
     }
-    if input
+    if !input
         .get("activeTools")
-        .is_some_and(|tools| !tools.as_array().is_some_and(Vec::is_empty))
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
     {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Native agent generation only supports requests without tools"}),
-            &headers,
-        );
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let Some(model) = input.get("model").and_then(Value::as_str) else {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"No model available. The agent requires controller session context for model selection."}),
-            &headers,
-        );
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     let Some((provider, model_id)) = model.split_once('/') else {
-        return invalid_request(&headers, "model", "Invalid input");
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     if provider != "openai" || model_id.is_empty() {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Native agent generation only supports explicit OpenAI models"}),
-            &headers,
-        );
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
-    let Some(instructions) = input.get("instructions").and_then(Value::as_str) else {
-        return invalid_request(&headers, "instructions", "Invalid input");
+    let Some(instructions) = input
+        .get("instructions")
+        .and_then(Value::as_str)
+        .or_else(|| agent.get("instructions").and_then(Value::as_str))
+    else {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     let mut provider_input =
         Vec::with_capacity(messages.len() + usize::from(!instructions.is_empty()));
@@ -119,11 +121,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     }
     let base_url = std::env::var("OPENAI_BASE_URL").unwrap_or_default();
     let Some(provider_url) = provider_url(&base_url) else {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Native generation requires a loopback OPENAI_BASE_URL"}),
-            &headers,
-        );
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
     let result = reqwest::Client::new()
@@ -210,6 +208,14 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+}
+
+async fn proxy_with_body(
+    original: Original,
+    parts: axum::http::request::Parts,
+    body: axum::body::Body,
+) -> Response {
+    original::proxy(State(original), Request::from_parts(parts, body)).await
 }
 
 fn provider_url(base: &str) -> Option<String> {
