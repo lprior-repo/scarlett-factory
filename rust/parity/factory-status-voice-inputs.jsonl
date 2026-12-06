@@ -8,6 +8,9 @@
 {"name":"voice-settings-read-after-clear","method":"GET","path":"/web/voice/settings","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
 {"name":"voice-settings-invalid-model","method":"PUT","path":"/web/voice/settings","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{\"provider\":\"unknown\",\"model\":\"model\"}"}
 {"name":"voice-settings-malformed-json","method":"PUT","path":"/web/voice/settings","headers":{"Host":"127.0.0.1:4111","Content-Type":"application/json"},"body":"{\"provider\":"}
+{"name":"linear-status-external-origin","method":"GET","path":"/web/linear/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test"}}
+{"name":"jira-status-external-origin","method":"GET","path":"/web/jira/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test"}}
+{"name":"channel-accounts-external-origin","method":"GET","path":"/web/channel-accounts","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test"}}
 {"name":"versions-external-origin-rejected","method":"GET","path":"/web/config/versions","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test","Authorization":"Bearer local-only"}}
 {"name":"github-status-external-origin-rejected","method":"GET","path":"/web/github/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test","Authorization":"Bearer local-only"}}
 {"name":"voice-settings-external-origin-rejected","method":"GET","path":"/web/voice/settings","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test","Authorization":"Bearer local-only"}}

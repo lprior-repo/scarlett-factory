@@ -640,7 +640,6 @@ async fn integration_status_or_original(
 ) -> Response {
     if storage.absent_integration_status
         && request.method() == Method::GET
-        && plain_loopback_request(&request)
         && let Some(body) = factory_disabled_integrations::body(request.uri().path())
     {
         return native_raw_json(StatusCode::OK, body, request.headers());
