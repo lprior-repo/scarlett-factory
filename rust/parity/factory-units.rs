@@ -343,6 +343,8 @@ mod factory_work_item_patch_source;
 mod factory_work_item_patch_store;
 #[path = "factory-work-item-reads.rs"]
 mod factory_work_item_reads;
+#[path = "factory-work-item-split-migration.rs"]
+mod factory_work_item_split_migration;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-transition.rs"]

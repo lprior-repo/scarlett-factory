@@ -190,6 +190,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     eprintln!("public schema startup: {schema_outcome:?}");
+    // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        let migrated: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
+                .fetch_one(&mut *connection)
+                .await?;
+        if migrated {
+            return Err(
+                "MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run cannot serve a database with migrated board items."
+                    .into(),
+            );
+        }
+    }
     drop(connection);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?

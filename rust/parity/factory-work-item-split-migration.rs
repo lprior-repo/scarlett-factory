@@ -151,7 +151,7 @@ pub(super) async fn copy_legacy_card(
     drop(connection);
 
     let mut transaction = pool.begin().await?;
-    match copy_legacy_row_on(&mut *transaction, org_id, &row).await {
+    match copy_legacy_row_on(&mut transaction, org_id, &row).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)
@@ -239,7 +239,10 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
         accepted_at: timestamp_field(row, "accepted_at"),
         autonomy_armed_at: timestamp_field(row, "autonomy_armed_at"),
         plans_preapproved_at: timestamp_field(row, "plans_preapproved_at"),
-        revision: row.get("revision").and_then(Value::as_i64).and_then(|value| i32::try_from(value).ok()),
+        revision: row
+            .get("revision")
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok()),
         created_by: optional_text(row, "created_by"),
         created_at: timestamp_field(row, "created_at"),
         updated_at: timestamp_field(row, "updated_at"),
@@ -290,22 +293,40 @@ fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Option<SourceR
     }))
 }
 
-fn provider_key(provider: &str, source_type: &str, url: Option<&str>, metadata: &Value) -> Option<String> {
+fn provider_key(
+    provider: &str,
+    source_type: &str,
+    url: Option<&str>,
+    metadata: &Value,
+) -> Option<String> {
     match provider {
         "github" => {
             if let Some(key) = github_url_key(url) {
                 return Some(key);
             }
-            let number_key = if source_type == "pull-request" { "githubPullRequestNumber" } else { "githubIssueNumber" };
-            number_string(metadata.get(number_key)).or_else(|| number_string(metadata.get("number"))).map(|number| format!("#{number}"))
+            let number_key = if source_type == "pull-request" {
+                "githubPullRequestNumber"
+            } else {
+                "githubIssueNumber"
+            };
+            number_string(metadata.get(number_key))
+                .or_else(|| number_string(metadata.get("number")))
+                .map(|number| format!("#{number}"))
         }
         "gitlab" if source_type == "pull-request" => gitlab_url_key(url, "merge_requests", '!')
-            .or_else(|| number_string(metadata.get("gitlabMergeRequestIid")).map(|number| format!("!{number}"))),
+            .or_else(|| {
+                number_string(metadata.get("gitlabMergeRequestIid"))
+                    .map(|number| format!("!{number}"))
+            }),
         "gitlab" => string_value(metadata.get("identifier"))
             .or_else(|| gitlab_url_key(url, "issues", '#'))
             .or_else(|| gitlab_url_key(url, "work_items", '#'))
-            .or_else(|| number_string(metadata.get("gitlabIssueIid")).map(|number| format!("#{number}"))),
-        "jira" => string_value(metadata.get("identifier")).or_else(|| string_value(metadata.get("key"))),
+            .or_else(|| {
+                number_string(metadata.get("gitlabIssueIid")).map(|number| format!("#{number}"))
+            }),
+        "jira" => {
+            string_value(metadata.get("identifier")).or_else(|| string_value(metadata.get("key")))
+        }
         "linear" | "incidentio" => string_value(metadata.get("identifier")),
         "slack" => None,
         _ => string_value(metadata.get("identifier")),
@@ -314,9 +335,13 @@ fn provider_key(provider: &str, source_type: &str, url: Option<&str>, metadata: 
 
 fn provider_state(provider: &str, metadata: &Value) -> Option<String> {
     match provider {
-        "github" | "gitlab" if metadata.get("merged") == Some(&Value::Bool(true)) => Some("merged".to_owned()),
-        "linear" => string_value(metadata.get("linearState")).or_else(|| string_value(metadata.get("state"))),
-        "incidentio" => string_value(metadata.get("incidentioState")).or_else(|| string_value(metadata.get("state"))),
+        "github" | "gitlab" if metadata.get("merged") == Some(&Value::Bool(true)) => {
+            Some("merged".to_owned())
+        }
+        "linear" => string_value(metadata.get("linearState"))
+            .or_else(|| string_value(metadata.get("state"))),
+        "incidentio" => string_value(metadata.get("incidentioState"))
+            .or_else(|| string_value(metadata.get("state"))),
         "slack" => None,
         _ => string_value(metadata.get("state")),
     }
@@ -324,16 +349,23 @@ fn provider_state(provider: &str, metadata: &Value) -> Option<String> {
 
 fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     match provider {
-        "jira" => string_value(metadata.get("author")).or_else(|| string_value(metadata.get("creator"))),
+        "jira" => {
+            string_value(metadata.get("author")).or_else(|| string_value(metadata.get("creator")))
+        }
         "linear" => string_value(metadata.get("author"))
             .or_else(|| string_value(metadata.get("creator")))
             .or_else(|| string_value(metadata.get("linearCreator"))),
-        "incidentio" => string_value(metadata.get("author")).or_else(|| string_value(metadata.get("creator"))),
+        "incidentio" => {
+            string_value(metadata.get("author")).or_else(|| string_value(metadata.get("creator")))
+        }
         _ => string_value(metadata.get("author")),
     }
 }
 
-fn split_metadata(metadata: &Value, provider: Option<&str>) -> Option<(Option<Value>, Option<Value>)> {
+fn split_metadata(
+    metadata: &Value,
+    provider: Option<&str>,
+) -> Option<(Option<Value>, Option<Value>)> {
     if metadata.is_null() {
         return Some((None, None));
     }
@@ -358,22 +390,59 @@ fn is_provider_key(provider: Option<&str>, key: &str) -> bool {
     };
     SHARED_PROVIDER_KEYS.contains(&key)
         || match provider {
-            "github" => matches!(key,
-                "githubRepositoryId" | "githubIssueNumber" | "githubPullRequestNumber" |
-                "githubAssigneesUpdatedAt" | "githubLabelsUpdatedAt" | "draft" | "merged" |
-                "headBranch" | "baseBranch" | "requestedReviewers" | "closesWorkItemIds"),
-            "gitlab" => matches!(key,
-                "gitlabHost" | "gitlabProjectId" | "gitlabIssueIid" | "gitlabMergeRequestIid" |
-                "draft" | "merged" | "headBranch" | "baseBranch" | "requestedReviewers" |
-                "closesWorkItemIds"),
+            "github" => matches!(
+                key,
+                "githubRepositoryId"
+                    | "githubIssueNumber"
+                    | "githubPullRequestNumber"
+                    | "githubAssigneesUpdatedAt"
+                    | "githubLabelsUpdatedAt"
+                    | "draft"
+                    | "merged"
+                    | "headBranch"
+                    | "baseBranch"
+                    | "requestedReviewers"
+                    | "closesWorkItemIds"
+            ),
+            "gitlab" => matches!(
+                key,
+                "gitlabHost"
+                    | "gitlabProjectId"
+                    | "gitlabIssueIid"
+                    | "gitlabMergeRequestIid"
+                    | "draft"
+                    | "merged"
+                    | "headBranch"
+                    | "baseBranch"
+                    | "requestedReviewers"
+                    | "closesWorkItemIds"
+            ),
             "jira" => matches!(key, "key" | "site" | "project"),
-            "linear" => matches!(key,
-                "linearIssueId" | "linearProjectId" | "linearState" | "linearStateType" |
-                "linearAssignee" | "linearCreator" | "linearPriority" | "linearTeam" | "team" | "teamKey"),
-            "incidentio" => matches!(key,
-                "incident" | "incidentioIncidentId" | "incidentioItemType" | "incidentioState" |
-                "incidentioStateType" | "incidentioPriority" | "incidentioAssignee" |
-                "incidentioDescription" | "source"),
+            "linear" => matches!(
+                key,
+                "linearIssueId"
+                    | "linearProjectId"
+                    | "linearState"
+                    | "linearStateType"
+                    | "linearAssignee"
+                    | "linearCreator"
+                    | "linearPriority"
+                    | "linearTeam"
+                    | "team"
+                    | "teamKey"
+            ),
+            "incidentio" => matches!(
+                key,
+                "incident"
+                    | "incidentioIncidentId"
+                    | "incidentioItemType"
+                    | "incidentioState"
+                    | "incidentioStateType"
+                    | "incidentioPriority"
+                    | "incidentioAssignee"
+                    | "incidentioDescription"
+                    | "source"
+            ),
             _ => false,
         }
 }
@@ -403,13 +472,18 @@ fn gitlab_url_key(url: Option<&str>, route: &str, suffix: char) -> Option<String
 }
 
 fn http_path(url: &str) -> Option<&str> {
-    let remainder = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let remainder = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
     let slash = remainder.find('/')?;
-    Some(remainder.get(slash + 1..)?)
+    remainder.get(slash + 1..)
 }
 
 fn digits_prefix(value: &str) -> Option<&str> {
-    let end = value.char_indices().find_map(|(index, character)| (!character.is_ascii_digit()).then_some(index)).unwrap_or(value.len());
+    let end = value
+        .char_indices()
+        .find_map(|(index, character)| (!character.is_ascii_digit()).then_some(index))
+        .unwrap_or(value.len());
     (end > 0).then(|| value.get(..end)).flatten()
 }
 
@@ -432,7 +506,10 @@ fn number_string(value: Option<&Value>) -> Option<String> {
 }
 
 fn string_value(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+    value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 /// `writeCard(..., false)` uses a lock row and inserts every split row atomically
@@ -471,7 +548,10 @@ async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<b
     Ok(true)
 }
 
-async fn insert_work_item(connection: &mut PgConnection, card: &SplitCard) -> Result<(), sqlx::Error> {
+async fn insert_work_item(
+    connection: &mut PgConnection,
+    card: &SplitCard,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO factory_work_items \
          (id, org_id, factory_project_id, title, description, parent_work_item_id, revision, created_at, updated_at) \
@@ -524,7 +604,10 @@ async fn insert_source(
     Ok(())
 }
 
-async fn insert_board_item(connection: &mut PgConnection, card: &SplitCard) -> Result<(), sqlx::Error> {
+async fn insert_board_item(
+    connection: &mut PgConnection,
+    card: &SplitCard,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO factory_board_items \
          (id, org_id, factory_project_id, work_item_id, board, parent_board_item_id, stages, \
@@ -561,7 +644,14 @@ async fn insert_board_item(connection: &mut PgConnection, card: &SplitCard) -> R
 fn legacy_hash(row: &Value) -> Option<String> {
     let mut copied = Map::new();
     for field in HASH_FIELDS {
-        let value = if matches!(*field, "accepted_at" | "autonomy_armed_at" | "plans_preapproved_at" | "created_at" | "updated_at") {
+        let value = if matches!(
+            *field,
+            "accepted_at"
+                | "autonomy_armed_at"
+                | "plans_preapproved_at"
+                | "created_at"
+                | "updated_at"
+        ) {
             timestamp_field(row, field)
                 .map(|time| Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true)))
                 .unwrap_or(Value::Null)
@@ -625,7 +715,9 @@ fn json_field(row: &Value, key: &str) -> Value {
 }
 
 fn timestamp_field(row: &Value, key: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text(row, key)?).ok().map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
+    DateTime::parse_from_rfc3339(text(row, key)?)
+        .ok()
+        .map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
 }
 
 fn unique_violation(error: &sqlx::Error) -> bool {

@@ -30,9 +30,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer gate reproduces host/origin and method misses before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").is_ok_and(|mode| mode == "dry-run")
-    {
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {

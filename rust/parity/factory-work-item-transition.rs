@@ -18,9 +18,9 @@ use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{compile, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
-use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
+use super::factory_work_item_split_migration::copy_legacy_card;
 use super::factory_work_item_transition_store::{Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
@@ -68,10 +68,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !storage.native_features
-        || !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
+    if !storage.native_features || !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, card))) = path else {
@@ -118,6 +115,11 @@ pub(super) async fn handle(
             headers,
         );
     };
+    // board-work-items.js:318 ensures WorkItemsStorage before asking the board engine to move.
+    // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603).
+    if let Err(failure) = copy_legacy_card(pool, LOCAL, &card).await {
+        return internal(failure, headers);
+    }
     let identity = format!("human:{LOCAL}:{}", input.request_id);
     let previous =
         async { replay(&mut *pool.acquire().await?, LOCAL, &project, &identity).await }.await;
@@ -141,11 +143,6 @@ pub(super) async fn handle(
             headers,
         )
     };
-    match split_migration_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return fallback(parts, bytes).await,
-        Err(failure) => return internal(failure, headers),
-    }
     let registry = match registry_snapshot(pool, LOCAL, &project).await {
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),

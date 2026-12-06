@@ -10,6 +10,7 @@ use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed};
+use super::factory_work_item_split_migration::{copy_legacy_card, copy_legacy_card_on};
 use super::factory_work_item_wire::{CardWireError, card_wire};
 
 #[derive(Debug, Error)]
@@ -45,7 +46,7 @@ struct Assignment<'a> {
     expected_revision: i64,
 }
 
-/// Updates a card only when the request can be reproduced without legacy migration or governance.
+/// Lazily copies a legacy target before split-mode PATCH, like `get` in the shipped route.
 pub(super) async fn patch(
     pool: &PgPool,
     org: &str,
@@ -53,8 +54,14 @@ pub(super) async fn patch(
     id: &str,
     patch: &Map<String, Value>,
 ) -> Result<Outcome, Error> {
-    if let Some(outcome) = patch_legacy(pool, org, user, id, patch).await? {
-        return Ok(outcome);
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        if let Some(outcome) = patch_legacy(pool, org, user, id, patch).await? {
+            return Ok(outcome);
+        }
+    } else {
+        // board-work-items.js:380-385 reads the card before applying its update; base.js:1598-1603
+        // uses #cards, whose pending split copy is transactional (base.js:1005-1017).
+        copy_legacy_card(pool, org, id).await?;
     }
     // The original validates against an unlocked snapshot before updating. Even if the
     // locked row still has no board, a different revision must reject the assignment.
@@ -74,7 +81,7 @@ pub(super) async fn patch(
         .fetch_optional(pool)
         .await?;
         let Some(row) = row else {
-            return missing_card(&mut *pool.acquire().await?, org, id).await;
+            return Ok(Outcome::NotFound);
         };
         let project: String = row.try_get("factory_project_id")?;
         let current: Option<String> = row.try_get("board")?;
@@ -114,7 +121,7 @@ pub(super) async fn patch(
     let parent_patch = patch.get("parentWorkItemId");
     let (_project_guard, mut tx) = if parent_patch.is_some() {
         let Some(project) = relation_scope(pool, org, id).await? else {
-            return missing_card(&mut *pool.acquire().await?, org, id).await;
+            return Ok(Outcome::NotFound);
         };
         let (guard, tx) = factory_work_item_parent::begin(pool, org, &project).await?;
         (Some(guard), tx)
@@ -132,7 +139,7 @@ pub(super) async fn patch(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
-        return missing_card(&mut tx, org, id).await;
+        return Ok(Outcome::NotFound);
     };
 
     let mut board: Value = row.try_get("board")?;
@@ -195,11 +202,19 @@ pub(super) async fn patch(
         match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                // The shipped updater checks relations across the project card snapshot (base.js:283-295).
-                if let Some(message) =
-                    validate_project_relation(&mut tx, org, &project, card_id, parent).await?
+                // update copies a missing legacy parent before validating the split project list
+                // (base.js:1020-1025, 3025-3028; split-migration.js:263-291).
+                copy_legacy_card_on(&mut tx, org, parent).await?;
+                match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent)
+                    .await?
                 {
-                    return Ok(Outcome::InvalidRelation(message));
+                    Relation::Valid => {}
+                    Relation::Legacy => {
+                        return Ok(Outcome::InvalidRelation(
+                            "Related work item not found in this project.",
+                        ));
+                    }
+                    Relation::Invalid(message) => return Ok(Outcome::InvalidRelation(message)),
                 }
             }
             Relation::Invalid(message) => return Ok(Outcome::InvalidRelation(message)),
@@ -772,16 +787,6 @@ async fn relation_scope(pool: &PgPool, org: &str, id: &str) -> Result<Option<Str
     .bind(id)
     .fetch_optional(pool)
     .await
-}
-
-async fn missing_card(conn: &mut PgConnection, org: &str, id: &str) -> Result<Outcome, Error> {
-    Ok(
-        if factory_work_item_parent::needs_legacy_card(conn, org, id).await? {
-            Outcome::Fallback
-        } else {
-            Outcome::NotFound
-        },
-    )
 }
 
 fn next_sessions(board: &Value, supplied: Option<&Value>, user: &str) -> Option<Value> {

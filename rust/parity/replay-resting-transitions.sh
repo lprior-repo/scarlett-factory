@@ -38,6 +38,21 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$native"
 
 sql <<SQL
+CREATE TABLE work_items (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+    board text, external_source json, source_key text, claim_key text,
+    parent_work_item_id text, title text NOT NULL, description text,
+    stages json NOT NULL, stage_history json NOT NULL, sessions json NOT NULL,
+    metadata json, triage_type text, autonomy_armed_at timestamptz,
+    plans_preapproved_at timestamptz, accepted_at timestamptz,
+    comment_count integer NOT NULL DEFAULT 0, feed_activity_at timestamptz,
+    revision integer NOT NULL DEFAULT 1, created_by text NOT NULL,
+    created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+);
+CREATE UNIQUE INDEX work_items_project_source_key_unique
+    ON work_items (factory_project_id, source_key);
+CREATE UNIQUE INDEX work_items_org_claim_key_unique
+    ON work_items (org_id, claim_key);
 INSERT INTO factory_projects (id,org_id,created_by,name,description,model_scope,default_thinking_level,auto_run_enabled,created_at,updated_at)
 VALUES ('$project','local','local','Move parity','isolated fixture','hybrid','low',false,now(),now());
 INSERT INTO factory_boards (id,org_id,factory_project_id,board_key,name,position,revision,created_by,created_at,updated_by,updated_at)
@@ -56,6 +71,20 @@ SELECT ('$ids'||n)::uuid, 'local', '$project', '71000000-0000-4000-8000-00000000
     'triage-lab', '["queued"]', '[{"stage":"queued","enteredAt":"2026-01-02T00:00:00.000Z","by":"fixture"}]',
     '{}', CASE WHEN n=2 THEN '{"label":"preserve"}'::jsonb ELSE NULL END,
     5, '2026-01-02T00:00:00Z', 'local', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z' FROM generate_series(1,5) AS n;
+SQL
+}
+legacy_card() {
+    sql <<SQL
+INSERT INTO work_items (
+    id, org_id, factory_project_id, board, external_source, source_key, parent_work_item_id,
+    title, description, stages, stage_history, sessions, metadata, triage_type,
+    revision, created_by, created_at, updated_at
+) VALUES (
+    '${ids}6', 'local', '$project', 'triage-lab', NULL, NULL, NULL,
+    'Legacy transition fixture', NULL, '["queued"]',
+    '[{"stage":"queued","enteredAt":"2026-01-02T00:00:00.000Z","by":"fixture"}]',
+    '{}', '{}', NULL, 5, 'local', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'
+);
 SQL
 }
 cards
@@ -156,12 +185,14 @@ SELECT jsonb_build_object(
   'receipts',(SELECT jsonb_agg(to_jsonb(i) ORDER BY i.identity) FROM i),
   'evaluations',(SELECT jsonb_agg(to_jsonb(e) - 'result' ORDER BY e.identity) FROM e),
   'decisions',(SELECT jsonb_agg(to_jsonb(d) ORDER BY d.identity) FROM d),
-  'audit',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.metadata->>'cause', a.action) FROM audit_events a WHERE factory_project_id='$project'));
+  'audit',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.metadata->>'cause', a.action) FROM audit_events a WHERE factory_project_id='$project'),
+  'legacy',(SELECT jsonb_agg(to_jsonb(w) ORDER BY w.id) FROM work_items w WHERE w.id='${ids}6'));
 SQL
 }
 normalize() {
     jq -cS '
-        .cards |= map(del(.updated_at,.changed_at) | .stage_history |= map(del(.enteredAt,.exitedAt))) |
+        .cards |= map(del(.updated_at,.changed_at,.work_item_id) | .stage_history |= map(del(.enteredAt,.exitedAt))) |
+        .work |= map(del(.id)) |
         .receipts |= map(del(.id,.created_at,.result.transitionId) | .result.decisions |= map(del(.idempotencyKey))) |
         .evaluations |= map(del(.id,.ingress_id,.created_at)) |
         .decisions |= map(del(.id,.evaluation_id,.idempotency_key,.created_at,.updated_at,.available_at,.completed_at,.decision.idempotencyKey)) |
@@ -184,6 +215,13 @@ assert_snapshot() {
         [[ $id == "${hash:0:8}-${hash:8:4}-8${hash:13:3}-a${hash:17:3}-${hash:20:12}" ]]
     done < <(jq -r '.audit[]|[.id,([.org_id,.factory_project_id,.action,.metadata.transitionId]|tojson)]|@tsv' "$1")
 }
+assert_legacy_snapshot() {
+    jq -e --arg id "${ids}6" '
+      (.cards|length)==6 and (.receipts|length)==5 and
+      ([.cards[] | select(.id==$id and .stages==["held"] and .revision==6)]|length)==1 and
+      (.legacy|length)==1
+    ' "$1" >/dev/null
+}
 
 for mode in original native; do
     if [[ $mode == original ]]; then
@@ -193,6 +231,7 @@ for mode in original native; do
             DELETE FROM factory_deferred_decisions WHERE factory_project_id='$project';
             DELETE FROM factory_rule_evaluations WHERE ingress_id IN (SELECT id::text FROM factory_rule_ingress WHERE factory_project_id='$project');
             DELETE FROM factory_rule_ingress WHERE factory_project_id='$project';
+            DELETE FROM work_items WHERE id='${ids}6';
             DELETE FROM factory_board_items WHERE factory_project_id='$project'; DELETE FROM factory_work_items WHERE factory_project_id='$project';"
         cards
         start "$mode" "$native"
@@ -230,9 +269,21 @@ SQL
     cmp "$root/$mode.snapshot.json" "$root/$mode.after-fault.json"
     sql -c 'DROP TRIGGER parity_abort_resting_move ON factory_deferred_decisions; DROP FUNCTION parity_abort_resting_move()'
     stop
+    legacy_card
+    if [[ $mode == original ]]; then
+        start "$mode" npm --prefix "$lab" run dev
+    else
+        start "$mode" "$native"
+    fi
+    legacy_move="$(body held 5 6 'legacy-move')"
+    post legacy-move 6 200 "$legacy_move"
+    post legacy-replay 6 200 "$legacy_move"
+    snapshot >"$root/$mode.legacy-snapshot.json"
+    assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
+    stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"
@@ -243,6 +294,9 @@ normalize "$root/original.snapshot.json" >"$root/original.normalized.json"
 normalize "$root/native.snapshot.json" >"$root/native.normalized.json"
 cmp "$root/original.normalized.json" "$root/native.normalized.json"
 
+normalize "$root/original.legacy-snapshot.json" >"$root/original.legacy-normalized.json"
+normalize "$root/native.legacy-snapshot.json" >"$root/native.legacy-normalized.json"
+cmp "$root/original.legacy-normalized.json" "$root/native.legacy-normalized.json"
 # An expired claim from before restart can complete. A now-addressable message cannot.
 sql <<SQL
 UPDATE factory_deferred_decisions SET status='leased', lease_owner='old-worker',
