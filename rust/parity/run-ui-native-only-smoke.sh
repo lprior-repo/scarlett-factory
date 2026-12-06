@@ -57,7 +57,7 @@ BINARY=$(realpath -e -- "$binary")
 DIST=$(realpath -e -- "$dist")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 SOURCE_REV=$(git -C "$ROOT/../.." rev-parse --short HEAD)
-if ! git -C "$ROOT/../.." diff --quiet --; then SOURCE_REV="${SOURCE_REV}-dirty"; fi
+if ! git -C "$ROOT/../.." diff --quiet -- . ':(exclude)rust/parity/ui-native-only-gaps.md'; then SOURCE_REV="${SOURCE_REV}-dirty"; fi
 [[ -x $BINARY ]] || { echo "Rust binary is not executable: $BINARY" >&2; exit 2; }
 [[ -s $DIST/index.html ]] || { echo "UI distribution has no index.html: $DIST" >&2; exit 2; }
 for file in "$APP"/.env*; do
