@@ -106,12 +106,21 @@ run_flow() {
     snapshot > "$previous"
     while IFS=$'\t' read -r name method path; do
         status=$(curl -sS --max-time 4 -X "$method" -o "$output/$name.body" -w '%{http_code}' "$url$path")
+        printf '%s\n' "$status" > "$output/$name.status"
         snapshot > "$output/$name.rows.json"
         case $name in
             *invalid-project*|*unknown-project*) expected=404 ;;
             *unknown-kind*|*noncanonical*|*invalid-source*) expected=422 ;;
             *stale*|*succeeded-decision*) expected=409 ;;
-            *-delegated) if [[ $label == original ]]; then expected=409; else expected=501; fi ;;
+            *-delegated)
+                if [[ $label == original ]]; then
+                    expected=409
+                    jq -e '. == {"error":"attention_item_not_current"}' "$output/$name.body" >/dev/null
+                else
+                    expected=$(<"$root/original/$name.status")
+                    cmp "$root/original/$name.body" "$output/$name.body"
+                fi
+                ;;
             *) expected=200 ;;
         esac
         if [[ $status != "$expected" ]]; then

@@ -1,14 +1,12 @@
 //! Local automation ingress: validate the request, enqueue a skill decision, and audit once.
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::body::to_bytes;
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_automation_ingress::{self, Enqueue};
@@ -17,7 +15,7 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const ORCHESTRATOR: &str = "factory-external-orchestrator";
@@ -126,20 +124,13 @@ async fn prepare(
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST
-        || !local_mutation_request(&request)
-        || !matches!(original, Original::Disabled)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
-        return original::proxy(State(original), request).await;
-    }
+    // automation-runs.js:60-75 resolves the project before validating the work-item path.
     let Ok(Path((project, card))) = path else {
-        return original::proxy(State(original), request).await;
+        return error(StatusCode::NOT_FOUND, NOT_FOUND, request.headers());
     };
     let project_exists = async {
         if !is_uuid(&project) {
@@ -185,10 +176,12 @@ pub(super) async fn handle(
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
         }
         Ok(Prepared::Delegate) => {
-            // automation-runs.js:119-124 loads the project item and resolves its board role.
-            // If native storage cannot represent that item/board, fail as the server does for
-            // an unavailable route dependency rather than returning native_route_unavailable.
-            return internal("native automation ingress projection unavailable", &parts.headers);
+            // automation-runs.js:119-124 resolves the item and board role before committing.
+            // Missing native projection state is surfaced as an internal server error.
+            return internal(
+                "native automation ingress projection unavailable",
+                &parts.headers,
+            );
         }
         Err(failure) => return internal(failure, &parts.headers),
     };

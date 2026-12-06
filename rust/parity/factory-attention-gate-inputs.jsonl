@@ -1,0 +1,13 @@
+{"name":"attention-list-foreign-origin","method":"GET","path":"/web/factory/projects/p/attention","headers":{"Origin":"https://foreign.example"}}
+{"name":"attention-list-method-miss","method":"POST","path":"/web/factory/projects/p/attention"}
+{"name":"attention-read-all-foreign-host","method":"POST","path":"/web/factory/projects/p/attention/read-all","headers":{"Host":"foreign.example"}}
+{"name":"attention-read-all-method-miss","method":"GET","path":"/web/factory/projects/p/attention/read-all"}
+{"name":"attention-receipt-foreign-origin","method":"POST","path":"/web/factory/projects/p/attention/automation-failed/d/1/archive","headers":{"Origin":"https://foreign.example"}}
+{"name":"attention-receipt-method-miss","method":"GET","path":"/web/factory/projects/p/attention/automation-failed/d/1/archive"}
+{"name":"decision-approve-foreign-host","method":"POST","path":"/web/factory/projects/p/decisions/d/approve","headers":{"Host":"foreign.example"}}
+{"name":"decision-dismiss-method-miss","method":"GET","path":"/web/factory/projects/p/decisions/d/dismiss"}
+{"name":"decision-retry-method-miss","method":"GET","path":"/web/factory/projects/p/decisions/d/retry"}
+{"name":"automation-run-foreign-origin","method":"POST","path":"/web/factory/projects/p/work-items/w/automation-runs","headers":{"Origin":"https://foreign.example"}}
+{"name":"automation-run-method-miss","method":"GET","path":"/web/factory/projects/p/work-items/w/automation-runs"}
+{"name":"feed-events-foreign-host","method":"GET","path":"/web/factory/projects/p/feed-events","headers":{"Host":"foreign.example"}}
+{"name":"feed-events-method-miss","method":"POST","path":"/web/factory/projects/p/feed-events"}

@@ -3,15 +3,13 @@
 #![forbid(unsafe_code)]
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{Method, StatusCode};
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_attention_cursor::{
     AttentionCursor, AttentionKind, Position, encode_attention_cursor, parse_attention_cursor,
@@ -20,7 +18,7 @@ use super::factory_attention_receipts::{now_ms, project_exists, storage_ready};
 use super::factory_decision_query::MILLIS_PER_DAY;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
-use super::{ProjectReads, local_mutation_request, native_json, query_pairs};
+use super::{ProjectReads, native_json, query_pairs};
 
 const ORG: &str = "local";
 const USER: &str = "local";
@@ -60,28 +58,30 @@ const MARK: &str = "WITH current AS (\
         updated_at = EXCLUDED.updated_at";
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let (Ok(Path(project)), Some(query)) = (path, query_pairs(&request)) else {
-        return original::proxy(State(original), request).await;
+    // attention.js:172-175 returns 404 when the project cannot be resolved.
+    let Ok(Path(project)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
+    };
+    // attention.js:174-175 maps an invalid `before` cursor to a 400 invalid_cursor response.
+    let Some(query) = query_pairs(&request) else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_cursor"}),
+            request.headers(),
+        );
     };
     let raw_before = query
         .iter()
         .find_map(|(key, value)| (key == "before").then_some(value.as_ref()));
-    match mark_all(
-        &storage.pool,
-        &project,
-        raw_before,
-        matches!(original, Original::Disabled),
-    )
-    .await
-    {
+    match mark_all(&storage.pool, &project, raw_before).await {
         Ok(BulkReply::Marked(body)) => native_json(StatusCode::OK, body, request.headers()),
         Ok(BulkReply::NotFound) => native_json(
             StatusCode::NOT_FOUND,
@@ -123,7 +123,6 @@ async fn mark_all(
     pool: &PgPool,
     project: &str,
     raw_before: Option<&str>,
-    native_only: bool,
 ) -> Result<BulkReply, sqlx::Error> {
     if !is_uuid(project) {
         return Ok(BulkReply::NotFound);
@@ -135,11 +134,9 @@ async fn mark_all(
     let Ok(before) = parse_attention_cursor(raw_before) else {
         return Ok(BulkReply::InvalidCursor);
     };
-    // In comparison mode only the original owns live parked sessions. A filtered request that
-    // excludes that provider can still be handled entirely by the persisted decision path.
-    if (!native_only && active(before.as_ref(), AttentionKind::AgentWaiting))
-        || !storage_ready(&mut conn, ORG, project).await?
-    {
+    // attention.js:177-195 reads the parked provider from live sessions. The native
+    // runtime has no parked sessions, so this persisted path handles the other providers.
+    if !storage_ready(&mut conn, ORG, project).await? {
         return Ok(BulkReply::StorageUnavailable);
     }
     drop(conn);

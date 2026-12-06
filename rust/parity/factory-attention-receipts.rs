@@ -1,23 +1,22 @@
 //! Read, archive and restore of Factory attention receipts for the local signed-in user.
-//! Agent-waiting receipts depend on in-memory parked sessions and stay with the original.
-//! Uppercase project ids keep the vendor's raw-text key and also stay with the original.
+//! Agent-waiting receipts depend on in-memory parked sessions and stay unavailable here.
+//! Attention keys retain the decoded project ID spelling (`work-items/base.js:94-95`).
 
 #![forbid(unsafe_code)]
 
 use axum::Extension;
 use axum::extract::{Path, Request, rejection::PathRejection};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 /// `Number.MAX_SAFE_INTEGER`, the bound the vendor's occurrence transform enforces.
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -62,22 +61,7 @@ pub(super) async fn handle(
     path: Result<Path<ReceiptPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST {
-        // `attentionRead`, `attentionArchive`, and `attentionRestore` are POST contracts
-        // (routes/contracts.js:1711); unsupported methods must not be sent to a proxy.
-        return native_json(
-            StatusCode::METHOD_NOT_ALLOWED,
-            json!({"error":"Method not allowed"}),
-            request.headers(),
-        );
-    }
-    if !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
+    // attention.js:69-76 returns 422 when the resolved project/action item fails path parsing.
     let Ok(Path(path)) = path else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -85,6 +69,7 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
+    // attention.js:69-76 rejects an invalid kind, source UUID, or occurrence with 422.
     let action = match path.action.as_str() {
         "read" => Action::Read,
         "archive" => Action::Archive,
@@ -265,7 +250,7 @@ fn not_current() -> Reply {
 
 type Stored = (String, DateTime<Utc>, Option<DateTime<Utc>>);
 
-/// `Ok(None)` means the original must answer. The caller authenticates the local principal.
+/// `Ok(None)` represents a live parked-session item or unavailable receipt storage.
 async fn receipt(
     pool: &PgPool,
     target: Target<'_>,
@@ -273,13 +258,6 @@ async fn receipt(
 ) -> Result<Option<Reply>, sqlx::Error> {
     if !is_uuid(target.project_id) {
         return Ok(Some(not_found()));
-    }
-    if target
-        .project_id
-        .bytes()
-        .any(|byte| byte.is_ascii_uppercase())
-    {
-        return Ok(None);
     }
     let mut tx = pool.begin().await?;
     if !project_exists(&mut tx, target.org_id, target.project_id).await? {

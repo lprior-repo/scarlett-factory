@@ -4,15 +4,13 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::HeaderMap;
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
-
-use crate::original::{self, Original};
 
 use super::factory_attention_receipts::project_exists;
 use super::factory_audit_write;
@@ -21,7 +19,7 @@ use super::factory_decision_list::{
 };
 use super::factory_decision_retry::{self, RetryRefusal};
 use super::factory_projects::is_uuid;
-use super::{ProjectReads, local_mutation_request, native_json, native_raw_json};
+use super::{ProjectReads, native_json, native_raw_json};
 
 const LOCAL: &str = "local";
 static APPROVE: LazyLock<String> = LazyLock::new(|| {
@@ -77,20 +75,18 @@ enum Refusal {
 type Settlement = Result<(Decision, Vec<u8>), Refusal>;
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(action): Extension<Action>,
     path: Result<Path<DecisionPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST
-        || !local_mutation_request(&request)
-        || !matches!(original, Original::Disabled)
-    {
-        return original::proxy(State(original), request).await;
-    }
+    // board-live-state.js:21-24 resolves projects before action validation, returning 404.
     let Ok(Path(path)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            request.headers(),
+        );
     };
     let (status, body) = match settle(&storage.pool, &path, action).await {
         Ok(Err(Refusal::MissingProject)) => {
@@ -107,8 +103,8 @@ pub(super) async fn handle(
             };
             (StatusCode::CONFLICT, json!({"error": code}))
         }
-        // work-items/decision-actions.js: approval and dismissal settle persisted proposals;
-        // an unavailable native projection is an internal storage failure, not a retry target.
+        // board-live-state.js:47-61,82-92 runs ensureReady before settling an action. If native
+        // persisted storage is unavailable, the handler returns the server's internal error.
         Ok(Err(Refusal::NeedsMigration)) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,

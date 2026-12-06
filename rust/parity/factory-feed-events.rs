@@ -1,5 +1,5 @@
-//! Loopback SSE for the native-only Factory profile. The bridged profile must
-//! keep using Factory's broker, which can receive updates from other processes.
+//! Local SSE for Factory's live board projections. The request gate handles route auth
+//! and method misses before this handler; native events remain scoped to this process.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use serde_json::json;
@@ -17,10 +17,8 @@ use sqlx::PgExecutor;
 use tokio::sync::broadcast;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
-use crate::original::{self, Original};
-
 use super::factory_projects::is_uuid;
-use super::{ProjectReads, native_json, plain_loopback_request};
+use super::{ProjectReads, native_json};
 
 const KEEPALIVE: Duration = Duration::from_secs(25);
 // A touch only invalidates the current projection. A slow reader still gets a
@@ -126,18 +124,11 @@ fn sse(subscription: Subscription) -> Response {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(feed): Extension<Arc<Feed>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET
-        || !matches!(original, Original::Disabled)
-        || !plain_loopback_request(&request)
-    {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
         // feed-events.js:27-33 rejects an invalid project identifier or missing project.
         return native_json(

@@ -1,15 +1,13 @@
 //! Factory attention list for the native-only, quiescent runtime.
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{Method, StatusCode};
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json, value::RawValue};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_attention_cursor::{AttentionKind, Position, iso_millis};
 use super::factory_attention_page::{AttentionEntry, AttentionPage, merge_attention_pages};
@@ -20,7 +18,7 @@ use super::factory_decision_attention_sql::{self as hydration, OvertakenInput};
 use super::factory_decision_query::MILLIS_PER_DAY;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
-use super::{ProjectReads, native_json, native_raw_json, plain_loopback_request, query_bytes};
+use super::{ProjectReads, native_json, native_raw_json, query_bytes};
 
 const ORG: &str = "local";
 const USER: &str = "local";
@@ -61,21 +59,25 @@ const PAGE: &str = "SELECT d.id::text, d.evaluation_id, d.work_item_id, d.decisi
     ORDER BY d.updated_at DESC, d.id DESC LIMIT $9";
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // Summaries always include every provider, even for kind-filtered pages. Only the
-    // native-only lab has no parked-session runtime to consult.
-    if request.method() != Method::GET
-        || !plain_loopback_request(&request)
-        || !matches!(original, Original::Disabled)
-    {
-        return original::proxy(State(original), request).await;
-    }
-    let (Ok(Path(project)), Some(query)) = (path, query_bytes(&request)) else {
-        return original::proxy(State(original), request).await;
+    // attention.js:122-134 resolves the project first and returns 404 for invalid ids.
+    let Ok(Path(project)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
+    };
+    let Some(query) = query_bytes(&request) else {
+        // attention.js:131-134 maps invalid query values to a 400 validation response.
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_attention_view"}),
+            request.headers(),
+        );
     };
     let scope = Scope {
         pool: &storage.pool,
