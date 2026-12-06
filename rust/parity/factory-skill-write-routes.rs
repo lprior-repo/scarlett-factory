@@ -54,8 +54,13 @@ pub(super) async fn collection(
     if request.method() != Method::POST || !native_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
+    // skills.js:266-267 maps an invalid creation path to this 404.
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let result = create(&storage.pool, &project, body, &parts.headers).await;
@@ -73,8 +78,13 @@ pub(super) async fn named(
     {
         return original::proxy(State(original), request).await;
     }
+    // skills.js:178-185 maps invalid override paths to this 404.
     let Ok(Path(path)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"not_found", "message":"Skill not found."}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let save = (parts.method == Method::PUT).then_some(body);
