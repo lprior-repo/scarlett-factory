@@ -3,11 +3,13 @@
 //! Factory authenticates before route dispatch (`@mastra/factory/dist/factory.js:1654-1660`;
 //! `auth.js:657-684`). Provider definitions are in server/handlers/processors.js:94-203,
 //! server/handlers/processor-providers.js:10-61, and server/handlers/tool-providers.js:69-456.
+//! Tool-provider handlers call `requireEditor` before adapter I/O; the shipped registry's
+//! missing-editor response is native (`server/handlers/tool-providers.js:30-32`).
 
 use axum::{
     body::to_bytes,
     extract::{Request, State},
-    http::{Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
@@ -173,6 +175,21 @@ async fn execute_processor(request: Request, processor_id: &str) -> Response {
         format!("Processor does not support {phase} phase")
     };
     invalid(&message)
+}
+
+fn tool_provider_editor_error(headers: &HeaderMap) -> Option<Response> {
+    match registry_value() {
+        Ok(snapshot) => snapshot
+            .get("toolProviders")
+            .filter(|body| body.get("error").is_some())
+            .cloned()
+            .map(|body| native_json(StatusCode::INTERNAL_SERVER_ERROR, body, headers)),
+        Err(_) => Some(native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Unable to load Mastra API registry"}),
+            headers,
+        )),
+    }
 }
 
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {

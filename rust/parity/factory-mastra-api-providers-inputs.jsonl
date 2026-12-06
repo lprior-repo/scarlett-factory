@@ -33,3 +33,4 @@
 {"name":"processor-execute-known-input-step","method":"POST","path":"/api/processors/plan-rejection-abort/execute","body":{"phase":"inputStep","messages":[]}}
 {"name":"processor-execute-known-agent-injector","method":"POST","path":"/api/processors/agents-md-injector/execute","body":{"phase":"inputStep","messages":[]}}
 {"name":"processor-execute-known-unsupported-phase","method":"POST","path":"/api/processors/plan-rejection-abort/execute","body":{"phase":"input","messages":[]}}
+{"name":"tool-provider-connection-fields-unconfigured","method":"GET","path":"/api/tool-providers/unknown/connection-fields?toolkit=sample"}

@@ -63,11 +63,10 @@ run_inner() {
     replay >"$LAB/$kind.jsonl"
     stop_app
   done
-  diff -u <(jq -cS 'select(.name | contains("-delegated") | not)' "$LAB/original.jsonl") \
-    <(jq -cS 'select(.name | contains("-delegated") | not)' "$LAB/native.jsonl")
-  jq -e -s 'length == 39 and all(.[]; if (.name | contains("-delegated")) then
-    .status == 501 and .body == {error:"native_route_unavailable"} else true end)' "$LAB/native.jsonl" >/dev/null
-  jq -e -s 'length == 39' "$LAB/original.jsonl" >/dev/null
+  diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl")
+  expected_count=$(wc -l < "$ROOT/factory-mastra-api-workspaces-inputs.jsonl")
+  jq -e -s --argjson expected "$expected_count" 'length == $expected' "$LAB/native.jsonl" >/dev/null
+  jq -e -s --argjson expected "$expected_count" 'length == $expected' "$LAB/original.jsonl" >/dev/null
   cat "$LAB/original.jsonl"
 }
 
