@@ -42,6 +42,10 @@ impl HttpFailure {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("TypeError: fetch failed")]
+pub(crate) struct FetchFailure;
+
 impl Effects {
     pub fn from_env() -> Result<Self> {
         let home = env::home_dir().context("home directory is unavailable")?;
@@ -83,7 +87,8 @@ impl Effects {
             Some(body) => request.json(body),
             None => request,
         };
-        let response = request.send()?;
+        let response = request.send().map_err(|_| FetchFailure)?;
+
         let status = response.status();
         let body = response.text()?;
         if !status.is_success() {
@@ -220,8 +225,14 @@ pub(crate) fn first_line(message: &str) -> &str {
 
 #[cfg(test)]
 mod http_error_recording_tests {
-    use super::{HttpFailure, prefix};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+
     use reqwest::Method;
+    use reqwest::blocking::Client;
+    use serde_json::Value;
+
+    use super::{Effects, FetchFailure, HttpFailure, prefix};
 
     #[test]
     fn http_error_message_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
@@ -235,6 +246,29 @@ mod http_error_recording_tests {
         let cases: serde_json::Value =
             serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
         assert_eq!(failure.to_string(), cases["feeder_http_503"]["message"]);
+        Ok(())
+    }
+
+    #[test]
+    fn refused_factory_connection_maps_to_fetch_failure() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        drop(listener);
+        let effects = Effects {
+            client: Client::builder().no_proxy().build()?,
+            factory: format!("http://{address}"),
+            checkout: PathBuf::new(),
+            state_file: PathBuf::new(),
+        };
+        let error = effects
+            .get::<Value>("/")
+            .err()
+            .ok_or_else(|| std::io::Error::other("refused connection unexpectedly succeeded"))?;
+        let failure = error
+            .downcast_ref::<FetchFailure>()
+            .ok_or_else(|| std::io::Error::other("connection error was not mapped"))?;
+        assert_eq!(failure.to_string(), "TypeError: fetch failed");
         Ok(())
     }
 }

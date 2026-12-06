@@ -40,7 +40,11 @@ async fn main() -> ExitCode {
 }
 
 fn pass_failure(error: &anyhow::Error) -> String {
-    format!("pass failed: Error: {error:#}")
+    if error.downcast_ref::<worker::FetchFailure>().is_some() {
+        format!("pass failed: {error:#}")
+    } else {
+        format!("pass failed: Error: {error:#}")
+    }
 }
 
 fn once_exit_code(success: bool) -> u8 {
@@ -76,6 +80,24 @@ mod error_recording_tests {
             cases["merge_http_503"]["exit"].as_u64()
         );
         assert_eq!(Some(2), cases["usage"]["exit"].as_u64());
+        Ok(())
+    }
+
+    #[test]
+    fn fetch_failure_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
+        let error = anyhow::Error::new(crate::worker::FetchFailure);
+        assert_eq!(
+            pass_failure(&error),
+            cases["merge_fetch_failure"]["message"]
+                .as_str()
+                .ok_or_else(|| std::io::Error::other("recorded fetch failure"))?
+        );
+        assert_eq!(
+            Some(u64::from(once_exit_code(false))),
+            cases["merge_fetch_failure"]["exit"].as_u64()
+        );
         Ok(())
     }
 }

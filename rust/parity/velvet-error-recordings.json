@@ -17,6 +17,14 @@
   "main_moved_off": {
     "message": "main moved off abcdef012345 before its own gate"
   },
+  "feeder_fetch_failure": {
+    "exit": 1,
+    "message": "pass failed: TypeError: fetch failed"
+  },
+  "merge_fetch_failure": {
+    "exit": 1,
+    "message": "pass failed: TypeError: fetch failed"
+  },
   "usage": {
     "exit": 2,
     "feeder": "usage: node scripts/velvet-factory.ts feed [--once]",

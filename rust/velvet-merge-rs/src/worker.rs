@@ -22,6 +22,9 @@ const PULL_REF: &str = "refs/automerge/pull";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(600);
 const GATE_TIMEOUT: Duration = Duration::from_secs(14_400);
+#[derive(Debug, thiserror::Error)]
+#[error("TypeError: fetch failed")]
+pub struct FetchFailure;
 
 pub struct Worker {
     client: reqwest::Client,
@@ -74,7 +77,8 @@ impl Worker {
                 .get(url)
                 .send()
                 .await
-                .with_context(|| format!("work items of {project}"))?;
+                .map_err(|_| FetchFailure)?;
+
             let status = response.status();
             if !status.is_success() {
                 return Err(work_items_http_error(project, status.as_u16()));
@@ -398,6 +402,33 @@ mod error_recording_tests {
                 .ok_or_else(|| std::io::Error::other("recorded message"))?;
             assert_eq!(actual.to_string(), expected);
         }
+        Ok(())
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn refused_factory_connection_maps_to_fetch_failure()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::net::TcpListener;
+        use std::path::PathBuf;
+
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        drop(listener);
+        let worker = super::Worker {
+            client: reqwest::Client::builder().no_proxy().build()?,
+            factory: format!("http://{address}"),
+            coordination: PathBuf::new(),
+            workspace: PathBuf::new(),
+            scratch: PathBuf::new(),
+            state_file: PathBuf::new(),
+        };
+        let error =
+            worker.approved_cards().await.err().ok_or_else(|| {
+                std::io::Error::other("refused connection unexpectedly succeeded")
+            })?;
+        let failure = error
+            .downcast_ref::<super::FetchFailure>()
+            .ok_or_else(|| std::io::Error::other("connection error was not mapped"))?;
+        assert_eq!(failure.to_string(), "TypeError: fetch failed");
         Ok(())
     }
 }
