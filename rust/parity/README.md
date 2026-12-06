@@ -27,7 +27,7 @@ rust-anything bench rust/review-approval-rs
 rust-anything gate rust/review-approval-rs --json-events
 ```
 
-Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs matched, and every gate check passed. The measured per-call costs were about 10 ns in TypeScript and 396 ns in Rust **through N-API**. The TypeScript merge worker still uses the TypeScript predicate. The Rust predicate forbids unsafe code; the generated N-API adapter contains the five documented unsafe uses checked by the gate. JS strings with lone surrogates cannot travel through this adapter, so the scaffold is not a drop-in for arbitrary JavaScript values.
+Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs matched, and every gate check passed. The measured per-call costs were about 10 ns in TypeScript and 396 ns in Rust **through N-API**. The merge worker now calls the Rust predicate directly (the TypeScript merge worker, which used the TypeScript predicate, was removed in the cutover). The Rust predicate forbids unsafe code; the generated N-API adapter contains the five documented unsafe uses checked by the gate. JS strings with lone surrogates cannot travel through this adapter, so the scaffold is not a drop-in for arbitrary JavaScript values.
 
 ## Merge worker
 
@@ -63,7 +63,7 @@ Both runners use Node only in the original's namespace. Native replay checks tha
 
 Both binaries matched 15/15 cases: five named scenarios and ten CLI traps. Named cases cover idempotent board and repository updates, review policy, both intake-route gates, priority and model assignment, legacy deduplication, owner-held claims, settlement, failed Dolt push recovery, and resumption of a stranded intake card. Decision cases cover paging, stale-stage rejection, retry after `429`, parking after `422`, and comment deduplication. After a card-create `503`, both binaries released the claim, pushed, exited `1`, and dispatched the bead next pass. The fixture records both exit statuses and bead states, omitting only V8 stack frames.
 
-This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. Live Factory/Dolt and all JavaScript date and text-boundary cases are not covered. TypeScript remains authoritative.
+This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. Live Factory/Dolt and all JavaScript date and text-boundary cases are not covered. The shipped workers are now the Rust binaries; the original TypeScript scripts were removed in the cutover and remain available only in git history (`84cdf9e`) as the oracle for these replays. Request-for-request parity is additionally pinned by `rust/velvet-feeder-rs/tests/feeder_parity.rs` and `rust/velvet-merge-rs/tests/merge_parity.rs`, whose fixtures were recorded from that original.
 
 ## Bounded worker service loops
 
