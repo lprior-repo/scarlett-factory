@@ -1,5 +1,6 @@
 {"name":"agents-list","method":"GET","path":"/api/agents"}
 {"name":"agents-list-partial","method":"GET","path":"/api/agents?partial=true"}
+{"name":"agents-providers","method":"GET","path":"/api/agents/providers"}
 {"name":"agent-detail","method":"GET","path":"/api/agents/code-agent"}
 {"name":"missing-agent","method":"GET","path":"/api/agents/unknown-agent"}
 {"name":"tools-list","method":"GET","path":"/api/tools"}
@@ -15,3 +16,8 @@
 {"name":"agents-foreign-origin","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid"}}
 {"name":"tools-foreign-host","method":"GET","path":"/api/tools","headers":{"Host":"example.invalid"}}
 {"name":"agents-malformed-query","method":"GET","path":"/api/agents?partial=%ZZ"}
+{"name":"enhance-instructions-no-model","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"enhance-instructions-missing-comment","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\"}"}
+{"name":"enhance-instructions-null","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":null,\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-list-agents","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
+{"name":"tool-execute-list-agents-missing-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{}"}

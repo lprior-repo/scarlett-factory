@@ -816,6 +816,14 @@ pub fn router(
         )
         .route("/api/agents", any(factory_mastra_api_agents::list_agents))
         .route(
+            "/api/agents/providers",
+            any(factory_mastra_api_agents::list_agent_providers),
+        )
+        .route(
+            "/api/agents/{agent_id}/instructions/enhance",
+            any(factory_mastra_api_agents::enhance_instructions),
+        )
+        .route(
             "/api/agents/{agent_id}",
             any(factory_mastra_api_agents::get_agent),
         )
@@ -882,6 +890,10 @@ pub fn router(
             any(factory_mastra_api_schedules::handle),
         )
         .route("/api/tools", any(factory_mastra_api_agents::list_tools))
+        .route(
+            "/api/tools/{tool_id}/execute",
+            any(factory_mastra_api_agents::execute_tool),
+        )
         .route(
             "/api/tools/{tool_id}",
             any(factory_mastra_api_agents::get_tool),
