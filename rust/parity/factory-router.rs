@@ -983,6 +983,10 @@ pub fn router(
             any(factory_session_title::handle),
         )
         .route(
+            "/web/user-sessions/{session_id}/parked-approval",
+            any(factory_parked_approval::handle),
+        )
+        .route(
             "/web/user-sessions/{session_id}",
             any(factory_session_mutations::delete),
         )

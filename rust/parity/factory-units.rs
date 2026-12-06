@@ -181,6 +181,8 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-parked-approval.rs"]
+mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
 mod factory_personal_models;
 #[path = "factory-pg-collection.rs"]
