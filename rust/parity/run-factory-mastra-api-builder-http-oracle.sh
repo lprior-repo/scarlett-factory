@@ -62,7 +62,7 @@ TRUNCATE mastra_workflow_snapshot;
 INSERT INTO mastra_workflow_snapshot
   (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 VALUES
-  ('merge-template', 'oracle-seeded-run', NULL,
+  ('agent-builder-template', 'oracle-seeded-run', NULL,
    '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
    '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z'),
   ('workflow-builder', 'oracle-seeded-run', NULL,

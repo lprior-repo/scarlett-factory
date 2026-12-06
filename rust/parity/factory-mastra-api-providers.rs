@@ -122,10 +122,11 @@ fn label_issues(value: &str, field: &str, allow_empty: bool) -> Vec<Value> {
             "Connection label must be ≤ 32 characters",
         ));
     }
-    if !value
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
-    {
+    let valid_characters = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'));
+    if !valid_characters && !(value.is_empty() && allow_empty) {
         issues.push(field_issue(
             field,
             "Connection label may only contain letters, digits, spaces, _ and -",

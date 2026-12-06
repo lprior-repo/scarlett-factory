@@ -409,6 +409,8 @@ fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
     Value::Object(result)
 }
 
+// Matches GET_WORKFLOW_RUN_BY_ID_ROUTE's storage lookup and missing-run response
+// (workflows-BgvRRJka.js:351-388).
 pub(crate) async fn run_result(
     pool: &PgPool,
     workflow_id: &str,

@@ -25,6 +25,16 @@ fn invalid_query(field: &str) -> Value {
     })
 }
 
+fn duplicate_fields_issue() -> Value {
+    json!({
+        "error": "Invalid query parameters",
+        "issues": [{
+            "field": "fields",
+            "message": "Invalid input: expected string, received array"
+        }]
+    })
+}
+
 fn invalid_body(fields: &[&str]) -> Value {
     let issues = fields
         .iter()
@@ -239,12 +249,27 @@ pub(crate) async fn handle(
         let fields = match axum::extract::Query::<BuilderRunQuery>::try_from_uri(request.uri()) {
             Ok(axum::extract::Query(params)) => params.fields,
             Err(_) => {
-                return native_json(StatusCode::BAD_REQUEST, invalid_query("fields"), &headers);
+                let issue = if form_urlencoded::parse(query.as_bytes())
+                    .filter(|(key, _)| key == "fields")
+                    .count()
+                    > 1
+                {
+                    duplicate_fields_issue()
+                } else {
+                    invalid_query("fields")
+                };
+                return native_json(StatusCode::BAD_REQUEST, issue, &headers);
             }
+        };
+        // `merge-template` is the registration key but its workflow storage ID is
+        // `agent-builder-template` (agent-builder-BzgkZkc7.js:32-41; dist-dUeGFGe5.js:57220-57223, 61158-61162).
+        let workflow_id = match action.as_str() {
+            "merge-template" => "agent-builder-template",
+            _ => action.as_str(),
         };
         return match factory_mastra_api_workflows::run_result(
             &storage.pool,
-            &action,
+            workflow_id,
             &run_id,
             fields.as_deref(),
         )
