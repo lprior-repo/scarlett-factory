@@ -91,7 +91,6 @@ struct Connections {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Connection {
-    id: String,
     integration_id: String,
     installation_id: String,
     repositories: Option<Vec<ConnectionRepository>>,
@@ -107,7 +106,12 @@ struct ProjectResponse {
 }
 #[derive(Deserialize)]
 struct ConnectionResponse {
-    connection: Connection,
+    connection: CreatedConnection,
+}
+/// The original only reads `id` from a created connection (no runtime validation of the rest).
+#[derive(Deserialize)]
+struct CreatedConnection {
+    id: String,
 }
 #[derive(Deserialize)]
 struct BoardResponse {

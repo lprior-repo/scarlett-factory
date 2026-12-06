@@ -1,0 +1,130 @@
+//! Effect parity of `velvet-feeder feed --once` against output recorded from the original
+//! `scripts/velvet-factory.ts` (see `tests/fixtures/feed_scenarios.json` for provenance).
+//! The worker runs against a loopback Factory fixture with a stub `bd` first on PATH and a
+//! throwaway HOME, so it never touches real Beads, Dolt or repositories.
+
+#[macro_use]
+extern crate serde_json;
+
+#[path = "support/factory_fixture.rs"]
+mod factory_fixture;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const READY_BEAD: &str = r#"[{"id":"vb-abc1","title":"Add widget","description":"Do it","priority":1,"issue_type":"task","status":"open","created_at":"2026-01-01T00:00:00Z"}]"#;
+
+fn scratch_home(tag: &str) -> Result<PathBuf, std::io::Error> {
+    let home =
+        std::env::temp_dir().join(format!("velvet-feeder-parity-{}-{tag}", std::process::id()));
+    fs::create_dir_all(home.join("bin"))?;
+    fs::create_dir_all(home.join("src/velvet-ballistics"))?;
+    fs::create_dir_all(home.join(".local/state/scarlett"))?;
+    fs::write(home.join(".local/state/scarlett/velvet-feeder.json"), "{}")?;
+    Ok(home)
+}
+
+fn write_stub_bd(home: &Path, ready: &str) -> Result<(), std::io::Error> {
+    let log = home.join("bd.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$1\" = \"--actor\" ]; then shift 2; fi\ncase \"$1\" in\n  ready) echo '{ready}';;\n  show) echo '[{{\"assignee\": null}}]';;\nesac\nexit 0\n",
+        log = log.display()
+    );
+    let path = home.join("bin/bd");
+    fs::write(&path, script)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+}
+
+fn check(name: &str, ready: &str) -> TestResult {
+    let fixtures: Value = serde_json::from_str(include_str!("fixtures/feed_scenarios.json"))?;
+    let expected = &fixtures["scenarios"][name];
+    let home = scratch_home(name)?;
+    write_stub_bd(&home, ready)?;
+    let server = factory_fixture::FixtureServer::new();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_velvet-feeder"))
+        .args(["feed", "--once"])
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
+        .env("FACTORY_URL", server.url())
+        .current_dir(home.join("src/velvet-ballistics"))
+        .output()?;
+
+    let stdout: Vec<String> = String::from_utf8(output.stdout)?
+        .lines()
+        .map(|line| {
+            line.split_once(' ')
+                .map_or(line, |(_, rest)| rest)
+                .to_owned()
+        })
+        .collect();
+    let requests: Vec<String> = server
+        .requests()
+        .iter()
+        .map(|r| {
+            let body = r.body.as_ref().map_or(String::new(), Value::to_string);
+            format!("{} {} {body}", r.method, r.path)
+                .trim_end()
+                .to_owned()
+        })
+        .map(|line| normalize_request_id(&line))
+        .collect();
+    let bd_calls: Vec<String> = fs::read_to_string(home.join("bd.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let _ = fs::remove_dir_all(&home);
+
+    let strings = |value: &Value| -> Vec<String> {
+        value.as_array().map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+    };
+    assert_eq!(
+        output.status.code(),
+        expected["exit"].as_i64().map(|c| c as i32),
+        "{name}: exit"
+    );
+    assert_eq!(stdout, strings(&expected["stdout"]), "{name}: stdout");
+    assert_eq!(
+        requests,
+        strings(&expected["requests"]),
+        "{name}: Factory request sequence"
+    );
+    assert_eq!(bd_calls, strings(&expected["bd_calls"]), "{name}: bd calls");
+    Ok(())
+}
+
+fn normalize_request_id(line: &str) -> String {
+    match line.split_once("\"requestId\":\"") {
+        Some((head, rest)) => match rest.split_once('"') {
+            Some((_, tail)) => format!("{head}\"requestId\":\"<UUID>\"{tail}"),
+            None => line.to_owned(),
+        },
+        None => line.to_owned(),
+    }
+}
+
+#[test]
+fn provisions_lanes_and_dispatches_nothing_when_no_bead_is_ready() -> TestResult {
+    check("no_ready_beads", "[]")
+}
+
+#[test]
+fn claims_and_dispatches_one_ready_bead_to_planning() -> TestResult {
+    check("one_ready_bead", READY_BEAD)
+}
