@@ -15,6 +15,7 @@ pub mod factory;
 pub mod factory_board_run;
 pub mod factory_phase_outcomes;
 pub mod gateway_catalog;
+pub mod github_pull_request_projection;
 pub mod github_review_duration;
 pub mod github_subscription_keys;
 pub mod gitlab_agent_issue_scope;
