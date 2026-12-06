@@ -16,26 +16,24 @@ const LOCAL: &str = "local";
 const PROJECT_FOUND: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const CONNECTIONS: &str = "\
-    SELECT c.id::text AS id, i.id IS NOT NULL AS owned,
+    SELECT c.id::text AS id,
            EXISTS (SELECT 1 FROM factory_project_repositories pr
                    JOIN source_control_sessions s ON s.project_repository_id = pr.id::text
                    WHERE pr.connection_id = c.id::text) AS has_session
     FROM factory_project_source_control_connections c
-    LEFT JOIN source_control_installations i ON i.id::text = c.installation_id
-        AND i.org_id = $1 AND i.integration_id = c.integration_id
     WHERE c.factory_project_id = $2 AND c.integration_id = ANY($3::text[])
+      AND EXISTS (SELECT 1 FROM factory_projects p
+                  WHERE p.id::text = c.factory_project_id AND p.org_id = $1)
     ORDER BY array_position($3::text[], c.integration_id), c.created_at, c.id";
 
 #[derive(sqlx::FromRow)]
 struct Connection {
     id: String,
-    owned: bool,
     has_session: bool,
 }
 
 enum Preflight {
     NotFound,
-    Delegate,
     SessionRetirementUnavailable,
     Ready(Vec<Connection>),
 }
@@ -64,9 +62,8 @@ pub(super) async fn handle(
     }
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
-        // Connections outside the local integration store remain owned by the
-        // original route's handle loop (projects.js:410-422).
-        Ok(Preflight::Delegate) => original::proxy(State(original), request).await,
+        // Source-control handles enumerate each project's connections by org
+        // and integration (projects.js:410-422); native cleanup mirrors that set.
         // Session retirement failure maps to 409 in the shipped handler
         // (projects.js:414-417); the cold native process cannot retire sessions.
         Ok(Preflight::SessionRetirementUnavailable) => native_json(
@@ -112,9 +109,6 @@ async fn preflight(
         .bind(integrations)
         .fetch_all(&mut *conn)
         .await?;
-    if connections.iter().any(|connection| !connection.owned) {
-        return Ok(Preflight::Delegate);
-    }
     if connections.iter().any(|connection| connection.has_session) {
         return Ok(Preflight::SessionRetirementUnavailable);
     }
