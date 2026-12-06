@@ -218,7 +218,23 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
-    if request.method() != Method::GET || !local_auth_host(&request) {
+    if !local_auth_host(&request) {
+        return original::proxy(State(original_state), request).await;
+    }
+    if request.method() != Method::GET {
+        // MCP transport: POST /api/mcp/{server_id}/mcp
+        let path = request.uri().path();
+        if let Some(id) = path
+            .strip_prefix("/api/mcp/")
+            .and_then(|suffix| suffix.strip_suffix("/mcp"))
+            .filter(|id| !id.is_empty() && !id.contains('/'))
+        {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": format!("MCP server '{id}' not found")}),
+                request.headers(),
+            );
+        }
         return original::proxy(State(original_state), request).await;
     }
     if !super::factory_catalog_routes::local_origin(request.headers()) {

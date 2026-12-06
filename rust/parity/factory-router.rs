@@ -900,6 +900,10 @@ pub fn router(
             any(factory_mastra_api_mcp::handle),
         )
         .route(
+            "/api/mcp/{server_id}/mcp",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
             "/api/system/api-schema",
             any(factory_mastra_api_schedules::handle),
         )

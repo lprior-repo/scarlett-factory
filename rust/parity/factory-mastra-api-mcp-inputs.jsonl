@@ -11,3 +11,17 @@
 {"name":"foreign-origin","method":"GET","path":"/api/mcp/v0/servers","headers":{"Origin":"https://untrusted.invalid"}}
 {"name":"agent-card-foreign-origin","method":"GET","path":"/api/.well-known/code-agent/agent-card.json","headers":{"Origin":"https://untrusted.invalid"}}
 {"name":"options","method":"OPTIONS","path":"/api/mcp/v0/servers","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"GET"}}
+{"name":"mcp-transport-unknown-server","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{}},\"id\":1}"}
+{"name":"mcp-transport-missing-jsonrpc","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"method\":\"initialize\",\"id\":1}"}
+{"name":"mcp-transport-missing-method","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"id\":1}"}
+{"name":"mcp-transport-missing-id","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}"}
+{"name":"mcp-transport-batch-array","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"[{\"jsonrpc\":\"2.0\",\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}]"}
+{"name":"mcp-transport-not-object","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"[1,2,3]"}
+{"name":"mcp-transport-primitive","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"\"hello\""}
+{"name":"mcp-transport-malformed-json","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\""}
+{"name":"mcp-transport-unknown-method","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"methods/list\",\"id\":1}"}
+{"name":"mcp-transport-wrong-version","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"1.0\",\"method\":\"ping\",\"id\":1}"}
+{"name":"mcp-transport-empty-params","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\""}
+{"name":"mcp-transport-unknown-server-v1","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json","X-MCPServer-Version":"1.0"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
+{"name":"mcp-transport-non-local-host","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
+{"name":"mcp-transport-foreign-origin","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Origin":"https://untrusted.invalid","Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
