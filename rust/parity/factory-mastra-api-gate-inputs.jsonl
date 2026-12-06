@@ -9,3 +9,6 @@
 {"name":"logs-method-miss","method":"PATCH","path":"/api/logs"}
 {"name":"providers-method-miss","method":"PATCH","path":"/api/tool-providers"}
 {"name":"api-unknown-route","method":"GET","path":"/api/no-such-route"}
+{"name":"api-public-auth-capabilities-foreign-origin","method":"GET","path":"/api/auth/capabilities","headers":{"Origin":"https://foreign.example"}}
+{"name":"api-protected-auth-permission-patterns-foreign-origin","method":"GET","path":"/api/auth/permission-patterns","headers":{"Origin":"https://foreign.example"}}
+{"name":"api-slack-webhook-foreign-origin","method":"POST","path":"/api/agent-controllers/missing-controller/channels/slack/webhook","headers":{"Origin":"https://foreign.example","Content-Type":"application/json"},"body":"{}"}

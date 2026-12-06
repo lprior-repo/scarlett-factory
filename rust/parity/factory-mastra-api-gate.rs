@@ -98,10 +98,13 @@ fn is_api_path(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
 }
 
-/// Mastra `createPublicRoute` entries (`requiresAuth: false`) served under `/api`
-/// (`@mastra/server/dist/server/handlers/auth.js:118-119,185-186,226-227,271-272,342-343,
-/// 382-383,416-417,453-454`). Every other `/api` route requires auth, including the two
-/// `requiresAuth: true` auth routes at `auth.js:500-501,526-527`.
+/// Requests the Factory auth gate lets through under `/api`. Mastra short-circuits user
+/// middleware for `createPublicRoute` entries (`requiresAuth: false`;
+/// `server-adapter-BiJgaEVB.js:1166-1194`) served at
+/// `@mastra/server/dist/server/handlers/auth.js:118-119,185-186,226-227,271-272,342-343,
+/// 382-383,416-417,453-454`; the two `requiresAuth: true` auth routes (`auth.js:500-501,
+/// 526-527`) stay gated. Factory itself skips the signature-verifying Slack channel webhook
+/// (`@mastra/factory/dist/auth.js:630,661-662`).
 fn is_public_route(method: &Method, path: &str) -> bool {
     match *method {
         Method::GET => matches!(
@@ -111,15 +114,24 @@ fn is_public_route(method: &Method, path: &str) -> bool {
                 | "/api/auth/sso/login"
                 | "/api/auth/sso/callback"
         ),
-        Method::POST => matches!(
-            path,
-            "/api/auth/logout"
-                | "/api/auth/refresh"
-                | "/api/auth/credentials/sign-in"
-                | "/api/auth/credentials/sign-up"
-        ),
+        Method::POST => {
+            matches!(
+                path,
+                "/api/auth/logout"
+                    | "/api/auth/refresh"
+                    | "/api/auth/credentials/sign-in"
+                    | "/api/auth/credentials/sign-up"
+            ) || is_slack_channel_webhook(path)
+        }
         _ => false,
     }
+}
+
+/// `^/api/agent-controllers/[^/]+/channels/slack/webhook$`
+fn is_slack_channel_webhook(path: &str) -> bool {
+    path.strip_prefix("/api/agent-controllers/")
+        .and_then(|rest| rest.strip_suffix("/channels/slack/webhook"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 fn registered_method(method: &Method, path: &str) -> bool {
