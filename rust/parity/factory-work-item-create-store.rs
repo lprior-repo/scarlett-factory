@@ -113,14 +113,18 @@ async fn file_once(
         match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
             Relation::Valid => {}
             Relation::Legacy => {
-                if split_migration_pending_on(&mut tx, org, project).await? {
-                    return Ok(Placement::OutsideContract);
+                // The shipped parent lookup copies lazily in the caller transaction
+                // (base.js:1020-1025; cards.js:143-164; split-migration.js:263-291).
+                copy_legacy_card_on(&mut *tx, org, parent).await?;
+                match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await? {
+                    Relation::Valid => {}
+                    Relation::Legacy => {
+                        return Ok(Placement::InvalidParent(
+                            "Related work item not found in this project.",
+                        ));
+                    }
+                    Relation::Invalid(message) => return Ok(Placement::InvalidParent(message)),
                 }
-                // Shipped split copy is pending-only; otherwise base.js:283-297 returns 400 not-found.
-                // Copying the parent requires split-migration.js:63-124 (base.js:1020-1025).
-                return Ok(Placement::InvalidParent(
-                    "Related work item not found in this project.",
-                ));
             }
             Relation::Invalid(message) => return Ok(Placement::InvalidParent(message)),
         }
