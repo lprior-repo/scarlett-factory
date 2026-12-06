@@ -16,24 +16,17 @@ pub enum StartupSchemaError {
     Database(#[from] sqlx::Error),
     #[error("fresh schema composition has {actual} DDL statements; expected {expected}")]
     InvalidComposition { actual: usize, expected: usize },
-    #[error(
-        "refusing to initialize non-empty incompatible public schema: found {relations} public relations and {found}/{expected} expected tables; missing: {missing}"
-    )]
-    Incompatible {
-        relations: i64,
-        found: usize,
-        expected: usize,
-        missing: String,
-    },
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum StartupSchemaOutcome {
     Created,
     AlreadyPresent,
+    Completed { missing: usize },
 }
 
-/// Creates the fresh schema only when the public schema has no relations.
+/// Creates missing tables, indexes, and constraints idempotently on a partial
+/// or empty public schema, matching the original `@mastra/pg` behavior.
 /// The transaction advisory lock serializes concurrent first boots.
 pub async fn ensure_public_schema(
     connection: &mut PgConnection,
@@ -44,11 +37,6 @@ pub async fn ensure_public_schema(
         .execute(&mut *transaction)
         .await?;
 
-    let relations: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')",
-    )
-    .fetch_one(&mut *transaction)
-    .await?;
     let existing: Vec<String> =
         sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
             .fetch_all(&mut *transaction)
@@ -64,25 +52,25 @@ pub async fn ensure_public_schema(
         .filter(|table| !existing.iter().any(|name| name == table))
         .collect();
 
-    let outcome = if relations == 0 {
-        let statements = sources::statements();
-        if statements.len() != FRESH_SCHEMA_STATEMENT_COUNT {
-            return Err(StartupSchemaError::InvalidComposition {
-                actual: statements.len(),
-                expected: FRESH_SCHEMA_STATEMENT_COUNT,
-            });
-        }
+    let statements = sources::statements();
+    if statements.len() != FRESH_SCHEMA_STATEMENT_COUNT {
+        return Err(StartupSchemaError::InvalidComposition {
+            actual: statements.len(),
+            expected: FRESH_SCHEMA_STATEMENT_COUNT,
+        });
+    }
+
+    let outcome = if expected.is_empty() || missing.len() == expected.len() {
         apply(&mut transaction, &statements).await?;
         StartupSchemaOutcome::Created
     } else if missing.is_empty() {
         StartupSchemaOutcome::AlreadyPresent
     } else {
-        return Err(StartupSchemaError::Incompatible {
-            relations,
-            found: expected.len().saturating_sub(missing.len()),
-            expected: expected.len(),
-            missing: missing.join(", "),
-        });
+        let missing_count = missing.len();
+        apply(&mut transaction, &statements).await?;
+        StartupSchemaOutcome::Completed {
+            missing: missing_count,
+        }
     };
     transaction.commit().await?;
     Ok(outcome)

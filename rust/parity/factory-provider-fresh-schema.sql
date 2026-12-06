@@ -1,6 +1,6 @@
 -- Fresh-create DDL for the four factory initializer tables missing from earlier fragments.
 -- Types/nullability and unique indexes follow the pinned @mastra/factory initializer schemas.
-CREATE TABLE public.custom_providers (
+CREATE TABLE IF NOT EXISTS public.custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -15,9 +15,9 @@ CREATE TABLE public.custom_providers (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE UNIQUE INDEX custom_providers_org_provider_key
+CREATE UNIQUE INDEX IF NOT EXISTS custom_providers_org_provider_key
     ON public.custom_providers USING btree (org_id, provider_id);
-CREATE TABLE public.user_custom_providers (
+CREATE TABLE IF NOT EXISTS public.user_custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -33,9 +33,9 @@ CREATE TABLE public.user_custom_providers (
     updated_at timestamp with time zone NOT NULL,
     user_id text NOT NULL
 );
-CREATE UNIQUE INDEX user_custom_providers_owner_provider_key
+CREATE UNIQUE INDEX IF NOT EXISTS user_custom_providers_owner_provider_key
     ON public.user_custom_providers USING btree (org_id, user_id, provider_id);
-CREATE TABLE public.user_default_models (
+CREATE TABLE IF NOT EXISTS public.user_default_models (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     user_id text NOT NULL,
@@ -45,9 +45,9 @@ CREATE TABLE public.user_default_models (
     default_model_pack_id text,
     updated_at timestamp with time zone NOT NULL
 );
-CREATE UNIQUE INDEX user_default_models_org_user_key
+CREATE UNIQUE INDEX IF NOT EXISTS user_default_models_org_user_key
     ON public.user_default_models USING btree (org_id, user_id);
-CREATE TABLE public.model_provider_credentials (
+CREATE TABLE IF NOT EXISTS public.model_provider_credentials (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     user_id text,
@@ -58,9 +58,9 @@ CREATE TABLE public.model_provider_credentials (
     updated_at timestamp with time zone NOT NULL,
     refresh_failed_at timestamp with time zone
 );
-CREATE UNIQUE INDEX model_provider_credentials_user_unique
+CREATE UNIQUE INDEX IF NOT EXISTS model_provider_credentials_user_unique
     ON public.model_provider_credentials USING btree (org_id, user_id, provider)
     WHERE (user_id IS NOT NULL);
-CREATE UNIQUE INDEX model_provider_credentials_org_unique
+CREATE UNIQUE INDEX IF NOT EXISTS model_provider_credentials_org_unique
     ON public.model_provider_credentials USING btree (org_id, provider)
     WHERE (user_id IS NULL);

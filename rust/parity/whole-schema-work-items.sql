@@ -1,4 +1,4 @@
-CREATE TABLE public.factory_work_item_sources (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_sources (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -23,14 +23,14 @@ CREATE TABLE public.factory_work_item_sources (
     CONSTRAINT factory_work_item_sources_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_item_split_locks (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_split_locks (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
     CONSTRAINT factory_work_item_split_locks_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_item_subscriptions (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_subscriptions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE public.factory_work_item_subscriptions (
     CONSTRAINT factory_work_item_subscriptions_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_items (
+CREATE TABLE IF NOT EXISTS public.factory_work_items (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -57,15 +57,15 @@ CREATE TABLE public.factory_work_items (
     CONSTRAINT factory_work_items_pkey PRIMARY KEY (id)
 );
 
-CREATE UNIQUE INDEX factory_work_item_sources_project_provider_external_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_work_item_sources_project_provider_external_unique
     ON public.factory_work_item_sources USING btree (org_id, factory_project_id, provider, external_id);
-CREATE INDEX factory_work_item_sources_source_key_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_sources_source_key_idx
     ON public.factory_work_item_sources USING btree (source_key);
-CREATE INDEX factory_work_item_sources_work_item_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_sources_work_item_idx
     ON public.factory_work_item_sources USING btree (work_item_id);
-CREATE UNIQUE INDEX factory_work_item_subscriptions_item_session_unique
+CREATE UNIQUE INDEX IF NOT EXISTS factory_work_item_subscriptions_item_session_unique
     ON public.factory_work_item_subscriptions USING btree (work_item_id, session_id);
-CREATE INDEX factory_work_item_subscriptions_session_idx
+CREATE INDEX IF NOT EXISTS factory_work_item_subscriptions_session_idx
     ON public.factory_work_item_subscriptions USING btree (org_id, factory_project_id, session_id);
-CREATE INDEX factory_work_items_org_project_idx
+CREATE INDEX IF NOT EXISTS factory_work_items_org_project_idx
     ON public.factory_work_items USING btree (org_id, factory_project_id);

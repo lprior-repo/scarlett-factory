@@ -1,5 +1,5 @@
 -- Fresh schema composed from pinned source-family fragments. Order: base Mastra/factory, board, project/run, work-item, intake/integration/source-control, provider/model, spans/function/trigger.
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_clients (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_clients (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_clients (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_client_versions (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_client_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpClientId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_client_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_client_versions_client_version"
     ON public.mastra_mcp_client_versions ("mcpClientId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_servers (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_servers (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_servers (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_server_versions (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_mcp_server_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpServerId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_server_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_server_versions_server_version"
     ON public.mastra_mcp_server_versions ("mcpServerId", "versionNumber");
-CREATE TABLE factory_intake_routes (
+CREATE TABLE IF NOT EXISTS factory_intake_routes (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -82,7 +82,7 @@ CREATE UNIQUE INDEX factory_intake_routes_project_position
     ON factory_intake_routes (org_id, factory_project_id, "position");
 CREATE INDEX factory_intake_routes_project
     ON factory_intake_routes (org_id, factory_project_id);
-CREATE TABLE factory_intake_route_locks (
+CREATE TABLE IF NOT EXISTS factory_intake_route_locks (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -94,7 +94,7 @@ CREATE TABLE factory_intake_route_locks (
 );
 CREATE UNIQUE INDEX factory_intake_route_locks_project
     ON factory_intake_route_locks (org_id, factory_project_id);
-CREATE TABLE factory_intake_decisions (
+CREATE TABLE IF NOT EXISTS factory_intake_decisions (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -118,7 +118,7 @@ CREATE INDEX factory_intake_decisions_project
     ON factory_intake_decisions (org_id, factory_project_id, outcome, decided_at);
 CREATE INDEX factory_intake_decisions_source
     ON factory_intake_decisions (org_id, factory_project_id, source_key);
-CREATE TABLE public.factory_attention_receipts (
+CREATE TABLE IF NOT EXISTS public.factory_attention_receipts (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -132,15 +132,20 @@ CREATE TABLE public.factory_attention_receipts (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-ALTER TABLE ONLY public.factory_attention_receipts
-    ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_attention_receipts_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_attention_receipts ADD CONSTRAINT factory_attention_receipts_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 CREATE INDEX factory_attention_receipts_source_idx
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, kind, source_id, occurrence);
 CREATE UNIQUE INDEX factory_attention_receipts_user_source_unique
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, kind, source_id, occurrence);
 CREATE INDEX factory_attention_receipts_user_state_idx
     ON public.factory_attention_receipts USING btree (org_id, factory_project_id, user_id, state);
-CREATE TABLE public.factory_deferred_decisions (
+CREATE TABLE IF NOT EXISTS public.factory_deferred_decisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -166,8 +171,13 @@ CREATE TABLE public.factory_deferred_decisions (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
-ALTER TABLE ONLY public.factory_deferred_decisions
-    ADD CONSTRAINT factory_deferred_decisions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_deferred_decisions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_deferred_decisions ADD CONSTRAINT factory_deferred_decisions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 CREATE INDEX factory_deferred_decisions_claim_idx
     ON public.factory_deferred_decisions USING btree (status, created_at);
 CREATE INDEX factory_deferred_decisions_tenant_evaluation_idx
@@ -180,16 +190,21 @@ CREATE INDEX factory_deferred_decisions_tenant_status_failed_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, status, updated_at, id);
 CREATE INDEX factory_deferred_decisions_tenant_work_item_idx
     ON public.factory_deferred_decisions USING btree (org_id, factory_project_id, work_item_id, created_at);
-CREATE TABLE public.factory_rule_evaluations (
+CREATE TABLE IF NOT EXISTS public.factory_rule_evaluations (
     id uuid NOT NULL,
     ingress_id text NOT NULL,
     created_at timestamp with time zone NOT NULL
 );
-ALTER TABLE ONLY public.factory_rule_evaluations
-    ADD CONSTRAINT factory_rule_evaluations_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_rule_evaluations_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_rule_evaluations ADD CONSTRAINT factory_rule_evaluations_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 CREATE INDEX factory_rule_evaluations_ingress_idx
     ON public.factory_rule_evaluations USING btree (ingress_id);
-CREATE TABLE public.factory_rule_ingress (
+CREATE TABLE IF NOT EXISTS public.factory_rule_ingress (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -197,18 +212,23 @@ CREATE TABLE public.factory_rule_ingress (
     result jsonb NOT NULL,
     created_at timestamp with time zone NOT NULL
 );
-ALTER TABLE ONLY public.factory_rule_ingress
-    ADD CONSTRAINT factory_rule_ingress_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_rule_ingress_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_rule_ingress ADD CONSTRAINT factory_rule_ingress_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 CREATE UNIQUE INDEX factory_rule_ingress_tenant_identity_unique
     ON public.factory_rule_ingress USING btree (org_id, factory_project_id, identity);
-CREATE TABLE public.mastra_channel_config (
+CREATE TABLE IF NOT EXISTS public.mastra_channel_config (
     platform text NOT NULL,
     data jsonb NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_channel_config_pkey PRIMARY KEY (platform)
 );
-CREATE TABLE public.mastra_channel_installations (
+CREATE TABLE IF NOT EXISTS public.mastra_channel_installations (
     id text NOT NULL,
     platform text NOT NULL,
     "agentId" text NOT NULL,
@@ -227,7 +247,7 @@ CREATE INDEX idx_channel_installations_platform_agent
     ON public.mastra_channel_installations USING btree (platform, "agentId");
 CREATE UNIQUE INDEX idx_channel_installations_webhook
     ON public.mastra_channel_installations USING btree ("webhookId");
-CREATE TABLE public.mastra_notifications (
+CREATE TABLE IF NOT EXISTS public.mastra_notifications (
     id text NOT NULL,
     "threadId" text NOT NULL,
     source text NOT NULL,
@@ -278,7 +298,7 @@ CREATE INDEX idx_notifications_due
     ON public.mastra_notifications USING btree (status, "deliverAt", "summaryAt");
 CREATE INDEX idx_notifications_thread_status_updated
     ON public.mastra_notifications USING btree ("threadId", status, "updatedAt");
-CREATE TABLE IF NOT EXISTS "mastra_workspaces" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspaces" (
     "id" TEXT PRIMARY KEY,
     "status" TEXT NOT NULL,
     "activeVersionId" TEXT,
@@ -289,7 +309,7 @@ CREATE TABLE IF NOT EXISTS "mastra_workspaces" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now(),
     "updatedAtZ" TIMESTAMPTZ DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_workspace_versions" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_workspace_versions" (
     "id" TEXT PRIMARY KEY,
     "workspaceId" TEXT NOT NULL,
     "versionNumber" INTEGER NOT NULL,
@@ -310,7 +330,7 @@ CREATE TABLE IF NOT EXISTS "mastra_workspace_versions" (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_workspace_versions_workspace_version"
     ON "mastra_workspace_versions" ("workspaceId", "versionNumber");
-CREATE TABLE IF NOT EXISTS "mastra_favorites" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_favorites" (
     "userId" TEXT NOT NULL,
     "entityType" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -320,7 +340,7 @@ CREATE TABLE IF NOT EXISTS "mastra_favorites" (
 );
 CREATE INDEX IF NOT EXISTS "idx_favorites_entity"
     ON "mastra_favorites" ("entityType", "entityId");
-CREATE TABLE public.mastra_agent_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_agent_versions (
     id text NOT NULL,
     "agentId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -352,21 +372,21 @@ CREATE TABLE public.mastra_agent_versions (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_agent_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE public.mastra_agents (
+CREATE TABLE IF NOT EXISTS public.mastra_agents (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
     "authorId" text,
     visibility text,
     metadata jsonb,
-    "favoriteCount" integer,
+    "favoriteCount" integer DEFAULT 0,
     "createdAt" timestamp without time zone NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_agents_pkey PRIMARY KEY (id)
 );
-CREATE TABLE public.mastra_workflow_definitions (
+CREATE TABLE IF NOT EXISTS public.mastra_workflow_definitions (
     id text NOT NULL,
     description text,
     metadata jsonb,
@@ -387,7 +407,7 @@ CREATE TABLE public.mastra_workflow_definitions (
 );
 CREATE INDEX idx_workflow_definitions_status
     ON public.mastra_workflow_definitions USING btree (status);
-CREATE TABLE factory_run_bindings (
+CREATE TABLE IF NOT EXISTS factory_run_bindings (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -411,7 +431,7 @@ CREATE INDEX factory_run_bindings_org_session_idx
     ON factory_run_bindings (org_id, session_id);
 CREATE INDEX factory_run_bindings_status_idx
     ON factory_run_bindings (status);
-CREATE TABLE factory_tool_result_cursors (
+CREATE TABLE IF NOT EXISTS factory_tool_result_cursors (
     binding_id text NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -419,7 +439,7 @@ CREATE TABLE factory_tool_result_cursors (
     updated_at timestamp with time zone NOT NULL,
     PRIMARY KEY (binding_id)
 );
-CREATE TABLE factory_pending_starts (
+CREATE TABLE IF NOT EXISTS factory_pending_starts (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -439,7 +459,7 @@ CREATE INDEX factory_pending_starts_claim_idx
     ON factory_pending_starts (status, created_at);
 CREATE UNIQUE INDEX factory_pending_starts_tenant_kickoff_unique
     ON factory_pending_starts (org_id, factory_project_id, kickoff_key);
-CREATE TABLE IF NOT EXISTS public.mastra_prompt_blocks (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_blocks (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -450,7 +470,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_prompt_blocks (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_prompt_block_versions (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_prompt_block_versions (
     id text PRIMARY KEY NOT NULL,
     "blockId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -466,7 +486,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_prompt_block_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_prompt_block_versions_block_version"
     ON public.mastra_prompt_block_versions ("blockId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_skills (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skills (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -478,7 +498,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_skills (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_skill_versions (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_versions (
     id text PRIMARY KEY NOT NULL,
     "skillId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -501,7 +521,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_skill_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_skill_versions_skill_version"
     ON public.mastra_skill_versions ("skillId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_skill_blobs (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_skill_blobs (
     hash text PRIMARY KEY NOT NULL,
     content text NOT NULL,
     size integer NOT NULL,
@@ -509,7 +529,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_skill_blobs (
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS "mastra_datasets" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_datasets" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
     "description" TEXT,
@@ -531,7 +551,7 @@ CREATE TABLE IF NOT EXISTS "mastra_datasets" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_dataset_items" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_dataset_items" (
     "id" TEXT NOT NULL,
     "datasetId" TEXT NOT NULL,
     "datasetVersion" INTEGER NOT NULL,
@@ -555,14 +575,14 @@ CREATE TABLE IF NOT EXISTS "mastra_dataset_items" (
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     PRIMARY KEY ("id", "datasetVersion")
 );
-CREATE TABLE IF NOT EXISTS "mastra_dataset_versions" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_dataset_versions" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "datasetId" TEXT NOT NULL,
     "version" INTEGER NOT NULL,
     "createdAt" TIMESTAMP WITHOUT TIME ZONE NOT NULL,
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_experiments" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_experiments" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT,
     "description" TEXT,
@@ -596,7 +616,7 @@ CREATE TABLE IF NOT EXISTS "mastra_experiments" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "mastra_experiment_results" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "experimentId" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
@@ -638,7 +658,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "
 CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "mastra_experiments" ("organizationId", "projectId");
 CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "mastra_experiment_results" ("organizationId", "projectId");
 CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "mastra_experiment_results" USING gin ("tags");
-CREATE TABLE IF NOT EXISTS public.mastra_threads (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_threads (
     id text PRIMARY KEY NOT NULL,
     "resourceId" text NOT NULL,
     title text NOT NULL,
@@ -648,7 +668,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_threads (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_messages (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_messages (
     id text PRIMARY KEY NOT NULL,
     thread_id text NOT NULL,
     content text NOT NULL,
@@ -658,7 +678,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_messages (
     "resourceId" text,
     "createdAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_resources (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_resources (
     id text PRIMARY KEY NOT NULL,
     "workingMemory" text,
     metadata jsonb,
@@ -667,7 +687,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_resources (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_observational_memory (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_observational_memory (
     id text PRIMARY KEY NOT NULL,
     "lookupKey" text NOT NULL,
     scope text NOT NULL,
@@ -709,7 +729,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_observational_memory (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_memory_run_fences (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
@@ -723,7 +743,7 @@ CREATE INDEX IF NOT EXISTS mastra_messages_thread_id_createdat_idx
     ON public.mastra_messages (thread_id, "createdAt" DESC);
 CREATE INDEX IF NOT EXISTS idx_om_lookup_key
     ON public.mastra_observational_memory ("lookupKey");
-CREATE TABLE IF NOT EXISTS "public"."mastra_background_tasks" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_background_tasks" (
     id text NOT NULL PRIMARY KEY,
     tool_call_id text NOT NULL,
     tool_name text NOT NULL,
@@ -762,7 +782,7 @@ CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_thread_idx"
     ON public.mastra_background_tasks (thread_id, "createdAt");
 CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_tool_call_idx"
     ON public.mastra_background_tasks (tool_call_id);
-CREATE TABLE IF NOT EXISTS "public"."mastra_schedules" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_schedules" (
     id text NOT NULL PRIMARY KEY,
     target jsonb NOT NULL,
     cron text NOT NULL,
@@ -781,7 +801,7 @@ CREATE TABLE IF NOT EXISTS "public"."mastra_schedules" (
 );
 CREATE INDEX IF NOT EXISTS "idx_mastra_schedules_status_next_fire"
     ON public.mastra_schedules (status, next_fire_at);
-CREATE TABLE IF NOT EXISTS "public"."mastra_schedule_triggers" (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS "public"."mastra_schedule_triggers" (
     id text NOT NULL PRIMARY KEY,
     schedule_id text NOT NULL,
     run_id text,
@@ -795,7 +815,7 @@ CREATE TABLE IF NOT EXISTS "public"."mastra_schedule_triggers" (
 );
 CREATE INDEX IF NOT EXISTS "idx_mastra_schedule_triggers_schedule_fire"
     ON public.mastra_schedule_triggers (schedule_id, actual_fire_at DESC);
-CREATE TABLE public.mastra_scorer_definition_versions (
+CREATE TABLE IF NOT EXISTS public.mastra_scorer_definition_versions (
     id text NOT NULL,
     "scorerDefinitionId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -813,7 +833,7 @@ CREATE TABLE public.mastra_scorer_definition_versions (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_scorer_definition_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE public.mastra_scorer_definitions (
+CREATE TABLE IF NOT EXISTS public.mastra_scorer_definitions (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -827,7 +847,7 @@ CREATE TABLE public.mastra_scorer_definitions (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     CONSTRAINT mastra_scorer_definitions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE public.mastra_scorers (
+CREATE TABLE IF NOT EXISTS public.mastra_scorers (
     id text NOT NULL,
     "scorerId" text NOT NULL,
     "traceId" text,
@@ -871,7 +891,7 @@ CREATE UNIQUE INDEX idx_scorer_definition_versions_def_version
     ON public.mastra_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
 CREATE INDEX mastra_scores_trace_id_span_id_created_at_idx
     ON public.mastra_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
-CREATE TABLE IF NOT EXISTS public.mastra_thread_state (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_thread_state (
     "threadId" text NOT NULL,
     type text NOT NULL,
     value jsonb NOT NULL,
@@ -881,7 +901,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_thread_state (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     PRIMARY KEY ("threadId", type)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections (
+CREATE TABLE IF NOT EXISTS IF NOT EXISTS public.mastra_tool_provider_connections (
     "authorId" text NOT NULL,
     "providerId" text NOT NULL,
     "connectionId" text NOT NULL,
@@ -896,7 +916,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections (
 );
 CREATE INDEX IF NOT EXISTS idx_tool_provider_connections_author
     ON public.mastra_tool_provider_connections USING btree ("authorId", "providerId", toolkit);
-CREATE TABLE public.mastra_workflow_run_entries (
+CREATE TABLE IF NOT EXISTS public.mastra_workflow_run_entries (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     seq integer NOT NULL,
@@ -905,14 +925,14 @@ CREATE TABLE public.mastra_workflow_run_entries (
     payload jsonb,
     first_seq integer
 );
-CREATE TABLE public.mastra_workflow_run_owners (
+CREATE TABLE IF NOT EXISTS public.mastra_workflow_run_owners (
     "runId" text NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
     "leaseExpiresAt" bigint,
     "updatedAt" bigint NOT NULL
 );
-CREATE TABLE public.mastra_workflow_runs (
+CREATE TABLE IF NOT EXISTS public.mastra_workflow_runs (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -932,7 +952,7 @@ CREATE TABLE public.mastra_workflow_runs (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE public.mastra_workflow_snapshot (
+CREATE TABLE IF NOT EXISTS public.mastra_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -942,12 +962,27 @@ CREATE TABLE public.mastra_workflow_snapshot (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-ALTER TABLE ONLY public.mastra_workflow_run_entries
-    ADD CONSTRAINT mastra_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
-ALTER TABLE ONLY public.mastra_workflow_run_owners
-    ADD CONSTRAINT mastra_workflow_run_owners_pkey PRIMARY KEY ("runId");
-ALTER TABLE ONLY public.mastra_workflow_runs
-    ADD CONSTRAINT mastra_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_run_entries_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_workflow_run_entries ADD CONSTRAINT mastra_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
+    END IF;
+END $$;
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_run_owners_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_workflow_run_owners ADD CONSTRAINT mastra_workflow_run_owners_pkey PRIMARY KEY ("runId");
+    END IF;
+END $$;
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_runs_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_workflow_runs ADD CONSTRAINT mastra_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
+    END IF;
+END $$;
 ALTER TABLE ONLY public.mastra_workflow_snapshot
     ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
 ALTER TABLE ONLY public.mastra_workflow_snapshot REPLICA IDENTITY USING INDEX public_mastra_workflow_snapshot_workflow_name_run_id_key;
@@ -974,7 +1009,7 @@ CREATE INDEX mastra_workflow_snapshot_threadid_idx ON public.mastra_workflow_sna
 -- Name: factory_board_definition_versions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_board_definition_versions (
+CREATE TABLE IF NOT EXISTS public.factory_board_definition_versions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -989,7 +1024,7 @@ CREATE TABLE public.factory_board_definition_versions (
 -- Name: factory_board_item_tombstones; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_board_item_tombstones (
+CREATE TABLE IF NOT EXISTS public.factory_board_item_tombstones (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1001,7 +1036,7 @@ CREATE TABLE public.factory_board_item_tombstones (
 -- Name: factory_board_items; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_board_items (
+CREATE TABLE IF NOT EXISTS public.factory_board_items (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1030,7 +1065,7 @@ CREATE TABLE public.factory_board_items (
 -- Name: factory_board_phases; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_board_phases (
+CREATE TABLE IF NOT EXISTS public.factory_board_phases (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1054,7 +1089,7 @@ CREATE TABLE public.factory_board_phases (
 -- Name: factory_board_versions; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_board_versions (
+CREATE TABLE IF NOT EXISTS public.factory_board_versions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1067,7 +1102,7 @@ CREATE TABLE public.factory_board_versions (
 -- Name: factory_boards; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.factory_boards (
+CREATE TABLE IF NOT EXISTS public.factory_boards (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1087,48 +1122,78 @@ CREATE TABLE public.factory_boards (
 -- Name: factory_board_definition_versions factory_board_definition_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_board_definition_versions
-    ADD CONSTRAINT factory_board_definition_versions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_definition_versions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_board_definition_versions ADD CONSTRAINT factory_board_definition_versions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
 -- Name: factory_board_item_tombstones factory_board_item_tombstones_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_board_item_tombstones
-    ADD CONSTRAINT factory_board_item_tombstones_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_item_tombstones_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_board_item_tombstones ADD CONSTRAINT factory_board_item_tombstones_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
 -- Name: factory_board_items factory_board_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_board_items
-    ADD CONSTRAINT factory_board_items_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_items_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_board_items ADD CONSTRAINT factory_board_items_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
 -- Name: factory_board_phases factory_board_phases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_board_phases
-    ADD CONSTRAINT factory_board_phases_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_phases_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_board_phases ADD CONSTRAINT factory_board_phases_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
 -- Name: factory_board_versions factory_board_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_board_versions
-    ADD CONSTRAINT factory_board_versions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_board_versions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_board_versions ADD CONSTRAINT factory_board_versions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
 -- Name: factory_boards factory_boards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.factory_boards
-    ADD CONSTRAINT factory_boards_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_boards_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.factory_boards ADD CONSTRAINT factory_boards_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 
 --
@@ -1216,12 +1281,12 @@ CREATE UNIQUE INDEX factory_boards_project_key ON public.factory_boards USING bt
 -- Fresh-schema DDL for Factory projects, runs, repositories, sandbox envs, and skill overrides.
 -- Static schema only; no upgrade/backfill, data migration, or init-time behavior.
 
-CREATE TABLE factory_open_run_imports (
+CREATE TABLE IF NOT EXISTS factory_open_run_imports (
     kickoff_id text NOT NULL,
     imported_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_open_runs (
+CREATE TABLE IF NOT EXISTS factory_open_runs (
     kickoff_id text NOT NULL,
     binding_id text NOT NULL,
     role text NOT NULL,
@@ -1242,7 +1307,7 @@ CREATE TABLE factory_open_runs (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_project_repositories (
+CREATE TABLE IF NOT EXISTS factory_project_repositories (
     id uuid NOT NULL,
     connection_id text NOT NULL,
     repository_id text NOT NULL,
@@ -1257,7 +1322,7 @@ CREATE TABLE factory_project_repositories (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_project_source_control_connections (
+CREATE TABLE IF NOT EXISTS factory_project_source_control_connections (
     id uuid NOT NULL,
     factory_project_id text CONSTRAINT factory_project_source_control_conn_factory_project_id_not_null NOT NULL,
     integration_id text CONSTRAINT factory_project_source_control_connecti_integration_id_not_null NOT NULL,
@@ -1266,7 +1331,7 @@ CREATE TABLE factory_project_source_control_connections (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_projects (
+CREATE TABLE IF NOT EXISTS factory_projects (
     id uuid NOT NULL,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -1300,7 +1365,7 @@ CREATE TABLE factory_projects (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_sandbox_env_revisions (
+CREATE TABLE IF NOT EXISTS factory_sandbox_env_revisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     project_id text NOT NULL,
@@ -1309,7 +1374,7 @@ CREATE TABLE factory_sandbox_env_revisions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_sandbox_envs (
+CREATE TABLE IF NOT EXISTS factory_sandbox_envs (
     id uuid NOT NULL,
     org_id text NOT NULL,
     project_id text NOT NULL,
@@ -1322,7 +1387,7 @@ CREATE TABLE factory_sandbox_envs (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_skill_override_revisions (
+CREATE TABLE IF NOT EXISTS factory_skill_override_revisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1330,7 +1395,7 @@ CREATE TABLE factory_skill_override_revisions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_skill_overrides (
+CREATE TABLE IF NOT EXISTS factory_skill_overrides (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1389,7 +1454,7 @@ CREATE UNIQUE INDEX factory_skill_override_revisions_scope_key ON factory_skill_
 
 CREATE UNIQUE INDEX factory_skill_overrides_scope_key ON factory_skill_overrides USING btree (org_id, factory_project_id, skill_name);
 
-CREATE TABLE public.factory_work_item_sources (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_sources (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1414,14 +1479,14 @@ CREATE TABLE public.factory_work_item_sources (
     CONSTRAINT factory_work_item_sources_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_item_split_locks (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_split_locks (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
     CONSTRAINT factory_work_item_split_locks_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_item_subscriptions (
+CREATE TABLE IF NOT EXISTS public.factory_work_item_subscriptions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1435,7 +1500,7 @@ CREATE TABLE public.factory_work_item_subscriptions (
     CONSTRAINT factory_work_item_subscriptions_pkey PRIMARY KEY (id)
 );
 
-CREATE TABLE public.factory_work_items (
+CREATE TABLE IF NOT EXISTS public.factory_work_items (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1460,12 +1525,12 @@ CREATE INDEX factory_work_item_subscriptions_session_idx
     ON public.factory_work_item_subscriptions USING btree (org_id, factory_project_id, session_id);
 CREATE INDEX factory_work_items_org_project_idx
     ON public.factory_work_items USING btree (org_id, factory_project_id);
-CREATE TABLE public.intake_data_migrations (
+CREATE TABLE IF NOT EXISTS public.intake_data_migrations (
     name text NOT NULL,
     completed_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.intake_org_settings (
+CREATE TABLE IF NOT EXISTS public.intake_org_settings (
     id uuid NOT NULL,
     org_id text NOT NULL,
     config jsonb NOT NULL,
@@ -1473,7 +1538,7 @@ CREATE TABLE public.intake_org_settings (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.intake_source_subscriptions (
+CREATE TABLE IF NOT EXISTS public.intake_source_subscriptions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     integration_id text NOT NULL,
@@ -1485,7 +1550,7 @@ CREATE TABLE public.intake_source_subscriptions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.integration_connections (
+CREATE TABLE IF NOT EXISTS public.integration_connections (
     id uuid NOT NULL,
     integration_id text NOT NULL,
     org_id text NOT NULL,
@@ -1496,7 +1561,7 @@ CREATE TABLE public.integration_connections (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.integration_settings (
+CREATE TABLE IF NOT EXISTS public.integration_settings (
     id uuid NOT NULL,
     integration_id text NOT NULL,
     org_id text NOT NULL,
@@ -1506,7 +1571,7 @@ CREATE TABLE public.integration_settings (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.integration_subscriptions (
+CREATE TABLE IF NOT EXISTS public.integration_subscriptions (
     id uuid NOT NULL,
     integration_id text NOT NULL,
     org_id text NOT NULL,
@@ -1520,7 +1585,7 @@ CREATE TABLE public.integration_subscriptions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.memory_settings (
+CREATE TABLE IF NOT EXISTS public.memory_settings (
     id uuid NOT NULL,
     org_id text NOT NULL,
     user_id text NOT NULL,
@@ -1533,7 +1598,7 @@ CREATE TABLE public.memory_settings (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.queue_health_settings (
+CREATE TABLE IF NOT EXISTS public.queue_health_settings (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -1542,7 +1607,7 @@ CREATE TABLE public.queue_health_settings (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.voice_settings (
+CREATE TABLE IF NOT EXISTS public.voice_settings (
     id uuid NOT NULL,
     org_id text NOT NULL,
     user_id text NOT NULL,
@@ -1551,7 +1616,7 @@ CREATE TABLE public.voice_settings (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.source_control_installations (
+CREATE TABLE IF NOT EXISTS public.source_control_installations (
     id uuid NOT NULL,
     integration_id text NOT NULL,
     org_id text NOT NULL,
@@ -1563,7 +1628,7 @@ CREATE TABLE public.source_control_installations (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.source_control_repositories (
+CREATE TABLE IF NOT EXISTS public.source_control_repositories (
     id uuid NOT NULL,
     installation_id text NOT NULL,
     external_id text NOT NULL,
@@ -1574,7 +1639,7 @@ CREATE TABLE public.source_control_repositories (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.source_control_session_repositories (
+CREATE TABLE IF NOT EXISTS public.source_control_session_repositories (
     id uuid NOT NULL,
     session_id text NOT NULL,
     project_repository_id text CONSTRAINT source_control_session_repositor_project_repository_id_not_null NOT NULL,
@@ -1586,7 +1651,7 @@ CREATE TABLE public.source_control_session_repositories (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.source_control_sessions (
+CREATE TABLE IF NOT EXISTS public.source_control_sessions (
     id uuid NOT NULL,
     session_id text NOT NULL,
     project_repository_id text NOT NULL,
@@ -1611,7 +1676,7 @@ CREATE TABLE public.source_control_sessions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.channel_account_links (
+CREATE TABLE IF NOT EXISTS public.channel_account_links (
     id uuid NOT NULL,
     platform text NOT NULL,
     external_team_id text NOT NULL,
@@ -1624,7 +1689,7 @@ CREATE TABLE public.channel_account_links (
     linked_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.oauth_login_sessions (
+CREATE TABLE IF NOT EXISTS public.oauth_login_sessions (
     session_id text NOT NULL,
     org_id text NOT NULL,
     user_id text NOT NULL,
@@ -1637,7 +1702,7 @@ CREATE TABLE public.oauth_login_sessions (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE public.audit_events (
+CREATE TABLE IF NOT EXISTS public.audit_events (
     id uuid NOT NULL,
     org_id text NOT NULL,
     actor_id text NOT NULL,
@@ -1651,53 +1716,133 @@ CREATE TABLE public.audit_events (
     occurred_at timestamp with time zone NOT NULL
 );
 
-ALTER TABLE ONLY public.intake_data_migrations
-    ADD CONSTRAINT intake_data_migrations_pkey PRIMARY KEY (name);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'intake_data_migrations_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.intake_data_migrations ADD CONSTRAINT intake_data_migrations_pkey PRIMARY KEY (name);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.intake_org_settings
-    ADD CONSTRAINT intake_org_settings_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'intake_org_settings_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.intake_org_settings ADD CONSTRAINT intake_org_settings_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.intake_source_subscriptions
-    ADD CONSTRAINT intake_source_subscriptions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'intake_source_subscriptions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.intake_source_subscriptions ADD CONSTRAINT intake_source_subscriptions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.integration_connections
-    ADD CONSTRAINT integration_connections_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'integration_connections_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.integration_connections ADD CONSTRAINT integration_connections_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.integration_settings
-    ADD CONSTRAINT integration_settings_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'integration_settings_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.integration_settings ADD CONSTRAINT integration_settings_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.integration_subscriptions
-    ADD CONSTRAINT integration_subscriptions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'integration_subscriptions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.integration_subscriptions ADD CONSTRAINT integration_subscriptions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.memory_settings
-    ADD CONSTRAINT memory_settings_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'memory_settings_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.memory_settings ADD CONSTRAINT memory_settings_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.queue_health_settings
-    ADD CONSTRAINT queue_health_settings_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'queue_health_settings_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.queue_health_settings ADD CONSTRAINT queue_health_settings_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.voice_settings
-    ADD CONSTRAINT voice_settings_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'voice_settings_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.voice_settings ADD CONSTRAINT voice_settings_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.source_control_installations
-    ADD CONSTRAINT source_control_installations_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'source_control_installations_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.source_control_installations ADD CONSTRAINT source_control_installations_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.source_control_repositories
-    ADD CONSTRAINT source_control_repositories_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'source_control_repositories_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.source_control_repositories ADD CONSTRAINT source_control_repositories_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.source_control_session_repositories
-    ADD CONSTRAINT source_control_session_repositories_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'source_control_session_repositories_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.source_control_session_repositories ADD CONSTRAINT source_control_session_repositories_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.source_control_sessions
-    ADD CONSTRAINT source_control_sessions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'source_control_sessions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.source_control_sessions ADD CONSTRAINT source_control_sessions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.channel_account_links
-    ADD CONSTRAINT channel_account_links_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'channel_account_links_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.channel_account_links ADD CONSTRAINT channel_account_links_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.oauth_login_sessions
-    ADD CONSTRAINT oauth_login_sessions_pkey PRIMARY KEY (session_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'oauth_login_sessions_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.oauth_login_sessions ADD CONSTRAINT oauth_login_sessions_pkey PRIMARY KEY (session_id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY public.audit_events
-    ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'audit_events_pkey'
+    ) THEN
+        ALTER TABLE ONLY public.audit_events ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 CREATE UNIQUE INDEX intake_org_settings_org_unique ON public.intake_org_settings USING btree (org_id);
 
@@ -1748,7 +1893,7 @@ CREATE INDEX audit_events_org_occurred_idx ON public.audit_events USING btree (o
 CREATE INDEX audit_events_org_project_occurred_idx ON public.audit_events USING btree (org_id, factory_project_id, occurred_at);
 -- Fresh-create DDL for the four factory initializer tables missing from earlier fragments.
 -- Types/nullability and unique indexes follow the pinned @mastra/factory initializer schemas.
-CREATE TABLE public.custom_providers (
+CREATE TABLE IF NOT EXISTS public.custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -1765,7 +1910,7 @@ CREATE TABLE public.custom_providers (
 );
 CREATE UNIQUE INDEX custom_providers_org_provider_key
     ON public.custom_providers USING btree (org_id, provider_id);
-CREATE TABLE public.user_custom_providers (
+CREATE TABLE IF NOT EXISTS public.user_custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -1783,7 +1928,7 @@ CREATE TABLE public.user_custom_providers (
 );
 CREATE UNIQUE INDEX user_custom_providers_owner_provider_key
     ON public.user_custom_providers USING btree (org_id, user_id, provider_id);
-CREATE TABLE public.user_default_models (
+CREATE TABLE IF NOT EXISTS public.user_default_models (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     user_id text NOT NULL,
@@ -1795,7 +1940,7 @@ CREATE TABLE public.user_default_models (
 );
 CREATE UNIQUE INDEX user_default_models_org_user_key
     ON public.user_default_models USING btree (org_id, user_id);
-CREATE TABLE public.model_provider_credentials (
+CREATE TABLE IF NOT EXISTS public.model_provider_credentials (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
     user_id text,
@@ -1837,7 +1982,7 @@ $$;
 
 --
 
-CREATE TABLE public.mastra_ai_spans (
+CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
     "traceId" text NOT NULL,
     "spanId" text NOT NULL,
     name text NOT NULL,
@@ -1902,8 +2047,13 @@ CREATE TABLE public.mastra_ai_spans (
 
 --
 
-ALTER TABLE ONLY public.mastra_ai_spans
-    ADD CONSTRAINT public_mastra_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_ai_spans_traceid_spanid_pk'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_ai_spans ADD CONSTRAINT public_mastra_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
+    END IF;
+END $$;
 
 
 --

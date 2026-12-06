@@ -13,3 +13,4 @@ src/mastra/public/
 *.duckdb
 *.duckdb.wal
 /rust/**/target/
+test-pg-data/

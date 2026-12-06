@@ -1,12 +1,12 @@
 -- Fresh-schema DDL for Factory projects, runs, repositories, sandbox envs, and skill overrides.
 -- Static schema only; no upgrade/backfill, data migration, or init-time behavior.
 
-CREATE TABLE factory_open_run_imports (
+CREATE TABLE IF NOT EXISTS factory_open_run_imports (
     kickoff_id text NOT NULL,
     imported_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_open_runs (
+CREATE TABLE IF NOT EXISTS factory_open_runs (
     kickoff_id text NOT NULL,
     binding_id text NOT NULL,
     role text NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE factory_open_runs (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_project_repositories (
+CREATE TABLE IF NOT EXISTS factory_project_repositories (
     id uuid NOT NULL,
     connection_id text NOT NULL,
     repository_id text NOT NULL,
@@ -42,7 +42,7 @@ CREATE TABLE factory_project_repositories (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_project_source_control_connections (
+CREATE TABLE IF NOT EXISTS factory_project_source_control_connections (
     id uuid NOT NULL,
     factory_project_id text CONSTRAINT factory_project_source_control_conn_factory_project_id_not_null NOT NULL,
     integration_id text CONSTRAINT factory_project_source_control_connecti_integration_id_not_null NOT NULL,
@@ -51,7 +51,7 @@ CREATE TABLE factory_project_source_control_connections (
     created_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_projects (
+CREATE TABLE IF NOT EXISTS factory_projects (
     id uuid NOT NULL,
     org_id text NOT NULL,
     created_by text NOT NULL,
@@ -85,7 +85,7 @@ CREATE TABLE factory_projects (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_sandbox_env_revisions (
+CREATE TABLE IF NOT EXISTS factory_sandbox_env_revisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     project_id text NOT NULL,
@@ -94,7 +94,7 @@ CREATE TABLE factory_sandbox_env_revisions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_sandbox_envs (
+CREATE TABLE IF NOT EXISTS factory_sandbox_envs (
     id uuid NOT NULL,
     org_id text NOT NULL,
     project_id text NOT NULL,
@@ -107,7 +107,7 @@ CREATE TABLE factory_sandbox_envs (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_skill_override_revisions (
+CREATE TABLE IF NOT EXISTS factory_skill_override_revisions (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -115,7 +115,7 @@ CREATE TABLE factory_skill_override_revisions (
     updated_at timestamp with time zone NOT NULL
 );
 
-CREATE TABLE factory_skill_overrides (
+CREATE TABLE IF NOT EXISTS factory_skill_overrides (
     id uuid NOT NULL,
     org_id text NOT NULL,
     factory_project_id text NOT NULL,
@@ -154,23 +154,23 @@ ALTER TABLE ONLY factory_skill_override_revisions
 ALTER TABLE ONLY factory_skill_overrides
     ADD CONSTRAINT factory_skill_overrides_pkey PRIMARY KEY (id);
 
-CREATE INDEX factory_open_runs_thread ON factory_open_runs USING btree (thread_id);
+CREATE INDEX IF NOT EXISTS factory_open_runs_thread ON factory_open_runs USING btree (thread_id);
 
-CREATE INDEX factory_project_repositories_connection_idx ON factory_project_repositories USING btree (connection_id);
+CREATE INDEX IF NOT EXISTS factory_project_repositories_connection_idx ON factory_project_repositories USING btree (connection_id);
 
-CREATE UNIQUE INDEX factory_project_repositories_connection_repository_unique ON factory_project_repositories USING btree (connection_id, repository_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_project_repositories_connection_repository_unique ON factory_project_repositories USING btree (connection_id, repository_id);
 
-CREATE INDEX factory_project_source_control_connections_project_idx ON factory_project_source_control_connections USING btree (factory_project_id);
+CREATE INDEX IF NOT EXISTS factory_project_source_control_connections_project_idx ON factory_project_source_control_connections USING btree (factory_project_id);
 
-CREATE UNIQUE INDEX factory_project_source_control_connections_project_integration_ ON factory_project_source_control_connections USING btree (factory_project_id, integration_id, installation_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_project_source_control_connections_project_integration_ ON factory_project_source_control_connections USING btree (factory_project_id, integration_id, installation_id);
 
-CREATE INDEX factory_projects_org_updated_at_idx ON factory_projects USING btree (org_id, updated_at);
+CREATE INDEX IF NOT EXISTS factory_projects_org_updated_at_idx ON factory_projects USING btree (org_id, updated_at);
 
-CREATE UNIQUE INDEX factory_sandbox_env_revisions_org_project_key ON factory_sandbox_env_revisions USING btree (org_id, project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_sandbox_env_revisions_org_project_key ON factory_sandbox_env_revisions USING btree (org_id, project_id);
 
-CREATE UNIQUE INDEX factory_sandbox_envs_org_project_name_key ON factory_sandbox_envs USING btree (org_id, project_id, name);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_sandbox_envs_org_project_name_key ON factory_sandbox_envs USING btree (org_id, project_id, name);
 
-CREATE UNIQUE INDEX factory_skill_override_revisions_scope_key ON factory_skill_override_revisions USING btree (org_id, factory_project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_skill_override_revisions_scope_key ON factory_skill_override_revisions USING btree (org_id, factory_project_id);
 
-CREATE UNIQUE INDEX factory_skill_overrides_scope_key ON factory_skill_overrides USING btree (org_id, factory_project_id, skill_name);
+CREATE UNIQUE INDEX IF NOT EXISTS factory_skill_overrides_scope_key ON factory_skill_overrides USING btree (org_id, factory_project_id, skill_name);
 
