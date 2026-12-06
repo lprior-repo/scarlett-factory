@@ -131,13 +131,15 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 }
 
 fn path_matches(template: &str, path: &str) -> bool {
-    let mut template_segments = template.trim_end_matches('/').split('/').peekable();
-    let mut path_segments = path.trim_end_matches('/').split('/').peekable();
+    let mut template_segments = template.split('/').peekable();
+    let mut path_segments = path.split('/').peekable();
     loop {
-        match (template_segments.next(), path_segments.next()) {
+        let (t, p) = (template_segments.next(), path_segments.next());
+        match (t, p) {
             (None, None) => return true,
             (Some("*"), _) => return true,
-            (Some(segment), Some(_)) if segment.starts_with(':') => {}
+            // Parameterized segments must match non-empty values
+            (Some(segment), Some(value)) if segment.starts_with(':') && !value.is_empty() => {}
             (Some(segment), Some(value)) if segment == value => {}
             (Some(segment), None) if segment.starts_with(':') && segment.ends_with('?') => {}
             _ => return false,
