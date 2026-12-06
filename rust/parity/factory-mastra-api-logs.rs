@@ -3,33 +3,24 @@
 //! The deployed configuration has no registered log transports. The installed
 //! `@mastra/server/dist/logs-EbPb9KkB.js:15-72` validates `transportId`, then
 //! returns an empty paginated result; transport discovery is empty as well.
+//! Factory auth gates `/api` before route matching (`factory.js:1654-1660`; `auth.js:657-684`).
 use axum::{
     extract::{Request, State},
-    http::{Method, StatusCode, header},
-    response::Response,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json, original};
+use super::{Original, native_json};
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
     let path = request.uri().path();
     let headers = request.headers().clone();
-    if request.method() != Method::GET {
-        return original::proxy(State(original), request).await;
-    }
-    if headers.contains_key(header::ORIGIN) {
-        return native_json(
-            StatusCode::FORBIDDEN,
-            json!({"error":"Forbidden"}),
-            &headers,
-        );
-    }
     if path == "/api/logs/transports" {
         return native_json(StatusCode::OK, json!({"transports": []}), &headers);
     }
     if path != "/api/logs" && !log_run_path(path) {
-        return original::proxy(State(original), request).await;
+        return not_found();
     }
     if query_value(request.uri().query(), "transportId").is_none() {
         return native_json(
@@ -61,4 +52,12 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .find_map(|(name, value)| (name == key).then_some(value))
+}
+fn not_found() -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    response
 }

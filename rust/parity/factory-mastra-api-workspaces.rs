@@ -3,6 +3,8 @@
 //! Scarlett registers no Mastra or agent workspaces. Filesystem and skill
 //! operations therefore resolve to the shipped missing-workspace responses;
 //! skills.sh discovery routes that require an external service remain proxied.
+//! Factory's auth gate runs before all `/api` routes (`@mastra/factory/dist/factory.js:1654-1660`;
+//! `auth.js:657-684`); Hono method/path misses are default 404s (`hono/dist/hono-base.js:13-15,261-270`).
 
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
@@ -10,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::{Original, local_mutation_request, native_json, original, plain_loopback_request};
+use super::{Original, native_json, original};
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -84,37 +86,20 @@ fn body_error(parts: &axum::http::request::Parts, status: StatusCode, message: &
     native_json(status, json!({"error": message}), &parts.headers)
 }
 
-fn method_is(request: &Request, method: &str) -> bool {
-    request.method().as_str() == method
-}
 
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     let Some(tail) = request.uri().path().strip_prefix("/api/workspaces") else {
-        return original::proxy(State(original_state), request).await;
+        return error(StatusCode::NOT_FOUND, "Not found", &request);
     };
-    if !plain_loopback_request(&request) && !local_mutation_request(&request) {
-        return original::proxy(State(original_state), request).await;
-    }
-    if !method_is(&request, "GET") && !local_mutation_request(&request) {
-        return original::proxy(State(original_state), request).await;
-    }
     if tail.is_empty() || tail == "/" {
-        return if method_is(&request, "GET") {
-            ok(json!({"workspaces": []}), &request)
-        } else {
-            original::proxy(State(original_state), request).await
-        };
+        return ok(json!({"workspaces": []}), &request);
     }
     let Some((workspace_id, rest)) = tail.strip_prefix('/').and_then(|tail| tail.split_once('/'))
     else {
-        return if method_is(&request, "GET") {
-            ok(json!({"isWorkspaceConfigured": false}), &request)
-        } else {
-            original::proxy(State(original_state), request).await
-        };
+        return ok(json!({"isWorkspaceConfigured": false}), &request);
     };
     if workspace_id.is_empty() || workspace_id == "." || workspace_id == ".." {
-        return original::proxy(State(original_state), request).await;
+        return error(StatusCode::NOT_FOUND, "Workspace not found", &request);
     }
     let rest = rest.to_owned();
     route(original_state, request, &rest).await
@@ -142,7 +127,7 @@ async fn route(original_state: Original, request: Request, rest: &str) -> Respon
         ("GET", "skills-sh/search") => skills_sh_search(original_state, request).await,
         ("GET", "skills-sh/popular") => skills_sh_popular(original_state, request).await,
         ("GET", "skills-sh/preview") => skills_sh_preview(original_state, request).await,
-        _ => original::proxy(State(original_state), request).await,
+        _ => error(StatusCode::NOT_FOUND, "Not found", &request),
     }
 }
 
@@ -327,11 +312,13 @@ async fn skills_sh_search(original_state: Original, request: Request) -> Respons
         return invalid_query(vec![missing_query_issue("q")], &request);
     };
     if query_value.is_empty() {
+        // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:49-71).
         return original::proxy(State(original_state), request).await;
     }
     if query(&request, "limit").is_some_and(|limit| limit.parse::<f64>().is_err()) {
         return invalid_query(vec![number_query_issue("limit")], &request);
     }
+    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:49-71).
     original::proxy(State(original_state), request).await
 }
 
@@ -344,6 +331,7 @@ async fn skills_sh_popular(original_state: Original, request: Request) -> Respon
     if !issues.is_empty() {
         return invalid_query(issues, &request);
     }
+    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:73-97).
     original::proxy(State(original_state), request).await
 }
 
@@ -356,5 +344,6 @@ async fn skills_sh_preview(original_state: Original, request: Request) -> Respon
     if !issues.is_empty() {
         return invalid_query(issues, &request);
     }
+    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:98-120).
     original::proxy(State(original_state), request).await
 }

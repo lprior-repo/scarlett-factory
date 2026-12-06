@@ -11,21 +11,23 @@
 //! `@mastra/server/dist/server/handlers/observability-shared.js:546-756` and
 //! `@mastra/server/dist/logs-*.js`. The pinned deployer carries server under
 //! `@mastra/deployer/node_modules/@mastra/server/dist/`.
+//! Factory auth and the deployer's CORS/timeout middleware wrap this route family
+//! (`factory.js:1654-1660`; `server/index.js:5141-5150`).
 
 use axum::{
     body::to_bytes,
     extract::{Request, State},
-    http::{Method, StatusCode, header},
-    response::Response,
+    http::{Method, StatusCode},
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
-use super::{Original, native_json, original};
+use super::{Original, native_json};
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_BODY_LIMIT: usize = 262_144;
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(State(_original): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     if request.method() == Method::POST && is_query_only_path(&path) {
         let headers = request.headers().clone();
@@ -42,17 +44,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         let (status, payload) = query_error(&path, body.as_ref() == b"{}");
         return native_json(status, payload, &headers);
     }
-    if request.method() != Method::GET {
-        return original::proxy(State(original), request).await;
-    }
     let headers = request.headers();
-    if headers.contains_key(header::ORIGIN) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            headers,
-        );
-    }
     if is_score_path(&path) {
         return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
     }
@@ -92,6 +84,14 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         return observability_unavailable(request.uri().query(), headers);
     }
     original::proxy(State(original), request).await
+}
+fn not_found() -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    response
 }
 
 fn is_query_only_path(path: &str) -> bool {

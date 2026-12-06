@@ -1,5 +1,5 @@
 //! Native no-model validation and configuration routes for Mastra builders.
-
+//! Factory's auth middleware gates `/api` before route dispatch (`factory.js:1654-1660`; `auth.js:657-684`).
 use axum::{
     extract::{Extension, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -190,21 +190,8 @@ pub(crate) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if let Some(origin) = request.headers().get(header::ORIGIN)
-        && !origin
-            .to_str()
-            .ok()
-            .and_then(|value| reqwest::Url::parse(value).ok())
-            .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
-    {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error": "unauthorized"}),
-            request.headers(),
-        );
-    }
     let (parts, body) = request.into_parts();
-    let body_bytes = match axum::body::to_bytes(body, 1_048_576).await {
+    let body_bytes = match axum::body::to_bytes(body, 4_718_592).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return native_json(
@@ -263,6 +250,10 @@ pub(crate) async fn handle(
     let headers: HeaderMap = request.headers().clone();
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, &headers),
-        None => super::original::proxy(State(original), request).await,
+        // These are the server's complete builder route registrations; unmatched paths/methods miss (agent-builder-BzgkZkc7.js:45-74; editor-builder-BadnzqFM.js:78-223; workflow-builder-C13VjvPi.js:17-42; builder-registry-DvnU_YM0.js:168-291).
+        None => not_found(),
     }
+}
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, "404 Not Found").into_response()
 }

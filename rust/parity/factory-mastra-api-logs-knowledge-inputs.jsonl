@@ -2,6 +2,10 @@
 {"name":"logs-no-transport","method":"GET","path":"/api/logs"}
 {"name":"logs-run-id","method":"GET","path":"/api/logs/not-a-run"}
 {"name":"logs-transport-filter-page","method":"GET","path":"/api/logs?transportId=console&page=1&perPage=2"}
+{"name":"logs-transport-defaults","method":"GET","path":"/api/logs?transportId=console"}
+{"name":"logs-local-origin","method":"GET","path":"/api/logs/transports","headers":{"Origin":"http://127.0.0.1:4127"}}
+{"name":"logs-foreign-origin","method":"GET","path":"/api/logs/transports","headers":{"Origin":"https://foreign.invalid"}}
+{"name":"logs-method-miss","method":"PATCH","path":"/api/logs"}
 {"name":"knowledge-list-opt-in-disabled","method":"GET","path":"/api/knowledge"}
 {"name":"knowledge-tree","method":"GET","path":"/api/knowledge/example/tree"}
 {"name":"knowledge-page","method":"GET","path":"/api/knowledge/example/pages/page-1"}

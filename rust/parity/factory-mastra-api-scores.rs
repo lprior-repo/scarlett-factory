@@ -6,18 +6,20 @@
 //! Source evidence: `node_modules/@mastra/deployer/node_modules/@mastra/server/dist/scores-e2wpnbas.js:18-95,105-278`,
 //! `node_modules/@mastra/pg/dist/index.js:25767-25786,25906-26124`, and
 //! `node_modules/@mastra/core/dist/constants-CFWgIaqA.js:1353-1470`.
+//! Factory auth and deployer CORS/timeout wrap these API routes
+//! (`factory.js:1654-1660`; `server/index.js:5141-5150`).
 
 use axum::{
     Extension,
     extract::{Request, State},
-    http::{Method, StatusCode},
-    response::Response,
+    http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, QueryBuilder, types::Json};
 
-use super::{Original, ProjectReads, factory_health, local_auth_host, native_json, original};
+use super::{Original, ProjectReads, native_json};
 
 const SCORERS: &str = include_str!("factory-mastra-api-scores-registry.json");
 const DEFAULT_PAGE: i64 = 0;
@@ -39,23 +41,10 @@ enum Filter<'a> {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.method() == Method::OPTIONS {
-        return factory_health::options(request.headers());
-    }
-    if request.method() != Method::GET || !local_auth_host(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    if !super::factory_catalog_routes::local_origin(request.headers()) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
     let path = request.uri().path();
     if path == "/api/scores/scorers" {
         return registry(request.headers(), None);
@@ -75,7 +64,7 @@ pub(super) async fn handle(
         parse_entity_path(path)
     };
     let Some(filter) = filter else {
-        return original::proxy(State(original), request).await;
+        return not_found();
     };
     let (page, per_page) = match pagination(request.uri().query()) {
         Ok(pagination) => pagination,
@@ -282,4 +271,12 @@ fn add_trace_details(mut score: Value) -> Value {
         }
     }
     score
+}
+fn not_found() -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    response
 }

@@ -1,18 +1,18 @@
-//! Native response contracts for Scarlett's provider and processor API routes.
-//!
-//! Scarlett does not configure an editor or custom processors. Provider handlers
-//! therefore fail after route validation, while processor execution can reject
-//! its request before looking up a processor.
+//! Native catalogs and observed missing-editor errors for Mastra's provider APIs.
+//! Only adapter operations that may perform provider I/O retain the original handler.
+//! Factory authenticates before route dispatch (`@mastra/factory/dist/factory.js:1654-1660`;
+//! `auth.js:657-684`). Provider definitions are in server/handlers/processors.js:94-203,
+//! server/handlers/processor-providers.js:10-61, and server/handlers/tool-providers.js:69-456.
 
 use axum::{
     body::to_bytes,
     extract::{Request, State},
     http::{Method, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
-use super::{Original, factory_catalog_routes, local_auth_host, native_json, original};
+use super::{Original, native_json, original};
 const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-api-providers.snapshot.json");
 
 fn registry_value() -> Result<Value, serde_json::Error> {
