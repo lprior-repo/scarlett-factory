@@ -194,9 +194,9 @@ fn render(node: &Value) -> String {
             .get("text")
             .and_then(Value::as_str)
             .map_or_else(String::new, str::to_owned),
+        "hardBreak" => "\n".to_owned(),
         "mention" => render_mention(object.get("attrs")),
         "emoji" => attribute_string(object.get("attrs"), "shortName"),
-        "inlineCard" | "blockCard" | "embedCard" => attribute_string(object.get("attrs"), "url"),
         "doc" => render_blocks(children, "\n\n"),
         "blockquote" | "panel" | "listItem" | "expand" | "nestedExpand" => {
             render_blocks(children, "\n")
