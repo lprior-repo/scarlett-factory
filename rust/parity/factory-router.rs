@@ -17,6 +17,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
+use super::factory_mastra_api_agent_controller;
 use super::*;
 #[path = "factory-telemetry-activity.rs"]
 mod factory_telemetry_activity;
@@ -1340,10 +1341,6 @@ pub fn router(
             any(transcript_or_original),
         )
         .route(
-            "/api/agent-controller",
-            any(factory_mastra_api_agent_controller::handle),
-        )
-        .route(
             "/api/memory/threads",
             any(factory_mastra_api_memory::handle),
         )
@@ -1354,6 +1351,10 @@ pub fn router(
         .route(
             "/api/memory/{*path}",
             any(factory_mastra_api_memory::handle),
+        )
+        .route(
+            "/api/agent-controller",
+            any(factory_mastra_api_agent_controller::handle),
         )
         .route(
             "/api/agent-controller/{*path}",
