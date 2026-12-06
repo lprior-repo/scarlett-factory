@@ -1330,14 +1330,7 @@ pub(super) async fn handle(
             if workflows.get(*workflow_id).is_none() {
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
-            match run_result(
-                &storage.pool,
-                workflow_id,
-                run_id,
-                params.fields.as_deref(),
-            )
-            .await
-            {
+            match run_result(&storage.pool, workflow_id, run_id, params.fields.as_deref()).await {
                 Ok(Some(result)) => native_json(StatusCode::OK, result, headers),
                 Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
                 Err(_) => error(
