@@ -206,6 +206,8 @@ mod factory_session_cards;
 mod factory_session_model_context;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
+#[path = "factory-session-reads-project.rs"]
+mod factory_session_reads_project;
 #[path = "factory-session-repository.rs"]
 mod factory_session_repository;
 #[path = "factory-session-rows.rs"]
@@ -232,6 +234,8 @@ mod factory_skill_yaml;
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
+#[path = "factory-status-voice.rs"]
+mod factory_status_voice;
 #[cfg(test)]
 #[path = "factory-tenant-model-fallback.rs"]
 mod factory_tenant_model_fallback;
@@ -267,6 +271,8 @@ mod factory_work_item_transition_store;
 mod factory_work_item_wire;
 #[path = "factory-work-item-working-pr.rs"]
 mod factory_work_item_working_pr;
+#[path = "factory-workspace-fs.rs"]
+mod factory_workspace_fs;
 
 use std::borrow::Cow;
 

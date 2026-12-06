@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+run_inner() {
+  local server=''
+  local database_url=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+  local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+  cleanup() {
+    [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
+    pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
+  }
+  trap cleanup EXIT
+  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+
+  start_app() {
+    local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+    if [[ $kind == original ]]; then
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+        DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
+        GITHUB_ACCESS_TOKEN=oracle-status-only \
+        PORT=4127 HOST=127.0.0.1 npm --prefix "$APP" run dev >"$log" 2>&1 &
+    else
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" DATABASE_URL="$database_url" \
+        SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+        SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes SCARLETT_PARITY_SOURCE_CONTROL=github \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
+        PORT=4127 "$CANDIDATE" >"$log" 2>&1 &
+    fi
+    server=$!
+    while (( SECONDS < deadline )); do
+      if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+      kill -0 "$server" || { cat "$log" >&2; return 1; }
+      sleep .2
+    done
+    printf '%s server did not become ready within 60 seconds\n' "$kind" >&2
+    cat "$log" >&2
+    return 1
+  }
+  stop_app() {
+    kill -TERM -- -"$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+    server=''
+  }
+  capture() {
+    local phase=$1 line name method path header status request_body
+    local -a args
+    while IFS= read -r line; do
+      [[ -n $line ]] || continue
+      name=$(jq -r '.name' <<<"$line")
+      method=$(jq -r '.method' <<<"$line")
+      path=$(jq -r '.path' <<<"$line")
+      args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      while IFS= read -r -d '' header; do args+=(-H "$header"); done \
+        < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
+      if jq -e 'has("body")' <<<"$line" >/dev/null; then
+        request_body=$(jq -r '.body' <<<"$line")
+        args+=(--data-binary "$request_body")
+      fi
+      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      jq -nc --arg name "$name" --argjson status "$status" \
+        --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
+        {
+          name: $name,
+          status: $status,
+          body: (if $body == "" then null else (try ($body | fromjson) catch $body) end),
+          headers: ($headers | split("\n") | map(
+            sub("\r$"; "") | select(test("^[^:]+:"))
+            | capture("^(?<key>[^:]+): *(?<value>.*)$")
+            | .key |= ascii_downcase
+            | select(.key == "content-type" or .key == "vary" or (.key | startswith("access-control-")))
+          ) | from_entries)
+        }' >>"$LAB/$phase.jsonl"
+    done <"$ROOT/factory-status-voice-inputs.jsonl"
+  }
+
+  start_app original
+  capture original
+  stop_app
+  "$ROOT/regen-factory-status-voice-versions.sh" "$LAB/mastra/mastra-packages.json" --check
+  dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+  start_app native
+  capture native
+  stop_app
+  if ! diff -u <(jq -S -c . "$LAB/original.jsonl" | sort) <(jq -S -c . "$LAB/native.jsonl" | sort); then
+    printf 'Original/native status-voice response mismatch. Oracle data: %s\n' "$LAB" >&2
+    return 1
+  fi
+  local count
+  count=$(wc -l <"$ROOT/factory-status-voice-inputs.jsonl")
+  printf 'Exact original/native status-voice parity: %s/%s responses matched.\n' "$count" "$count"
+}
+
+if [[ ${1:-} == --inner ]]; then
+  APP=${APP:?} CANDIDATE=${CANDIDATE:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
+else
+  app=${1:?usage: run-factory-status-voice-http-oracle.sh SHIPPED_FACTORY_APP NATIVE_RUST_BINARY}
+  candidate=${2:?usage: run-factory-status-voice-http-oracle.sh SHIPPED_FACTORY_APP NATIVE_RUST_BINARY}
+  APP=$(realpath -e -- "$app")
+  CANDIDATE=$(realpath -e -- "$candidate")
+  ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+  for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
+    command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
+  done
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-status-voice-oracle.XXXXXX")
+  printf 'Oracle scratch: %s\n' "$LAB" >&2
+  chmod 700 "$LAB"
+  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+  initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+    --ro-bind / / --bind "$LAB" "$LAB" \
+    --bind "$LAB/mastra" "$APP/.mastra" \
+    --proc /proc --dev /dev \
+    --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv APP "$APP" --setenv CANDIDATE "$CANDIDATE" \
+    --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+    /bin/bash "$ROOT/run-factory-status-voice-http-oracle.sh" --inner
+fi

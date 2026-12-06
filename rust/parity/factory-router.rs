@@ -665,7 +665,23 @@ pub fn router(
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     Router::new()
         .route("/health", any(health_or_original))
+        .route("/web/fs/list", any(factory_workspace_fs::handle))
+        .route("/web/artifacts/list", any(factory_workspace_fs::handle))
+        .route(
+            "/web/workspace/rendered/list",
+            any(factory_workspace_fs::handle),
+        )
+        .route("/web/workspace/changes", any(factory_workspace_fs::handle))
+        .route(
+            "/web/workspace/changes/patches",
+            any(factory_workspace_fs::handle),
+        )
+        .route("/web/workspace/tree", any(factory_workspace_fs::handle))
+        .route("/web/workspace/files", any(factory_workspace_fs::handle))
+        .route("/web/workspace/file", any(factory_workspace_fs::handle))
+        .route("/web/codebase/resolve", any(factory_workspace_fs::handle))
         .route("/web/config/features", any(features_or_original))
+        .route("/web/config/versions", any(factory_status_voice::handle))
         .route(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
@@ -679,6 +695,9 @@ pub fn router(
             any(factory_catalog_routes::custom_providers),
         )
         .route("/web/linear/status", any(integration_status_or_original))
+        .route("/web/github/status", any(factory_status_voice::handle))
+        .route("/web/status", any(factory_status_voice::handle))
+        .route("/web/voice/settings", any(factory_status_voice::handle))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(intake_or_original))
@@ -800,6 +819,14 @@ pub fn router(
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),
+        )
+        .route(
+            "/web/factory/projects/{id}/sessions",
+            any(factory_session_reads_project::handle),
+        )
+        .route(
+            "/web/user-sessions/{session_id}",
+            any(factory_session_reads_project::user_session_handle),
         )
         .route(
             "/web/user-sessions/{session_id}/title",

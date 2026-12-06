@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ ${1:-} != --inner ]]; then
+  APP=$(realpath -e -- "${1:-/tmp/scarlett-rust-anything.DigTexDv}")
+  PROBE=$(realpath -e -- "${2:-${CARGO_TARGET_DIR:-$HOME/.cache/scarlett-workspace-fs-native.1796513940-target}/debug/dev}")
+  for tool in bwrap initdb pg_ctl createdb curl jq npm node; do
+    command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
+  done
+  for file in "$APP"/.env*; do
+    [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
+  done
+  LAB=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-workspace-fs.XXXXXX")
+  chmod 700 "$LAB"
+  mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
+  initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
+  trap 'rm -rf "$LAB"' EXIT
+  bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
+    --ro-bind / / --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
+    --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
+    --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
+    /bin/bash "$ROOT/run-factory-workspace-fs-http-oracle.sh" --inner
+  exit $?
+fi
+APP=${APP:?}
+LAB=${LAB:?}
+PROBE=${PROBE:?}
+mkdir -p "$LAB/home/work/.artifacts/nested" "$LAB/home/cold" "$LAB/home/denied" "$LAB/pgsock"
+chmod 000 "$LAB/home/denied"
+printf 'rendered note\n' >"$LAB/home/work/.artifacts/nested/note.txt"
+touch -d '@1700000000' "$LAB/home/work/.artifacts/nested" "$LAB/home/work/.artifacts/nested/note.txt"
+mkdir -p "$LAB/outside"
+printf 'secret\n' >"$LAB/outside/secret.txt"
+ln -s "$LAB/outside" "$LAB/home/escape"
+ln -s "$LAB/outside" "$LAB/home/work/.artifacts/escape"
+export HOME="$LAB/home" TZ=UTC
+
+cleanup() {
+  [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
+  [[ ! -d "$LAB/home/denied" ]] || chmod 700 "$LAB/home/denied"
+  pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
+}
+server=''
+trap cleanup EXIT
+
+pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
+createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+
+inputs="$LAB/inputs.jsonl"
+printf '%s\n' \
+  '{"name":"list-root","method":"GET","path":"/web/fs/list"}' \
+  '{"name":"list-outside-clamps","method":"GET","path":"/web/fs/list?path=%2Fetc"}' \
+  '{"name":"list-symlink-escape-clamps","method":"GET","path":"/web/fs/list?path=escape"}' \
+  '{"name":"list-nul-clamps","method":"GET","path":"/web/fs/list?path=bad%00path"}' \
+  '{"name":"fs-list-permission-denied","method":"GET","path":"/web/fs/list?path=denied"}' \
+  '{"name":"artifacts-empty","method":"GET","path":"/web/artifacts/list?path=cold"}' \
+  '{"name":"artifacts-not-directory","method":"GET","path":"/web/artifacts/list?path=work%2F.artifacts%2Fnested%2Fnote.txt"}' \
+  '{"name":"artifacts-missing","method":"GET","path":"/web/artifacts/list"}' \
+  '{"name":"rendered-list","method":"GET","path":"/web/workspace/rendered/list?workspacePath=work&root=.artifacts"}' \
+  '{"name":"rendered-traversal","method":"GET","path":"/web/workspace/rendered/list?workspacePath=work&root=..%2Foutside"}' \
+  '{"name":"rendered-empty","method":"GET","path":"/web/workspace/rendered/list?workspacePath=cold&root=.artifacts"}' \
+  '{"name":"workspace-file","method":"GET","path":"/web/workspace/file?workspacePath=work&path=.artifacts%2Fnested%2Fnote.txt"}' \
+  '{"name":"workspace-file-backslash-traversal","method":"GET","path":"/web/workspace/file?workspacePath=work&path=.artifacts%5C..%5C..%5Coutside%5Csecret.txt"}' \
+  '{"name":"workspace-file-traversal","method":"GET","path":"/web/workspace/file?workspacePath=work&path=.artifacts%2F..%2F..%2Foutside%2Fsecret.txt"}' \
+  '{"name":"workspace-file-absolute","method":"GET","path":"/web/workspace/file?workspacePath=work&path=%2Fetc%2Fpasswd"}' \
+  '{"name":"workspace-file-nul","method":"GET","path":"/web/workspace/file?workspacePath=work&path=.artifacts%2Fnested%2Fbad%00path"}' \
+  '{"name":"workspace-file-symlink-escape","method":"GET","path":"/web/workspace/file?workspacePath=work&path=.artifacts%2Fescape%2Fsecret.txt"}' \
+  '{"name":"codebase","method":"GET","path":"/web/codebase/resolve?path=work"}' \
+  '{"name":"codebase-absolute-escape","method":"GET","path":"/web/codebase/resolve?path=%2Fetc%2Fpasswd"}' \
+  '{"name":"codebase-encoded-traversal","method":"GET","path":"/web/codebase/resolve?path=%2e%2e%2Foutside"}' \
+  >"$inputs"
+
+start_app() {
+  local mode=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
+  if [[ $mode == original ]]; then
+    env -i PATH="$PATH" HOME="$HOME" TZ=UTC PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_rust_parity \
+      SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+      FACTORY_STATE_SECRET=workspace-fs-local-only PORT=4127 HOST=127.0.0.1 \
+      setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
+  else
+    setsid env -i PATH=/nonexistent HOME="$HOME" TZ=UTC \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+      SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes PORT=4127 \
+      "$PROBE" >"$log" 2>&1 &
+  fi
+  server=$!
+  while (( SECONDS < deadline )); do
+    if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
+    kill -0 "$server" || { cat "$log" >&2; return 1; }
+    sleep .2
+  done
+  cat "$log" >&2
+  return 1
+}
+
+replay() {
+  local stage=$1 line name method path status header
+  while IFS= read -r line; do
+    name=$(jq -r '.name' <<<"$line")
+    method=$(jq -r '.method' <<<"$line")
+    path=$(jq -r '.path' <<<"$line")
+    local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+    while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
+    status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+    jq -nc --arg stage "$stage" --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
+      {$stage,$name,$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key=="content-type" or .key=="vary" or (.key|startswith("access-control-"))))|from_entries)}'
+  done <"$inputs"
+}
+
+for mode in original native; do
+  start_app "$mode"
+  replay "$mode" >"$LAB/$mode.jsonl"
+  kill -TERM -- -"$server" 2>/dev/null || true
+  wait "$server" 2>/dev/null || true
+  server=''
+done
+if ! diff -u <(jq -cS 'del(.stage)' "$LAB/original.jsonl") <(jq -cS 'del(.stage)' "$LAB/native.jsonl") >&2; then
+  printf 'Native workspace filesystem routes diverged from the original\n' >&2
+  exit 1
+fi
+cat "$LAB/original.jsonl"
+if [[ ${1:-} == --inner ]]; then
+  cleanup
+fi
