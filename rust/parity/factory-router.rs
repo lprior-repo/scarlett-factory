@@ -966,6 +966,10 @@ pub fn router(
             "/api/datasets/{dataset_id}/experiments",
             any(factory_mastra_api_datasets::handle),
         )
+        .route(
+            "/api/datasets/{dataset_id}/experiments/{experiment_id}",
+            any(factory_mastra_api_datasets::handle),
+        )
         .route("/api/experiments", any(factory_mastra_api_datasets::handle))
         .route(
             "/api/experiments/review-summary",

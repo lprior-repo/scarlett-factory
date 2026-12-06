@@ -25,6 +25,7 @@
 {"name":"datasets-experiments-after-create","method":"GET","path":"/api/datasets/@datasetId/experiments"}
 {"name":"experiments-after-create","method":"GET","path":"/api/experiments"}
 {"name":"experiments-get-created","method":"GET","path":"/api/experiments/oracle-experiment"}
+{"name":"datasets-experiments-get-created","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}
 {"name":"experiments-review-summary-empty","method":"GET","path":"/api/experiments/review-summary"}
 {"name":"experiments-unknown","method":"GET","path":"/api/experiments/does-not-exist"}
 {"name":"datasets-delete-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@itemId"}

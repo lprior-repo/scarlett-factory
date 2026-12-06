@@ -2,7 +2,7 @@
 //! Installed handler references: `@mastra/server/dist/server/handlers/datasets.js:85-124,259-349`;
 //! schema reference: `@mastra/core/dist/constants-CFWgIaqA.js:2774-2930`.
 //! Installed version/history/batch routes: `@mastra/server/dist/server/handlers/datasets.js:979-1125`;
-//! experiment read routes: `@mastra/server/dist/server/handlers/datasets.js:468-555,591-626`;
+//! experiment routes: `@mastra/server/dist/server/handlers/datasets.js:468-555,591-705,795-815`;
 //! storage implementations: `@mastra/pg/dist/index.js:7388-7419,7514-7575,7846-7877,8078-8174,8540-8559`.
 use super::*;
 use axum::{Extension, extract::State, http::Method, response::Response};
@@ -231,6 +231,10 @@ pub(super) async fn handle(
         (Method::POST, [id, "items"]) => add_item(&storage.pool, request, id).await,
         (Method::GET, [id, "experiments"]) => {
             list_experiments(&storage.pool, request.headers(), &query, Some(id), 10).await
+        }
+        (Method::GET, [dataset_id, "experiments", experiment_id]) => {
+            get_dataset_experiment(&storage.pool, request.headers(), dataset_id, experiment_id)
+                .await
         }
         (Method::POST, [id, "experiments"]) => {
             create_experiment(State(original), &storage.pool, request, id).await
@@ -782,6 +786,33 @@ async fn create_experiment(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error creating experiment"}),
             &headers,
+        ),
+    }
+}
+async fn get_dataset_experiment(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    dataset_id: &str,
+    experiment_id: &str,
+) -> Response {
+    match sqlx::query_scalar::<_, Value>(
+        "SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1 AND \"datasetId\"=$2",
+    )
+    .bind(experiment_id)
+    .bind(dataset_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(experiment)) => native_json(StatusCode::OK, experiment, headers),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Experiment not found: {experiment_id}")}),
+            headers,
+        ),
+        Err(_) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error getting experiment"}),
+            headers,
         ),
     }
 }
