@@ -42,6 +42,9 @@ reset() {
                 DELETE FROM factory_rule_ingress WHERE id::text LIKE 'e3190002-%';"
     fi
     sql -c "DELETE FROM factory_intake_decisions WHERE id::text LIKE 'e317000%';"
+    if [[ $(sql -c "SELECT to_regclass('public.work_items') IS NOT NULL") == t ]]; then
+        sql -c "DELETE FROM work_items WHERE id = 'e3110000-0000-4000-8000-000000000001';"
+    fi
     sql -f "$source_dir/factory-intake-order-fixtures.sql"
 }
 prepare() {
@@ -214,4 +217,39 @@ for case in linear-author linear-state linear-key linear-repository linear-assig
         --arg case "$case" "$cases/$case.body" >/dev/null
 done
 jq -e '.error == "invalid_intake_route"' "$cases/linear-invalid-filter.body" >/dev/null
+
+legacy_recording=$proof/legacy-sample
+legacy_inputs=$proof/legacy-inputs.jsonl
+legacy_bootstrap_inputs=$proof/legacy-bootstrap-inputs.jsonl
+mkdir -p -- "$legacy_recording/bootstrap" "$legacy_recording/actual"
+prepare
+sql -c "DELETE FROM factory_intake_decisions WHERE id::text LIKE 'e317000%';
+        DELETE FROM factory_work_item_sources;
+        DELETE FROM factory_board_items;
+        DELETE FROM factory_work_items;"
+jq -cn '{name:"legacy-schema-bootstrap",method:"GET",path:"/health"}' > "$legacy_bootstrap_inputs"
+MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run "$recorder" app record "$legacy_recording/bootstrap" \
+    --name factory-intake-legacy-bootstrap --http --no-traps --inputs "$legacy_bootstrap_inputs" \
+    --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+sql <<'SQL'
+INSERT INTO work_items (id, org_id, factory_project_id, board, external_source, source_key, title,
+    stages, stage_history, sessions, metadata, revision, created_by, created_at, updated_at)
+VALUES ('e3110000-0000-4000-8000-000000000001','local','e3100000-0000-4000-8000-000000000001',
+    'work','{"integrationId":"github","type":"issue","externalId":"legacy-issue","url":"https://github.com/acme/repo/issues/32"}',
+    'github:issue:legacy-issue','Pending legacy issue','["landing"]','[]','{}',
+    '{"labels":[{"name":"triage"}],"author":"casey","state":"open","number":32}',1,'local',
+    '2026-01-01','2026-01-01');
+SQL
+jq -cn '{name:"legacy-sourced-card",method:"POST",path:"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake/dry-run",body:"{}"}' > "$legacy_inputs"
+MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run "$recorder" app record "$legacy_recording/actual" \
+    --name factory-intake-legacy-sample --http --no-traps --inputs "$legacy_inputs" \
+    --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    "$recorder" app replay "$legacy_recording/actual" \
+    --build "$native" --json > "$legacy_recording/native.json"
+jq -e '.total == 1 and .passed == 1 and .fallback.names == []' "$legacy_recording/native.json" >/dev/null
+jq -e '.sampled == 1 and (.items|length) == 1 and .items[0].key == "legacy-issue"
+    and .items[0].kind == "card" and .items[0].title == "Pending legacy issue"
+    and .items[0].url == "https://github.com/acme/repo/issues/32"'
+    "$legacy_recording/actual/rust/app-cases/http/legacy-sourced-card.body" >/dev/null
+printf 'PASS native-only split adapter merges the pending legacy source card\n'
 printf 'PASS candidate cap, tie breaking, filed and closed-issue facts, and draft trace invariants\n'

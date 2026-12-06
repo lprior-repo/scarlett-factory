@@ -12,7 +12,6 @@ use sqlx::{PgPool, Postgres, Transaction};
 use super::factory_audit_write;
 use super::factory_boards::current_rule_group;
 use super::factory_intake_bootstrap::ensure;
-use super::factory_intake_order_routes::split_pending;
 use super::factory_intake_order_store::{
     arrival_kinds, forget_derived_order, lock_order, uses_intake_order,
 };
@@ -26,10 +25,7 @@ use super::factory_intake_rules::{
 use super::factory_js_text::parse_expected_revision;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{
-    Original, ProjectReads, add_cors, local_mutation_request, native_json, original,
-    plain_loopback_request,
-};
+use super::{Original, ProjectReads, add_cors, native_json, original};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -40,15 +36,16 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    let method = request.method();
-    if !(method == Method::GET && plain_loopback_request(&request)
-        || matches!(*method, Method::PATCH | Method::DELETE)
-            && can_write(&original, &storage, &request))
-    {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, id))) = path else {
-        return original::proxy(State(original), request).await;
+        // intake-routes.js:57-77 returns Project not found for an invalid project path.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
     };
     let pool = &storage.pool;
     match project_exists(pool, LOCAL, &project).await {
@@ -64,11 +61,6 @@ pub(super) async fn handle(
     }
     if !is_uuid(&id) {
         return Refusal::missing().response(request.headers());
-    }
-    match split_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return original::proxy(State(original), request).await,
-        Err(error) => return internal(error, request.headers()),
     }
     if request.method() == Method::DELETE {
         return delete(pool, &project, &id, request).await;
@@ -101,11 +93,16 @@ pub(super) async fn create(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !can_write(&original, &storage, &request) {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        // intake-routes.js:57-77 returns Project not found for an invalid project path.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
     };
     let pool = &storage.pool;
     match project_exists(pool, LOCAL, &project).await {
@@ -117,11 +114,6 @@ pub(super) async fn create(
                 request.headers(),
             );
         }
-        Err(error) => return internal(error, request.headers()),
-    }
-    match split_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return original::proxy(State(original), request).await,
         Err(error) => return internal(error, request.headers()),
     }
     let (parts, body) = request.into_parts();
@@ -139,12 +131,6 @@ pub(super) async fn create(
         Ok(Err(refused)) => refused.response(headers),
         Err(error) => internal(error, headers),
     }
-}
-
-fn can_write(original: &Original, storage: &ProjectReads, request: &Request) -> bool {
-    storage.native_features
-        && matches!(original, Original::Disabled)
-        && local_mutation_request(request)
 }
 
 pub(super) async fn read_body(body: Body) -> Result<Value, Refusal> {

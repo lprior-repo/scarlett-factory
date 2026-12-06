@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -26,7 +26,7 @@ use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{Original, ProjectReads, native_json, original};
 
 pub(super) const LOCAL: &str = "local";
 type Reply = (StatusCode, Value);
@@ -55,21 +55,23 @@ pub(super) async fn handle(
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    // The registry and rule reads can initialize storage. In comparison mode leave the whole
-    // operation to the original, which also owns successful filing and dispatcher wakeups.
-    if request.method() != Method::POST
-        || !matches!(original, Original::Disabled)
-        || !storage.native_features
-        || !local_mutation_request(&request)
-    {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, decision))) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
     };
     match check(&storage.pool, &project, &decision, &wake, request.headers()).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
-        Ok(None) => original::proxy(State(original), request).await,
+        Ok(None) => native_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error":"intake_not_routed","message":"No board's intake rules match it."}),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native Route Again failed: {error}");
             native_json(

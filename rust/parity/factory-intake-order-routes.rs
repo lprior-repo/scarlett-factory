@@ -29,9 +29,7 @@ use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
-use super::{
-    Original, ProjectReads, local_mutation_request, native_json, original, plain_loopback_request,
-};
+use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -57,14 +55,14 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if matches!(&original, Original::Comparison(_)) {
+        return original::proxy(State(original), request).await;
+    }
     if request.method() == Method::PUT {
         return update(original, storage, path, request).await;
     }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
     match get(&storage.pool, LOCAL, &project).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
@@ -96,17 +94,16 @@ pub(super) async fn reroute(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if matches!(&original, Original::Comparison(_)) {
+        return original::proxy(State(original), request).await;
+    }
     let operation = match *request.method() {
-        Method::GET if plain_loopback_request(&request) => Reroute::Preview,
-        Method::POST
-            if matches!(original, Original::Disabled) && local_mutation_request(&request) =>
-        {
-            Reroute::Apply
-        }
-        _ => return original::proxy(State(original), request).await,
+        Method::GET => Reroute::Preview,
+        Method::POST => Reroute::Apply,
+        _ => return native_json(StatusCode::NOT_FOUND, not_found(), request.headers()),
     };
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
     match reroute_inner(&storage.pool, &project, operation, &feed, request.headers()).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
@@ -198,14 +195,11 @@ async fn update(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !storage.native_features
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
     let pool = &storage.pool;
     match project_exists(pool, LOCAL, &project).await {

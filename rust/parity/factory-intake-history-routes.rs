@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
 
@@ -13,7 +13,7 @@ use super::factory_decision_query::date_millis;
 use super::factory_intake_history as history;
 use super::factory_js_text::is_whitespace;
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, native_json, original, plain_loopback_request};
+use super::{Original, ProjectReads, native_json, original};
 
 pub(super) async fn read(
     State(original): State<Original>,
@@ -21,11 +21,16 @@ pub(super) async fn read(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        // intake-routes.js:57-77 returns Project not found for an invalid project path.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Project not found"}),
+            request.headers(),
+        );
     };
     let org = "local";
     let headers = request.headers();

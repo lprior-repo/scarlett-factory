@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Extension, Path, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{SubsecRound, TimeDelta, Utc};
 use serde::Serialize;
@@ -17,14 +17,14 @@ use super::factory_intake_order_compare::{
     ArrivalBoard, ArrivalRule, ArrivalTarget, allows_arrival, landing_phase, order_for,
     placement_takes, places_new,
 };
-use super::factory_intake_order_routes::{OrderError, routes, split_pending};
+use super::factory_intake_order_routes::{OrderError, routes};
 use super::factory_intake_order_store::{forced_evaluator, read_order};
 use super::factory_intake_registry::{RegisteredBoard, registry_snapshot};
 use super::factory_intake_route_edit::{Refusal, read_body};
 use super::factory_intake_route_edit_input::{Draft, DraftBoard, parse_draft};
 use super::factory_intake_rules::{DEFAULT_ROUTE_EVENTS, project_not_found_body, target_problem};
 use super::factory_sandbox_env_read::project_exists;
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 
@@ -34,15 +34,16 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST
-        || !matches!(original, Original::Disabled)
-        || !storage.native_features
-        || !local_mutation_request(&request)
-    {
+    if matches!(&original, Original::Comparison(_)) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        // intake-routes.js:57-77 returns Project not found for an invalid project path.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            project_not_found_body(),
+            request.headers(),
+        );
     };
     let pool = &storage.pool;
     match project_exists(pool, LOCAL, &project).await {
@@ -54,11 +55,6 @@ pub(super) async fn handle(
                 request.headers(),
             );
         }
-        Err(error) => return internal(error, request.headers()),
-    }
-    match split_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return original::proxy(State(original), request).await,
         Err(error) => return internal(error, request.headers()),
     }
     let (parts, body) = request.into_parts();
