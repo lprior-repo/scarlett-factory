@@ -8,7 +8,10 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use axum::{Router, routing::any};
+use axum::{
+    Router,
+    routing::{any, post},
+};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -777,6 +780,8 @@ pub fn router(
             "/web/config/providers",
             any(factory_model_catalog::provider_inventory),
         )
+        .route("/web/github/webhook", post(factory_webhooks::github))
+        .route("/web/gitlab/webhook", post(factory_webhooks::gitlab))
         .route("/web/gitlab/status", any(gitlab::handle))
         .route("/web/gitlab/projects", any(gitlab::handle_projects))
         .route(

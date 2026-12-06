@@ -262,6 +262,8 @@ mod factory_status_voice;
 mod factory_tenant_model_fallback;
 #[path = "factory-web-not-found.rs"]
 mod factory_web_not_found;
+#[path = "factory-webhooks.rs"]
+mod factory_webhooks;
 #[path = "factory-work-item-create-route.rs"]
 mod factory_work_item_create_route;
 #[path = "factory-work-item-create-source.rs"]
