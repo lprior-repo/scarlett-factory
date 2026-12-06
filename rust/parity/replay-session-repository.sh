@@ -38,10 +38,10 @@ record_profile() {
     local profile=$1 source_control=$2
     local recording=$replay/$profile input=$replay/$profile.jsonl
     local expected=$replay/$profile.tsv name project_id card_id status body query cases=0
-    local original_env=(env -u GITHUB_ACCESS_TOKEN -u GITLAB_ACCESS_TOKEN)
+    local original_env=(env -u GITHUB_ACCESS_TOKEN -u GITLAB_ACCESS_TOKEN HOST=127.0.0.1 MASTRA_TELEMETRY_DISABLED=1 npm_config_update_notifier=false)
     case $source_control in
         github) original_env+=(GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token) ;;
-        gitlab) original_env+=(GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token GITLAB_BASE_URL="$gitlab_url") ;;
+        gitlab) original_env+=(GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token GITLAB_BASE_URL="$gitlab_url") ;;
     esac
     : >"$input"
     : >"$expected"
@@ -56,7 +56,7 @@ record_profile() {
     mkdir "$recording"
     printf 'Session repository replay (%s): %s\n' "$profile" "$recording"
     "$recorder" app record "$recording" --name "session-repository-$profile" --http --no-traps \
-        --inputs "$input" --ready 'GET /health' --ready-timeout 30 -- \
+        --inputs "$input" --ready 'GET /health' --ready-timeout 30 --port 4127 -- \
         "${original_env[@]}" npm --prefix "$lab" run dev
     local http=$recording/rust/app-cases/http
     while IFS=$'\t' read -r name status body; do
@@ -87,8 +87,8 @@ record_profile() {
 
 project_404='{"error":"Project not found"}'
 card_404='{"error":"Work item not found"}'
-record_profile no-integrations '' <<CASES
-card-without-source-control	$project	${card}01	503	{"error":"factory_session_repository_unavailable"}
+record_profile no-provider-tokens '' <<CASES
+github-card-without-provider-token	$project	${card}01	200	{"status":"resolved","projectRepositoryId":"e1300000-0000-4000-8000-000000000001","slug":"parity/alpha"}
 CASES
 record_profile github github <<CASES
 missing-project	00000000-0000-4000-8000-000000000001	${card}01	404	$project_404

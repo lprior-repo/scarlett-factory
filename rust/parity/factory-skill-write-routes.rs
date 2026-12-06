@@ -2,14 +2,12 @@
 
 use axum::Extension;
 use axum::body::{Body, to_bytes};
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_attention_receipts::project_exists;
 use super::factory_audit_write;
@@ -21,7 +19,7 @@ use super::factory_skill_overrides_read::{
 use super::factory_skill_overrides_write::{self as storage, Scope, Write};
 use super::factory_skill_write_validation::{self as validation, ValidationError};
 use super::factory_skill_yaml::decode;
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -46,14 +44,10 @@ enum Error {
 }
 
 pub(super) async fn collection(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !native_request(&original, &request) {
-        return original::proxy(State(original), request).await;
-    }
     // skills.js:266-267 maps an invalid creation path to this 404.
     let Ok(Path(project)) = path else {
         return native_json(
@@ -68,16 +62,10 @@ pub(super) async fn collection(
 }
 
 pub(super) async fn named(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<NamedPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !matches!(*request.method(), Method::PUT | Method::DELETE)
-        || !native_request(&original, &request)
-    {
-        return original::proxy(State(original), request).await;
-    }
     // skills.js:178-185 maps invalid override paths to this 404.
     let Ok(Path(path)) = path else {
         return native_json(
@@ -90,10 +78,6 @@ pub(super) async fn named(
     let save = (parts.method == Method::PUT).then_some(body);
     let result = edit(&storage.pool, &path, save, &parts.headers).await;
     finish(result, &parts.headers)
-}
-
-fn native_request(original: &Original, request: &Request) -> bool {
-    matches!(original, Original::Disabled) && local_mutation_request(request)
 }
 
 async fn create(

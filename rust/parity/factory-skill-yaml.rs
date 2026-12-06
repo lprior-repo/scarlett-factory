@@ -1,5 +1,5 @@
-//! YAML subset for the native Factory catalog. Refuse syntax whose diagnostics or
-//! tag/alias behavior differ from the original parser rather than inventing them.
+//! YAML decoding for Factory skills, matching @mastra/core's validateSkillContent
+//! path through yaml.parse (`workspace-skills-38OY32_b.js:1488-1534,1737-1750`).
 
 use saphyr::{Scalar, Yaml, YamlLoader};
 use saphyr_parser::{Event, Parser, Span, SpannedEventReceiver};
@@ -15,11 +15,10 @@ struct Document<'a> {
 }
 
 impl Document<'_> {
-    fn child(&mut self, scalar: bool) {
+    fn child(&mut self, _scalar: bool) {
         if let Some(Some(key)) = self.collections.last_mut() {
             if *key {
                 self.keys += 1;
-                self.unsupported |= !scalar;
             }
             *key = !*key;
         }
@@ -32,14 +31,11 @@ impl<'a> SpannedEventReceiver<'a> for Document<'a> {
             return;
         }
         match &event {
-            Event::Alias(_) => self.unsupported = true,
-            Event::Scalar(_, _, anchor, tag) => {
-                self.child(true);
-                self.unsupported |= *anchor != 0 || tag.is_some();
-            }
-            Event::MappingStart(anchor, tag) | Event::SequenceStart(anchor, tag) => {
+            Event::Alias(_) => self.child(true),
+            Event::Scalar(..) => self.child(true),
+            Event::MappingStart(..) | Event::SequenceStart(..) => {
                 self.child(false);
-                self.unsupported |= *anchor != 0 || tag.is_some() || self.collections.len() == 128;
+                self.unsupported |= self.collections.len() == 128;
                 self.collections.push(match event {
                     Event::MappingStart(..) => Some(true),
                     _ => None,
@@ -94,13 +90,41 @@ fn convert(node: &Yaml<'_>, keys: &mut usize) -> Option<Value> {
             *keys -= entries.len();
             let mut map = Map::with_capacity(entries.len());
             for (key, value) in entries {
-                let Yaml::Value(Scalar::String(key)) = key else {
-                    return None;
-                };
-                map.insert(key.to_string(), convert(value, keys)?);
+                map.insert(key_string(key)?, convert(value, keys)?);
             }
             Value::Object(map)
         }
+        Yaml::Tagged(_, node) => return convert(node, keys),
+        _ => return None,
+    })
+}
+
+fn key_string(node: &Yaml<'_>) -> Option<String> {
+    Some(match node {
+        Yaml::Value(Scalar::Null) => "null".into(),
+        Yaml::Value(Scalar::Boolean(value)) => value.to_string(),
+        Yaml::Value(Scalar::Integer(value)) => value.to_string(),
+        Yaml::Value(Scalar::FloatingPoint(value)) => {
+            ryu_js::Buffer::new().format(value.0).to_owned()
+        }
+        Yaml::Value(Scalar::String(value)) => value.to_string(),
+        Yaml::Tagged(_, node) => return key_string(node),
+        Yaml::Sequence(items) => format!(
+            "[ {} ]",
+            items
+                .iter()
+                .map(key_string)
+                .collect::<Option<Vec<_>>>()?
+                .join(", ")
+        ),
+        Yaml::Mapping(entries) => format!(
+            "{{ {} }}",
+            entries
+                .iter()
+                .map(|(key, value)| Some(format!("{}: {}", key_string(key)?, key_string(value)?)))
+                .collect::<Option<Vec<_>>>()?
+                .join(", ")
+        ),
         _ => return None,
     })
 }
@@ -123,8 +147,21 @@ mod tests {
     }
 
     #[test]
-    fn does_not_silently_accept_duplicate_keys_or_expand_aliases() {
+    fn matches_yaml_aliases_and_explicit_scalar_tags() {
+        assert_eq!(
+            decode("name: &a skill\ndescription: *a"),
+            Some(json!({"name":"skill","description":"skill"}))
+        );
+        assert_eq!(decode("name: !!str 123"), Some(json!({"name":"123"})));
+        assert_eq!(decode("name: !custom value"), Some(json!({"name":"value"})));
+        assert_eq!(
+            decode("? [one, two]\n: value"),
+            Some(json!({"[ one, two ]":"value"}))
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_keys() {
         assert_eq!(decode("metadata: {owner: Alice, owner: Bob}"), None);
-        assert_eq!(decode("name: &a skill\ndescription: *a"), None);
     }
 }

@@ -1,16 +1,15 @@
 //! Native storage projection for the read-only Factory project sessions collection.
 
-use super::{Original, ProjectReads, local_auth_host, native_json, native_raw_json, original};
+use super::{Original, ProjectReads, native_json, native_raw_json};
 use axum::{
     Extension,
     extract::{Path, Request, State},
-    http::{Method, StatusCode, header},
+    http::StatusCode,
     response::Response,
 };
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use sqlx::PgPool;
-use std::net::Ipv4Addr;
 
 const PROJECT: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
@@ -61,7 +60,6 @@ struct Follow {
 enum Read {
     Found(String),
     ProjectNotFound,
-    Delegate,
 }
 
 async fn project_sessions(
@@ -141,24 +139,6 @@ async fn project_sessions(
 fn datetime(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
-fn local_origin(request: &Request) -> bool {
-    request.headers().get(header::ORIGIN).is_none_or(|value| {
-        value
-            .to_str()
-            .ok()
-            .and_then(|origin| reqwest::Url::parse(origin).ok())
-            .is_some_and(|origin| {
-                origin.host_str().is_some_and(|host| {
-                    host.eq_ignore_ascii_case("localhost")
-                        || host.to_ascii_lowercase().ends_with(".localhost")
-                        || host == "[::1]"
-                        || host
-                            .parse::<Ipv4Addr>()
-                            .is_ok_and(|address| address.is_loopback())
-                })
-            })
-    })
-}
 
 enum Detail {
     Found(String),
@@ -228,21 +208,11 @@ async fn session_detail(
     Ok(Detail::Found(serde_json::to_string(&body)?))
 }
 pub(super) async fn user_session_handle(
-    State(original_state): State<Original>,
+    State(_original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, axum::extract::rejection::PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !local_auth_host(&request) {
-        return original::proxy(State(original_state), request).await;
-    }
-    if !local_origin(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","reason":"auth_required"}),
-            request.headers(),
-        );
-    }
     let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
     else {
         return native_raw_json(
@@ -260,26 +230,20 @@ pub(super) async fn user_session_handle(
         ),
         Err(error) => {
             eprintln!("Native user session lookup failed: {error}");
-            native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Internal Server Error"}), request.headers())
-        }
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                request.headers(),
+            )
         }
     }
+}
 pub(super) async fn handle(
-    State(original_state): State<Original>,
+    State(_original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, axum::extract::rejection::PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !local_auth_host(&request) {
-        return original::proxy(State(original_state), request).await;
-    }
-    if !local_origin(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","reason":"auth_required"}),
-            request.headers(),
-        );
-    }
     let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
         // source-control-sessions.js:277-278 returns 404 when the project cannot resolve.
         return native_raw_json(
@@ -297,7 +261,11 @@ pub(super) async fn handle(
         ),
         Err(error) => {
             eprintln!("Native project sessions fallback: {error}");
-            native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Internal Server Error"}), request.headers())
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                request.headers(),
+            )
         }
     }
 }

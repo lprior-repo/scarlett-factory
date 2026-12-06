@@ -4,17 +4,15 @@ use std::borrow::Cow;
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::extract::{Path, Request};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::original::{self, Original};
-
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
-use super::{ProjectReads, native_json, plain_loopback_request};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const PROJECT_EXISTS: &str =
@@ -68,6 +66,13 @@ const LINKS: &str = "\
             AND ri.org_id = $1 AND ri.integration_id = c.integration_id)
     WHERE c.factory_project_id = $2
         AND (c.integration_id = 'github' OR c.integration_id = ANY($3::text[]))";
+// Legacy work-item sources are carried from work_items by split-migration.js:63-124.
+const LEGACY_CARD: &str = "\
+    SELECT metadata::jsonb AS metadata,
+           external_source::jsonb ->> 'url' AS source_url,
+           external_source::jsonb ->> 'integrationId' AS integration_id,
+           external_source::jsonb ->> 'type' AS source_type
+    FROM work_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid";
 
 #[derive(Default, sqlx::FromRow)]
 struct Card {
@@ -96,12 +101,17 @@ struct Link {
     position: i64,
     created_ms: i64,
 }
+#[derive(sqlx::FromRow)]
+struct LegacyCard {
+    metadata: Option<Value>,
+    source_url: Option<String>,
+    integration_id: Option<String>,
+    source_type: Option<String>,
+}
 
 enum Read {
     Native(StatusCode, Value),
-    Delegate,
 }
-
 impl Read {
     fn error(status: StatusCode, message: &str) -> Self {
         Self::Native(status, json!({"error": message}))
@@ -109,18 +119,10 @@ impl Read {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET
-        || !plain_loopback_request(&request)
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-            && !matches!(original, Original::Disabled)
-    {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path((project, card))) = path else {
         // work-items.js:240-244 returns invalid work-item addresses as 404.
         return native_json(
@@ -131,7 +133,6 @@ pub(super) async fn handle(
     };
     match read(&storage.pool, &project, &card, storage.integrations).await {
         Ok(Read::Native(status, value)) => native_json(status, value, request.headers()),
-        Ok(Read::Delegate) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native session repository lookup failed: {error}");
             native_json(
@@ -166,28 +167,30 @@ async fn read(
     if !is_uuid(card) {
         return Ok(card_not_found());
     }
-    let Some(card_row) = sqlx::query_as::<_, Card>(CARD)
+    let stored = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(project)
         .bind(card)
         .fetch_optional(&mut *conn)
-        .await?
-    else {
-        return Ok(if needs_legacy_card(&mut conn, LOCAL, card).await? {
-            Read::Delegate
-        } else {
-            card_not_found()
-        });
+        .await?;
+    let card_row = match stored {
+        Some(row) if row.joined => row,
+        // cards.js:56-57 throws if a split placement has no work item; the route returns 500.
+        Some(_) => {
+            return Ok(Read::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+            ));
+        }
+        // work-items/base.js:1000-1017 lazily projects uncopied legacy cards on a miss.
+        None if needs_legacy_card(&mut conn, LOCAL, card).await? => {
+            let Some(legacy) = load_legacy_card(&mut conn, LOCAL, project, card).await? else {
+                return Ok(card_not_found());
+            };
+            legacy
+        }
+        None => return Ok(card_not_found()),
     };
-    if !card_row.joined {
-        return Ok(Read::Delegate);
-    }
-    if integrations.is_empty() {
-        return Ok(Read::error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "factory_session_repository_unavailable",
-        ));
-    }
     let links = sqlx::query_as::<_, Link>(LINKS)
         .bind(LOCAL)
         .bind(project)
@@ -219,11 +222,59 @@ async fn read(
             Resolution::Resolved(link) => resolved(link),
             Resolution::Unlinked(hint) => unlinked(hint),
             Resolution::Ambiguous => environment(&links, provider),
-            Resolution::Delegate => Read::Delegate,
         },
     )
 }
 
+async fn load_legacy_card(
+    conn: &mut PgConnection,
+    org: &str,
+    project: &str,
+    card: &str,
+) -> Result<Option<Card>, sqlx::Error> {
+    sqlx::query_as::<_, LegacyCard>(LEGACY_CARD)
+        .bind(org)
+        .bind(project)
+        .bind(card)
+        .fetch_optional(&mut *conn)
+        .await
+        .map(|legacy| legacy.map(Card::from_legacy))
+}
+
+impl Card {
+    fn from_legacy(legacy: LegacyCard) -> Self {
+        let repository = legacy
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("repository"))
+            .cloned();
+        let repository_choice = legacy
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("repositoryChoice"))
+            .cloned();
+        let trusted_author = legacy.metadata.as_ref().is_some_and(|metadata| {
+            metadata.get("authorTrusted").and_then(Value::as_bool) == Some(true)
+                || metadata.get("factoryAuthored").and_then(Value::as_bool) == Some(true)
+        });
+        Self {
+            joined: true,
+            repository,
+            repository_choice,
+            source_metadata: legacy.metadata,
+            source_url: legacy.source_url,
+            stored_project: None,
+            board: None,
+            stage: None,
+            primary_pull_request: legacy.source_type.as_deref() == Some("pull-request"),
+            external_author: legacy.integration_id.as_deref() == Some("gitlab")
+                || legacy.integration_id.as_deref() == Some("github")
+                    && legacy.source_type.as_deref() != Some("dependabot-alert"),
+            has_pull_request: false,
+            trusted_author,
+        }
+    }
+}
 pub(super) struct RunRejection {
     pub(super) code: &'static str,
     pub(super) message: String,
@@ -305,7 +356,6 @@ pub(super) async fn run_target(
                 return Ok(RunTarget::BoundRepositoryMissing);
             }
         }
-        Resolution::Delegate => return Ok(RunTarget::Delegate),
         _ => {}
     }
     Ok(RunTarget::Ready(card.stored_project.map(|project| {
@@ -361,7 +411,6 @@ enum Resolution<'a> {
     Resolved(&'a Link),
     Unlinked(String),
     Ambiguous,
-    Delegate,
 }
 
 async fn resolve<'a>(
@@ -370,23 +419,25 @@ async fn resolve<'a>(
     links: &'a [Link],
     integration: &str,
 ) -> Result<Resolution<'a>, sqlx::Error> {
-    let (key, other_key, other_label) = match integration {
-        "github" => ("githubRepositoryId", "gitlabProjectId", "GitLab"),
-        "gitlab" => ("gitlabProjectId", "githubRepositoryId", "GitHub"),
-        _ => return Ok(Resolution::Delegate),
+    let key = match integration {
+        "github" => Some("githubRepositoryId"),
+        "gitlab" => Some("gitlabProjectId"),
+        _ => None,
     };
     let repositories = links.iter().filter(|link| {
         link.integration_id == integration && link.owned_connection && link.slug.is_some()
     });
-    let external = match card.field(key) {
-        None | Some(Value::Null) => None,
-        Some(Value::String(id)) => Some(Cow::Borrowed(id.as_str())),
-        Some(Value::Number(id)) => id
-            .as_f64()
-            .map(|number| Cow::Owned(ryu_js::Buffer::new().format(number).to_owned())),
-        Some(Value::Bool(value)) => Some(Cow::Borrowed(if *value { "true" } else { "false" })),
-        Some(_) => return Ok(Resolution::Delegate),
-    };
+    let external = key
+        .and_then(|key| card.field(key))
+        .and_then(|value| match value {
+            Value::Null => None,
+            Value::String(id) => Some(Cow::Borrowed(id.as_str())),
+            Value::Number(id) => id
+                .as_f64()
+                .map(|number| Cow::Owned(ryu_js::Buffer::new().format(number).to_owned())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "true" } else { "false" })),
+            value => Some(Cow::Owned(js_string(value))),
+        });
     if let Some(external) = external.as_deref() {
         if let Some(link) = pick_link(
             repositories
@@ -397,7 +448,7 @@ async fn resolve<'a>(
         {
             return Ok(Resolution::Resolved(link));
         }
-    } else if card.field(other_key).is_some_and(|value| !value.is_null()) {
+    } else if let Some(other_label) = other_provider_label(card, integration) {
         return Ok(Resolution::Unlinked(format!(
             "This card comes from {other_label}, and no {other_label} repository is linked to this Factory."
         )));
@@ -433,12 +484,9 @@ async fn resolve<'a>(
         .fetch_optional(conn)
         .await?
         .flatten();
-        match mapped {
-            Some(Value::String(slug)) if !slug.is_empty() => {
-                return Ok(match_slug(repositories, &slug, "Mapped repository"));
-            }
-            None | Some(Value::String(_) | Value::Null | Value::Bool(false)) => {}
-            Some(_) => return Ok(Resolution::Delegate),
+        if let Some(mapped) = mapped.filter(js_truthy) {
+            let slug = js_string(&mapped);
+            return Ok(match_slug(repositories, &slug, "Mapped repository"));
         }
     }
     let Some(first) = repositories.clone().next() else {
@@ -450,6 +498,52 @@ async fn resolve<'a>(
         return Ok(pick_link(repositories).resolve());
     }
     Ok(Resolution::Ambiguous)
+}
+// Mirrors the external-provider check in work-items.js:251-265.
+fn other_provider_label(card: &Card, integration: &str) -> Option<&'static str> {
+    [
+        ("github", "githubRepositoryId", "GitHub"),
+        ("gitlab", "gitlabProjectId", "GitLab"),
+    ]
+    .into_iter()
+    .find(|(provider, key, _)| {
+        *provider != integration && card.field(key).is_some_and(|value| !value.is_null())
+    })
+    .map(|(_, _, label)| label)
+}
+
+fn js_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+fn js_string(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.as_f64().map_or_else(
+            || value.to_string(),
+            |number| ryu_js::Buffer::new().format(number).to_owned(),
+        ),
+        Value::String(value) => value.clone(),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| {
+                if value.is_null() {
+                    String::new()
+                } else {
+                    js_string(value)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
+    }
 }
 
 fn match_slug<'a>(
@@ -468,20 +562,22 @@ fn match_slug<'a>(
 enum Pick<'a> {
     Missing,
     Found(&'a Link),
-    Unordered,
+    Unordered(&'a Link),
 }
 
 impl<'a> Pick<'a> {
     fn only(self) -> Option<&'a Link> {
         match self {
             Self::Found(link) => Some(link),
-            _ => None,
+            Self::Missing | Self::Unordered(_) => None,
         }
     }
 
     fn resolve(self) -> Resolution<'a> {
-        self.only()
-            .map_or(Resolution::Delegate, Resolution::Resolved)
+        match self {
+            Self::Missing => Resolution::Ambiguous,
+            Self::Found(link) | Self::Unordered(link) => Resolution::Resolved(link),
+        }
     }
 }
 
@@ -498,9 +594,8 @@ fn pick_link<'a>(mut matches: impl Iterator<Item = &'a Link>) -> Pick<'a> {
         .filter(|link| link.in_environment);
     match (environment.next(), environment.next()) {
         (Some(link), None) => Pick::Found(link),
-        // The original falls back to the first storage row for slug selection,
-        // but the per-connection storage queries do not define that order.
-        _ => Pick::Unordered,
+        // Slug resolution falls back to the first provider-ordered row.
+        _ => Pick::Unordered(first),
     }
 }
 
@@ -512,13 +607,6 @@ fn environment(links: &[Link], integration: &str) -> Read {
     let Some(primary) = candidates.clone().min_by_key(|link| order(link)) else {
         return unlinked("None of the repositories linked to this Factory is in its environment.");
     };
-    if candidates
-        .filter(|link| order(link) == order(primary))
-        .nth(1)
-        .is_some()
-    {
-        return Read::Delegate;
-    }
     resolved(primary)
 }
 
@@ -573,7 +661,7 @@ fn unlinked(hint: impl Into<Value>) -> Read {
 
 #[cfg(test)]
 mod tests {
-    use super::{Card, Link, repository_name_from_url};
+    use super::{Card, LegacyCard, Link, repository_name_from_url};
     use serde_json::json;
 
     #[test]
@@ -634,5 +722,33 @@ mod tests {
         ] {
             assert_eq!(repository_name_from_url(url), expected, "{url}");
         }
+    }
+    #[test]
+    fn legacy_card_source_and_repository_metadata_survive_native_projection() {
+        let card = Card::from_legacy(LegacyCard {
+            metadata: Some(json!({
+                "repository":"acme/alpha",
+                "repositoryChoice":{"slug":"acme/alpha"},
+                "githubRepositoryId":9001,
+                "authorTrusted":true
+            })),
+            source_url: Some("https://github.com/acme/alpha/pull/4".into()),
+            integration_id: Some("github".into()),
+            source_type: Some("pull-request".into()),
+        });
+
+        assert_eq!(card.repository(), Some("acme/alpha"));
+        assert_eq!(
+            card.repository_choice.as_ref(),
+            Some(&json!({"slug":"acme/alpha"}))
+        );
+        assert_eq!(
+            card.source_url.as_deref(),
+            Some("https://github.com/acme/alpha/pull/4")
+        );
+        assert_eq!(card.field("githubRepositoryId"), Some(&json!(9001)));
+        assert!(card.primary_pull_request);
+        assert!(card.external_author);
+        assert!(card.trusted_author);
     }
 }

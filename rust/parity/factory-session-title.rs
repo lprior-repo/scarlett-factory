@@ -2,17 +2,15 @@
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{Method, StatusCode};
+use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgPool};
 
-use crate::original::{self, Original};
-
 use super::factory_js_text::is_whitespace;
 use super::factory_session_title_threads::{Session, newest_namable_thread};
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -140,17 +138,10 @@ fn read_title(bytes: &[u8]) -> Option<String> {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::PUT
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return original::proxy(State(original), request).await;
-    }
     let Ok(Path(id)) = path else {
         // source-control-sessions.js:697-700 returns this missing session as 404.
         return native_json(

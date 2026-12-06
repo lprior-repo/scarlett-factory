@@ -1,20 +1,18 @@
 //! Read the configured skill mount and, for a local project, its persisted overrides.
 
 use axum::Extension;
-use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::extract::Request;
+use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-use crate::original::{self, Original};
 
 use super::factory_attention_receipts::project_exists;
 use super::factory_projects::is_uuid;
 use super::factory_skill_originals::{discover_originals, resolve_local_root};
 use super::factory_skill_overrides_read::{self as overrides, UnsupportedFrontmatter};
 use super::factory_skill_yaml;
-use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
+use super::{ProjectReads, native_json, query_pairs};
 
 const ORG: &str = "local";
 
@@ -31,13 +29,9 @@ enum CatalogError {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Some(query) = query_pairs(&request) else {
         // skills.js:147-154 returns this validation failure as HTTP 400.
         return native_json(
