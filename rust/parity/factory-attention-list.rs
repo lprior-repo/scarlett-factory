@@ -93,7 +93,13 @@ pub(super) async fn handle(
             json!({"error":error}),
             request.headers(),
         ),
-        Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
+        // attention.js:137-152 initializes persisted storage before querying providers.
+        // If the native projection is unavailable, preserve the route's server-error outcome.
+        Ok(Read::StorageUnavailable) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native attention list error: {error}");
             native_json(
@@ -114,7 +120,7 @@ enum Read {
     Found(Vec<u8>),
     NotFound,
     Invalid(&'static str),
-    UseOriginal,
+    StorageUnavailable,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -200,9 +206,8 @@ impl Scope<'_> {
         if !is_uuid(self.project) {
             return Ok(Read::NotFound);
         }
-        if self.project.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            return Ok(Read::UseOriginal);
-        }
+        // UUID casts in project_exists accept either hex case; retain the caller's path
+        // spelling for factory attention keys, as attention.js resolves the supplied id.
         let mut connection = self.pool.acquire().await?;
         if !project_exists(&mut connection, ORG, self.project).await? {
             return Ok(Read::NotFound);
@@ -212,7 +217,7 @@ impl Scope<'_> {
             Err(error) => return Ok(Read::Invalid(error.code())),
         };
         if !storage_ready(&mut connection, ORG, self.project).await? {
-            return Ok(Read::UseOriginal);
+            return Ok(Read::StorageUnavailable);
         }
         drop(connection);
         use item::Kind::{AutomationFailed, AutomationProposed};

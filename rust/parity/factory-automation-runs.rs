@@ -185,11 +185,10 @@ pub(super) async fn handle(
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
         }
         Ok(Prepared::Delegate) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
+            // automation-runs.js:119-124 loads the project item and resolves its board role.
+            // If native storage cannot represent that item/board, fail as the server does for
+            // an unavailable route dependency rather than returning native_route_unavailable.
+            return internal("native automation ingress projection unavailable", &parts.headers);
         }
         Err(failure) => return internal(failure, &parts.headers),
     };

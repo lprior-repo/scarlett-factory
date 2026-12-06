@@ -107,7 +107,15 @@ pub(super) async fn handle(
             };
             (StatusCode::CONFLICT, json!({"error": code}))
         }
-        Ok(Err(Refusal::NeedsMigration)) => return original::proxy(State(original), request).await,
+        // work-items/decision-actions.js: approval and dismissal settle persisted proposals;
+        // an unavailable native projection is an internal storage failure, not a retry target.
+        Ok(Err(Refusal::NeedsMigration)) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                request.headers(),
+            );
+        }
         Ok(Ok((decision, body))) => {
             if let Some(event) = action.audit_action() {
                 record_consent(&storage.pool, &path.id, &decision, event, request.headers()).await;

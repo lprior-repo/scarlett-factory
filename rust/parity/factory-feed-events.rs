@@ -139,7 +139,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        // feed-events.js:27-33 rejects an invalid project identifier or missing project.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Project not found"}),
+            request.headers(),
+        );
     };
     let headers = request.headers();
     let not_found = || {

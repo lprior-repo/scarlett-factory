@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 
 use axum::Extension;
-use axum::extract::{Path, Request, State as AppState, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -13,7 +13,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
-use crate::original::{self, Original};
 
 use super::factory_intake_rules::project_not_found_body;
 use super::factory_metrics_storage::split_migration_pending_on;
@@ -59,22 +58,44 @@ pub(super) struct ReceiptPath {
 }
 
 pub(super) async fn handle(
-    AppState(original): AppState<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<ReceiptPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST || !local_mutation_request(&request) {
-        return original::proxy(AppState(original), request).await;
+    if request.method() != Method::POST {
+        // `attentionRead`, `attentionArchive`, and `attentionRestore` are POST contracts
+        // (routes/contracts.js:1711); unsupported methods must not be sent to a proxy.
+        return native_json(
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error":"Method not allowed"}),
+            request.headers(),
+        );
+    }
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::FORBIDDEN,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     let Ok(Path(path)) = path else {
-        return original::proxy(AppState(original), request).await;
+        return native_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error":"invalid_attention_item"}),
+            request.headers(),
+        );
     };
     let action = match path.action.as_str() {
         "read" => Action::Read,
         "archive" => Action::Archive,
         "restore" => Action::Restore,
-        _ => return original::proxy(AppState(original), request).await,
+        _ => {
+            return native_json(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error":"invalid_attention_item"}),
+                request.headers(),
+            );
+        }
     };
     let target = Target {
         org_id: "local",
@@ -86,9 +107,18 @@ pub(super) async fn handle(
     };
     match receipt(&storage.pool, target, action).await {
         Ok(Some(reply)) => native_json(reply.status, reply.body, request.headers()),
-        Ok(None) => original::proxy(AppState(original), request).await,
+        // attention.js:77-91: this native runtime has no parked sessions, so the live
+        // provider's item is stale; an unavailable persistence schema is a server failure.
+        Ok(None) if path.kind == AGENT_WAITING => {
+            let reply = not_current();
+            native_json(reply.status, reply.body, request.headers())
+        }
+        Ok(None) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            request.headers(),
+        ),
         Err(error) => {
-            // An ambiguous commit result cannot be retried through the original.
             eprintln!("Native attention receipt error: {error}");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,

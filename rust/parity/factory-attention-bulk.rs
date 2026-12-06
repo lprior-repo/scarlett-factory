@@ -93,7 +93,13 @@ pub(super) async fn handle(
             json!({"error":"invalid_cursor"}),
             request.headers(),
         ),
-        Ok(BulkReply::UseOriginal) => original::proxy(State(original), request).await,
+        // attention.js:177-196 runs ensureReady before marking receipts; missing native
+        // receipt storage is an internal storage failure, never a replayable mutation.
+        Ok(BulkReply::StorageUnavailable) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Internal Server Error"}),
+            request.headers(),
+        ),
         Err(error) => {
             // A later batch may fail after earlier work committed. Never proxy or retry the request.
             eprintln!("Native attention read-all error: {error}");
@@ -110,7 +116,7 @@ enum BulkReply {
     Marked(Value),
     NotFound,
     InvalidCursor,
-    UseOriginal,
+    StorageUnavailable,
 }
 
 async fn mark_all(
@@ -121,9 +127,6 @@ async fn mark_all(
 ) -> Result<BulkReply, sqlx::Error> {
     if !is_uuid(project) {
         return Ok(BulkReply::NotFound);
-    }
-    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return Ok(BulkReply::UseOriginal);
     }
     let mut conn = pool.acquire().await?;
     if !project_exists(&mut conn, ORG, project).await? {
@@ -137,7 +140,7 @@ async fn mark_all(
     if (!native_only && active(before.as_ref(), AttentionKind::AgentWaiting))
         || !storage_ready(&mut conn, ORG, project).await?
     {
-        return Ok(BulkReply::UseOriginal);
+        return Ok(BulkReply::StorageUnavailable);
     }
     drop(conn);
     let now = now_ms()?;
