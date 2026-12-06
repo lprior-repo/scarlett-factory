@@ -19,6 +19,7 @@ chmod 700 "$lab"
 mkdir -p "$lab/home" "$lab/mastra" "$lab/gate"
 cp "$source_dir/factory-attention-gate-inputs.jsonl" "$lab/gate/factory-request-gate-inputs.jsonl"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
+mkdir -p "$lab/pgsock"
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
     --bind "$lab" "$lab" --bind "$lab/mastra" "$app/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$app" \
