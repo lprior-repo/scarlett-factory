@@ -1,0 +1,17 @@
+{"name":"agents-list","method":"GET","path":"/api/agents"}
+{"name":"agents-list-partial","method":"GET","path":"/api/agents?partial=true"}
+{"name":"agent-detail","method":"GET","path":"/api/agents/code-agent"}
+{"name":"missing-agent","method":"GET","path":"/api/agents/unknown-agent"}
+{"name":"tools-list","method":"GET","path":"/api/tools"}
+{"name":"tool-detail","method":"GET","path":"/api/tools/view"}
+{"name":"missing-tool","method":"GET","path":"/api/tools/unknown-tool"}
+{"name":"agent-tool-detail","method":"GET","path":"/api/agents/code-agent/tools/task_write"}
+{"name":"agent-tool-missing","method":"GET","path":"/api/agents/code-agent/tools/unknown-tool"}
+{"name":"plan-file","method":"GET","path":"/api/agents/code-agent/plans/file?path=.mastracode%2Fplans%2Fexample.md"}
+{"name":"skill-missing","method":"GET","path":"/api/agents/code-agent/skills/unknown-skill"}
+{"name":"voice-speakers","method":"GET","path":"/api/agents/code-agent/voice/speakers"}
+{"name":"voice-speakers-deprecated","method":"GET","path":"/api/agents/code-agent/speakers"}
+{"name":"voice-listener","method":"GET","path":"/api/agents/code-agent/voice/listener"}
+{"name":"agents-foreign-origin","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid"}}
+{"name":"tools-foreign-host","method":"GET","path":"/api/tools","headers":{"Host":"example.invalid"}}
+{"name":"agents-malformed-query","method":"GET","path":"/api/agents?partial=%ZZ"}

@@ -810,10 +810,38 @@ pub fn router(
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     // GET implicitly handles HEAD in Axum; explicitly leave HEAD on the comparison path.
     Router::new()
-        .route("/api/workflows", any(factory_mastra_api_workflows::handle))
         .route(
-            "/api/workflows/{*path}",
-            any(factory_mastra_api_workflows::handle),
+            "/api/.well-known/{agent_id}/agent-card.json",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route("/api/agents", any(factory_mastra_api_agents::list_agents))
+        .route(
+            "/api/agents/{agent_id}",
+            any(factory_mastra_api_agents::get_agent),
+        )
+        .route(
+            "/api/agents/{agent_id}/plans/file",
+            any(factory_mastra_api_agents::get_agent_plan),
+        )
+        .route(
+            "/api/agents/{agent_id}/speakers",
+            any(factory_mastra_api_agents::get_agent_speakers),
+        )
+        .route(
+            "/api/agents/{agent_id}/skills/{skill_name}",
+            any(factory_mastra_api_agents::get_agent_skill),
+        )
+        .route(
+            "/api/agents/{agent_id}/tools/{tool_id}",
+            any(factory_mastra_api_agents::get_agent_tool),
+        )
+        .route(
+            "/api/agents/{agent_id}/voice/listener",
+            any(factory_mastra_api_agents::get_agent_listener),
+        )
+        .route(
+            "/api/agents/{agent_id}/voice/speakers",
+            any(factory_mastra_api_agents::get_agent_speakers),
         )
         .route(
             "/api/auth/capabilities",
@@ -836,14 +864,6 @@ pub fn router(
             "/api/channels/{platform}/installations",
             any(factory_mastra_api_auth::installations),
         )
-        .route(
-            "/api/system/api-schema",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route(
-            "/api/system/packages",
-            any(factory_mastra_api_schedules::handle),
-        )
         .route("/api/mcp/v0/servers", any(factory_mastra_api_mcp::handle))
         .route(
             "/api/mcp/v0/servers/{id}",
@@ -854,8 +874,22 @@ pub fn router(
             any(factory_mastra_api_mcp::handle),
         )
         .route(
-            "/api/.well-known/{agent_id}/agent-card.json",
-            any(factory_mastra_api_mcp::handle),
+            "/api/system/api-schema",
+            any(factory_mastra_api_schedules::handle),
+        )
+        .route(
+            "/api/system/packages",
+            any(factory_mastra_api_schedules::handle),
+        )
+        .route("/api/tools", any(factory_mastra_api_agents::list_tools))
+        .route(
+            "/api/tools/{tool_id}",
+            any(factory_mastra_api_agents::get_tool),
+        )
+        .route("/api/workflows", any(factory_mastra_api_workflows::handle))
+        .route(
+            "/api/workflows/{*path}",
+            any(factory_mastra_api_workflows::handle),
         )
         .route(
             "/api/workspaces",
