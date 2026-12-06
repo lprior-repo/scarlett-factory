@@ -97,10 +97,10 @@ mod factory_intake_board_compile;
 mod factory_intake_board_migrations;
 #[path = "factory-intake-bootstrap.rs"]
 mod factory_intake_bootstrap;
-#[path = "factory-intake-config.rs"]
-mod factory_intake_config;
 #[path = "factory-intake-catalog.rs"]
 mod factory_intake_catalog;
+#[path = "factory-intake-config.rs"]
+mod factory_intake_config;
 #[path = "factory-intake-dry-run.rs"]
 mod factory_intake_dry_run;
 #[path = "factory-intake-dry-sample.rs"]

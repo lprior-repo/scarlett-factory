@@ -558,65 +558,6 @@ async fn metrics_or_original(
     }
 }
 
-async fn intake_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    request: Request,
-) -> Response {
-    let intake_mutation = matches!(
-        (request.method().as_str(), request.uri().path()),
-        ("PUT", "/web/intake/config")
-            | ("PUT", "/web/intake/bindings")
-            | ("DELETE", "/web/intake/bindings")
-    );
-    if intake_mutation && local_auth_host(&request) && !local_mutation_request(&request) {
-        return native_json(
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized"}),
-            request.headers(),
-        );
-    }
-    if intake_mutation && local_mutation_request(&request) {
-        return factory_intake_mutation_route::handle(&storage, request).await;
-    }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let result = if request.uri().path() == "/web/intake/bindings" {
-        factory_intake_bindings::get(&storage.pool, "local")
-            .await
-            .map(|body| body.map(|body| native_raw_json(StatusCode::OK, body, request.headers())))
-    } else {
-        match factory_intake_bindings::schema_ready(&storage.pool).await {
-            Ok(ready) => factory_intake_config::get_config(
-                &storage.pool,
-                "local",
-                storage.integrations,
-                ready,
-            )
-            .await
-            .map(|config| {
-                config.map(|config| {
-                    native_json(
-                        StatusCode::OK,
-                        json!({ "config": config }),
-                        request.headers(),
-                    )
-                })
-            }),
-            Err(error) => Err(error),
-        }
-    };
-    match result {
-        Ok(Some(response)) => response,
-        Ok(None) => original::proxy(State(original), request).await,
-        Err(error) => {
-            eprintln!("Native intake fallback: {error}");
-            original::proxy(State(original), request).await
-        }
-    }
-}
-
 async fn intake_rules_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -908,7 +849,10 @@ pub fn router(
         .route("/web/channel-accounts", any(integration_status_or_original))
         .route("/web/intake/bindings", any(factory_intake_catalog::handle))
         .route("/web/intake/config", any(factory_intake_catalog::handle))
-        .route("/web/intake/label-routes", any(factory_intake_catalog::handle))
+        .route(
+            "/web/intake/label-routes",
+            any(factory_intake_catalog::handle),
+        )
         .route("/web/intake/sources", any(factory_intake_catalog::handle))
         .route("/web/intake/items", any(factory_intake_catalog::handle))
         .route("/web/factory/skills", any(factory_skill_catalog::handle))
