@@ -1,0 +1,15 @@
+{
+  "work_items": [
+    {
+      "id": "card-vb-canceled",
+      "title": "[vb-canceled] Add canceled test widget",
+      "revision": 2,
+      "stages": ["canceled"],
+      "stageHistory": [
+        {"stage": "intake", "enteredAt": "2026-12-01T00:00:00Z", "exitedAt": "2026-12-01T01:00:00Z"},
+        {"stage": "canceled", "enteredAt": "2026-12-01T01:00:00Z"}
+      ]
+    }
+  ],
+  "decisions": []
+}

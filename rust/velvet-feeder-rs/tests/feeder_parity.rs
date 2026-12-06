@@ -47,6 +47,7 @@ fn check(name: &str, ready: &str) -> TestResult {
     let home = scratch_home(name)?;
     write_stub_bd(&home, ready)?;
     let server = factory_fixture::FixtureServer::new();
+    configure_scenario(&server, name)?;
 
     let output = Command::new(env!("CARGO_BIN_EXE_velvet-feeder"))
         .args(["feed", "--once"])
@@ -127,4 +128,51 @@ fn provisions_lanes_and_dispatches_nothing_when_no_bead_is_ready() -> TestResult
 #[test]
 fn claims_and_dispatches_one_ready_bead_to_planning() -> TestResult {
     check("one_ready_bead", READY_BEAD)
+}
+
+/// Applies the recorded scenario input (cards, decisions, retry refusal) for scenarios that
+/// need Factory state beyond the default empty board.
+fn configure_scenario(server: &factory_fixture::FixtureServer, name: &str) -> TestResult {
+    let text = match name {
+        "retry" => include_str!("scenarios/retry.json"),
+        "retry_refused" => include_str!("scenarios/retry_refused.json"),
+        "decision_paging" => include_str!("scenarios/decision_paging.json"),
+        "canceled" => include_str!("scenarios/canceled.json"),
+        "merged_pr" => include_str!("scenarios/merged_pr.json"),
+        _ => return Ok(()),
+    };
+    let config: Value = serde_json::from_str(text)?;
+    for item in config["work_items"].as_array().into_iter().flatten() {
+        server.add_work_item(item.clone());
+    }
+    if let Some(decisions) = config["decisions"].as_array() {
+        server.set_decisions(decisions.clone());
+    }
+    server.set_retry_refusal(config["retry_refusal"].as_bool().unwrap_or(false));
+    Ok(())
+}
+
+#[test]
+fn retries_a_retryable_failed_decision_then_parks_the_bead() -> TestResult {
+    check("retry", "[]")
+}
+
+#[test]
+fn parks_the_bead_when_factory_refuses_the_retry() -> TestResult {
+    check("retry_refused", "[]")
+}
+
+#[test]
+fn pages_through_decisions_before_parking_each_failed_card() -> TestResult {
+    check("decision_paging", "[]")
+}
+
+#[test]
+fn releases_the_bead_claim_when_its_card_was_canceled() -> TestResult {
+    check("canceled", "[]")
+}
+
+#[test]
+fn closes_the_bead_when_its_card_pull_request_merged() -> TestResult {
+    check("merged_pr", "[]")
 }

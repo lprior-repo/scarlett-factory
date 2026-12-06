@@ -30,6 +30,7 @@ struct ServerState {
     intake_routes: Value,
     work_items: Vec<Value>,
     decisions: Vec<Value>,
+    retry_refusal: bool,
 }
 
 impl FixtureServer {
@@ -76,6 +77,7 @@ impl FixtureServer {
             ]),
             work_items: Vec::new(),
             decisions: Vec::new(),
+            retry_refusal: false,
         }));
         let handle = {
             let state = state.clone();
@@ -96,6 +98,18 @@ impl FixtureServer {
 
     pub fn requests(&self) -> Vec<Request> {
         self.state.lock().unwrap().requests.clone()
+    }
+
+    pub fn add_work_item(&self, item: Value) {
+        self.state.lock().unwrap().work_items.push(item);
+    }
+
+    pub fn set_decisions(&self, decisions: Vec<Value>) {
+        self.state.lock().unwrap().decisions = decisions;
+    }
+
+    pub fn set_retry_refusal(&self, refusal: bool) {
+        self.state.lock().unwrap().retry_refusal = refusal;
     }
 }
 
@@ -291,7 +305,16 @@ fn handle_request(request: &Request, state: &mut ServerState) -> (u16, Option<Va
             card["stages"] = json!([stage]);
             (200, Some(json!({})))
         }
-        ("POST", path) if path.ends_with("/retry") => (200, Some(json!({}))),
+        ("POST", path) if path.ends_with("/retry") => {
+            if state.retry_refusal {
+                (
+                    400,
+                    Some(json!({"error": "decision failed and cannot be retried"})),
+                )
+            } else {
+                (200, Some(json!({})))
+            }
+        }
         ("PATCH", path)
             if path.starts_with("/web/factory/projects/") && path.matches('/').count() == 4 =>
         {
