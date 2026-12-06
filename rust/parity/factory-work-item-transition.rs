@@ -75,7 +75,8 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, card))) = path else {
-        return original::proxy(State(original), request).await;
+        // The shipped transition route rejects an invalid project/card path as 404 (board-work-items.js:309-313).
+        return error(StatusCode::NOT_FOUND, "Work item not found", request.headers());
     };
     let pool = &storage.pool;
     let headers = request.headers();

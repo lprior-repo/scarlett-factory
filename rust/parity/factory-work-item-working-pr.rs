@@ -75,7 +75,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, work_item))) = path else {
-        return original::proxy(State(original), request).await;
+        // The shipped working-PR route resolves invalid projects as 404 (work-items.js:271-281).
+        return bad_request(
+            StatusCode::NOT_FOUND,
+            "Project not found",
+            request.headers(),
+        );
     };
     let exists = project_exists(&storage.pool, &project).await;
     match exists {

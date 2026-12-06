@@ -32,7 +32,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        // The shipped delete route rejects an invalid work-item path as 404 (board-work-items.js:435-437).
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Work item not found"}),
+            request.headers(),
+        );
     };
     let headers = request.headers();
     let not_found = || {

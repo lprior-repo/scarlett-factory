@@ -41,7 +41,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        // BoardWorkItemRoutes.#resolve rejects an invalid project path as 404 (board-work-items.js:116-121).
+        return error(
+            StatusCode::NOT_FOUND,
+            "Project not found",
+            request.headers(),
+        );
     };
     match project_exists(&storage.pool, &project).await {
         Ok(true) => {}

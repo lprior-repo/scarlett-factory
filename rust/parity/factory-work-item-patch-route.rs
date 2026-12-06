@@ -37,7 +37,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        // The shipped update route rejects an invalid work-item path as 404 (board-work-items.js:373-379).
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Work item not found"}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let reply = |status, error| native_json(status, json!({"error":error}), &parts.headers);
