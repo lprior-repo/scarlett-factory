@@ -28,3 +28,27 @@
 {"name":"agent-builder-malformed-body-origin","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json","origin":"https://foreign.invalid"},"body":"{"}
 {"name":"agent-builder-invalid-action-id","method":"GET","path":"/api/agent-builder/%20/runs"}
 {"name":"agent-builder-malformed-json-local","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"agent-builder-wrong-method-list","method":"POST","path":"/api/agent-builder","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"agent-builder-delete-run","method":"DELETE","path":"/api/agent-builder/no-such-action/runs/no-such-run"}
+{"name":"agent-builder-put-cancel-run","method":"PUT","path":"/api/agent-builder/no-such-action/runs/no-such-run/cancel","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"agent-builder-get-create-run","method":"GET","path":"/api/agent-builder/no-such-action/create-run"}
+{"name":"agent-builder-get-stream-with-run-id","method":"GET","path":"/api/agent-builder/no-such-action/stream?runId=no-such-run"}
+{"name":"editor-builder-settings-delete","method":"DELETE","path":"/api/editor/builder/settings"}
+{"name":"editor-builder-settings-post-json","method":"POST","path":"/api/editor/builder/settings","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"agent-builder-known-action-unknown-run","method":"GET","path":"/api/agent-builder/merge-template/runs/no-such-run"}
+{"name":"agent-builder-known-action-stream-no-run-id","method":"POST","path":"/api/agent-builder/merge-template/stream","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"agent-builder-stream-unknown-run-id","method":"POST","path":"/api/agent-builder/no-such-action/stream?runId=no-such-run","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"agent-builder-text-plain-malformed-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"text/plain"},"body":"{"}
+{"name":"agent-builder-text-plain-valid-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"text/plain"},"body":"{}"}
+{"name":"agent-builder-form-malformed-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/x-www-form-urlencoded"},"body":"{"}
+{"name":"agent-builder-json-empty-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"}}
+{"name":"agent-builder-json-whitespace-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"   "}
+{"name":"agent-builder-json-null-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"null"}
+{"name":"agent-builder-json-array-body","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"[]"}
+{"name":"agent-builder-json-truncated-object","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"{\"a\":"}
+{"name":"agent-builder-json-trailing-comma","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json"},"body":"{\"a\":1,}"}
+{"name":"agent-builder-json-charset-malformed","method":"POST","path":"/api/agent-builder/no-such-action/create-run","headers":{"content-type":"application/json; charset=utf-8"},"body":"{"}
+{"name":"agent-builder-trailing-slash-unknown-action","method":"GET","path":"/api/agent-builder/no-such-action/"}
+{"name":"agent-builder-empty-action-segment","method":"GET","path":"/api/agent-builder//runs"}
+{"name":"agent-builder-encoded-dot-action","method":"GET","path":"/api/agent-builder/%2e%2e/runs"}
+{"name":"agent-builder-workflow-builder-unknown-run","method":"GET","path":"/api/agent-builder/workflow-builder/runs/no-such-run"}
