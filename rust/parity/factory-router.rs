@@ -57,9 +57,9 @@ async fn projects_or_original(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    // The native slice is restricted to the local single user from Scarlett's auth config.
-    // Delegate requests with other authorities or Origin handling to the original service.
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    // Native reads are restricted to the local single-user auth context.
+    // Other authorities and non-local Origins remain on the original service.
+    if request.method() != Method::GET || !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     match factory_projects::list(&storage.pool, "local", storage.integrations).await {
@@ -83,7 +83,7 @@ async fn project_or_original(
         };
         return patch_project(&storage.pool, &id, request).await;
     }
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if request.method() != Method::GET || !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
@@ -261,7 +261,7 @@ async fn environment_or_original(
 
     let patch = request.method() == Method::PATCH;
     if !(patch && local_mutation_request(&request)
-        || request.method() == Method::GET && plain_loopback_request(&request))
+        || request.method() == Method::GET && native_local_request(&original, &request))
     {
         return original::proxy(State(original), request).await;
     }
@@ -297,7 +297,7 @@ async fn local_build_unavailable_or_original(
     path: Result<Path<BuildProjectPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !plain_loopback_request(&request) {
+    if !native_local_request(&original, &request) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(BuildProjectPath { id })) = path else {
