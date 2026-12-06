@@ -185,7 +185,7 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn pull_request_projections_match_node_oracle() {
+    fn pull_request_projections_match_node_oracle() -> Result<(), Box<dyn std::error::Error>> {
         let records = include_str!("../parity/github_pull_request_projection.jsonl");
         for record in records
             .lines()
@@ -199,13 +199,14 @@ mod tests {
                 );
             } else {
                 assert_eq!(
-                    project_pull_request(&record["input"]).expect("captured pull request is valid"),
+                    project_pull_request(&record["input"])?,
                     record["expected"],
                     "{}",
                     record["case"]
                 );
             }
         }
+        Ok(())
     }
 
     #[test]

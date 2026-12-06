@@ -129,22 +129,16 @@ fn safe_project(project_id: &str) -> Option<String> {
 }
 
 fn safe_labels(labels: &[String]) -> Vec<String> {
-    unique(
-        labels
-            .iter()
-            .map(|label| {
-                let cleaned = label
-                    .trim_matches(crate::js_whitespace)
-                    .replace('"', "")
-                    .replace('\\', "");
-                if cleaned.is_empty() {
-                    None
-                } else {
-                    Some(format!("\"{cleaned}\""))
-                }
-            })
-            .flatten(),
-    )
+    unique(labels.iter().filter_map(|label| {
+        let cleaned = label
+            .trim_matches(crate::js_whitespace)
+            .replace(['"', '\\'], "");
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(format!("\"{cleaned}\""))
+        }
+    }))
 }
 
 fn unique(values: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -197,6 +191,7 @@ fn render(node: &Value) -> String {
         "hardBreak" => "\n".to_owned(),
         "mention" => render_mention(object.get("attrs")),
         "emoji" => attribute_string(object.get("attrs"), "shortName"),
+        "inlineCard" | "blockCard" | "embedCard" => attribute_string(object.get("attrs"), "url"),
         "doc" => render_blocks(children, "\n\n"),
         "blockquote" | "panel" | "listItem" | "expand" | "nestedExpand" => {
             render_blocks(children, "\n")
@@ -424,10 +419,7 @@ mod tests {
             .and_then(Value::as_array)
             .map(|values| parse_strings(values))
             .transpose()?;
-        let exclude = match exclude {
-            Some(values) => values,
-            None => Vec::new(),
-        };
+        let exclude = exclude.map_or_else(Vec::new, |values| values);
         Ok(JiraIntakeScope {
             project_id,
             include,
