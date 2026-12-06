@@ -493,14 +493,11 @@ fn basic_facts(
     );
     facts.insert(
         "item.assignees".into(),
-        Value::Array(assignees(
-            if source.is_some() {
-                provider_metadata
-            } else {
-                Some(metadata)
-            },
-            source.and_then(|source| source.get("integrationId").and_then(Value::as_str)),
-        )),
+        Value::Array(assignees(if source.is_some() {
+            provider_metadata
+        } else {
+            Some(metadata)
+        })),
     );
     facts.insert("item.trusted".into(), Value::Bool(author_trusted(metadata)));
     facts.insert("item.hasPullRequest".into(), Value::Bool(pr.attached));
@@ -969,7 +966,7 @@ fn author_trusted(metadata: &Map<String, Value>) -> bool {
         || metadata.get("factoryAuthored") == Some(&Value::Bool(true))
 }
 
-fn assignees(metadata: Option<&Map<String, Value>>, integration: Option<&str>) -> Vec<Value> {
+fn assignees(metadata: Option<&Map<String, Value>>) -> Vec<Value> {
     let Some(metadata) = metadata else {
         return Vec::new();
     };
@@ -977,15 +974,8 @@ fn assignees(metadata: Option<&Map<String, Value>>, integration: Option<&str>) -
     if !listed.is_empty() {
         return listed.into_iter().map(Value::String).collect();
     }
-    let provider_assignee = match integration {
-        Some("linear") => nonempty_string(metadata.get("linearAssignee")),
-        Some("incidentio") => nonempty_string(metadata.get("incidentioAssignee")),
-        _ => None,
-    };
     nonempty_string(metadata.get("assignee"))
-        .or(provider_assignee)
-        .map(|value| vec![Value::String(value.into())])
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |value| vec![Value::String(value.into())])
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
@@ -1053,7 +1043,7 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn linear_assignee_is_a_rule_fact() {
+    fn provider_specific_assignee_metadata_is_not_a_rule_fact() {
         let card = json!({
             "title": "Linear issue",
             "metadata": {},
@@ -1071,9 +1061,6 @@ mod tests {
 
         let facts = card_rule_facts(&card).expect("valid source-shaped card");
 
-        assert_eq!(
-            facts.get("item.assignees"),
-            Some(&Value::Array(vec![Value::String("Sam".into())]))
-        );
+        assert_eq!(facts.get("item.assignees"), Some(&Value::Array(Vec::new())));
     }
 }

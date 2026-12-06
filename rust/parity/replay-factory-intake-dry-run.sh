@@ -211,11 +211,23 @@ jq -e '.boards[0].rules[1].lost[0].boardKey == "alpha" and .boards[0].lostTo == 
 jq -e '([.items[] | select(.placement.boardKey == "alpha") | .key] | sort)
     == ["closed-open","closed-with-many-stages","closed-with-pr","jira-arrival"]' "$cases/closed-scoped-facts.body" >/dev/null
 jq -e '.evaluator == "route-list" and any(.items[]; .placement.boardKey == "work")' "$proof/forced-route-list/rust/app-cases/http/reversed-order.body" >/dev/null
-for case in linear-author linear-state linear-key linear-repository linear-assignee; do
+for case in linear-author linear-state linear-key linear-repository; do
     jq -e 'any(.items[]; .key | startswith("linear-")) and
         any(.items[]; .key == ("linear-" + $case) and .placement.boardKey == "alpha")' \
         --arg case "$case" "$cases/$case.body" >/dev/null
 done
+jq -e 'any(.items[]; .key == "linear-assignee" and .kind == "not_routed" and .placement == null)' \
+    "$cases/linear-assignee.body" >/dev/null
+# Node `card-facts.js:5-11,47` reads shared assignee fields; `providers/linear.js:5-22` does not alias `linearAssignee`.
+linear_native_recording=$proof/native-linear-assignee
+linear_native_inputs=$proof/linear-assignee-native.jsonl
+mkdir -- "$linear_native_recording"
+prepare
+jq -c 'select(.name == "linear-assignee")' "$proof/inputs.jsonl" > "$linear_native_inputs"
+"$recorder" app record "$linear_native_recording" --name factory-intake-linear-assignee-native \
+    --http --no-traps --inputs "$linear_native_inputs" --ready 'GET /health' --ready-timeout 30 -- "$native"
+jq -e 'any(.items[]; .key == "linear-assignee" and .kind == "not_routed" and .placement == null)' \
+    "$linear_native_recording/rust/app-cases/http/linear-assignee.body" >/dev/null
 jq -e '.error == "invalid_intake_route"' "$cases/linear-invalid-filter.body" >/dev/null
 
 legacy_recording=$proof/legacy-sample
