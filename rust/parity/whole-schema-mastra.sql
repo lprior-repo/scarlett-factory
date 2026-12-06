@@ -982,8 +982,13 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.mastra_workflow_runs ADD CONSTRAINT mastra_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
     END IF;
 END $$;
-ALTER TABLE ONLY public.mastra_workflow_snapshot
-    ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_workflow_snapshot_workflow_name_run_id_key'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_workflow_snapshot ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+    END IF;
+END $$;
 ALTER TABLE ONLY public.mastra_workflow_snapshot REPLICA IDENTITY USING INDEX public_mastra_workflow_snapshot_workflow_name_run_id_key;
 CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_state_base_idx ON public.mastra_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
 CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_step_idx ON public.mastra_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);

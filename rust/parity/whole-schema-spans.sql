@@ -1,5 +1,5 @@
 -- Fresh-database DDL; exact declarations extracted from pinned original bootstrap.
-CREATE FUNCTION public.trigger_set_timestamps() RETURNS trigger
+CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -149,7 +149,7 @@ CREATE INDEX IF NOT EXISTS mastra_ai_spans_traceid_startedat_idx ON public.mastr
 
 --
 
-CREATE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
+CREATE OR REPLACE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
 
 
 --

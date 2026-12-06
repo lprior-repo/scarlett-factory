@@ -983,8 +983,13 @@ DO $$ BEGIN
         ALTER TABLE ONLY public.mastra_workflow_runs ADD CONSTRAINT mastra_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
     END IF;
 END $$;
-ALTER TABLE ONLY public.mastra_workflow_snapshot
-    ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_workflow_snapshot_workflow_name_run_id_key'
+    ) THEN
+        ALTER TABLE ONLY public.mastra_workflow_snapshot ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+    END IF;
+END $$;
 ALTER TABLE ONLY public.mastra_workflow_snapshot REPLICA IDENTITY USING INDEX public_mastra_workflow_snapshot_workflow_name_run_id_key;
 CREATE INDEX mastra_workflow_run_entries_state_base_idx ON public.mastra_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
 CREATE INDEX mastra_workflow_run_entries_step_idx ON public.mastra_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
@@ -1407,32 +1412,77 @@ CREATE TABLE IF NOT EXISTS factory_skill_overrides (
     updated_at timestamp with time zone NOT NULL
 );
 
-ALTER TABLE ONLY factory_open_run_imports
-    ADD CONSTRAINT factory_open_run_imports_pkey PRIMARY KEY (kickoff_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_open_run_imports_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_open_run_imports ADD CONSTRAINT factory_open_run_imports_pkey PRIMARY KEY (kickoff_id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_open_runs
-    ADD CONSTRAINT factory_open_runs_pkey PRIMARY KEY (kickoff_id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_open_runs_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_open_runs ADD CONSTRAINT factory_open_runs_pkey PRIMARY KEY (kickoff_id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_project_repositories
-    ADD CONSTRAINT factory_project_repositories_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_project_repositories_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_project_repositories ADD CONSTRAINT factory_project_repositories_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_project_source_control_connections
-    ADD CONSTRAINT factory_project_source_control_connections_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_project_source_control_connections_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_project_source_control_connections ADD CONSTRAINT factory_project_source_control_connections_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_projects
-    ADD CONSTRAINT factory_projects_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_projects_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_projects ADD CONSTRAINT factory_projects_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_sandbox_env_revisions
-    ADD CONSTRAINT factory_sandbox_env_revisions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_sandbox_env_revisions_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_sandbox_env_revisions ADD CONSTRAINT factory_sandbox_env_revisions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_sandbox_envs
-    ADD CONSTRAINT factory_sandbox_envs_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_sandbox_envs_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_sandbox_envs ADD CONSTRAINT factory_sandbox_envs_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_skill_override_revisions
-    ADD CONSTRAINT factory_skill_override_revisions_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_skill_override_revisions_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_skill_override_revisions ADD CONSTRAINT factory_skill_override_revisions_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
-ALTER TABLE ONLY factory_skill_overrides
-    ADD CONSTRAINT factory_skill_overrides_pkey PRIMARY KEY (id);
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'factory_skill_overrides_pkey'
+    ) THEN
+        ALTER TABLE ONLY factory_skill_overrides ADD CONSTRAINT factory_skill_overrides_pkey PRIMARY KEY (id);
+    END IF;
+END $$;
 
 CREATE INDEX factory_open_runs_thread ON factory_open_runs USING btree (thread_id);
 
