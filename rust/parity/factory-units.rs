@@ -187,8 +187,6 @@ mod factory_mastra_api_vector;
 mod factory_mastra_api_workflows;
 #[path = "factory-mastra-api-workspaces.rs"]
 mod factory_mastra_api_workspaces;
-#[path = "factory-mastra-api-memory.rs"]
-mod factory_mastra_api_memory;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]

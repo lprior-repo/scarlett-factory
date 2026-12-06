@@ -9,10 +9,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
-use axum::{
-    Router,
-    routing::{any, get},
-};
+use axum::{Router, routing::any};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;

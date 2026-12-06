@@ -33,7 +33,12 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
-    let Some(query) = query_pairs(&request) else {
+    let Some(query) = query_pairs(&request).map(|pairs| {
+        pairs
+            .into_iter()
+            .map(|(key, value)| (Cow::Owned(key.into_owned()), Cow::Owned(value.into_owned())))
+            .collect::<Vec<_>>()
+    }) else {
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid query parameters"}),
@@ -45,10 +50,10 @@ pub(super) async fn handle(
     if method == axum::http::Method::GET {
         return handle_get(&storage.pool, &path, &query, request.headers()).await;
     }
-    if !matches!(
-        method,
-        axum::http::Method::POST | axum::http::Method::PATCH | axum::http::Method::DELETE
-    ) {
+    if method != axum::http::Method::POST
+        && method != axum::http::Method::PATCH
+        && method != axum::http::Method::DELETE
+    {
         return native_json(
             StatusCode::METHOD_NOT_ALLOWED,
             json!({"error":"Method not allowed"}),
@@ -80,15 +85,7 @@ pub(super) async fn handle(
             }
         }
     };
-    handle_mutation(
-        &storage.pool,
-        &path,
-        &method,
-        &query,
-        body,
-        &parts.headers,
-    )
-    .await
+    handle_mutation(&storage.pool, &path, &method, &query, body, &parts.headers).await
 }
 
 async fn handle_get(
@@ -516,6 +513,12 @@ async fn handle_mutation(
     if local_path == "/api/memory/observational-memory/buffer-status" {
         return native_json(StatusCode::OK, json!({"record":null}), headers);
     }
+    if local_path.ends_with("/transfer") && value(query, "agentId").is_none() {
+        return session_not_found(headers);
+    }
+    if value(query, "agentId").is_none() {
+        return invalid_agent_id(headers);
+    }
     if local_path == "/api/memory/threads" && *method == axum::http::Method::POST {
         return create_thread(pool, query, &body, headers).await;
     }
@@ -556,7 +559,8 @@ async fn create_thread(
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let Some(resource_id) = json_string(body, "resourceId").or_else(|| value(query, "resourceId")) else {
+    let Some(resource_id) = json_string(body, "resourceId").or_else(|| value(query, "resourceId"))
+    else {
         return invalid_query_field(headers, "resourceId");
     };
     let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
@@ -577,7 +581,11 @@ async fn create_thread(
     .await;
     match result {
         Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
-        Ok(None) => native_json(StatusCode::BAD_REQUEST, json!({"error":"Thread belongs to a different resource"}), headers),
+        Ok(None) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Thread belongs to a different resource"}),
+            headers,
+        ),
         Err(_) => storage_failure(headers),
     }
 }
@@ -588,7 +596,12 @@ fn generated_thread_id() -> String {
     format!("memory-{nanos}")
 }
 
-async fn update_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn update_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let title = json_string(body, "title");
     let metadata = body.get("metadata");
     let result = sqlx::query_scalar::<_, Value>(
@@ -607,7 +620,11 @@ async fn update_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: &a
     }
 }
 
-async fn delete_thread(pool: &PgPool, thread_id: &str, headers: &axum::http::HeaderMap) -> Response {
+async fn delete_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
         sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
@@ -632,7 +649,12 @@ async fn delete_thread(pool: &PgPool, thread_id: &str, headers: &axum::http::Hea
     }
 }
 
-async fn transfer_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn transfer_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let Some(resource_id) = json_string(body, "resourceId") else {
         return invalid_query_field(headers, "resourceId");
     };
@@ -666,7 +688,12 @@ async fn transfer_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: 
     }
 }
 
-async fn clone_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn clone_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
@@ -717,14 +744,22 @@ async fn clone_thread(pool: &PgPool, thread_id: &str, body: &Value, headers: &ax
             json!({"thread":thread,"messageIdMap":message_id_map}),
             headers,
         ),
-        Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":"Source thread not found"}), headers),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Source thread not found"}),
+            headers,
+        ),
         Err(()) => storage_failure(headers),
     }
 }
 
 async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
     let Some(messages) = body.get("messages").and_then(Value::as_array) else {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Messages should be an array"}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Messages should be an array"}),
+            headers,
+        );
     };
     let saved = futures_util::future::try_join_all(messages.iter().map(|message| async move {
         let id = json_string(message, "id").map_or_else(generated_thread_id, str::to_owned);
@@ -765,17 +800,40 @@ async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::Header
     .await;
     match saved {
         Ok(messages) => native_json(StatusCode::OK, json!({"messages":messages}), headers),
-        Err(()) => native_json(StatusCode::BAD_REQUEST, json!({"error":"All messages must have threadId and resourceId fields."}), headers),
+        Err(()) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"All messages must have threadId and resourceId fields."}),
+            headers,
+        ),
     }
 }
 
 async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
     let Some(ids) = body.get("messageIds") else {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"messageIds is required"}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"messageIds is required"}),
+            headers,
+        );
     };
     let ids = ids.as_array().map_or_else(
-        || vec![ids.as_str().map_or_else(|| json_string(ids, "id").map_or_else(String::new, str::to_owned), str::to_owned)],
-        |values| values.iter().map(|id| id.as_str().map_or_else(|| json_string(id, "id").map_or_else(String::new, str::to_owned), str::to_owned)).collect(),
+        || {
+            vec![ids.as_str().map_or_else(
+                || json_string(ids, "id").map_or_else(String::new, str::to_owned),
+                str::to_owned,
+            )]
+        },
+        |values| {
+            values
+                .iter()
+                .map(|id| {
+                    id.as_str().map_or_else(
+                        || json_string(id, "id").map_or_else(String::new, str::to_owned),
+                        str::to_owned,
+                    )
+                })
+                .collect()
+        },
     );
     let count = ids.len();
     match sqlx::query("DELETE FROM mastra_messages WHERE id = ANY($1)")
@@ -792,9 +850,18 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
     }
 }
 
-async fn update_working_memory(pool: &PgPool, thread_id: &str, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+async fn update_working_memory(
+    pool: &PgPool,
+    thread_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
     let Some(working_memory) = json_string(body, "workingMemory") else {
-        return native_json(StatusCode::BAD_REQUEST, json!({"error":"workingMemory is required"}), headers);
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"workingMemory is required"}),
+            headers,
+        );
     };
     let result = sqlx::query(
         r#"INSERT INTO mastra_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
