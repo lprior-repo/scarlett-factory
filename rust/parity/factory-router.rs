@@ -958,6 +958,11 @@ pub fn router(
             "/api/background-tasks/{*background_task_path}",
             any(factory_mastra_api_schedules::handle),
         )
+        .route("/api/schedules", any(factory_mastra_api_schedules::handle))
+        .route(
+            "/api/schedules/{*schedule_path}",
+            any(factory_mastra_api_schedules::handle),
+        )
         .route("/health", any(health_or_original))
         .route("/web/config/features", any(features_or_original))
         .route(

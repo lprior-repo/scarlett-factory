@@ -52,8 +52,15 @@ run_inner() {
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
-      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      table_state=null
+      if [[ ${DUMP_SCHEDULE_TABLES:-no} == yes ]]; then
+        table_state=$(psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -Atc \
+          "SELECT jsonb_build_object('schedules', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM mastra_schedules AS s), '[]'::jsonb), 'triggers', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM mastra_schedule_triggers AS t), '[]'::jsonb))::text")
+      fi
+      jq -nc --arg name "$name" --argjson status "$status" --argjson table_state "$table_state" \
+        --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
+        {name:$name,status:$status,body:((if $body == "" then null else ($body|fromjson) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update") then del(.updatedAt) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
+        + (if $table_state == null then {} else {tables:(if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update") then ($table_state | .schedules |= map(del(.updated_at))) else $table_state end)} end)'
     done <"$input"
   }
   for kind in original native; do
@@ -61,13 +68,23 @@ run_inner() {
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
+    curl -fsS http://127.0.0.1:4127/api/schedules >/dev/null
+    curl -fsS http://127.0.0.1:4127/api/schedules/schedule-fixture/triggers >/dev/null
+    psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -v ON_ERROR_STOP=1 \
+      -f "$ROOT/factory-mastra-api-schedules-fixtures.sql" >/dev/null
+    DUMP_SCHEDULE_TABLES=yes replay "$ROOT/factory-mastra-api-schedules-mutations-inputs.jsonl" \
+      >"$LAB/$kind-mutations.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
     printf 'Native Mastra system HTTP diverged from the shipped original\n' >&2
     return 1
   fi
-  cat "$LAB/original.jsonl"
+  if ! diff -u <(jq -cS . "$LAB/original-mutations.jsonl") <(jq -cS . "$LAB/native-mutations.jsonl"); then
+    printf 'Native Mastra schedules mutations diverged from the shipped original\n' >&2
+    return 1
+  fi
+  cat "$LAB/original.jsonl" "$LAB/original-mutations.jsonl"
 }
 
 if [[ ${1:-} == --inner ]]; then

@@ -1,0 +1,21 @@
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-fixture',
+  '{"type":"workflow","workflowId":"missing-workflow","inputData":{"fixture":true}}'::jsonb,
+  '0 0 * * *', 'UTC', 'active', 4102444800000,
+  1700000000000, 'run-fixture', 1700000000000, 1700000000000,
+  '{"source":"oracle"}'::jsonb,
+  NULL, NULL, NULL, NULL
+);
+
+INSERT INTO "mastra_schedule_triggers" (
+  "id", "schedule_id", "run_id", "scheduled_fire_at", "actual_fire_at",
+  "outcome", "error", "trigger_kind", "parent_trigger_id", "metadata"
+) VALUES (
+  'trigger-fixture', 'schedule-fixture', 'run-fixture',
+  1700000000000, 1700000000100, 'succeeded', NULL, 'manual', NULL,
+  '{"source":"oracle"}'::jsonb
+);

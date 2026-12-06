@@ -1,0 +1,8 @@
+{"name":"schedule-fixture-read","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"schedule-fixture-triggers","method":"GET","path":"/api/schedules/schedule-fixture/triggers"}
+{"name":"schedule-fixture-resume","method":"POST","path":"/api/schedules/schedule-fixture/resume"}
+{"name":"schedule-fixture-update","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"metadata\":{\"source\":\"updated\"}}"}
+{"name":"schedule-fixture-read-after-update","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"schedule-fixture-delete","method":"DELETE","path":"/api/schedules/schedule-fixture"}
+{"name":"schedule-fixture-read-after-delete","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"schedule-fixture-triggers-after-delete","method":"GET","path":"/api/schedules/schedule-fixture/triggers"}

@@ -12,3 +12,16 @@
 {"name":"background-task-resume-missing-data-json","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"background-tasks-filtered-page","method":"GET","path":"/api/background-tasks?status=running&agentId=agent-x&runId=run-x&threadId=thread-x&resourceId=resource-x&toolName=tool-x&toolCallId=call-x&fromDate=2026-01-01T00%3A00%3A00.000Z&toDate=2027-01-01T00%3A00%3A00.000Z&dateFilterBy=completedAt&orderBy=startedAt&orderDirection=desc&page=1&perPage=2"}
 {"name":"background-tasks-zero-page","method":"GET","path":"/api/background-tasks?perPage=0"}
+{"name":"schedules-empty","method":"GET","path":"/api/schedules"}
+{"name":"schedule-unknown","method":"GET","path":"/api/schedules/unknown-schedule"}
+{"name":"schedule-triggers-unknown","method":"GET","path":"/api/schedules/unknown-schedule/triggers"}
+{"name":"schedule-create-missing-body","method":"POST","path":"/api/schedules"}
+{"name":"schedule-create-invalid-timing","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"workflowId\":\"missing-workflow\",\"cron\":\"0 0 * * *\",\"runAt\":4102444800000}"}
+{"name":"schedule-create-unknown-workflow","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"workflowId\":\"missing-workflow\",\"runAt\":4102444800000}"}
+{"name":"schedule-patch-unknown","method":"PATCH","path":"/api/schedules/unknown-schedule","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"paused\"}"}
+{"name":"schedule-delete-unknown","method":"DELETE","path":"/api/schedules/unknown-schedule"}
+{"name":"schedule-pause-unknown","method":"POST","path":"/api/schedules/unknown-schedule/pause"}
+{"name":"schedule-resume-unknown","method":"POST","path":"/api/schedules/unknown-schedule/resume"}
+{"name":"schedule-run-unknown","method":"POST","path":"/api/schedules/unknown-schedule/run"}
+{"name":"schedule-triggers-invalid-query","method":"GET","path":"/api/schedules/unknown-schedule/triggers?limit=-1"}
+{"name":"schedules-foreign-origin","method":"GET","path":"/api/schedules","headers":{"Origin":"https://outside.example"}}
