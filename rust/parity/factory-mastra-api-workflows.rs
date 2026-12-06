@@ -642,6 +642,13 @@ pub(super) async fn handle(
                     }
                 }
             }
+            if request.method() == Method::POST && segments.get(1) == Some(&"start") {
+                return native_json(
+                    StatusCode::OK,
+                    json!({"message":"Workflow run started"}),
+                    headers,
+                );
+            }
             if request.method() == Method::DELETE
                 && let [_, "runs", run_id] = segments.as_slice()
             {
