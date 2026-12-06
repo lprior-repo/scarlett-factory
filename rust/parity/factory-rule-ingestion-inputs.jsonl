@@ -1,0 +1,25 @@
+{"name":"list-empty","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"create-first-rule","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"Backlog rule\",\"target\":{\"boardKey\":\"work\",\"phaseKey\":\"intake\"},\"on\":[\"work_item.created\"]}"}
+{"name":"create-second-rule","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"In-progress rule\",\"target\":{\"boardKey\":\"work\",\"phaseKey\":\"pr-review\"},\"on\":[\"work_item.created\"]}"}
+{"name":"list-after-create","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"list-board-filter","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey=work"}
+{"name":"get-first-rule","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}"}
+{"name":"update-missing-revision","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"Missing revision rule\"}"}
+{"name":"update-rule-name","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"expectedRevision\":{first_route_revision},\"name\":\"Updated backlog rule\"}"}
+{"name":"get-updated-rule","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}"}
+{"name":"delete-missing-revision","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}","headers":{"Origin":"http://localhost:9001"}}
+{"name":"delete-rule","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/{first_route_id}?expectedRevision={first_route_revision}","headers":{"Origin":"http://localhost:9001"}}
+{"name":"list-after-delete","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"reorder-rules","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/reorder","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"ids\":[\"{second_route_id}\"]}"}
+{"name":"list-after-reorder","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"foreign-origin","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"https://untrusted.invalid"},"body":"{\"name\":\"Foreign rule\",\"target\":{\"boardKey\":\"work\",\"phaseKey\":\"intake\"},\"on\":[\"work_item.created\"]}"}
+{"name":"unknown-project","method":"GET","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-routes"}
+{"name":"malformed-project-id","method":"GET","path":"/web/factory/projects/not-a-project/intake-routes"}
+{"name":"bad-board-key","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey=toomanycharacters123456789012345678901234567890123456789012345678901234567890"}
+{"name":"nonexistent-route","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/9ca62a47-c80d-4abe-ad03-18ea370f6ca5"}
+{"name":"update-nonexistent-route","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes/9ca62a47-c80d-4abe-ad03-18ea370f6ca5","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"Ghost rule\"}"}
+{"name":"invalid-json-body","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"missing-target","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"No target\"}"}
+{"name":"bad-board-target","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes","headers":{"Content-Type":"application/json","Origin":"http://localhost:9001"},"body":"{\"name\":\"Bad board\",\"target\":{\"boardKey\":\"nonexistent-board\",\"phaseKey\":\"todo\"},\"on\":[\"work_item.created\"]}"}
+{"name":"intake-order","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order"}
+{"name":"other-project-routes","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/intake-routes"}
