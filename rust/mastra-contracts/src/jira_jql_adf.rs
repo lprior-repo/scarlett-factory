@@ -451,7 +451,7 @@ mod tests {
     fn plain_text_split_preserves_trailing_and_blank_paragraphs()
     -> Result<(), Box<dyn std::error::Error>> {
         let actual = text_to_adf("one\n\ntwo\n");
-        let expected = Value::from_str(
+        let expected: Value = serde_json::from_str(
             r#"{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]},{"type":"paragraph","content":[]},{"type":"paragraph","content":[{"type":"text","text":"two"}]},{"type":"paragraph","content":[]}]}"#,
         )?;
         assert_eq!(actual, expected);
