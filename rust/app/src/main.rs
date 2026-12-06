@@ -300,8 +300,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .as_deref()
                 == Ok("yes"),
             cold_session_integrations,
-            cold_board_deletes: std::env::var("SCARLETT_PARITY_COLD_BOARD_DELETES").as_deref()
-                == Ok("yes"),
             cold_run_queue: native_only
                 && std::env::var("SCARLETT_PARITY_COLD_RUN_QUEUE").as_deref() == Ok("yes"),
             sandbox_env_key,

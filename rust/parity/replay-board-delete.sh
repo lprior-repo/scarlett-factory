@@ -26,7 +26,7 @@ candidate=$(realpath -e -- "$3")
 root=$(mktemp -d "$lab/board-delete-replay.XXXXXX")
 printf 'Board delete recording: %s\n' "$root"
 wrapper=$root/native-only
-printf '#!/bin/bash\nunset SCARLETT_PARITY_COLD_BOARD_DELETES\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 base=
 project=a5100000-0000-4000-8000-000000000001
@@ -127,7 +127,6 @@ dump_state "$root/before.tsv"
 dump_state "$root/original.tsv"
 diff -u "$root/before.tsv" "$root/original.tsv"
 
-export SCARLETT_PARITY_COLD_BOARD_DELETES=yes
 report=$root/replay.json
 "$recorder" app replay "$root" --build "$candidate" --json > "$report" || {
     cat -- "$report"

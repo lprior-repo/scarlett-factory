@@ -239,10 +239,10 @@ continues to send all board writes to the original rather than sharing a native 
 removal against the original. It verifies phases and target routes are removed, explicit intake
 order is pruned and derived order invalidated, a stale deletion still seeds missing defaults,
 and the board and route audits identify what was removed. It also checks simultaneous deletes and
-rollback on a late version write. Rust-only mode owns supported deletions; comparison mode leaves
-every successful delete with the original. Review still requires the original.
-`SCARLETT_PARITY_COLD_BOARD_DELETES=yes` opts comparison mode into native read-only refusals.
-Without it, all comparison-mode board deletes use the original.
+rollback on a late version write. Rust-only mode owns supported deletions; comparison mode answers
+refusals natively and leaves every successful delete with the original. Review still requires
+the original. With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, every board delete uses the
+original, as board create and replace do.
 
 `replay-board-replace.sh` compares local custom board edits with the original. It checks
 revision validation, unchanged definitions with equivalent defaults, occupied phases,

@@ -155,8 +155,7 @@ async fn boards_or_original(
     path: Result<Path<BoardPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if (storage.cold_board_deletes
-        || (storage.native_features && matches!(original, Original::Disabled)))
+    if storage.native_features
         && request.method() == Method::DELETE
         && local_mutation_request(&request)
     {
