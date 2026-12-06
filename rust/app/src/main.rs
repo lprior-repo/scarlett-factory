@@ -30,8 +30,21 @@ use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
-const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
 
+fn disposable_database_url() -> Result<String, Box<dyn Error>> {
+    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
+        return Err("the Rust front door requires the isolated Scarlett parity database".into());
+    }
+    let database_url = std::env::var("DATABASE_URL")?;
+    let port = database_url
+        .strip_prefix("postgres://factory:factory@127.0.0.1:")
+        .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))
+        .ok_or("the Rust front door requires the isolated Scarlett parity database")?;
+    if port.parse::<u16>().is_err() {
+        return Err("the Rust front door requires a loopback parity database port".into());
+    }
+    Ok(database_url)
+}
 mod original {
     use axum::{
         extract::{Request, State},
@@ -153,11 +166,7 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("DATABASE_URL").as_deref() != Ok(LAB_DATABASE)
-    {
-        return Err("the Rust front door requires the isolated Scarlett parity database".into());
-    }
+    let database_url = disposable_database_url()?;
     let port = match std::env::var("PORT") {
         Ok(port) => port.parse()?,
         Err(std::env::VarError::NotPresent) => 8080,
@@ -179,7 +188,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect(LAB_DATABASE)
+        .connect(&database_url)
         .await?;
     let mut connection = pool.acquire().await?;
     let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {

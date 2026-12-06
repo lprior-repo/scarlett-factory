@@ -8,10 +8,11 @@
   ],
   "timeout_secs": 30,
   "http": {
+    "port": 49003,
     "ready_secs": 30
   },
   "effects": {
-    "db_reset": "test \"$SCARLETT_PARITY_DISPOSABLE_DB\" = yes && test \"$DATABASE_URL\" = postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity"
+    "db_reset": "test \"$SCARLETT_PARITY_DISPOSABLE_DB\" = yes && test \"$DATABASE_URL\" = postgres://factory:factory@127.0.0.1:54347/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 54347 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 54347 -U factory scarlett_rust_parity"
   },
   "recorded": [
     "factory-health",
@@ -143,6 +144,10 @@
     "trap-119-get-web",
     "trap-120-get-web",
     "trap-121-get-web",
-    "unknown-route"
+    "unknown-route",
+    "luna-github-webhook-secret-rejects-invalid-signature",
+    "luna-gitlab-webhook-secret-rejects-invalid-token",
+    "luna-mcp-public-url",
+    "luna-gitlab-access-token-base-url-token-type"
   ]
 }
