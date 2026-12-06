@@ -157,6 +157,8 @@ mod factory_metrics_storage;
 #[cfg(test)]
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
+#[path = "factory-model-preferences.rs"]
+mod factory_model_preferences;
 #[cfg(test)]
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
@@ -166,6 +168,8 @@ mod factory_model_reasoning;
 #[cfg(test)]
 #[path = "factory-model-selection.rs"]
 mod factory_model_selection;
+#[path = "factory-pg-collection.rs"]
+mod factory_pg_collection;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]

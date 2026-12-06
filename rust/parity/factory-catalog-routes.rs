@@ -128,7 +128,7 @@ impl CustomProviders {
 // The established native Host/Authorization guard is applied separately. Use
 // the shipped LocalFactoryAuth hostname rule for Origin, not the narrower
 // cross-route guard for mutation requests.
-fn local_origin(headers: &HeaderMap) -> bool {
+pub(super) fn local_origin(headers: &HeaderMap) -> bool {
     headers.get(header::ORIGIN).is_none_or(|origin| {
         origin
             .to_str()

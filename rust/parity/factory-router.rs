@@ -667,6 +667,14 @@ pub fn router(
         .route("/health", any(health_or_original))
         .route("/web/config/features", any(features_or_original))
         .route(
+            "/web/config/default-model",
+            any(factory_model_preferences::handle),
+        )
+        .route(
+            "/web/config/model-packs",
+            any(factory_model_preferences::handle),
+        )
+        .route(
             "/web/config/custom-providers",
             any(factory_catalog_routes::custom_providers),
         )
@@ -865,6 +873,9 @@ pub fn router(
             "/web/factory/projects/{id}/metrics",
             any(metrics_or_original),
         )
+        .layer(Extension(Arc::new(
+            factory_model_preferences::Readiness::default(),
+        )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
