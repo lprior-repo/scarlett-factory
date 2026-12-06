@@ -138,6 +138,64 @@ fn not_found(headers: &axum::http::HeaderMap) -> Response {
 fn error_response(headers: &axum::http::HeaderMap, message: &str, status: StatusCode) -> Response {
     native_json(status, json!({"error": message}), headers)
 }
+const OWNER_SESSION_FIELDS: [&str; 20] = [
+    "id",
+    "sessionId",
+    "projectRepositoryId",
+    "factoryProjectId",
+    "orgId",
+    "userId",
+    "branch",
+    "title",
+    "visibility",
+    "originSessionId",
+    "originThreadId",
+    "originMutedAt",
+    "baseBranch",
+    "sandboxId",
+    "sandboxWorkdir",
+    "materializedAt",
+    "firstMessageAt",
+    "firstMeaningfulExecAt",
+    "createdAt",
+    "updatedAt",
+];
+
+fn owner_session_response(headers: &axum::http::HeaderMap, value: &Value) -> Response {
+    let Some(object) = value.as_object() else {
+        return error_response(
+            headers,
+            "Native session ownership response failed",
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let mut body = String::from("{\"session\":{");
+    for (index, field) in OWNER_SESSION_FIELDS.iter().enumerate() {
+        let Some(value) = object.get(*field) else {
+            return error_response(
+                headers,
+                "Native session ownership response failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        };
+        let Ok(value) = serde_json::to_string(value) else {
+            return error_response(
+                headers,
+                "Native session ownership response failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        };
+        if index > 0 {
+            body.push(',');
+        }
+        body.push('"');
+        body.push_str(field);
+        body.push_str("\":");
+        body.push_str(&value);
+    }
+    body.push_str("}}");
+    super::native_raw_json(StatusCode::OK, body, headers)
+}
 
 fn internal_error(headers: &axum::http::HeaderMap, context: &str, error: &sqlx::Error) -> Response {
     eprintln!("{context}: {error}");
@@ -308,11 +366,9 @@ pub(super) async fn owner(
                 ),
             },
             Ok(false) => match find_session(&storage.pool, integrations, &session_id).await {
-                Ok(Some(current)) if current.user_id == LOCAL => native_json(
-                    StatusCode::OK,
-                    json!({"session": current.value}),
-                    &parts.headers,
-                ),
+                Ok(Some(current)) if current.user_id == LOCAL => {
+                    owner_session_response(&parts.headers, &current.value)
+                }
                 Ok(Some(current)) => native_json(
                     StatusCode::CONFLICT,
                     json!({

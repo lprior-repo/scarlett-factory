@@ -977,7 +977,7 @@ pub fn router(
         )
         .route(
             "/web/user-sessions/{session_id}",
-            any(factory_session_reads_project::user_session_handle),
+            any(user_session_or_original),
         )
         .route(
             "/web/user-sessions/{session_id}/title",
@@ -986,10 +986,6 @@ pub fn router(
         .route(
             "/web/user-sessions/{session_id}/parked-approval",
             any(factory_parked_approval::handle),
-        )
-        .route(
-            "/web/user-sessions/{session_id}",
-            any(factory_session_mutations::delete),
         )
         .route(
             "/web/user-sessions/{session_id}/owner",
