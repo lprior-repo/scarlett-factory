@@ -192,7 +192,7 @@ SQL
 normalize() {
     jq -cS '
         .cards |= map(del(.updated_at,.changed_at,.work_item_id) | .stage_history |= map(del(.enteredAt,.exitedAt))) |
-        .work |= map(del(.id)) |
+        .work |= (map(del(.id)) | sort_by(.title)) |
         .receipts |= map(del(.id,.created_at,.result.transitionId) | .result.decisions |= map(del(.idempotencyKey))) |
         .evaluations |= map(del(.id,.ingress_id,.created_at)) |
         .decisions |= map(del(.id,.evaluation_id,.idempotency_key,.created_at,.updated_at,.available_at,.completed_at,.decision.idempotencyKey)) |
