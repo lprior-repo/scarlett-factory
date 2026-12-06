@@ -228,7 +228,9 @@ pub(super) async fn patch(
     let mut source_patch = if let (Some(index), Some(metadata)) = (primary, incoming_metadata) {
         let Some(plan) = factory_work_item_patch_source::plan(&board, &sources[index], metadata)
         else {
-            return Err(Error::InvalidState("provider source patch cannot be planned"));
+            return Err(Error::InvalidState(
+                "provider source patch cannot be planned",
+            ));
         };
         Some((index, plan))
     } else {
