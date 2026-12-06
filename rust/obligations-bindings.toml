@@ -1,0 +1,38 @@
+[[bind]]
+obligation = "export:src/mastra/index.ts#factory"
+cases = ["http:luna-github-webhook-secret-rejects-invalid-signature", "http:luna-gitlab-webhook-secret-rejects-invalid-token", "http:luna-mcp-public-url", "http:luna-gitlab-access-token-base-url-token-type"]
+reason = "These original-recorded HTTP requests traverse the exported Factory's configured webhook, MCP metadata, and GitLab status routes."
+
+[[bind]]
+obligation = "export:src/mastra/index.ts#mastra"
+cases = ["http:luna-github-webhook-secret-rejects-invalid-signature", "http:luna-gitlab-webhook-secret-rejects-invalid-token", "http:luna-mcp-public-url", "http:luna-gitlab-access-token-base-url-token-type"]
+reason = "These original-recorded HTTP requests traverse the exported Mastra server and its registered Factory routes."
+
+[[bind]]
+obligation = "env:GITHUB_APP_WEBHOOK_SECRET"
+cases = ["http:luna-github-webhook-secret-rejects-invalid-signature"]
+reason = "Recorded with a synthetic GitHub App configuration and webhook secret; an invalid HMAC reaches the registered webhook verifier and is rejected."
+
+[[bind]]
+obligation = "env:GITLAB_WEBHOOK_SECRET"
+cases = ["http:luna-gitlab-webhook-secret-rejects-invalid-token"]
+reason = "Recorded with a synthetic GitLab integration and webhook secret; the request reaches GitLab webhook token verification and is rejected."
+
+[[bind]]
+obligation = "env:GITLAB_ACCESS_TOKEN"
+cases = ["http:luna-gitlab-access-token-base-url-token-type"]
+reason = "The recorded status request uses a synthetic GitLab token; both original and native calls reach the loopback fixture with the private-token header, confirmed by its token-presence log."
+
+[[bind]]
+obligation = "env:GITLAB_BASE_URL"
+cases = ["http:luna-gitlab-access-token-base-url-token-type"]
+reason = "The successful status response reports the configured loopback GitLab host, and the fixture recorded GET /success/api/v4/user."
+
+[[bind]]
+obligation = "env:MASTRACODE_PUBLIC_URL"
+cases = ["http:luna-mcp-public-url"]
+reason = "The recorded protected-resource metadata body contains the configured public origin in its resource URL."
+[[bind]]
+obligation = "env:FACTORY_URL"
+cases = ["cli:luna-factory-url-feeder", "cli:luna-factory-url-merge"]
+reason = "Both original CLI cases set FACTORY_URL to a synthetic loopback endpoint and run the feeder/merge once; the original and native workers match the fetch-failure output and exit status."
