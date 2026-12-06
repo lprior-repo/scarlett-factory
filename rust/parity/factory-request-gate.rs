@@ -285,6 +285,15 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if route.methods.contains(&method) || method == "HEAD" && route.methods.contains(&"GET") {
         return None;
     }
+    // Preserve the deployer GET catch-all for SPA paths when the route method misses.
+    // Source: node_modules/@mastra/deployer/dist/server/index.js:5226-5281.
+    if super::factory_route_registry::should_serve_spa_fallback(
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+    ) {
+        return None;
+    }
     Some(not_found(request))
 }
 

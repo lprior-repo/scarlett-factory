@@ -17,8 +17,15 @@ run_inner() {
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 npm --prefix "$APP" run dev >"$log" 2>&1 &
+    elif [[ $kind == native-ui ]]; then
+      setsid env -i PATH=/nonexistent HOME="$LAB/home" \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+        SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+        MASTRACODE_UI_DIST="$LAB/ui-dist" PORT=4127 "$BINARY" >"$log" 2>&1 &
     else
-# Keep the excluded-integration status route native while exercising its public gate.
+      # Keep the excluded-integration status route native while exercising its public gate.
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
@@ -57,7 +64,9 @@ run_inner() {
         {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "location" or .key == "vary" or .key == "allow" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$ROOT/factory-request-gate-inputs.jsonl"
   }
-  for kind in original native; do
+  mkdir -p "$LAB/ui-dist"
+  cp "$ROOT/factory-welcome-template.html" "$LAB/ui-dist/index.html"
+  for kind in original native native-ui; do
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
@@ -66,6 +75,12 @@ run_inner() {
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
     printf 'Native request gate HTTP behavior diverged from the shipped original\n' >&2
+    return 1
+  fi
+  if ! diff -u \
+    <(jq -cS 'if (.name | endswith("-spa-fallback")) then .headers["content-type"] |= sub("; charset=utf-8$"; "") else . end' "$LAB/original.jsonl") \
+    <(jq -cS 'if (.name | endswith("-spa-fallback")) then .headers["content-type"] |= sub("; charset=utf-8$"; "") else . end' "$LAB/native-ui.jsonl"); then
+    printf 'Configured factory-spa request gate behavior diverged from the shipped original\n' >&2
     return 1
   fi
   cat "$LAB/original.jsonl"

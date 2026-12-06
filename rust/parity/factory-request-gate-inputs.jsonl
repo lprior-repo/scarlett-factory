@@ -59,3 +59,10 @@
 {"name":"intake-route-update-patch-native-only","method":"PATCH","path":"/web/factory/projects/b1000000-0000-4000-8000-000000000099/intake-routes/b3000000-0000-4000-8000-000000000001","headers":{"Host":"foreign.example"}}
 {"name":"duplicate-origin-loopback-before-foreign","method":"GET","path":"/web/factory/projects/p","headerPairs":[["Origin","http://127.0.0.1:4127"],["Origin","https://foreign.example"]]}
 {"name":"duplicate-origin-foreign-before-loopback","method":"GET","path":"/web/factory/projects/p","headerPairs":[["Origin","https://foreign.example"],["Origin","http://127.0.0.1:4127"]]}
+{"name":"attention-read-all-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/attention/read-all","headers":{"Accept":"text/html"}}
+{"name":"attention-receipt-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/attention/task/receipt/1/archive"}
+{"name":"decision-approve-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/d1000000-0000-4000-8000-000000000001/approve","headers":{"Accept":"text/html"}}
+{"name":"decision-dismiss-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/d1000000-0000-4000-8000-000000000001/dismiss","headers":{"Accept":"text/html"}}
+{"name":"decision-retry-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/decisions/d1000000-0000-4000-8000-000000000001/retry","headers":{"Accept":"text/html"}}
+{"name":"automation-runs-get-spa-fallback","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/b2000000-0000-4000-8000-000000000001/automation-runs","headers":{"Accept":"text/html"}}
+{"name":"attention-read-all-get-json-not-spa","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/attention/read-all","headers":{"Accept":"application/json"}}

@@ -26,14 +26,10 @@ async fn native_route_registry_guard(
     request: Request,
     next: Next,
 ) -> Response {
-    if matches!(original, Original::Disabled)
+    if matches!(&original, Original::Disabled)
         && !factory_route_registry::is_registered(request.method(), request.uri().path())
     {
-        return if request.method() == Method::OPTIONS {
-            factory_route_registry::preflight(request.headers())
-        } else {
-            factory_route_registry::not_found(request.headers())
-        };
+        return factory_route_registry::fallback(State(original), request).await;
     }
     next.run(request).await
 }

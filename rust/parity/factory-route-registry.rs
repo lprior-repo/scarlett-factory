@@ -25,11 +25,31 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
     {
         return if request.method() == Method::OPTIONS {
             preflight(request.headers())
+        } else if should_serve_spa_fallback(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        ) {
+            welcome_html(request.headers())
         } else {
             not_found(request.headers())
         };
     }
     original::proxy(State(original), request).await
+}
+
+fn welcome_html(request_headers: &HeaderMap) -> Response {
+    // Exact deployer welcomeHtml output, with only its default API-prefix interpolations.
+    // Source: node_modules/@mastra/deployer/dist/server/index.js:4453-4868.
+    let html = include_str!("factory-welcome-template.html");
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html")],
+        html,
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
 }
 pub(super) fn should_serve_spa_fallback(
     method: &Method,
