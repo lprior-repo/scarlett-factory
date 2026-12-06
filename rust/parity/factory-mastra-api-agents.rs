@@ -2,7 +2,8 @@
 //! `tools-B7fo5-OU.js:230-255`, `agents-BahA1CGQ.js:3567-3604`,
 //! `plans-Bd8sjRNg.js:18-53`, `agents-F3VR5Dkn.js:287-325,421-445,921-924`,
 //! `agents-BahA1CGQ.js:3466-3509`.
-//! Agent execution body: `agents-F3VR5Dkn.js:708-751,245-247`.
+//! Agent body: `agents-F3VR5Dkn.js:447-455,569-574,676-751,756-762`;
+//! validation: `agents-BahA1CGQ.js:245-247,1372-1378,1429-1435`.
 //! Tool execution: `tools-B7fo5-OU.js:183-227`; pure agent listing:
 //! `@mastra/code-sdk/dist/tools/workflows/list-available-agents.js:9-26`.
 //! Tool truthiness validation: `utils-D3t571cY.js:85-91`.
@@ -12,7 +13,7 @@
 //! Native, side-effect-free Mastra agent/tool registry reads and local catalog execution.
 
 use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
@@ -65,10 +66,434 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     }))
 }
 
-#[allow(dead_code)] // Used by the parallel StoredResourcesApi generate/stream routes.
-pub(super) async fn validate_agent_execution_body(
-    request: Request,
-) -> Result<(Request, Value), Response> {
+fn json_type_name(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+fn execution_type_issue(field: &str, value: Option<&Value>, expected: &str) -> Value {
+    json!({
+        "field": field,
+        "message": format!(
+            "Invalid input: expected {expected}, received {}",
+            json_type_name(value)
+        )
+    })
+}
+
+fn execution_union_issue(field: &str) -> Value {
+    json!({"field": field, "message": "Invalid input"})
+}
+
+fn optional_execution_type_issue(
+    field: &str,
+    value: Option<&Value>,
+    expected: &str,
+    matches: fn(&Value) -> bool,
+) -> Option<Value> {
+    value
+        .filter(|value| !matches(value))
+        .map(|value| execution_type_issue(field, Some(value), expected))
+}
+
+fn required_execution_type_issue(
+    field: &str,
+    value: Option<&Value>,
+    expected: &str,
+    matches: fn(&Value) -> bool,
+) -> Option<Value> {
+    match value {
+        Some(value) if matches(value) => None,
+        Some(value) => Some(execution_type_issue(field, Some(value), expected)),
+        None => Some(execution_type_issue(field, None, expected)),
+    }
+}
+
+type ExecutionTypeField = (&'static str, &'static str, fn(&Value) -> bool);
+
+fn execution_type_issues(
+    body: &serde_json::Map<String, Value>,
+    fields: &[ExecutionTypeField],
+) -> Vec<Value> {
+    fields
+        .iter()
+        .copied()
+        .filter_map(|(field, expected, matches)| {
+            optional_execution_type_issue(field, body.get(field), expected, matches)
+        })
+        .collect()
+}
+
+fn nested_execution_type_issues(
+    body: &serde_json::Map<String, Value>,
+    prefix: &str,
+    fields: &[ExecutionTypeField],
+) -> Vec<Value> {
+    fields
+        .iter()
+        .copied()
+        .filter_map(|(field, expected, matches)| {
+            body.get(field)
+                .filter(|value| !matches(value))
+                .map(|value| {
+                    execution_type_issue(&format!("{prefix}.{field}"), Some(value), expected)
+                })
+        })
+        .collect()
+}
+
+fn optional_execution_enum_issue(
+    field: &str,
+    value: Option<&Value>,
+    choices: &[&str],
+) -> Option<Value> {
+    value
+        .filter(|value| value.as_str().is_none_or(|value| !choices.contains(&value)))
+        .map(|_| execution_enum_issue(field, choices))
+}
+
+fn execution_enum_issue(field: &str, choices: &[&str]) -> Value {
+    let options = choices
+        .iter()
+        .map(|choice| format!("\"{choice}\""))
+        .collect::<Vec<_>>()
+        .join("|");
+    json!({
+        "field": field,
+        "message": format!("Invalid option: expected one of {options}")
+    })
+}
+
+fn validate_messages(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    match body.get("messages") {
+        Some(messages) if messages.is_string() || messages.is_array() => Vec::new(),
+        _ => vec![execution_union_issue("messages")],
+    }
+}
+
+fn validate_memory(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(memory_value) = body.get("memory") else {
+        return Vec::new();
+    };
+    let Some(memory) = memory_value.as_object() else {
+        return vec![execution_type_issue("memory", Some(memory_value), "object")];
+    };
+    let thread_issue = match memory.get("thread") {
+        Some(Value::String(_)) => None,
+        Some(Value::Object(thread)) if thread.get("id").is_some_and(Value::is_string) => None,
+        _ => Some(execution_union_issue("memory.thread")),
+    };
+    std::iter::once(thread_issue)
+        .flatten()
+        .chain(nested_execution_type_issues(
+            memory,
+            "memory",
+            &[
+                ("resource", "string", Value::is_string),
+                ("options", "record", Value::is_object),
+                ("readOnly", "boolean", Value::is_boolean),
+            ],
+        ))
+        .collect()
+}
+
+fn version_value_issue(agent_id: &str, version: &Value) -> Option<Value> {
+    let valid = version.as_object().is_some_and(|version| {
+        version.get("versionId").is_some_and(Value::is_string)
+            || version
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|status| matches!(status, "draft" | "published"))
+    });
+    (!valid).then(|| execution_union_issue(&format!("versions.agents.{agent_id}")))
+}
+
+fn validate_version_agents(agents: &Value) -> Vec<Value> {
+    let Some(agents) = agents.as_object() else {
+        return vec![execution_type_issue(
+            "versions.agents",
+            Some(agents),
+            "record",
+        )];
+    };
+    agents
+        .iter()
+        .filter_map(|(agent_id, version)| version_value_issue(agent_id, version))
+        .collect()
+}
+
+fn validate_versions(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(versions_value) = body.get("versions") else {
+        return Vec::new();
+    };
+    let Some(versions) = versions_value.as_object() else {
+        return vec![execution_type_issue(
+            "versions",
+            Some(versions_value),
+            "object",
+        )];
+    };
+    versions
+        .get("agents")
+        .map(validate_version_agents)
+        .unwrap_or_default()
+        .into_iter()
+        .chain(optional_execution_enum_issue(
+            "versions.defaultStatus",
+            versions.get("defaultStatus"),
+            &["draft", "published"],
+        ))
+        .collect()
+}
+
+fn validate_provider_options(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(provider_options) = body.get("providerOptions") else {
+        return Vec::new();
+    };
+    let Some(provider_options) = provider_options.as_object() else {
+        return vec![execution_type_issue(
+            "providerOptions",
+            Some(provider_options),
+            "record",
+        )];
+    };
+    provider_options
+        .iter()
+        .filter(|(_, options)| !options.is_object())
+        .map(|(provider, options)| {
+            execution_type_issue(
+                &format!("providerOptions.{provider}"),
+                Some(options),
+                "record",
+            )
+        })
+        .collect()
+}
+
+fn validate_active_tools(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let type_issue = optional_execution_type_issue(
+        "activeTools",
+        body.get("activeTools"),
+        "array",
+        Value::is_array,
+    );
+    let item_issues = body
+        .get("activeTools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flat_map(|tools| tools.iter().enumerate())
+        .filter(|(_, tool)| !tool.is_string())
+        .map(|(index, tool)| {
+            execution_type_issue(&format!("activeTools.{index}"), Some(tool), "string")
+        })
+        .collect::<Vec<_>>();
+    type_issue.into_iter().chain(item_issues).collect()
+}
+
+fn validate_tool_choice(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let invalid = body.get("toolChoice").is_some_and(|tool_choice| {
+        !tool_choice
+            .as_str()
+            .is_some_and(|choice| matches!(choice, "auto" | "none" | "required"))
+            && !tool_choice.as_object().is_some_and(|choice| {
+                choice.get("type").and_then(Value::as_str) == Some("tool")
+                    && choice.get("toolName").is_some_and(Value::is_string)
+            })
+    });
+    invalid
+        .then(|| execution_union_issue("toolChoice"))
+        .into_iter()
+        .collect()
+}
+
+fn validate_tool_fields(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    validate_active_tools(body)
+        .into_iter()
+        .chain(execution_type_issues(
+            body,
+            &[
+                ("toolsets", "record", Value::is_object),
+                ("clientTools", "record", Value::is_object),
+            ],
+        ))
+        .chain(validate_tool_choice(body))
+        .chain(execution_type_issues(
+            body,
+            &[("requireToolApproval", "boolean", Value::is_boolean)],
+        ))
+        .chain(execution_type_issues(
+            body,
+            &[("scorers", "record", Value::is_object)],
+        ))
+        .chain(execution_type_issues(
+            body,
+            &[("returnScorerData", "boolean", Value::is_boolean)],
+        ))
+        .collect()
+}
+
+fn validate_string_array(
+    body: &serde_json::Map<String, Value>,
+    field: &str,
+    path: &str,
+) -> Vec<Value> {
+    let type_issue = optional_execution_type_issue(path, body.get(field), "array", Value::is_array);
+    let item_issues = body
+        .get(field)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flat_map(|values| values.iter().enumerate())
+        .filter(|(_, value)| !value.is_string())
+        .map(|(index, value)| {
+            execution_type_issue(&format!("{path}.{index}"), Some(value), "string")
+        })
+        .collect::<Vec<_>>();
+    type_issue.into_iter().chain(item_issues).collect()
+}
+
+fn validate_tracing_options(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(tracing_value) = body.get("tracingOptions") else {
+        return Vec::new();
+    };
+    let Some(tracing) = tracing_value.as_object() else {
+        return vec![execution_type_issue(
+            "tracingOptions",
+            Some(tracing_value),
+            "object",
+        )];
+    };
+    nested_execution_type_issues(
+        tracing,
+        "tracingOptions",
+        &[
+            ("rootSpanName", "string", Value::is_string),
+            ("traceId", "string", Value::is_string),
+            ("parentSpanId", "string", Value::is_string),
+            ("metadata", "record", Value::is_object),
+            ("nestUnderParent", "boolean", Value::is_boolean),
+            ("hideInput", "boolean", Value::is_boolean),
+            ("hideOutput", "boolean", Value::is_boolean),
+        ],
+    )
+    .into_iter()
+    .chain(
+        ["requestContextKeys", "tags"]
+            .into_iter()
+            .flat_map(|field| {
+                validate_string_array(tracing, field, &format!("tracingOptions.{field}"))
+            }),
+    )
+    .collect()
+}
+
+fn validate_structured_output(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let Some(output_value) = body.get("structuredOutput") else {
+        return Vec::new();
+    };
+    let Some(output) = output_value.as_object() else {
+        return vec![execution_type_issue(
+            "structuredOutput",
+            Some(output_value),
+            "object",
+        )];
+    };
+    std::iter::once(required_execution_type_issue(
+        "structuredOutput.schema",
+        output.get("schema"),
+        "object",
+        Value::is_object,
+    ))
+    .flatten()
+    .chain(nested_execution_type_issues(
+        output,
+        "structuredOutput",
+        &[
+            ("instructions", "string", Value::is_string),
+            ("jsonPromptInjection", "boolean", Value::is_boolean),
+        ],
+    ))
+    .chain(optional_execution_enum_issue(
+        "structuredOutput.errorStrategy",
+        output.get("errorStrategy"),
+        &["strict", "warn", "fallback"],
+    ))
+    .collect()
+}
+
+fn validate_until_idle(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let invalid = body.get("untilIdle").is_some_and(|until_idle| {
+        !until_idle.is_boolean()
+            && !until_idle.as_object().is_some_and(|until_idle| {
+                until_idle.get("maxIdleMs").is_none_or(|max_idle| {
+                    max_idle
+                        .as_f64()
+                        .is_some_and(|value| value > 0.0 && value.fract() == 0.0)
+                })
+            })
+    });
+    invalid
+        .then(|| execution_union_issue("untilIdle"))
+        .into_iter()
+        .collect()
+}
+
+fn validate_legacy_fields(body: &serde_json::Map<String, Value>, legacy: bool) -> Vec<Value> {
+    if !legacy {
+        return Vec::new();
+    }
+    ["resourceId", "resourceid", "threadId"]
+        .into_iter()
+        .filter_map(|field| {
+            body.get(field)
+                .and_then(|value| string_schema_issue(field, Some(value)))
+        })
+        .collect()
+}
+
+fn validate_agent_body_value(payload: &Value, legacy: bool) -> Vec<Value> {
+    let Some(body) = payload.as_object() else {
+        return vec![execution_type_issue("root", Some(payload), "object")];
+    };
+    [
+        validate_messages(body),
+        execution_type_issues(body, &[("context", "array", Value::is_array)]),
+        validate_memory(body),
+        execution_type_issues(
+            body,
+            &[
+                ("runId", "string", Value::is_string),
+                ("savePerStep", "boolean", Value::is_boolean),
+                ("requestContext", "record", Value::is_object),
+            ],
+        ),
+        validate_versions(body),
+        execution_type_issues(
+            body,
+            &[
+                ("maxSteps", "number", Value::is_number),
+                ("model", "string", Value::is_string),
+            ],
+        ),
+        validate_provider_options(body),
+        validate_tool_fields(body),
+        validate_tracing_options(body),
+        validate_structured_output(body),
+        validate_until_idle(body),
+        validate_legacy_fields(body, legacy),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+async fn parse_agent_execution_request(request: Request) -> Result<(Request, Value), Response> {
     let (parts, body) = request.into_parts();
     let headers = parts.headers.clone();
     let bytes = axum::body::to_bytes(body, 1_048_576).await.map_err(|_| {
@@ -90,43 +515,67 @@ pub(super) async fn validate_agent_execution_body(
             )
         })?
     };
-    let Some(object) = payload.as_object() else {
-        let received = match payload {
-            Value::Null => "null",
-            Value::Bool(_) => "boolean",
-            Value::Number(_) => "number",
-            Value::String(_) => "string",
-            Value::Array(_) => "array",
-            Value::Object(_) => "object",
-        };
+    Ok((request, payload))
+}
+
+fn validate_agent_execution_value(
+    payload: &Value,
+    legacy: bool,
+    headers: &HeaderMap,
+) -> Result<(), Response> {
+    let issues = validate_agent_body_value(payload, legacy);
+    if !issues.is_empty() {
         return Err(native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
-            request.headers(),
-        ));
-    };
-    let Some(messages) = object.get("messages") else {
-        return Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
-            request.headers(),
-        ));
-    };
-    if !messages.is_string() && !messages.is_array() {
-        return Err(native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
-            request.headers(),
+            json!({"error": "Invalid request body", "issues": issues}),
+            headers,
         ));
     }
-    if messages.as_str() == Some("") {
+    if payload
+        .get("messages")
+        .and_then(Value::as_str)
+        .is_some_and(str::is_empty)
+    {
         return Err(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "messages is required"}),
-            request.headers(),
+            headers,
         ));
     }
+    Ok(())
+}
+
+#[allow(dead_code)] // Used by the parallel StoredResourcesApi generate/stream routes.
+pub(super) async fn validate_agent_execution_body(
+    request: Request,
+) -> Result<(Request, Value), Response> {
+    let (request, payload) = parse_agent_execution_request(request).await?;
+    validate_agent_execution_value(&payload, false, request.headers())?;
     Ok((request, payload))
+}
+
+#[allow(dead_code)] // Used by the parallel StoredResourcesApi legacy generate/stream routes.
+pub(super) async fn validate_agent_legacy_execution_body(
+    request: Request,
+) -> Result<(Request, Value), Response> {
+    let (request, payload) = parse_agent_execution_request(request).await?;
+    validate_agent_execution_value(&payload, true, request.headers())?;
+    Ok((request, payload))
+}
+
+#[allow(dead_code)] // Applied after effective context/body IDs are resolved in the legacy routes.
+pub(super) fn validate_agent_legacy_memory_pair(
+    has_thread_id: bool,
+    has_resource_id: bool,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    (has_thread_id != has_resource_id).then(|| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Both threadId or resourceId must be provided"}),
+            headers,
+        )
+    })
 }
 
 pub(super) async fn list_agents(State(original): State<Original>, request: Request) -> Response {
