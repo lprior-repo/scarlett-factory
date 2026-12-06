@@ -280,3 +280,46 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
 
     Ok(())
 }
+
+/// Reconciliation must never change a schema that is already the original's: the fresh DDL
+/// is the pg_dump of the original, so `ensure_collection` over every table must be a no-op.
+#[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box<dyn Error>> {
+    let (Ok(database_url), Ok("yes")) = (
+        std::env::var("DATABASE_URL"),
+        std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref(),
+    ) else {
+        eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
+        return Ok(());
+    };
+    let mut connection = PgConnection::connect(&database_url).await?;
+    ensure_public_schema(&mut connection).await?;
+    let snapshot = "SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '') FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2";
+    let indexes = "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexdef";
+    let before: Vec<(String, String, String, String, String)> =
+        sqlx::query_as(snapshot).fetch_all(&mut connection).await?;
+    let before_indexes: Vec<String> = sqlx::query_scalar(indexes)
+        .fetch_all(&mut connection)
+        .await?;
+
+    let pool = sqlx::PgPool::connect(&database_url).await?;
+    super::reconcile_mastra_tables(&pool).await?;
+
+    let after: Vec<(String, String, String, String, String)> =
+        sqlx::query_as(snapshot).fetch_all(&mut connection).await?;
+    let after_indexes: Vec<String> = sqlx::query_scalar(indexes)
+        .fetch_all(&mut connection)
+        .await?;
+    let changed: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
+    assert!(
+        changed.is_empty(),
+        "columns changed by reconcile: {changed:?}"
+    );
+    assert_eq!(before.len(), after.len(), "columns added by reconcile");
+    assert_eq!(
+        before_indexes, after_indexes,
+        "indexes changed by reconcile"
+    );
+    Ok(())
+}
