@@ -1,0 +1,33 @@
+{"name":"prompt_blocks_empty_list","method":"GET","path":"/api/stored/prompt-blocks"}
+{"name":"scorers_empty_list","method":"GET","path":"/api/stored/scorers"}
+{"name":"prompt_invalid_status","method":"GET","path":"/api/stored/prompt-blocks?status=invalid"}
+{"name":"scorers_invalid_status","method":"GET","path":"/api/stored/scorers?status=invalid"}
+{"name":"prompt_block_unknown","method":"GET","path":"/api/stored/prompt-blocks/missing-prompt"}
+{"name":"prompt_create","method":"POST","path":"/api/stored/prompt-blocks","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-prompt\",\"name\":\"Oracle Prompt\",\"content\":\"Hello {{name}}\",\"description\":\"first\"}"}
+{"name":"prompt_blocks_draft_list","method":"GET","path":"/api/stored/prompt-blocks?status=draft"}
+{"name":"prompt_get_draft","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt?status=draft"}
+{"name":"prompt_patch","method":"PATCH","path":"/api/stored/prompt-blocks/oracle-prompt","headers":{"Content-Type":"application/json"},"body":"{\"content\":\"Welcome {{name}}\",\"description\":\"second\"}"}
+{"name":"prompt_versions_list","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/versions"}
+{"name":"prompt_create_version","method":"POST","path":"/api/stored/prompt-blocks/oracle-prompt/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"oracle snapshot\"}"}
+{"name":"prompt_version_latest","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/versions/@latest"}
+{"name":"prompt_version_compare_latest","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/versions/compare?from=@latest&to=@latest"}
+{"name":"prompt_version_compare_bad_params","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/versions/compare"}
+{"name":"prompt_version_unknown","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt/versions/missing-version"}
+{"name":"prompt_activate_latest","method":"POST","path":"/api/stored/prompt-blocks/oracle-prompt/versions/@latest/activate","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"prompt_get_published","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt"}
+{"name":"prompt_delete_active_version","method":"DELETE","path":"/api/stored/prompt-blocks/oracle-prompt/versions/@latest"}
+{"name":"prompt_foreign_origin","method":"GET","path":"/api/stored/prompt-blocks/oracle-prompt","headers":{"Origin":"https://foreign.invalid"}}
+{"name":"prompt_malformed_json","method":"PATCH","path":"/api/stored/prompt-blocks/oracle-prompt","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"prompt_delete","method":"DELETE","path":"/api/stored/prompt-blocks/oracle-prompt"}
+{"name":"scorer_create","method":"POST","path":"/api/stored/scorers","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-scorer\",\"name\":\"Oracle Scorer\",\"type\":\"llm-judge\",\"instructions\":\"judge fairly\",\"scoreRange\":{\"min\":0,\"max\":1}}"}
+{"name":"scorers_draft_list","method":"GET","path":"/api/stored/scorers?status=draft"}
+{"name":"scorer_get_draft","method":"GET","path":"/api/stored/scorers/oracle-scorer?status=draft"}
+{"name":"scorer_patch","method":"PATCH","path":"/api/stored/scorers/oracle-scorer","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"edited scorer\",\"instructions\":\"judge carefully\"}"}
+{"name":"scorer_versions_list","method":"GET","path":"/api/stored/scorers/oracle-scorer/versions"}
+{"name":"scorer_create_version","method":"POST","path":"/api/stored/scorers/oracle-scorer/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"oracle snapshot\"}"}
+{"name":"scorer_version_latest","method":"GET","path":"/api/stored/scorers/oracle-scorer/versions/@latest"}
+{"name":"scorer_version_compare_latest","method":"GET","path":"/api/stored/scorers/oracle-scorer/versions/compare?from=@latest&to=@latest"}
+{"name":"scorer_version_compare_bad_params","method":"GET","path":"/api/stored/scorers/oracle-scorer/versions/compare"}
+{"name":"scorer_activate_latest","method":"POST","path":"/api/stored/scorers/oracle-scorer/versions/@latest/activate","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"scorer_get_published","method":"GET","path":"/api/stored/scorers/oracle-scorer"}
+{"name":"scorer_delete","method":"DELETE","path":"/api/stored/scorers/oracle-scorer"}

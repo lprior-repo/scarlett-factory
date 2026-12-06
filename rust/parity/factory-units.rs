@@ -181,6 +181,8 @@ mod factory_mastra_api_schedules;
 mod factory_mastra_api_scores;
 #[path = "factory-mastra-api-stored-agents.rs"]
 mod factory_mastra_api_stored_agents;
+#[path = "factory-mastra-api-stored-resources.rs"]
+mod factory_mastra_api_stored_resources;
 #[path = "factory-mastra-api-vector.rs"]
 mod factory_mastra_api_vector;
 #[path = "factory-mastra-api-workflows.rs"]

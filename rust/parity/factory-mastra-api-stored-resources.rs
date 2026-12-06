@@ -1,0 +1,932 @@
+//! Native stored prompt-block and scorer-definition APIs.
+//! Source schemas: `@mastra/pg/dist/storage/domains/{prompt-blocks,scorer-definitions}/index.d.ts`.
+
+use axum::{
+    body::to_bytes,
+    extract::{Extension, Request, State},
+    http::{Method, StatusCode},
+    response::Response,
+};
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Row};
+
+use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+#[path = "factory-mastra-api-stored-resources-versions.rs"]
+mod version_routes;
+
+const BODY_LIMIT: usize = 1_048_576;
+const PROMPT_FIELDS: [&str; 5] = [
+    "name",
+    "description",
+    "content",
+    "rules",
+    "requestContextSchema",
+];
+const SCORER_FIELDS: [&str; 8] = [
+    "name",
+    "description",
+    "type",
+    "model",
+    "instructions",
+    "scoreRange",
+    "presetConfig",
+    "defaultSampling",
+];
+const CREATE_PROMPT_BLOCKS: &str = "CREATE TABLE IF NOT EXISTS mastra_prompt_blocks (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_PROMPT_BLOCK_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_prompt_block_versions (id TEXT PRIMARY KEY NOT NULL,\"blockId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,content TEXT NOT NULL,rules JSONB,\"requestContextSchema\" JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_SCORERS: &str = "CREATE TABLE IF NOT EXISTS mastra_scorer_definitions (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,\"organizationId\" TEXT,\"projectId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_SCORER_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_scorer_definition_versions (id TEXT PRIMARY KEY NOT NULL,\"scorerDefinitionId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,type TEXT NOT NULL,model JSONB,instructions TEXT,\"scoreRange\" JSONB,\"presetConfig\" JSONB,\"defaultSampling\" JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+
+#[derive(Default)]
+pub(super) struct Readiness(tokio::sync::OnceCell<()>);
+
+async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
+    readiness
+        .0
+        .get_or_try_init(|| async {
+            for ddl in [
+                CREATE_PROMPT_BLOCKS,
+                CREATE_PROMPT_BLOCK_VERSIONS,
+                CREATE_SCORERS,
+                CREATE_SCORER_VERSIONS,
+            ] {
+                sqlx::query(ddl).execute(pool).await?;
+            }
+            sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_block_versions_block_version ON mastra_prompt_block_versions (\"blockId\", \"versionNumber\")").execute(pool).await?;
+            sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version ON mastra_scorer_definition_versions (\"scorerDefinitionId\", \"versionNumber\")").execute(pool).await?;
+            Ok(())
+        })
+        .await
+        .map(|_| ())
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Prompt,
+    Scorer,
+}
+
+impl Kind {
+    fn root(self) -> &'static str {
+        match self {
+            Self::Prompt => "/api/stored/prompt-blocks",
+            Self::Scorer => "/api/stored/scorers",
+        }
+    }
+    fn table(self) -> &'static str {
+        match self {
+            Self::Prompt => "mastra_prompt_blocks",
+            Self::Scorer => "mastra_scorer_definitions",
+        }
+    }
+    fn versions(self) -> &'static str {
+        match self {
+            Self::Prompt => "mastra_prompt_block_versions",
+            Self::Scorer => "mastra_scorer_definition_versions",
+        }
+    }
+    fn parent_column(self) -> &'static str {
+        match self {
+            Self::Prompt => "blockId",
+            Self::Scorer => "scorerDefinitionId",
+        }
+    }
+    fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Prompt => &PROMPT_FIELDS,
+            Self::Scorer => &SCORER_FIELDS,
+        }
+    }
+    fn collection_key(self) -> &'static str {
+        match self {
+            Self::Prompt => "promptBlocks",
+            Self::Scorer => "scorerDefinitions",
+        }
+    }
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Prompt => "Prompt block",
+            Self::Scorer => "Scorer definition",
+        }
+    }
+    fn with_has_draft(self) -> bool {
+        matches!(self, Self::Prompt)
+    }
+    fn list_default_status(self) -> Option<&'static str> {
+        match self {
+            Self::Prompt => None,
+            Self::Scorer => Some("published"),
+        }
+    }
+    fn required_config(self) -> &'static [&'static str] {
+        match self {
+            Self::Prompt => &["name", "content"],
+            Self::Scorer => &["name", "type"],
+        }
+    }
+}
+
+#[derive(Debug)]
+enum BodyError {
+    Read,
+    Json,
+}
+
+async fn read_body(request: Request) -> Result<Value, BodyError> {
+    let bytes = to_bytes(request.into_body(), BODY_LIMIT)
+        .await
+        .map_err(|_| BodyError::Read)?;
+    serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
+}
+
+fn error(
+    status: StatusCode,
+    message: impl Into<String>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    native_json(status, json!({"error": message.into()}), headers)
+}
+
+fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":"root","message":"Invalid input: expected object, received undefined"}]}),
+        headers,
+    )
+}
+
+fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":"body","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}]}),
+        headers,
+    )
+}
+fn invalid_status(status: Option<&str>, headers: &axum::http::HeaderMap) -> Option<Response> {
+    status
+        .filter(|status| !matches!(*status, "draft" | "published" | "archived"))
+        .map(|_| {
+            native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"status","message":"Invalid option: expected one of \"draft\"|\"published\"|\"archived\""}]}),
+                headers,
+            )
+        })
+}
+
+fn response_config(kind: Kind, value: &Value) -> Value {
+    let mut version = value.clone();
+    if let Some(record) = version.as_object_mut() {
+        record.remove("createdAtZ");
+        for field in kind.fields() {
+            if *field != "description" && record.get(*field).is_some_and(Value::is_null) {
+                record.remove(*field);
+            }
+        }
+    }
+    version
+}
+
+fn config_from_version(kind: Kind, version: &Value) -> Value {
+    let mut config = Map::new();
+    for field in kind.fields() {
+        if let Some(value) = version.get(*field) {
+            config.insert((*field).to_owned(), value.clone());
+        }
+    }
+    Value::Object(config)
+}
+
+fn merge_resolved(kind: Kind, parent: &mut Value, version: &Value, has_draft: bool) {
+    if let (Some(record), Some(config)) = (parent.as_object_mut(), version.as_object()) {
+        for field in kind.fields() {
+            if let Some(value) = config.get(*field)
+                && (!value.is_null() || *field == "description")
+            {
+                record.insert((*field).to_owned(), value.clone());
+            }
+        }
+        if let Some(version_id) = version.get("id") {
+            record.insert("resolvedVersionId".to_owned(), version_id.clone());
+        }
+        if record.get("metadata").is_some_and(Value::is_null) {
+            record.remove("metadata");
+        }
+        record.remove("createdAtZ");
+        record.remove("updatedAtZ");
+        if kind.with_has_draft() {
+            record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
+        }
+    }
+}
+
+async fn latest_version(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+        kind.versions(),
+        kind.parent_column()
+    );
+    sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.map(|row| response_config(kind, &row.get("version"))))
+}
+
+async fn get_version(pool: &PgPool, kind: Kind, id: &str) -> Result<Option<Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.id=$1",
+        kind.versions()
+    );
+    sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.map(|row| response_config(kind, &row.get("version"))))
+}
+
+async fn get_resolved(
+    pool: &PgPool,
+    kind: Kind,
+    id: &str,
+    status: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version FROM {} p LEFT JOIN {} v ON v.id=CASE WHEN $2='draft' THEN (SELECT id FROM {} WHERE \"{}\"=p.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE p.\"activeVersionId\" END WHERE p.id=$1",
+        kind.table(),
+        kind.versions(),
+        kind.versions(),
+        kind.parent_column()
+    );
+    let row = sqlx::query(&sql)
+        .bind(id)
+        .bind(status)
+        .fetch_optional(pool)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let mut parent: Value = row.get("parent");
+    let version: Value = row.get("version");
+    let latest = latest_version(pool, kind, id).await?;
+    let active_id = parent.get("activeVersionId").and_then(Value::as_str);
+    let has_draft = latest
+        .as_ref()
+        .and_then(|value| value.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|latest_id| Some(latest_id) != active_id);
+    if !version.is_null() {
+        merge_resolved(kind, &mut parent, &version, has_draft);
+    } else {
+        if let Some(record) = parent.as_object_mut() {
+            record.remove("createdAtZ");
+            record.remove("updatedAtZ");
+            if record.get("metadata").is_some_and(Value::is_null) {
+                record.remove("metadata");
+            }
+            if kind.with_has_draft() {
+                record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
+            }
+        }
+    }
+    Ok(Some(parent))
+}
+
+async fn create_version(
+    pool: &PgPool,
+    kind: Kind,
+    id: &str,
+    config: &Value,
+    message: Option<&str>,
+    changed: Value,
+) -> Result<Value, sqlx::Error> {
+    let fields = kind.fields();
+    let config_exprs = fields
+        .iter()
+        .map(|field| {
+            if matches!(
+                *field,
+                "name" | "description" | "content" | "type" | "instructions"
+            ) {
+                format!("$2::jsonb ->> '{field}'")
+            } else {
+                format!("$2::jsonb -> '{field}'")
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut columns = vec![
+        "id".to_owned(),
+        format!("\"{}\"", kind.parent_column()),
+        "\"versionNumber\"".to_owned(),
+    ];
+    columns.extend(fields.iter().map(|field| format!("\"{field}\"")));
+    columns.extend([
+        "\"changedFields\"".to_owned(),
+        "\"changeMessage\"".to_owned(),
+        "\"createdAt\"".to_owned(),
+    ]);
+    let mut values = vec![
+        "gen_random_uuid()::text".to_owned(),
+        "$1".to_owned(),
+        format!(
+            "COALESCE((SELECT MAX(\"versionNumber\")+1 FROM {} WHERE \"{}\"=$1),1)::int",
+            kind.versions(),
+            kind.parent_column()
+        ),
+    ];
+    values.extend(config_exprs);
+    values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned()]);
+    let sql = format!(
+        "INSERT INTO {} ({}) VALUES ({}) RETURNING to_jsonb({}.*)",
+        kind.versions(),
+        columns.join(","),
+        values.join(","),
+        kind.versions()
+    );
+    sqlx::query(&sql)
+        .bind(id)
+        .bind(config)
+        .bind(changed)
+        .bind(message)
+        .fetch_one(pool)
+        .await
+        .map(|row| response_config(kind, &row.get(0)))
+}
+
+async fn list_versions(pool: &PgPool, kind: Kind, id: &str) -> Result<Vec<Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 ORDER BY v.\"versionNumber\" DESC",
+        kind.versions(),
+        kind.parent_column()
+    );
+    sqlx::query(&sql)
+        .bind(id)
+        .fetch_all(pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| response_config(kind, &row.get("version")))
+                .collect()
+        })
+}
+
+fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}=");
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(prefix.as_str()))
+}
+
+fn page_params(query: Option<&str>, default_per_page: usize) -> (usize, usize) {
+    let page = query_param(query, "page")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let per_page = query_param(query, "perPage")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default_per_page)
+        .clamp(1, 1000);
+    (page, per_page)
+}
+
+async fn collection(
+    pool: &PgPool,
+    kind: Kind,
+    query: Option<String>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let status = query_param(query.as_deref(), "status").or_else(|| kind.list_default_status());
+    if let Some(response) = invalid_status(status, headers) {
+        return response;
+    }
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM {} p{}",
+        kind.table(),
+        if status.is_some() {
+            " WHERE status=$1"
+        } else {
+            ""
+        }
+    );
+    let count = if let Some(status) = status {
+        sqlx::query_scalar::<_, i64>(&count_sql)
+            .bind(status)
+            .fetch_one(pool)
+            .await
+    } else {
+        sqlx::query_scalar::<_, i64>(&count_sql)
+            .fetch_one(pool)
+            .await
+    };
+    let total = match count {
+        Ok(total) => total as usize,
+        Err(cause) => {
+            eprintln!("Stored-resource list count failed: {cause}");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let (page, per_page) = page_params(query.as_deref(), 100);
+    let offset = page.saturating_mul(per_page);
+    let order = if query_param(query.as_deref(), "orderBy")
+        .is_some_and(|value| value.contains("updatedAt"))
+    {
+        "updatedAt"
+    } else {
+        "createdAt"
+    };
+    let direction =
+        if query_param(query.as_deref(), "orderBy").is_some_and(|value| value.contains("ASC")) {
+            "ASC"
+        } else {
+            "DESC"
+        };
+    let version_join = if status == Some("draft") {
+        format!(
+            "LEFT JOIN {} v ON v.id=(SELECT id FROM {} latest WHERE latest.\"{}\"=p.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1)",
+            kind.versions(),
+            kind.versions(),
+            kind.parent_column()
+        )
+    } else {
+        format!(
+            "LEFT JOIN {} v ON v.id=p.\"activeVersionId\"",
+            kind.versions()
+        )
+    };
+    let sql = format!(
+        "SELECT to_jsonb(p) AS parent,to_jsonb(v) AS version,(SELECT id FROM {} latest WHERE latest.\"{}\"=p.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) AS latest_id FROM {} p {}{} ORDER BY p.\"{}\" {} LIMIT {} OFFSET {}",
+        kind.versions(),
+        kind.parent_column(),
+        kind.table(),
+        version_join,
+        if status.is_some() {
+            " WHERE p.status=$1"
+        } else {
+            ""
+        },
+        order,
+        direction,
+        per_page,
+        offset
+    );
+    let rows = if let Some(status) = status {
+        sqlx::query(&sql).bind(status).fetch_all(pool).await
+    } else {
+        sqlx::query(&sql).fetch_all(pool).await
+    };
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(cause) => {
+            eprintln!("Stored-resource list query failed: {cause}");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let items = rows
+        .into_iter()
+        .map(|row| {
+            let mut parent: Value = row.get("parent");
+            let version: Value = row.get("version");
+            let latest_id: Option<String> = row.get("latest_id");
+            let active_id = parent.get("activeVersionId").and_then(Value::as_str);
+            let has_draft = latest_id
+                .as_deref()
+                .is_some_and(|latest| Some(latest) != active_id);
+            if !version.is_null() {
+                merge_resolved(kind, &mut parent, &version, has_draft);
+            } else if let Some(record) = parent.as_object_mut() {
+                record.remove("createdAtZ");
+                record.remove("updatedAtZ");
+                if kind.with_has_draft() {
+                    record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
+                }
+            }
+            parent
+        })
+        .collect::<Vec<_>>();
+    let has_more = offset.saturating_add(items.len()) < total;
+    let mut payload = json!({"total":total,"page":page,"perPage":per_page,"hasMore":has_more});
+    payload[kind.collection_key()] = json!(items);
+    native_json(StatusCode::OK, payload, headers)
+}
+
+async fn create(
+    pool: &PgPool,
+    kind: Kind,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let body = match read_body(request).await {
+        Ok(body) => body,
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    if kind
+        .required_config()
+        .iter()
+        .any(|field| body.get(*field).and_then(Value::as_str).is_none())
+    {
+        return invalid_body(headers);
+    }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
+    let id = body.get("id").and_then(Value::as_str).map_or_else(
+        || {
+            name.to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-")
+        },
+        str::to_owned,
+    );
+    if id.is_empty() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "Could not derive {} ID from name. Please provide an explicit id.",
+                if matches!(kind, Kind::Prompt) {
+                    "prompt block"
+                } else {
+                    "scorer definition"
+                }
+            ),
+            headers,
+        );
+    }
+    let metadata = body.get("metadata").cloned();
+    let sql = format!(
+        "INSERT INTO {} (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now(),now()) ON CONFLICT (id) DO NOTHING",
+        kind.table()
+    );
+    match sqlx::query(&sql)
+        .bind(&id)
+        .bind(body.get("authorId").and_then(Value::as_str))
+        .bind(metadata)
+        .execute(pool)
+        .await
+    {
+        Ok(result) if result.rows_affected() == 1 => (),
+        Ok(_) => {
+            return error(
+                StatusCode::CONFLICT,
+                format!("{} with id {id} already exists", kind.noun()),
+                headers,
+            );
+        }
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    }
+    let changed = Value::Array(kind.fields().iter().map(|field| json!(field)).collect());
+    if create_version(pool, kind, &id, &body, Some("Initial version"), changed)
+        .await
+        .is_err()
+    {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    match get_resolved(pool, kind, &id, "draft").await {
+        Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
+}
+
+async fn update(
+    pool: &PgPool,
+    kind: Kind,
+    id: &str,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let body = match read_body(request).await {
+        Ok(body) => body,
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let Some(parent) = (match get_resolved(pool, kind, id, "draft").await {
+        Ok(value) => value,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    }) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            format!(
+                "Stored {} with id {id} not found",
+                if matches!(kind, Kind::Prompt) {
+                    "prompt block"
+                } else {
+                    "scorer definition"
+                }
+            ),
+            headers,
+        );
+    };
+    let latest = match latest_version(pool, kind, id).await {
+        Ok(value) => value,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let previous = latest
+        .as_ref()
+        .map(|value| config_from_version(kind, value))
+        .unwrap_or_else(|| json!({}));
+    let mut config = previous.as_object().cloned().unwrap_or_default();
+    if let Some(patch) = body.as_object() {
+        for field in kind.fields() {
+            if let Some(value) = patch.get(*field) {
+                config.insert((*field).to_owned(), value.clone());
+            }
+        }
+    }
+    let changed = kind
+        .fields()
+        .iter()
+        .filter(|field| {
+            latest.as_ref().and_then(|version| version.get(**field)) != body.get(**field)
+        })
+        .map(|field| json!(field))
+        .collect::<Vec<_>>();
+    let metadata = body.get("metadata").map(|metadata| {
+        let old = parent
+            .get("metadata")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let patch = metadata.as_object().cloned().unwrap_or_default();
+        Value::Object(old.into_iter().chain(patch).collect())
+    });
+    let sql = format!(
+        "UPDATE {} SET \"updatedAt\"=now(),\"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata) WHERE id=$1",
+        kind.table()
+    );
+    if sqlx::query(&sql)
+        .bind(id)
+        .bind(body.get("authorId").and_then(Value::as_str))
+        .bind(metadata)
+        .execute(pool)
+        .await
+        .is_err()
+    {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    if !changed.is_empty()
+        && create_version(
+            pool,
+            kind,
+            id,
+            &Value::Object(config),
+            Some("Auto-saved after edit"),
+            Value::Array(changed),
+        )
+        .await
+        .is_err()
+    {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    match get_resolved(pool, kind, id, "draft").await {
+        Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
+}
+
+async fn delete_resource(
+    pool: &PgPool,
+    kind: Kind,
+    id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let exists = sqlx::query(&format!(
+        "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
+        kind.table()
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await;
+    match exists {
+        Ok(row) if !row.get::<bool, _>(0) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                format!(
+                    "Stored {} with id {id} not found",
+                    if matches!(kind, Kind::Prompt) {
+                        "prompt block"
+                    } else {
+                        "scorer definition"
+                    }
+                ),
+                headers,
+            );
+        }
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+        _ => (),
+    }
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let parent_sql = format!("DELETE FROM {} WHERE id=$1", kind.table());
+    let versions_sql = format!(
+        "DELETE FROM {} WHERE \"{}\"=$1",
+        kind.versions(),
+        kind.parent_column()
+    );
+    if sqlx::query(&parent_sql)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+        || sqlx::query(&versions_sql)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .is_err()
+        || tx.commit().await.is_err()
+    {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"success":true,"message":format!("{} {id} deleted successfully", kind.noun())}),
+        headers,
+    )
+}
+
+pub(super) async fn handle(
+    State(original_state): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
+    request: Request,
+) -> Response {
+    let path = request.uri().path().to_owned();
+    let kind = if path == Kind::Prompt.root() || path.starts_with("/api/stored/prompt-blocks/") {
+        Kind::Prompt
+    } else if path == Kind::Scorer.root() || path.starts_with("/api/stored/scorers/") {
+        Kind::Scorer
+    } else {
+        return original::proxy(State(original_state), request).await;
+    };
+    if !path.starts_with(kind.root()) {
+        return original::proxy(State(original_state), request).await;
+    }
+    let headers = request.headers().clone();
+    if request.method() == Method::OPTIONS {
+        return super::factory_health::options(&headers);
+    }
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            &headers,
+        );
+    }
+    if ensure_tables(&storage.pool, &readiness).await.is_err() {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            &headers,
+        );
+    }
+    let method = request.method().clone();
+    let query = request.uri().query().map(str::to_owned);
+    let path_tail = path.strip_prefix(kind.root()).unwrap_or_default();
+    if path_tail.is_empty() {
+        return match method {
+            Method::GET => collection(&storage.pool, kind, query, &headers).await,
+            Method::POST => create(&storage.pool, kind, request, &headers).await,
+            _ => error(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method Not Allowed",
+                &headers,
+            ),
+        };
+    }
+    let segments = path_tail
+        .trim_start_matches('/')
+        .split('/')
+        .collect::<Vec<_>>();
+    let Some(id) = segments.first().copied().filter(|value| !value.is_empty()) else {
+        return error(StatusCode::NOT_FOUND, "Not Found", &headers);
+    };
+    if segments.len() == 1 {
+        return match method {
+            Method::GET => {
+                let status = query_param(query.as_deref(), "status").unwrap_or("published");
+                if let Some(response) = invalid_status(Some(status), &headers) {
+                    return response;
+                }
+                match get_resolved(&storage.pool, kind, id, status).await {
+                    Ok(Some(value)) => native_json(StatusCode::OK, value, &headers),
+                    Ok(None) => error(
+                        StatusCode::NOT_FOUND,
+                        format!(
+                            "Stored {} with id {id} not found",
+                            if matches!(kind, Kind::Prompt) {
+                                "prompt block"
+                            } else {
+                                "scorer definition"
+                            }
+                        ),
+                        &headers,
+                    ),
+                    Err(_) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        &headers,
+                    ),
+                }
+            }
+            Method::PATCH => update(&storage.pool, kind, id, request, &headers).await,
+            Method::DELETE => delete_resource(&storage.pool, kind, id, &headers).await,
+            _ => error(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method Not Allowed",
+                &headers,
+            ),
+        };
+    }
+    if segments.get(1) != Some(&"versions") {
+        return original::proxy(State(original_state), request).await;
+    }
+    let exists = sqlx::query(&format!(
+        "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
+        kind.table()
+    ))
+    .bind(id)
+    .fetch_one(&storage.pool)
+    .await;
+    match exists {
+        Ok(row) if !row.get::<bool, _>(0) => {
+            return error(
+                StatusCode::NOT_FOUND,
+                format!("{} with id {id} not found", kind.noun()),
+                &headers,
+            );
+        }
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                &headers,
+            );
+        }
+        _ => (),
+    }
+    let tail = if segments.len() == 2 {
+        &segments[2..]
+    } else {
+        &segments[1..]
+    };
+    version_routes::versions(&storage.pool, kind, id, tail, method, request, &headers).await
+}

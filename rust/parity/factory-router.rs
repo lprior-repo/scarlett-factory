@@ -804,6 +804,22 @@ pub fn router(
             "/api/stored/agents/{*path}",
             any(factory_mastra_api_stored_agents::handle),
         )
+        .route(
+            "/api/stored/prompt-blocks",
+            any(factory_mastra_api_stored_resources::handle),
+        )
+        .route(
+            "/api/stored/prompt-blocks/{*path}",
+            any(factory_mastra_api_stored_resources::handle),
+        )
+        .route(
+            "/api/stored/scorers",
+            any(factory_mastra_api_stored_resources::handle),
+        )
+        .route(
+            "/api/stored/scorers/{*path}",
+            any(factory_mastra_api_stored_resources::handle),
+        )
         .route("/web/fs/list", any(factory_workspace_fs::handle))
         .route("/web/artifacts/list", any(factory_workspace_fs::handle))
         .route(
@@ -1267,6 +1283,9 @@ pub fn router(
         )))
         .layer(Extension(Arc::new(
             factory_mastra_api_stored_agents::Readiness::default(),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_stored_resources::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))
