@@ -163,6 +163,97 @@ run_inner() {
     return
   fi
 
+  if [[ $MODE == --models-http ]]; then
+    local inputs="$LAB/models-http-inputs.jsonl" server_kind user_project org_project
+    reset_db() {
+      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
+      createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    }
+    seed_models() {
+      SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
+        FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
+        node "$ROOT/factory-models-http-seed.mjs" "$APP/node_modules" "$LAB/model-project-ids.json"
+    }
+    check_receipt_hash() {
+      local file=$1 name=$2 canonical actual expected actual_length expected_length
+      canonical=$(jq -s -cS --arg name "$name" \
+        'first(.[] | select(.name == $name) | .body.models)' "$file")
+      [[ $canonical != null ]] || { printf 'Missing model array for %s\n' "$name" >&2; return 1; }
+      actual=$(printf '%s' "$canonical" | sha256sum | awk '{print $1}')
+      actual_length=$(jq -s -r --arg name "$name" \
+        'first(.[] | select(.name == $name) | .body.models | length)' "$file")
+      expected=$(jq -r --arg name "$name" \
+        'select(.name == $name) | .body.models.sha256' "$ROOT/factory-catalog-authenticated-original.jsonl")
+      expected_length=$(jq -r --arg name "$name" \
+        'select(.name == $name) | .body.models.length' "$ROOT/factory-catalog-authenticated-original.jsonl")
+      [[ $actual == "$expected" && $actual_length == "$expected_length" ]] || {
+        printf 'Model receipt mismatch for %s: length %s/%s, sha256 %s/%s\n' \
+          "$name" "$actual_length" "$expected_length" "$actual" "$expected" >&2
+        return 1
+      }
+    }
+    for server_kind in original native; do
+      reset_db
+      seed_models
+      user_project=$(jq -r '.user' "$LAB/model-project-ids.json")
+      org_project=$(jq -r '.org' "$LAB/model-project-ids.json")
+      {
+        printf '%s\n' \
+          '{"name":"models-loopback","method":"GET","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-scope-user","method":"GET","path":"/web/config/models?scope=user","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-scope-org","method":"GET","path":"/web/config/models?scope=org","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-scope-precedes-project","method":"GET","path":"/web/config/models?scope=user&factoryId=00000000-0000-4000-8000-000000000000","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-invalid-scope","method":"GET","path":"/web/config/models?scope=bogus","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-missing-project","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000000","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-untrusted-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"https://untrusted.invalid"}}'
+        jq -nc --arg id "$user_project" \
+          '{name:"models-project-user",method:"GET",path:("/web/config/models?factoryId="+$id),headers:{Origin:"http://localhost:4173"}}'
+        jq -nc --arg id "$org_project" \
+          '{name:"models-project-org",method:"GET",path:("/web/config/models?factoryId="+$id),headers:{Origin:"http://localhost:4173"}}'
+      } >"$inputs"
+      if [[ $server_kind == original ]]; then
+        start_app models-original
+      else
+        start_native models-native
+      fi
+      replay_inputs "$inputs" seeded >"$LAB/models.$server_kind.jsonl"
+      stop_app
+    done
+    if ! diff -u <(jq -cS . "$LAB/models.original.jsonl") <(jq -cS . "$LAB/models.native.jsonl") >&2; then
+      printf 'Native models HTTP diverged from the original\\n' >&2
+      return 1
+    fi
+    check_receipt_hash "$LAB/models.native.jsonl" models-loopback
+    check_receipt_hash "$LAB/models.native.jsonl" models-scope-user
+    check_receipt_hash "$LAB/models.native.jsonl" models-scope-org
+    jq -e -s '
+      first(.[] | select(.name == "models-loopback")) as $loopback
+      | first(.[] | select(.name == "models-scope-user")) as $scope_user
+      | first(.[] | select(.name == "models-scope-org")) as $scope_org
+      | first(.[] | select(.name == "models-project-user")) as $project_user
+      | first(.[] | select(.name == "models-project-org")) as $project_org
+      | first(.[] | select(.name == "models-scope-precedes-project")) as $precedence
+      | first(.[] | select(.name == "models-invalid-scope")) as $invalid
+      | first(.[] | select(.name == "models-missing-project")) as $missing
+      | first(.[] | select(.name == "models-untrusted-origin")) as $untrusted
+      | $loopback.status == 200 and ($loopback.body.models | length) == 370
+        and $scope_user.status == 200 and ($scope_user.body.models | length) == 369
+        and $scope_org.status == 200 and ($scope_org.body.models | length) == 369
+        and $invalid.status == 400 and $invalid.body.error == "invalid_model_scope"
+        and $missing.status == 404 and $missing.body.error == "factory_project_not_found"
+        and $precedence.status == 200 and $precedence.body == $scope_user.body
+        and $project_user.body == $scope_user.body
+        and $project_org.body == $scope_org.body
+        and ($untrusted.body.models | length) == 0
+    ' "$LAB/models.original.jsonl" >/dev/null
+    if grep -Fq -e catalog-oracle-synthetic-key -e synthetic-secret-header "$LAB/models.native.jsonl"; then
+      printf 'Native models HTTP leaked a credential or secret header\\n' >&2
+      return 1
+    fi
+    cat "$LAB/models.original.jsonl"
+    return
+  fi
+
   if [[ $MODE == --authenticated ]]; then
     start_app authenticated
     SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
@@ -191,12 +282,12 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY] | --custom-provider-readiness RUST_TEST_BINARY | --custom-provider-http RUST_APP_BINARY]}
+  app=${1:?usage: run-factory-models-http-oracle.sh SHIPPED_FACTORY_APP [--authenticated [RUST_TEST_BINARY] | --custom-provider-readiness RUST_TEST_BINARY | --custom-provider-http RUST_APP_BINARY | --models-http RUST_APP_BINARY]}
   MODE=${2:-}
-  [[ -z $MODE || $MODE == --authenticated || $MODE == --custom-provider-readiness || $MODE == --custom-provider-http ]] || {
+  [[ -z $MODE || $MODE == --authenticated || $MODE == --custom-provider-readiness || $MODE == --custom-provider-http || $MODE == --models-http ]] || {
     echo "Unknown mode: $MODE" >&2; exit 2
   }
-  if [[ ($MODE == --custom-provider-readiness || $MODE == --custom-provider-http) && -z ${3:-} ]]; then
+  if [[ ($MODE == --custom-provider-readiness || $MODE == --custom-provider-http || $MODE == --models-http) && -z ${3:-} ]]; then
     echo "$MODE requires a Rust binary" >&2; exit 2
   fi
   PROBE=''
@@ -212,7 +303,7 @@ else
       echo "Refusing runtime env file: $file" >&2; exit 2;
     }
   done
-  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq sha256sum npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-models-oracle.XXXXXX")

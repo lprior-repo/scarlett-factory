@@ -52,6 +52,8 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
+#[path = "factory-controller-catalog-runtime.rs"]
+mod factory_controller_catalog_runtime;
 #[path = "factory-custom-provider-readiness.rs"]
 mod factory_custom_provider_readiness;
 #[path = "factory-decision-actions.rs"]
@@ -154,20 +156,21 @@ mod factory_metrics;
 mod factory_metrics_route;
 #[path = "factory-metrics-storage.rs"]
 mod factory_metrics_storage;
-#[cfg(test)]
+#[path = "factory-model-credential-readiness.rs"]
+mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
 #[path = "factory-model-preferences.rs"]
 mod factory_model_preferences;
-#[cfg(test)]
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
-#[cfg(test)]
 #[path = "factory-model-reasoning.rs"]
 mod factory_model_reasoning;
 #[cfg(test)]
 #[path = "factory-model-selection.rs"]
 mod factory_model_selection;
+#[path = "factory-models-route.rs"]
+mod factory_models_route;
 #[path = "factory-pg-collection.rs"]
 mod factory_pg_collection;
 #[path = "factory-project-create.rs"]

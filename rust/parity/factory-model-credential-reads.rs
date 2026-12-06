@@ -3,15 +3,31 @@
 //! The caller must already have resolved a tenant. Domain initialization and
 //! OAuth refresh are separate from these reads; no secret leaves this module.
 
+use super::factory_js_text::is_whitespace;
+use super::factory_model_projection::{
+    AccessLevel, AccessName, CredentialKind, CredentialScope, TenantCredentialGrant,
+};
+use super::factory_sandbox_env_input::{
+    EncryptError, SecretKey,
+    factory_secret_read::{ReadError, read_secret},
+};
+use futures_util::future::try_join_all;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{PgPool, types::Json};
+use thiserror::Error;
 
-use super::factory_js_text::is_whitespace;
-use super::factory_sandbox_env_input::{
-    SecretKey,
-    factory_secret_read::{ReadError, read_secret},
-};
+#[derive(Debug, Error)]
+pub(super) enum CredentialReadError {
+    #[error("credential storage read failed: {0}")]
+    Storage(#[from] sqlx::Error),
+    #[error("credential secret could not be decrypted")]
+    Decryption(ReadError),
+    #[error("credential secret could not be encrypted")]
+    Encryption(#[from] EncryptError),
+    #[error("credential secret could not be serialized")]
+    Serialization(#[from] serde_json::Error),
+}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,9 +55,46 @@ struct Record {
 }
 
 #[derive(Debug)]
-enum CredentialReadError {
-    Storage(sqlx::Error),
-    Decryption(ReadError),
+pub(super) struct CredentialCatalog {
+    pub(super) grants: Vec<TenantCredentialGrant>,
+    pub(super) status: Vec<CredentialStatus>,
+}
+impl CredentialCatalog {
+    /// Select user credentials before organization credentials, matching the
+    /// Factory route. A blank user key therefore blocks organization fallback.
+    pub(super) fn access_for(&self, provider: &str) -> AccessLevel {
+        let record = self
+            .status
+            .iter()
+            .find(|record| record.provider == provider && record.scope == CredentialScope::User)
+            .or_else(|| {
+                self.status.iter().find(|record| {
+                    record.provider == provider && record.scope == CredentialScope::Org
+                })
+            });
+        match record {
+            Some(record) if record.kind == Some(CredentialKind::Oauth) => {
+                AccessLevel::Level(AccessName::Oauth)
+            }
+            Some(record)
+                if record.kind == Some(CredentialKind::ApiKey)
+                    && record.api_key_nonblank == Some(true) =>
+            {
+                AccessLevel::Level(AccessName::Apikey)
+            }
+            _ => AccessLevel::Denied(false),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CredentialStatus {
+    pub(super) provider: String,
+    pub(super) scope: CredentialScope,
+    pub(super) kind: Option<CredentialKind>,
+    /// `None` exactly when the stored API-key `key` is not a string.
+    pub(super) api_key_nonblank: Option<bool>,
+    /// OAuth refresh failure is reported separately; it does not revoke OAuth access.
+    pub(super) refresh_failed: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -70,7 +123,7 @@ async fn read_initialized_credentials(
     )
     .bind(org)
     .fetch_all(pool);
-    let (mine, shared) = tokio::try_join!(mine, shared).map_err(CredentialReadError::Storage)?;
+    let (mine, shared) = tokio::try_join!(mine, shared)?;
     mine.into_iter()
         .map(|row| (row, Scope::User))
         .chain(shared.into_iter().map(|row| (row, Scope::Org)))
@@ -97,6 +150,94 @@ async fn read_initialized_credentials(
             })
         })
         .collect()
+}
+
+pub(super) async fn list_initialized_credentials(
+    pool: &PgPool,
+    org: &str,
+    user: &str,
+    key: Option<&SecretKey>,
+) -> Result<CredentialCatalog, CredentialReadError> {
+    let records = read_initialized_credentials(pool, org, user, key).await?;
+    Ok(catalog_from_records(&records))
+}
+
+fn catalog_from_records(records: &[Record]) -> CredentialCatalog {
+    let mut grants = Vec::new();
+    let mut status = Vec::new();
+    records.iter().for_each(|record| {
+        let (kind, api_key_nonblank) = match &record.credential {
+            CredentialShape::ApiKey { nonblank } => (Some(CredentialKind::ApiKey), *nonblank),
+            CredentialShape::Oauth => (Some(CredentialKind::Oauth), None),
+            CredentialShape::Other | CredentialShape::Null => (None, None),
+        };
+        let scope = match record.scope {
+            Scope::User => CredentialScope::User,
+            Scope::Org => CredentialScope::Org,
+        };
+        if let Some(kind) = kind {
+            grants.push(TenantCredentialGrant {
+                provider: record.provider.clone(),
+                scope,
+                kind,
+            });
+        }
+        status.push(CredentialStatus {
+            provider: record.provider.clone(),
+            scope,
+            kind,
+            api_key_nonblank,
+            refresh_failed: record.refresh_failed,
+        });
+    });
+    CredentialCatalog { grants, status }
+}
+
+pub(super) async fn migrate_credentials(
+    pool: &PgPool,
+    key: Option<&SecretKey>,
+) -> Result<(), CredentialReadError> {
+    let ids = sqlx::query_scalar::<_, String>(
+        "SELECT id::text FROM model_provider_credentials ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    try_join_all(
+        ids.into_iter()
+            .map(|id| async move { migrate_credential(pool, &id, key).await }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn migrate_credential(
+    pool: &PgPool,
+    id: &str,
+    key: Option<&SecretKey>,
+) -> Result<(), CredentialReadError> {
+    let mut transaction = pool.begin().await?;
+    let row = sqlx::query_scalar::<_, Json<Value>>(
+        "SELECT data FROM model_provider_credentials WHERE id = $1::uuid FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if let Some(Json(data)) = row {
+        let decoded = read_secret(key, data).map_err(CredentialReadError::Decryption)?;
+        if decoded.needs_reencryption {
+            let encrypted = match key {
+                Some(key) => key.encrypt(&decoded.value)?,
+                None => serde_json::to_string(&decoded.value)?,
+            };
+            sqlx::query("UPDATE model_provider_credentials SET data = $2 WHERE id = $1::uuid")
+                .bind(id)
+                .bind(Json(encrypted))
+                .execute(&mut *transaction)
+                .await?;
+        }
+    }
+    transaction.commit().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -139,11 +280,16 @@ async fn matches_installed_factory_credential_reads() {
                     json!({"error": match error {
                         ReadError::InvalidEnvelope => "invalid_envelope",
                         ReadError::MissingKey => "missing_key",
-                        ReadError::WrongKey | ReadError::UnknownKeyId(_) => "wrong_key",
+                        ReadError::WrongKey => "wrong_key",
+                        ReadError::UnknownKeyId(_) => "unknown_key_id",
                     }})
                 }
                 Err(CredentialReadError::Storage(error)) => {
                     panic!("could not read disposable credential rows: {error}")
+                }
+                Err(CredentialReadError::Encryption(_))
+                | Err(CredentialReadError::Serialization(_)) => {
+                    panic!("unexpected credential migration error during read")
                 }
             };
         assert_eq!(actual, case.expected, "{}", case.name);

@@ -20,7 +20,10 @@ use tokio::{
 use super::{
     Original, SandboxEnvKey, factory_catalog_custom_reads as reads,
     factory_custom_provider_readiness::{self as readiness, FactorySecretCrypto, ReadinessOwner},
-    factory_health, local_auth_host, native_json, original,
+    factory_health,
+    factory_model_credential_readiness::{self as credential_readiness, ReadinessGate},
+    factory_model_credential_reads::CredentialCatalog,
+    local_auth_host, native_json, original,
 };
 
 const LOCAL: &str = "local";
@@ -49,6 +52,7 @@ pub(crate) struct CustomProviders {
     hosted: bool,
     init: Mutex<StateOfInit>,
     migrations: Arc<ReadinessOwner>,
+    credential_readiness: ReadinessGate,
 }
 
 impl CustomProviders {
@@ -59,6 +63,49 @@ impl CustomProviders {
             hosted,
             init: Mutex::default(),
             migrations: Arc::default(),
+            credential_readiness: ReadinessGate::default(),
+        }
+    }
+    #[tracing::instrument(skip(self))]
+    pub(super) async fn model_catalog_data(
+        &self,
+    ) -> Result<(CredentialCatalog, serde_json::Value), ()> {
+        if !self.ensure_model_catalog_ready().await {
+            return Err(());
+        }
+        let credentials =
+            credential_readiness::list_initialized(&self.pool, LOCAL, LOCAL, self.key.as_ref())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "model credential catalog read failed");
+                })?;
+        let providers =
+            reads::list_settings(&self.pool, LOCAL, LOCAL, self.hosted, self.key.as_ref())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "custom-provider catalog read failed");
+                })?;
+        let providers = serde_json::to_value(providers).map_err(|error| {
+            tracing::warn!(%error, "custom-provider catalog serialization failed");
+        })?;
+        Ok((credentials, providers))
+    }
+
+    #[tracing::instrument(skip(self))]
+    async fn ensure_model_catalog_ready(&self) -> bool {
+        if !self.ensure_ready().await {
+            return false;
+        }
+        match self
+            .credential_readiness
+            .ensure_ready_soft(&self.pool, self.key.as_ref())
+            .await
+        {
+            Ok(ready) => ready,
+            Err(error) => {
+                tracing::warn!(%error, "model credential readiness failed");
+                false
+            }
         }
     }
 

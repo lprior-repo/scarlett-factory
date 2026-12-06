@@ -690,6 +690,7 @@ pub fn router(
             "/web/config/model-packs",
             any(factory_model_preferences::handle),
         )
+        .route("/web/config/models", any(factory_models_route::models))
         .route(
             "/web/config/custom-providers",
             any(factory_catalog_routes::custom_providers),
