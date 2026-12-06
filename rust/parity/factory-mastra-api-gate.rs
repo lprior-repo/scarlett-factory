@@ -40,7 +40,10 @@ pub(super) async fn handle(mut request: Request, next: Next) -> Response {
     }
     let is_options = request.method() == Method::OPTIONS;
     let headers = request.headers().clone();
-    let mut response = if !is_options && !super::factory_request_gate::local_request(&request) {
+    let mut response = if !is_options
+        && !is_public_route(request.method(), request.uri().path())
+        && !super::factory_request_gate::local_request(&request)
+    {
         (
             StatusCode::UNAUTHORIZED,
             axum::Json(json!({"error":"unauthorized"})),
@@ -93,6 +96,30 @@ async fn dispatch(request: Request, next: Next) -> Response {
 
 fn is_api_path(path: &str) -> bool {
     path == "/api" || path.starts_with("/api/")
+}
+
+/// Mastra `createPublicRoute` entries (`requiresAuth: false`) served under `/api`
+/// (`@mastra/server/dist/server/handlers/auth.js:118-119,185-186,226-227,271-272,342-343,
+/// 382-383,416-417,453-454`). Every other `/api` route requires auth, including the two
+/// `requiresAuth: true` auth routes at `auth.js:500-501,526-527`.
+fn is_public_route(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET => matches!(
+            path,
+            "/api/auth/capabilities"
+                | "/api/auth/me"
+                | "/api/auth/sso/login"
+                | "/api/auth/sso/callback"
+        ),
+        Method::POST => matches!(
+            path,
+            "/api/auth/logout"
+                | "/api/auth/refresh"
+                | "/api/auth/credentials/sign-in"
+                | "/api/auth/credentials/sign-up"
+        ),
+        _ => false,
+    }
 }
 
 fn registered_method(method: &Method, path: &str) -> bool {
@@ -156,7 +183,31 @@ fn apply_cors(request_headers: &HeaderMap, mut response: Response, is_options: b
             HeaderValue::from_static("3600"),
         );
     } else {
-        response_headers.append(header::VARY, HeaderValue::from_static("Origin"));
+        append_vary_origin(response_headers);
     }
     response
+}
+
+/// Hono's CORS appends `Origin` to any handler-set `Vary` (one combined value, e.g.
+/// `A2A-Version, Origin`) and never repeats it.
+fn append_vary_origin(headers: &mut HeaderMap) {
+    let existing: Vec<&str> = headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    if existing.is_empty() {
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+        return;
+    }
+    let joined = existing.join(", ");
+    if joined
+        .split(',')
+        .any(|token| token.trim().eq_ignore_ascii_case("origin"))
+    {
+        return;
+    }
+    if let Ok(value) = HeaderValue::from_str(&format!("{joined}, Origin")) {
+        headers.insert(header::VARY, value);
+    }
 }
