@@ -674,6 +674,37 @@ fn output_step_success(input: Value, run_id: &str) -> Value {
         "steps": steps
     })
 }
+fn failed_processor_start(
+    run_id: &str,
+    input: Option<Value>,
+    step_id: &str,
+    error: Value,
+    started_at: i64,
+) -> Value {
+    let mut steps = Map::new();
+    if let Some(input) = &input {
+        steps.insert("input".to_owned(), input.clone());
+    }
+    steps.insert(
+        step_id.to_owned(),
+        json!({
+            "endedAt": Utc::now().timestamp_millis(),
+            "error": error.clone(),
+            "startedAt": started_at,
+            "status": "failed"
+        }),
+    );
+    let mut result = Map::new();
+    result.insert("error".to_owned(), error);
+    if let Some(input) = input {
+        result.insert("input".to_owned(), input);
+    }
+    result.insert("runId".to_owned(), json!(run_id));
+    result.insert("status".to_owned(), json!("failed"));
+    result.insert("stepExecutionPath".to_owned(), json!([step_id]));
+    result.insert("steps".to_owned(), Value::Object(steps));
+    Value::Object(result)
+}
 
 /// Execute the deterministic processor workflow start path.
 ///
@@ -716,52 +747,45 @@ pub(super) async fn start_workflow_run(
 
     let result = match input_data {
         None => {
+            let step_id = match workflow_id {
+                "code-agent-output-processor" => OUTPUT_PROCESSOR_STEP_IDS[0],
+                "code-agent-input-processor" => INPUT_PROCESSOR_STEP_IDS[0],
+                _ => "processor:task-state",
+            };
             let error = json!({
                 "message": "Cannot destructure property 'phase' of 'input' as it is undefined.",
                 "name": "TypeError"
             });
-            json!({
-                "error": error,
-                "runId": run_id,
-                "status": "failed",
-                "stepExecutionPath": ["processor:task-state"],
-                "steps": {
-                    "processor:task-state": {
-                        "endedAt": Utc::now().timestamp_millis(),
-                        "error": error,
-                        "startedAt": timestamp.timestamp_millis(),
-                        "status": "failed"
-                    }
-                }
-            })
+            failed_processor_start(run_id, None, step_id, error, timestamp.timestamp_millis())
         }
         Some(input_data)
-            if input_data.get("phase").and_then(Value::as_str) == Some("input")
-                && input_data
-                    .get("messageList")
-                    .is_some_and(|message_list| !message_list.is_null()) =>
+            if input_data
+                .get("messageList")
+                .is_some_and(|message_list| !message_list.is_null())
+                && matches!(
+                    (workflow_id, input_data.get("phase").and_then(Value::as_str)),
+                    ("code-agent-input-processor", Some("input"))
+                        | ("code-agent-output-processor", Some("outputStep"))
+                ) =>
         {
-            // `run-registry-CCh16a_c.js:7877-7893` invokes this method on MessageList.
+            // The runner calls MessageList methods in both phases:
+            // `run-registry-CCh16a_c.js:7885-7888` and `:8123-8132`.
+            let step_id = if workflow_id == "code-agent-output-processor" {
+                OUTPUT_PROCESSOR_STEP_IDS[0]
+            } else {
+                INPUT_PROCESSOR_STEP_IDS[0]
+            };
             let error = json!({
                 "message": "checkedMessageList.makeMessageSourceChecker is not a function",
                 "name": "TypeError"
             });
-            json!({
-                "error": error,
-                "input": input_data,
-                "runId": run_id,
-                "status": "failed",
-                "stepExecutionPath": ["processor:task-state"],
-                "steps": {
-                    "input": input_data,
-                    "processor:task-state": {
-                        "endedAt": Utc::now().timestamp_millis(),
-                        "error": error,
-                        "startedAt": timestamp.timestamp_millis(),
-                        "status": "failed"
-                    }
-                }
-            })
+            failed_processor_start(
+                run_id,
+                Some(input_data),
+                step_id,
+                error,
+                timestamp.timestamp_millis(),
+            )
         }
         // With no phase, the processor runner's switch does not invoke a processor hook
         // (run-registry-CCh16a_c.js:7875-8160); the run graph reports empty successful steps.
