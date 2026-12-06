@@ -1,5 +1,5 @@
 {
-  "provenance": "Captured by running the original scripts/velvet-merge.ts (git 84cdf9e) under node 20.20.2 with HOME=<tempdir> against a loopback fixture; requests are method+path in order, stdout first line has the timestamp prefix removed.",
+  "provenance": "Captured by running the original scripts/velvet-merge.ts (git 84cdf9e) under a node recorded as 20.20.2 (that runtime is not installed on this machine; the exact version was not verified) with HOME=<tempdir> against a loopback fixture; requests are method+path in order, stdout first line has the timestamp prefix removed.",
   "projects": ["25f2524e-439f-4a78-b524-c13801228534", "21db83eb-7ae8-4284-a973-e454bb48c0ef"],
   "scenarios": {
     "empty": {

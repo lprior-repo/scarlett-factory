@@ -1,5 +1,9 @@
 {
- "provenance": "Captured by running the original scripts/velvet-factory.ts (git 84cdf9e) with `feed --once` under node 20.20.2, HOME=<tempdir>, a stub `bd` first on PATH and the loopback fixture in tests/support/factory_fixture.rs. Requests are `METHOD path body` in order; requestId normalized to <UUID>; stdout has the ISO timestamp prefix removed. Scenarios retry, retry_refused, decision_paging, canceled, merged_pr use the inputs in tests/scenarios/*.json served by the same fixture (work items, decisions, retry refusal).",
+ "provenance": {
+  "no_ready_beads, one_ready_bead": "Captured by running the original scripts/velvet-factory.ts (git 84cdf9e) with `feed --once`, HOME=<tempdir>, a stub `bd` first on PATH and the loopback fixture in tests/support/factory_fixture.rs. The recording notes named node 20.20.2, but that runtime is not installed on this machine and the exact Node version used was not verified; the Node version is unverified for these two cases.",
+  "retry, retry_refused, decision_paging, canceled, merged_pr": "Captured by running the original scripts/velvet-factory.ts (git 84cdf9e) with `feed --once` under node v24.14.0 (--experimental-strip-types), same HOME/stub `bd`/fixture setup, with the scenario inputs in tests/scenarios/*.json served by the fixture (work items, decisions, retry refusal). Re-recorded under that explicit binary and byte-identical to the first recording.",
+  "format": "Requests are `METHOD path body` in order; requestId normalized to <UUID>; stdout has the ISO timestamp prefix removed."
+ },
  "scenarios": {
   "no_ready_beads": {
    "requests": [
