@@ -1,0 +1,25 @@
+{
+  "feeder_http_503": {
+    "exit": 1,
+    "message": "GET /web/config/models -> 503: factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage factory outage facto"
+  },
+  "ready_lanes_no_repository": {
+    "exit": 1,
+    "message": "The base velvet-ballistics project has no linked repository"
+  },
+  "merge_http_503": {
+    "exit": 1,
+    "message": "work items of 25f2524e-439f-4a78-b524-c13801228534 -> 503"
+  },
+  "workspace_roots_differ": {
+    "message": "workspace roots differ: git /tmp/git, jj /tmp/jj; expected /tmp/work"
+  },
+  "main_moved_off": {
+    "message": "main moved off abcdef012345 before its own gate"
+  },
+  "usage": {
+    "exit": 2,
+    "feeder": "usage: node scripts/velvet-factory.ts feed [--once]",
+    "merge": "usage: node scripts/velvet-merge.ts merge [--once]"
+  }
+}

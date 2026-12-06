@@ -217,3 +217,24 @@ pub(crate) fn log(message: Arguments<'_>) {
 pub(crate) fn first_line(message: &str) -> &str {
     message.split('\n').next().unwrap_or_default()
 }
+
+#[cfg(test)]
+mod http_error_recording_tests {
+    use super::{HttpFailure, prefix};
+    use reqwest::Method;
+
+    #[test]
+    fn http_error_message_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
+        let body = "factory outage ".repeat(40);
+        let failure = HttpFailure {
+            method: Method::GET,
+            path: "/web/config/models".to_owned(),
+            status: 503,
+            body: prefix(&body, 500).to_owned(),
+        };
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
+        assert_eq!(failure.to_string(), cases["feeder_http_503"]["message"]);
+        Ok(())
+    }
+}

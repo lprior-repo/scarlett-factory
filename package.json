@@ -9,6 +9,8 @@
     "check": "tsc --noEmit",
     "build": "mastra build",
     "start": "mastra start",
+    "velvet:feed": "scripts/velvet-feed feed",
+    "velvet:merge": "scripts/velvet-merge merge",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down"
   },
