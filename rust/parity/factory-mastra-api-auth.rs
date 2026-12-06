@@ -158,6 +158,76 @@ fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
         headers,
     )
 }
+
+const BODY_LIMIT: usize = 1_048_576;
+
+/// Mirrors getParams (dist/server/index.js:3765-3792): only application/json bodies are parsed, and a blank body is absent.
+fn parse_json_body(
+    headers: &axum::http::HeaderMap,
+    bytes: &[u8],
+) -> Result<Option<serde_json::Value>, Response> {
+    let is_json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    if !is_json || bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    serde_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|_| malformed_json(headers))
+}
+
+/// Zod's type name in "received X" messages; `None` is an absent value.
+fn received_type(value: Option<&serde_json::Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(serde_json::Value::Null) => "null",
+        Some(serde_json::Value::Bool(_)) => "boolean",
+        Some(serde_json::Value::Number(_)) => "number",
+        Some(serde_json::Value::String(_)) => "string",
+        Some(serde_json::Value::Array(_)) => "array",
+        Some(serde_json::Value::Object(_)) => "object",
+    }
+}
+
+/// Root-level failure for a body that is absent or not an object (error.js:94-99 formats the issue).
+fn root_object_error(headers: &axum::http::HeaderMap, received: &str) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": "Invalid request body",
+            "issues": [{
+                "field": "root",
+                "message": format!("Invalid input: expected object, received {received}")
+            }]
+        }),
+        headers,
+    )
+}
+
+fn expected_string_error(headers: &axum::http::HeaderMap, field: &str, received: &str) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": "Invalid request body",
+            "issues": [{
+                "field": field,
+                "message": format!("Invalid input: expected string, received {received}")
+            }]
+        }),
+        headers,
+    )
+}
+
+fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        json!({"error": "Request body too large"}),
+        headers,
+    )
+}
+
 pub(super) async fn capabilities(request: Request) -> Response {
     native_json(
         StatusCode::OK,
@@ -216,8 +286,8 @@ pub(super) async fn installations(Path(platform): Path<String>, request: Request
 }
 
 /// Answers auth paths whose configured provider has no corresponding operation.
-pub(super) async fn unconfigured_auth(request: Request) -> Response {
-    let path = request.uri().path();
+pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
+    let path = request.uri().path().to_owned();
     if (path == "/api/auth/permission-patterns" || path.starts_with("/api/auth/roles/"))
         && !local_mutation_request(&request)
     {
@@ -227,6 +297,22 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
             request.headers(),
         );
     }
+    let method = request.method().clone();
+    if method == axum::http::Method::POST
+        || method == axum::http::Method::PUT
+        || method == axum::http::Method::PATCH
+        || method == axum::http::Method::DELETE
+    {
+        let (parts, body) = request.into_parts();
+        let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => return payload_too_large(&parts.headers),
+        };
+        if let Err(response) = parse_json_body(&parts.headers, &bytes) {
+            return response;
+        }
+        request = Request::from_parts(parts, axum::body::Body::from(bytes));
+    }
     if path == "/api/auth/permission-patterns" {
         return native_json(
             StatusCode::OK,
@@ -235,7 +321,7 @@ pub(super) async fn unconfigured_auth(request: Request) -> Response {
         );
     }
     // The missing-provider branches are verbatim contracts from auth.js:237,353,394.
-    let (status, message) = match path {
+    let (status, message) = match path.as_str() {
         "/api/auth/sso/login" => (StatusCode::NOT_FOUND, "SSO not configured"),
         "/api/auth/logout" => (StatusCode::NOT_FOUND, "Logout not configured"),
         "/api/auth/refresh" => (StatusCode::NOT_FOUND, "Session refresh not configured"),
@@ -334,45 +420,26 @@ pub(super) async fn channel_action(request: Request) -> Response {
     let path = request.uri().path().to_owned();
     if request.method() == axum::http::Method::POST && path.ends_with("/connect") {
         let headers = request.headers().clone();
-        let body = match axum::body::to_bytes(request.into_body(), 1_048_576).await {
-            Ok(body) => body,
-            Err(_) => {
-                return native_json(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    json!({"error": "Request body too large"}),
-                    &headers,
-                );
-            }
+        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => return payload_too_large(&headers),
         };
-        let value = match serde_json::from_slice::<serde_json::Value>(&body) {
+        let value = match parse_json_body(&headers, &bytes) {
             Ok(value) => value,
-            Err(_) => return malformed_json(&headers),
+            Err(response) => return response,
         };
-        if value
+        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
+            return root_object_error(&headers, received_type(value.as_ref()));
+        };
+        if object
             .get("agentId")
             .and_then(serde_json::Value::as_str)
             .is_none()
         {
-            let received = value
-                .get("agentId")
-                .map_or("undefined", |value| match value {
-                    serde_json::Value::Null => "null",
-                    serde_json::Value::Bool(_) => "boolean",
-                    serde_json::Value::Number(_) => "number",
-                    serde_json::Value::String(_) => "string",
-                    serde_json::Value::Array(_) => "array",
-                    serde_json::Value::Object(_) => "object",
-                });
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "error": "Invalid request body",
-                    "issues": [{
-                        "field": "agentId",
-                        "message": format!("Invalid input: expected string, received {received}")
-                    }]
-                }),
+            return expected_string_error(
                 &headers,
+                "agentId",
+                received_type(object.get("agentId")),
             );
         }
         return channel_not_found(&headers, &path);
@@ -402,22 +469,19 @@ pub(super) async fn v1_routes(request: Request) -> Response {
     let method = request.method().clone();
     if path == "/api/v1/responses" && method == axum::http::Method::POST {
         let headers = request.headers().clone();
-        let body = match axum::body::to_bytes(request.into_body(), 1_048_576).await {
-            Ok(body) => body,
-            Err(_) => {
-                return native_json(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    json!({"error": "Request body too large"}),
-                    &headers,
-                );
-            }
+        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => return payload_too_large(&headers),
         };
-        let value = match serde_json::from_slice::<serde_json::Value>(&body) {
+        let value = match parse_json_body(&headers, &bytes) {
             Ok(value) => value,
-            Err(_) => return malformed_json(&headers),
+            Err(response) => return response,
+        };
+        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
+            return root_object_error(&headers, received_type(value.as_ref()));
         };
         if !matches!(
-            value.get("input"),
+            object.get("input"),
             Some(serde_json::Value::String(_) | serde_json::Value::Array(_))
         ) {
             return native_json(
@@ -426,14 +490,14 @@ pub(super) async fn v1_routes(request: Request) -> Response {
                 &headers,
             );
         }
-        if let Some(agent_id) = value.get("agent_id").and_then(serde_json::Value::as_str) {
+        if let Some(agent_id) = object.get("agent_id").and_then(serde_json::Value::as_str) {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": format!("Agent with id {agent_id} not found")}),
                 &headers,
             );
         }
-        if let Some(response_id) = value
+        if let Some(response_id) = object
             .get("previous_response_id")
             .and_then(serde_json::Value::as_str)
         {
@@ -472,35 +536,26 @@ pub(super) async fn v1_routes(request: Request) -> Response {
     }
     if path == "/api/v1/conversations" && method == axum::http::Method::POST {
         let headers = request.headers().clone();
-        let body = match axum::body::to_bytes(request.into_body(), 1_048_576).await {
-            Ok(body) => body,
-            Err(_) => {
-                return native_json(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    json!({"error": "Request body too large"}),
-                    &headers,
-                );
-            }
+        let bytes = match axum::body::to_bytes(request.into_body(), BODY_LIMIT).await {
+            Ok(bytes) => bytes,
+            Err(_) => return payload_too_large(&headers),
         };
-        let value = match serde_json::from_slice::<serde_json::Value>(&body) {
+        let value = match parse_json_body(&headers, &bytes) {
             Ok(value) => value,
-            Err(_) => return malformed_json(&headers),
+            Err(response) => return response,
         };
-        let agent_id = value
-            .get("agent_id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        return match agent_id {
+        let Some(object) = value.as_ref().and_then(serde_json::Value::as_object) else {
+            return root_object_error(&headers, received_type(value.as_ref()));
+        };
+        return match object.get("agent_id").and_then(serde_json::Value::as_str) {
             Some(agent_id) => native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": format!("Agent with id {agent_id} not found")}),
                 &headers,
             ),
-            None => native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": "Invalid request body"}),
-                &headers,
-            ),
+            None => {
+                expected_string_error(&headers, "agent_id", received_type(object.get("agent_id")))
+            }
         };
     }
     native_json(
