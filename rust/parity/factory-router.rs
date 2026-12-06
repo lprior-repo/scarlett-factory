@@ -906,8 +906,11 @@ pub fn router(
         .route("/web/voice/settings", any(factory_status_voice::handle))
         .route("/web/jira/status", any(integration_status_or_original))
         .route("/web/channel-accounts", any(integration_status_or_original))
-        .route("/web/intake/bindings", any(intake_or_original))
-        .route("/web/intake/config", any(intake_or_original))
+        .route("/web/intake/bindings", any(factory_intake_catalog::handle))
+        .route("/web/intake/config", any(factory_intake_catalog::handle))
+        .route("/web/intake/label-routes", any(factory_intake_catalog::handle))
+        .route("/web/intake/sources", any(factory_intake_catalog::handle))
+        .route("/web/intake/items", any(factory_intake_catalog::handle))
         .route("/web/factory/skills", any(factory_skill_catalog::handle))
         .route(
             "/web/factory/projects",
