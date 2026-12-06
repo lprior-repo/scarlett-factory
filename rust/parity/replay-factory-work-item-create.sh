@@ -133,14 +133,15 @@ inspect() {
     jq -e --arg first "$first" '.workItem | .metadata.cardNumber == 2 and .parentWorkItemId == $first
         and .parentBoardItemId == $first and .workItem.parentWorkItemId == null and .description == null' "$root/$mode.second.json"
     snapshot "$project" > "$root/$mode.storage.json"
-    jq -e '.sourceCount == 0 and (.cards|length) == 2 and ([.cards[].same_filing] == [true,true]) and
+    jq -e '.sourceCount == 0 and (.cards|length) == 2 and ([.cards[].same_filing] == [false,true]) and
         ([.ledger[].evaluated] == [true,true]) and ([.ledger[].deferred] == [0,0]) and
-        (all(.ledger[]; .result == {status:"accepted", itemId:.card_id, revision:1, stage:"intake", decisions:[]})) and
+        (all(.ledger[]; .result == {status:"accepted", itemId:.card_id, revision:(if .number == 1 then 2 else 1 end), stage:"intake", decisions:[]})) and
         (all(.audit[]; .actor_type == "human" and .actor_id == "local" and .action == "factory.work_item.created" and
                        .metadata.stages == ["intake"] and .metadata.externalSource == null and
                        .context.location == "192.0.2.90")) and (.audit|length) == 2' "$root/$mode.storage.json"
     ids=$(jq -cn --arg card1 "$first" --arg card2 "$second" --arg work1 "$first_work" --arg work2 "$second_work" \
-        --arg project "$project" '{($card1):"card-1",($card2):"card-2",($work1):"work-1",($work2):"work-2",($project):"project"}')
+        --arg project "$project" --arg route "$(jq -er '.workItem.metadata.intakeRouteId' "$root/$mode.first.json")" \
+        '{($card1):"card-1",($card2):"card-2",($work1):"work-1",($work2):"work-2",($project):"project",($route):"intake-route"}')
     for part in first second storage; do
         jq -S --argjson ids "$ids" 'walk(
             if type == "object" then del(.createdAt,.updatedAt,.changedAt,.enteredAt)

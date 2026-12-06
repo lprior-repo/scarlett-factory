@@ -15,6 +15,7 @@ use crate::original::{self, Original};
 use super::factory_audit_write::{self, Event};
 use super::factory_decision_list::stored_projection_ready;
 use super::factory_feed_events::{Feed, bump_board_version};
+use super::factory_intake_bootstrap::ensure as ensure_intake_routes;
 use super::factory_intake_order_compare::{
     ArrivalBoard, PhaseKind, landing_phase, match_order, match_route_list, no_match_reason,
 };
@@ -269,6 +270,12 @@ async fn resolve_implicit_board(
     boards: &[ArrivalBoard],
     input: &Map<String, Value>,
 ) -> Result<ImplicitBoard, String> {
+    // Shipped storage seeds its default rules before route reads; its catch-all is a real route.
+    // node_modules/@mastra/factory/dist/storage/domains/boards/base.js:731-800;
+    // node_modules/@mastra/factory/dist/boards/work-routes.js:297-350.
+    ensure_intake_routes(pool, LOCAL, project)
+        .await
+        .map_err(|error| error.to_string())?;
     let rules = intake_routes(pool, LOCAL, project)
         .await
         .map_err(|error| error.to_string())?;
