@@ -190,7 +190,7 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
 }
 
 pub(crate) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -236,17 +236,12 @@ pub(crate) async fn handle(
         let action = decode_segment(action);
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
-        let fields =
-            match axum::extract::Query::<BuilderRunQuery>::try_from_uri(request.uri()) {
-                Ok(axum::extract::Query(params)) => params.fields,
-                Err(_) => {
-                    return native_json(
-                        StatusCode::BAD_REQUEST,
-                        invalid_query("fields"),
-                        &headers,
-                    );
-                }
-            };
+        let fields = match axum::extract::Query::<BuilderRunQuery>::try_from_uri(request.uri()) {
+            Ok(axum::extract::Query(params)) => params.fields,
+            Err(_) => {
+                return native_json(StatusCode::BAD_REQUEST, invalid_query("fields"), &headers);
+            }
+        };
         return match factory_mastra_api_workflows::run_result(
             &storage.pool,
             &action,

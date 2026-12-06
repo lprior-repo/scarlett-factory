@@ -55,3 +55,4 @@
 {"name":"agent-builder-known-run","method":"GET","path":"/api/agent-builder/merge-template/runs/oracle-seeded-run"}
 {"name":"agent-builder-known-run-fields","method":"GET","path":"/api/agent-builder/merge-template/runs/oracle-seeded-run?fields=result,payload,steps"}
 {"name":"agent-builder-workflow-builder-known-run","method":"GET","path":"/api/agent-builder/workflow-builder/runs/oracle-seeded-run"}
+{"name":"agent-builder-known-run-duplicate-fields","method":"GET","path":"/api/agent-builder/merge-template/runs/oracle-seeded-run?fields=result&fields=payload"}
