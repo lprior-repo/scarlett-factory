@@ -128,7 +128,11 @@ pub(super) async fn handle(
         Ok(Read::Delegate) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native session repository lookup failed: {error}");
-            original::proxy(State(original), request).await
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Internal Server Error"}),
+                request.headers(),
+            )
         }
     }
 }

@@ -14,7 +14,7 @@ use std::net::Ipv4Addr;
 
 const PROJECT: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
-const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND c.integration_id = ANY($3) ORDER BY s.created_at ASC, s.id ASC LIMIT 4097";
+const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND c.integration_id = ANY($3) ORDER BY s.created_at ASC, s.id ASC";
 const DETAIL: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.session_id = $1 AND c.integration_id = ANY($2)";
 const THREAD_RESOURCE: &str = "SELECT \"resourceId\" FROM mastra_threads WHERE id = $1";
 const FOLLOWS: &str = "SELECT session_id, work_item_id::text AS work_item_id FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2 ORDER BY created_at, id";
@@ -91,9 +91,6 @@ async fn project_sessions(
         .bind(integrations)
         .fetch_all(&mut *tx)
         .await?;
-    if sessions.len() > 4096 {
-        return Ok(Read::Delegate);
-    }
     let follows = sqlx::query_as::<_, Follow>(FOLLOWS)
         .bind("local")
         .bind(project_id)
@@ -253,7 +250,11 @@ pub(super) async fn user_session_handle(
     }
     let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
     else {
-        return original::proxy(State(original_state), request).await;
+        return native_raw_json(
+            StatusCode::NOT_FOUND,
+            r#"{"error":"Session not found"}"#,
+            request.headers(),
+        );
     };
     match session_detail(&storage.pool, &session_id, integrations).await {
         Ok(Detail::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -264,11 +265,11 @@ pub(super) async fn user_session_handle(
         ),
         Ok(Detail::Delegate) => original::proxy(State(original_state), request).await,
         Err(error) => {
-            eprintln!("Native user session fallback: {error}");
-            original::proxy(State(original_state), request).await
+            eprintln!("Native user session lookup failed: {error}");
+            native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Internal Server Error"}), request.headers())
+        }
         }
     }
-}
 pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -295,10 +296,9 @@ pub(super) async fn handle(
             r#"{"error":"Factory not found"}"#,
             request.headers(),
         ),
-        Ok(Read::Delegate) => original::proxy(State(original_state), request).await,
         Err(error) => {
             eprintln!("Native project sessions fallback: {error}");
-            original::proxy(State(original_state), request).await
+            native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Internal Server Error"}), request.headers())
         }
     }
 }

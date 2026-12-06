@@ -39,7 +39,12 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
+        // skills.js:147-154 returns this validation failure as HTTP 400.
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"invalid_request", "message":"Invalid project id."}),
+            request.headers(),
+        );
     };
     let project = query
         .iter()
@@ -54,8 +59,12 @@ pub(super) async fn handle(
             Ok(Some(body)) => (StatusCode::OK, body),
             Ok(None) => (StatusCode::NOT_FOUND, json!({"error":"Project not found"})),
             Err(error) => {
-                eprintln!("Native skill catalog fallback: {error}");
-                return original::proxy(State(original), request).await;
+                eprintln!("Native skill catalog failed: {error}");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Internal Server Error"}),
+                    request.headers(),
+                );
             }
         }
     };
