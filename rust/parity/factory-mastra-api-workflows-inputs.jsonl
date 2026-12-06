@@ -42,3 +42,12 @@
 {"name":"workflow-cancel-created-run","method":"POST","path":"/api/workflows/code-agent-input-processor/runs/oracle-created-run/cancel","body":{}}
 {"name":"workflow-delete-created-run","method":"DELETE","path":"/api/workflows/code-agent-input-processor/runs/oracle-created-run"}
 {"name":"workflow-stream-terminal-run-conflict","method":"POST","path":"/api/workflows/code-agent-input-processor/stream?runId=oracle-seeded-run","body":{}}
+{"name":"workflow-resume-stream-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume-stream?runId=no-such-run","body":{}}
+{"name":"workflow-resume-async-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume-async?runId=no-such-run","body":{}}
+{"name":"workflow-resume-no-wait-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/resume-no-wait?runId=no-such-run","body":{}}
+{"name":"workflow-restart-async-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/restart-async?runId=no-such-run","body":{}}
+{"name":"workflow-restart-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/restart?runId=no-such-run","body":{}}
+{"name":"workflow-time-travel-async-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel-async?runId=no-such-run","headers":{"content-type":"application/json"},"body":{"step":"processor:task-state"}}
+{"name":"workflow-time-travel-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel?runId=no-such-run","headers":{"content-type":"application/json"},"body":{"step":"processor:task-state"}}
+{"name":"workflow-time-travel-stream-unknown-run","method":"POST","path":"/api/workflows/code-agent-input-processor/time-travel-stream?runId=no-such-run","headers":{"content-type":"application/json"},"body":{"step":"processor:task-state"}}
+{"name":"workflow-get-seeded-run","method":"GET","path":"/api/workflows/code-agent-input-processor/runs/oracle-seeded-run"}
