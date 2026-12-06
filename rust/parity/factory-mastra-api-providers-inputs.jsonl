@@ -34,3 +34,16 @@
 {"name":"processor-execute-known-agent-injector","method":"POST","path":"/api/processors/agents-md-injector/execute","body":{"phase":"inputStep","messages":[]}}
 {"name":"processor-execute-known-unsupported-phase","method":"POST","path":"/api/processors/plan-rejection-abort/execute","body":{"phase":"input","messages":[]}}
 {"name":"tool-provider-connection-fields-unconfigured","method":"GET","path":"/api/tool-providers/unknown/connection-fields?toolkit=sample"}
+{"name":"tool-provider-authorize-invalid-optional-fields","method":"POST","path":"/api/tool-providers/unknown/authorize","body":{"toolkit":"unknown","connectionId":1,"toolName":false,"config":"bad","label":"","scope":"invalid"}}
+{"name":"tool-provider-connection-status-invalid-item","method":"POST","path":"/api/tool-providers/unknown/connection-status","body":{"items":[{"connectionId":1,"toolkit":"unknown"}]}}
+{"name":"tool-provider-connection-fields-empty-toolkit","method":"GET","path":"/api/tool-providers/unknown/connection-fields?toolkit="}
+{"name":"tool-provider-tools-nan-page","method":"GET","path":"/api/tool-providers/unknown/tools?page=NaN"}
+{"name":"tool-provider-connections-zero-page","method":"GET","path":"/api/tool-providers/unknown/connections?toolkit=unknown&page=0"}
+{"name":"tool-provider-disconnect-invalid-force","method":"DELETE","path":"/api/tool-providers/unknown/connections/unknown?force=invalid"}
+{"name":"tool-provider-unregistered-route","method":"GET","path":"/api/tool-providers/unknown/unregistered"}
+{"name":"tool-provider-unsupported-method","method":"POST","path":"/api/tool-providers/unknown/tools"}
+{"name":"tool-provider-update-empty-label","method":"PATCH","path":"/api/tool-providers/unknown/connections/unknown","body":{"label":""}}
+{"name":"tool-provider-connections-invalid-scope","method":"GET","path":"/api/tool-providers/unknown/connections?toolkit=unknown&scope=invalid"}
+{"name":"processor-provider-unknown-suffix","method":"GET","path":"/api/processor-providers/unknown/extra"}
+{"name":"processor-provider-unsupported-post","method":"POST","path":"/api/processor-providers"}
+{"name":"processor-provider-unsupported-delete","method":"DELETE","path":"/api/processor-providers"}
