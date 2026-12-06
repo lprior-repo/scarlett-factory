@@ -206,6 +206,7 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     };
+    // The shipped handler stamps the route ID before initial entry (create-work-item.js:124-140).
     if let (Some(route_id), Filing::New(id)) = (route_id.as_deref(), &written)
         && let Err(failure) = stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
     {
@@ -444,7 +445,7 @@ async fn stamp_intake_route(
         "UPDATE factory_board_items SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('intakeRouteId', $4), \
          revision = revision + 1, updated_at = date_trunc('milliseconds', statement_timestamp()), \
          changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3",
+         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid",
     )
     .bind(org)
     .bind(project)
