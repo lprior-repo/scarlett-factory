@@ -10,6 +10,10 @@ use serde_json::{Value, json};
 use super::{Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json};
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
+#[derive(serde::Deserialize)]
+struct BuilderRunQuery {
+    fields: Option<String>,
+}
 
 fn invalid_query(field: &str) -> Value {
     json!({
@@ -232,10 +236,27 @@ pub(crate) async fn handle(
         let action = decode_segment(action);
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
-        return match factory_mastra_api_workflows::run_exists(&storage.pool, &action, &run_id).await
+        let fields =
+            match axum::extract::Query::<BuilderRunQuery>::try_from_uri(request.uri()) {
+                Ok(axum::extract::Query(params)) => params.fields,
+                Err(_) => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        invalid_query("fields"),
+                        &headers,
+                    );
+                }
+            };
+        return match factory_mastra_api_workflows::run_result(
+            &storage.pool,
+            &action,
+            &run_id,
+            fields.as_deref(),
+        )
+        .await
         {
-            Ok(true) => super::original::proxy(State(original), request).await,
-            Ok(false) => native_json(
+            Ok(Some(result)) => native_json(StatusCode::OK, result, &headers),
+            Ok(None) => native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error": "Workflow run not found"}),
                 &headers,

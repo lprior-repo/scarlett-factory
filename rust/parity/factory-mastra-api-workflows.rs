@@ -349,12 +349,9 @@ async fn list_runs(
     )
 }
 
-fn run_result(run: StoredRun, params: &RunQuery) -> Value {
+fn run_result_value(run: StoredRun, fields: Option<&str>) -> Value {
     let snapshot = run.snapshot;
-    let fields = params
-        .fields
-        .as_deref()
-        .map(|fields| fields.split(',').map(str::trim).collect::<BTreeSet<_>>());
+    let fields = fields.map(|fields| fields.split(',').map(str::trim).collect::<BTreeSet<_>>());
     let include = |field: &str| {
         fields
             .as_ref()
@@ -410,6 +407,22 @@ fn run_result(run: StoredRun, params: &RunQuery) -> Value {
             }
         });
     Value::Object(result)
+}
+
+pub(crate) async fn run_result(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    fields: Option<&str>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let run = sqlx::query_as::<_, StoredRun>(
+        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 ORDER BY \"createdAt\" DESC LIMIT 1",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(run.map(|run| run_result_value(run, fields)))
 }
 async fn resume_async_conflict(
     pool: &PgPool,
@@ -1317,15 +1330,15 @@ pub(super) async fn handle(
             if workflows.get(*workflow_id).is_none() {
                 return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
             }
-            let row = sqlx::query_as::<_, StoredRun>(
-                "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 ORDER BY \"createdAt\" DESC LIMIT 1",
+            match run_result(
+                &storage.pool,
+                workflow_id,
+                run_id,
+                params.fields.as_deref(),
             )
-            .bind(*workflow_id)
-            .bind(*run_id)
-            .fetch_optional(&storage.pool)
-            .await;
-            match row {
-                Ok(Some(run)) => native_json(StatusCode::OK, run_result(run, &params), headers),
+            .await
+            {
+                Ok(Some(result)) => native_json(StatusCode::OK, result, headers),
                 Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
                 Err(_) => error(
                     StatusCode::INTERNAL_SERVER_ERROR,
