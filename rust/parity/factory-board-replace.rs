@@ -94,15 +94,14 @@ pub(super) async fn handle(
     let text = String::from_utf8_lossy(&bytes);
     let input = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
         Ok(input) => input,
-        Err(error) if error.is_eof() => {
+        // BoardRoutes.#body catches every JSON parse error and returns this refusal (boards.js:47-55).
+        Err(_) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"invalid_request","message":"Invalid JSON body."}),
                 headers,
             );
         }
-        // The native JSON parser cannot represent every JS value (e.g. lone UTF-16 surrogates).
-        Err(_) => return fallback(parts, bytes).await,
     };
     let edit = if reset {
         let expected = match &input {

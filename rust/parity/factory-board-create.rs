@@ -70,21 +70,14 @@ pub(super) async fn handle(
     let text = String::from_utf8_lossy(&bytes);
     let input: Value = match serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
         Ok(input) => input,
-        Err(error) if error.is_eof() => {
+        // BoardRoutes.#body catches every JSON parse error and returns this refusal (boards.js:47-55).
+        Err(_) => {
             return refusal(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
                 "Invalid JSON body.",
                 headers,
             );
-        }
-        // Some valid JavaScript values (e.g. lone UTF-16 surrogates) cannot be decoded here.
-        Err(_) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
         }
     };
     if input["key"] == WORK_BOARD_KEY {
