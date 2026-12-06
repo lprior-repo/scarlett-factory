@@ -89,9 +89,9 @@ pub async fn reconcile_mastra_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx:
     let schemas = mastra_schemas::all_mastra_schemas();
     let mut altered = 0;
     for schema in schemas {
-        let before = table_column_names(pool, schema.name).await?;
+        let before = table_shape(pool, schema.name).await?;
         pg_collection::ensure_collection(pool, &schema).await?;
-        let after = table_column_names(pool, schema.name).await?;
+        let after = table_shape(pool, schema.name).await?;
         if before != after {
             altered += 1;
         }
@@ -99,10 +99,15 @@ pub async fn reconcile_mastra_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx:
     Ok(altered)
 }
 
-/// Returns the set of column names currently on `table`.
-async fn table_column_names(pool: &sqlx::PgPool, table: &str) -> Result<Vec<String>, sqlx::Error> {
+/// Catalog shape of `table`: every column with type and nullability, plus its indexes, so
+/// nullability, type, and index repairs all count as changes.
+async fn table_shape(pool: &sqlx::PgPool, table: &str) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
+        "SELECT shape FROM (
+             SELECT 'c:' || column_name || ':' || data_type || ':' || is_nullable AS shape FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1
+             UNION ALL
+             SELECT 'i:' || indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1
+         ) shapes ORDER BY shape",
     )
     .bind(table)
     .fetch_all(pool)

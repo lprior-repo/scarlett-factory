@@ -339,7 +339,11 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         .await?;
 
     let pool = sqlx::PgPool::connect_with(options).await?;
-    super::reconcile_mastra_tables(&pool).await?;
+    let altered = super::reconcile_mastra_tables(&pool).await?;
+    assert_eq!(
+        altered, 0,
+        "reconcile reported changes on the original's fresh schema"
+    );
 
     let after: Vec<(String, String, String, String, String)> =
         sqlx::query_as(snapshot).fetch_all(&mut connection).await?;
