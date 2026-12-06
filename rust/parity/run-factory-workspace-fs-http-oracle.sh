@@ -69,6 +69,11 @@ printf '%s\n' \
   '{"name":"codebase","method":"GET","path":"/web/codebase/resolve?path=work"}' \
   '{"name":"codebase-absolute-escape","method":"GET","path":"/web/codebase/resolve?path=%2Fetc%2Fpasswd"}' \
   '{"name":"codebase-encoded-traversal","method":"GET","path":"/web/codebase/resolve?path=%2e%2e%2Foutside"}' \
+  '{"name":"workspace-changes-unavailable","method":"GET","path":"/web/workspace/changes?workspacePath=work"}' \
+  '{"name":"workspace-patches-unavailable-default-scope","method":"GET","path":"/web/workspace/changes/patches?workspacePath=work"}' \
+  '{"name":"workspace-patches-invalid-scope","method":"GET","path":"/web/workspace/changes/patches?workspacePath=work&scope=invalid"}' \
+  '{"name":"workspace-tree-unavailable","method":"GET","path":"/web/workspace/tree?workspacePath=work"}' \
+  '{"name":"workspace-files-unavailable","method":"GET","path":"/web/workspace/files?workspacePath=work"}' \
   >"$inputs"
 
 start_app() {

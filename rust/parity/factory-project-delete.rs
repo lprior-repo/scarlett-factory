@@ -3,16 +3,14 @@
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
-use super::{
-    ProjectReads, add_cors, factory_projects::is_uuid, local_mutation_request, native_json,
-};
+use super::{ProjectReads, add_cors, factory_projects::is_uuid, native_json};
 
 const LOCAL: &str = "local";
 const PROJECT_FOUND: &str =
@@ -51,9 +49,8 @@ pub(super) async fn handle(
     // The shipped DELETE handler checks the project, retires sessions, then
     // removes connections and the project (projects.js:399-429). The cold
     // native adapter has no live session-retirement controller.
-    if request.method() != Method::DELETE
-        || !local_mutation_request(&request)
-        || !matches!(original, Original::Disabled)
+    // Shared request middleware resolves Host/Origin and unsupported methods.
+    if !matches!(original, Original::Disabled)
         || std::env::var("SCARLETT_PARITY_COLD_PROJECT_DELETES").as_deref() != Ok("yes")
     {
         return original::proxy(State(original), request).await;
@@ -67,6 +64,8 @@ pub(super) async fn handle(
     }
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
+        // Connections outside the local integration store remain owned by the
+        // original route's handle loop (projects.js:410-422).
         Ok(Preflight::Delegate) => original::proxy(State(original), request).await,
         // Session retirement failure maps to 409 in the shipped handler
         // (projects.js:414-417); the cold native process cannot retire sessions.

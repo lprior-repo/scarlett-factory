@@ -6,8 +6,8 @@
 //! name/status and numstat queries, uses `merge-base` against `origin/<base>`
 //! (falling back to `HEAD`), and uses a throwaway index/object directory for
 //! untracked patches; the native HTTP process has no session sandbox executor.
-//! Loopback hosts are signed in by shipped `LocalFactoryAuth`; foreign-host
-//! auth failures and controller/session operations stay on the proxied boundary.
+//! The shared request gate reproduces loopback auth and CORS; controller/session
+//! operations remain delegated to the shipped implementation.
 
 use std::fs;
 use std::io::Read;
@@ -23,7 +23,7 @@ use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use serde_json::{Value, json};
 
-use super::{Original, local_auth_host, native_json, original};
+use super::{Original, native_json, original};
 
 const MAX_TEXT_FILE_BYTES: u64 = 524_288;
 const APPROVED_RENDERED_ROOT: &str = ".artifacts";
@@ -461,6 +461,8 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     if request.method() == Method::OPTIONS || !local_auth_host(&request) {
         return original::proxy(State(original_state), request).await;
     }
+    // These routes are GET-only (fs.js:1131-1290); native-only misses are
+    // stopped by the route registry, while comparison runs defer to Hono.
     if request.method() != Method::GET {
         return original::proxy(State(original_state), request).await;
     }
@@ -596,7 +598,10 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                     &request,
                 );
             };
-            let scope = query_value(&request, "scope").unwrap_or_else(|| "branch".to_owned());
+            let scope_value = query_value(&request, "scope");
+            let scope = scope_value
+                .as_deref()
+                .map_or("branch", std::convert::identity);
             if scope != "branch" && scope != "uncommitted" {
                 return response_error(
                     StatusCode::BAD_REQUEST,

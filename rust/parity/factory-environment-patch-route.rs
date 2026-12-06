@@ -1,18 +1,18 @@
 //! The local Factory project environment PATCH route.
 
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::json;
 
-use crate::original::{self, Original};
+use crate::original::Original;
 
 use super::factory_environment::{self, Write};
 use super::{ProjectReads, factory_environment_patch_input, factory_projects, native_json};
 
 pub(super) async fn handle(
-    original: Original,
+    _original: Original,
     storage: ProjectReads,
     id: &str,
     request: Request,

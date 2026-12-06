@@ -17,7 +17,7 @@ use super::factory_run_review_scope::is_pull_request_review;
 use super::factory_session_repository::{RunRejection, RunTarget, run_target};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -86,8 +86,9 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !local_mutation_request(&request)
-        || !storage.native_features
+    // Native execution is disabled for work-item split dry runs; otherwise the
+    // accepted run must use the live coordinator (work-items.js:332-355).
+    if !storage.native_features
         || !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
     {

@@ -13,14 +13,14 @@ use crate::original::{self, Original};
 
 use super::{
     ProjectReads, add_cors, factory_sandbox_env_input as input, factory_sandbox_env_read as read,
-    factory_sandbox_env_store as store, local_mutation_request, native_json,
+    factory_sandbox_env_store as store, native_json,
 };
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn collection(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -28,9 +28,6 @@ pub(super) async fn collection(
     let Ok(Path(id)) = path else {
         return project_not_found(request.headers());
     };
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     match read::get(&storage.pool, LOCAL, &id, storage.sandbox_env_key.is_some()).await {
         Ok(read::Read::NotFound) => project_not_found(request.headers()),
         Ok(read::Read::Native(body)) => reply(StatusCode::OK, body, request.headers()),
@@ -47,15 +44,15 @@ pub(super) async fn named(
     request: Request,
 ) -> Response {
     let Ok(Path((project, name))) = path else {
-        return original::proxy(State(original), request).await;
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_name" }),
+            request.headers(),
+        );
     };
-    if !storage.cold_sandbox_env_writes
-        || !matches!(
-            *request.method(),
-            Method::PUT | Method::PATCH | Method::DELETE
-        )
-        || !local_mutation_request(&request)
-    {
+    // Writes run natively only in the explicit cold lab mode; otherwise they
+    // remain with SandboxEnvHandlers' shared persistence route (sandbox-envs.js:39-59).
+    if !storage.cold_sandbox_env_writes || !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let (parts, body) = request.into_parts();
