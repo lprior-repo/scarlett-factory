@@ -444,7 +444,7 @@ async fn stamp_intake_route(
         "UPDATE factory_board_items SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('intakeRouteId', $4), \
          revision = revision + 1, updated_at = date_trunc('milliseconds', statement_timestamp()), \
          changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
-         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3::uuid",
+         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3",
     )
     .bind(org)
     .bind(project)
