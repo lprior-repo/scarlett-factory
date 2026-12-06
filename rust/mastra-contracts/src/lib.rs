@@ -41,6 +41,7 @@ pub mod gitlab_webhook_metadata;
 pub mod gitlab_webhook_notification;
 pub mod gitlab_webhook_request;
 pub mod integration_reconciliation_interval;
+pub mod jira_jql_adf;
 pub mod integration_startup_summary;
 pub mod js_json;
 pub mod model_selection;
