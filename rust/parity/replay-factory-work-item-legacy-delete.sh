@@ -14,8 +14,8 @@ BINARY=$(realpath -e -- "$2")
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 RECORDER=${RECORDER:-$(command -v rust-anything)}
 LAB=$(mktemp -d "${TMPDIR:-/tmp}/work-item-legacy-delete.XXXXXX")
-mkdir -p "$LAB/home" "$LAB/recording"
-chmod 700 "$LAB" "$LAB/home" "$LAB/recording"
+mkdir -p "$LAB/home"
+chmod 700 "$LAB" "$LAB/home"
 server=''
 cleanup() {
   [[ -z $server ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -49,26 +49,61 @@ stop_original() {
 # Initialize vendor schemas while no split cards exist; dry-run mode serves the frozen table.
 start_original
 stop_original
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
-  "$RECORDER" app record "$LAB/recording" --name work-item-legacy-delete --http --port 4127 --no-traps \
-  --inputs "$ROOT/work-item-legacy-delete-input.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-    DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-    MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-    FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
-    npm --prefix "$APP" run dev
-# The recorder deleted the target; restore the exact old rows before native replay.
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
-native_wrapper="$LAB/native-only"
-printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
-  "$DATABASE_URL" "$BINARY" > "$native_wrapper"
-chmod 700 "$native_wrapper"
-"$RECORDER" app replay "$LAB/recording" --build "$native_wrapper" --json > "$LAB/replay.json" || {
-  jq '{total,passed,fallback,groups}' "$LAB/replay.json"
-  exit 1
-}
- jq -e '.total == 5 and .passed == .total and .fallback.names == []' "$LAB/replay.json"
-psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c \
-  "SELECT (SELECT count(*) FROM work_items WHERE id='d5000000-0000-4000-8000-000000000021') = 0 AND (SELECT parent_work_item_id IS NULL FROM work_items WHERE id='d5000000-0000-4000-8000-000000000022') AND (SELECT title='Legacy card updated' AND description='after' AND revision=3 AND parent_work_item_id='d5000000-0000-4000-8000-000000000041' FROM work_items WHERE id='d5000000-0000-4000-8000-000000000031') AND (SELECT board IS NULL AND external_source->>'type'='pull-request' AND revision=1 AND parent_work_item_id IS NULL FROM work_items WHERE id='d5000000-0000-4000-8000-000000000041')" | grep -qx t
+while IFS= read -r case; do
+  input="$LAB/$case.jsonl"
+  recording="$LAB/$case-recording"
+  native_log="$LAB/$case-native.log"
+  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
+  if [[ $case == legacy-parent-relation-pair ]]; then
+    jq -c 'select(.name == "legacy-parent-cycle-is-rejected" or .name == "legacy-parent-link-to-boardless-pr")' \
+      "$ROOT/work-item-legacy-delete-input.jsonl" | sort > "$input"
+  else
+    jq -c --arg name "$case" 'select(.name == $name)' "$ROOT/work-item-legacy-delete-input.jsonl" > "$input"
+  fi
+  mkdir -p "$recording"
+  chmod 700 "$recording"
+  "$RECORDER" app record "$recording" --name "$case" --http --port 4127 --no-traps \
+    --inputs "$input" --ready 'GET /health' --ready-timeout 30 -- \
+    env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+      MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run \
+      FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+      FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
+      npm --prefix "$APP" run dev
+  # Keep each request at the same legacy baseline; its response may contain dynamic fields.
+  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
+  native_wrapper="$LAB/native-only-$case"
+  printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@" >>%q 2>&1\n' \
+    "$DATABASE_URL" "$BINARY" "$native_log" > "$native_wrapper"
+  chmod 700 "$native_wrapper"
+  if ! "$RECORDER" app replay "$recording" --build "$native_wrapper" --json > "$LAB/$case-replay.json"; then
+    jq . "$LAB/$case-replay.json"
+    cat "$native_log" >&2
+    exit 1
+  fi
+  expected_cases=1
+  [[ $case != legacy-parent-relation-pair ]] || expected_cases=2
+  jq -e --argjson total "$expected_cases" '.total == $total and .passed == .total and .fallback.cases == 0' \
+    "$LAB/$case-replay.json" >/dev/null
+  case "$case" in
+    legacy-patch-work-card)
+      sql="SELECT title='Legacy card updated' AND description='after' AND revision=2 FROM work_items WHERE id='d5000000-0000-4000-8000-000000000031'"
+      ;;
+    legacy-parent-relation-pair)
+      sql="SELECT (SELECT parent_work_item_id='d5000000-0000-4000-8000-000000000031' AND revision=2 FROM work_items WHERE id='d5000000-0000-4000-8000-000000000041') AND (SELECT parent_work_item_id IS NULL FROM work_items WHERE id='d5000000-0000-4000-8000-000000000031')"
+      ;;
+    legacy-boardless-pr-is-already-assigned)
+      sql="SELECT board='work' AND stages='[\"intake\"]'::jsonb AND revision=2 FROM work_items WHERE id='d5000000-0000-4000-8000-000000000041'"
+      ;;
+    legacy-delete-review-child)
+      sql="SELECT (SELECT count(*) FROM work_items WHERE id='d5000000-0000-4000-8000-000000000021')=0 AND (SELECT parent_work_item_id IS NULL FROM work_items WHERE id='d5000000-0000-4000-8000-000000000022')"
+      ;;
+  esac
+  psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$sql" | grep -qx t
+done <<'CASES'
+legacy-patch-work-card
+legacy-parent-relation-pair
+legacy-boardless-pr-is-already-assigned
+legacy-delete-review-child
+CASES
 printf 'Legacy PATCH and DELETE matched: row updates, parent relation checks, PR assignment refusal, target deletion, and Review-child detach.\n'

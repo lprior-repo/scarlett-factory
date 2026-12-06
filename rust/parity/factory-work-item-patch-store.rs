@@ -391,8 +391,8 @@ async fn patch_legacy(
     };
     let board_key = patch.get("board").and_then(Value::as_str);
     let assignment = if let Some(key) = board_key {
-        if !row["board"].is_null() || row["external_source"]["type"] == "pull-request" {
-            // Legacy PR rows read as Work before the route checks for a null board (legacy-review.js:102-129; board-work-items.js:386-394).
+        if !row["board"].is_null() {
+            // Assignment checks the raw board before card storage normalizes it (board-work-items.js:386-394; cards.js:327-345).
             return Ok(Some(Outcome::BoardAlreadyAssigned));
         }
         let boards = registry(pool, org, &project).await?;
@@ -422,7 +422,10 @@ async fn patch_legacy(
     let original_stages = row["stages"].clone();
     let original_history = row["stage_history"].clone();
     let review_in_use = legacy_review_in_use(&mut tx, org, &project).await?;
-    normalize_legacy_review(&mut row, review_in_use);
+    // Legacy DTOs keep raw board columns unless this request assigns a board (base.js:206-212).
+    if assignment.is_some() || row["board"].as_str() == Some("review") {
+        normalize_legacy_review(&mut row, review_in_use);
+    }
     let normalized = row["board"] != original_board
         || row["stages"] != original_stages
         || row["stage_history"] != original_history;
@@ -460,10 +463,10 @@ async fn patch_legacy(
            title = CASE WHEN $4 THEN $5 ELSE title END, \
            description = CASE WHEN $6 THEN $7 ELSE description END, \
            board = CASE WHEN $8 THEN $9 ELSE board END, \
-           stages = CASE WHEN $10 THEN $11::json ELSE stages END, \
-           stage_history = CASE WHEN $10 THEN $12::json ELSE stage_history END, \
-           sessions = COALESCE($13::json, sessions), \
-           metadata = CASE WHEN $14 THEN $15::json ELSE metadata END, \
+           stages = CASE WHEN $10 THEN $11::jsonb ELSE stages END, \
+           stage_history = CASE WHEN $10 THEN $12::jsonb ELSE stage_history END, \
+           sessions = COALESCE($13::jsonb, sessions), \
+           metadata = CASE WHEN $14 THEN $15::jsonb ELSE metadata END, \
            parent_work_item_id = CASE WHEN $16 THEN $17 ELSE parent_work_item_id END, \
            revision = revision + 1, updated_at = $18::timestamptz \
          WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid \
@@ -657,6 +660,8 @@ fn legacy_split_wire(
 
 fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireError> {
     let show_review = review_in_use && row["board"].as_str() == Some("review");
+    let boardless_pull_request =
+        row["board"].is_null() && row["external_source"]["type"] == "pull-request";
     let mut board = row.clone();
     let board = board.as_object_mut().ok_or(CardWireError::Shape("board"))?;
     board.insert(
@@ -664,6 +669,9 @@ fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireE
         row["parent_work_item_id"].clone(),
     );
     board.insert("changed_at".into(), Value::Null);
+    if boardless_pull_request {
+        board.insert("board".into(), Value::String("work".into()));
+    }
     if show_review {
         board.insert("board".into(), Value::String("work".into()));
     }
@@ -671,15 +679,67 @@ fn legacy_card_wire(row: &Value, review_in_use: bool) -> Result<Value, CardWireE
     let work = work.as_object_mut().ok_or(CardWireError::Shape("work"))?;
     work.insert("parent_work_item_id".into(), Value::Null);
     work.insert("revision".into(), Value::from(1));
+    let source = legacy_source_row(row);
+    let sources = source.as_slice();
     let mut wire = card_wire(
         &Value::Object(board.clone()),
         &Value::Object(work.clone()),
-        &[],
+        sources,
     )?;
+    // The legacy DTO preserves the stored external_source object (base.js:206-208).
+    wire["externalSource"] = row.get("external_source").cloned().unwrap_or(Value::Null);
+    if boardless_pull_request {
+        wire["board"] = row["board"].clone();
+    }
     if show_review {
         wire["board"] = Value::String("review".into());
     }
     Ok(wire)
+}
+// Legacy cards expose their embedded external source as the origin source in `joinCard` and derive
+// its source key from integration/type/workspace/external id (cards.js:37-46; base.js:148-173).
+fn legacy_source_row(row: &Value) -> Option<Value> {
+    let external = row.get("external_source")?.as_object()?;
+    let integration = external.get("integrationId")?.as_str()?;
+    let source_type = external.get("type")?.as_str()?;
+    let external_id = external.get("externalId")?.as_str()?;
+    let workspace = external.get("workspaceId").cloned().unwrap_or(Value::Null);
+    let workspace_key = workspace
+        .as_str()
+        .filter(|workspace| !workspace.is_empty())
+        .map(|workspace| format!("{workspace}:"))
+        .unwrap_or_default();
+    let stored_external_id = format!("{source_type}:{workspace_key}{external_id}");
+    let source_key = format!("{integration}:{source_type}:{workspace_key}{external_id}");
+    let id = row.get("id")?.clone();
+    let mut source = Map::new();
+    source.insert("id".into(), id.clone());
+    source.insert("work_item_id".into(), id);
+    source.insert("provider".into(), Value::String(integration.into()));
+    source.insert("integration_id".into(), Value::String(integration.into()));
+    source.insert("source_type".into(), Value::String(source_type.into()));
+    source.insert("workspace_id".into(), workspace);
+    source.insert("external_id".into(), Value::String(stored_external_id));
+    source.insert("source_key".into(), Value::String(source_key));
+    for (column, external_key, fallback) in [
+        ("key", "key", Value::Null),
+        ("url", "url", Value::Null),
+        ("state", "state", Value::Null),
+        ("labels", "labels", Value::Array(Vec::new())),
+        ("author", "author", Value::Null),
+        ("metadata", "metadata", Value::Null),
+        ("revision", "revision", Value::from(1)),
+        ("synced_at", "syncedAt", Value::Null),
+    ] {
+        source.insert(
+            column.into(),
+            external.get(external_key).cloned().unwrap_or(fallback),
+        );
+    }
+    source.insert("role".into(), Value::String("origin".into()));
+    source.insert("created_at".into(), row.get("created_at")?.clone());
+    source.insert("updated_at".into(), row.get("updated_at")?.clone());
+    Some(Value::Object(source))
 }
 
 fn advance_history(board: &mut Value, next: &Value, user: &str, now: &str) -> Option<Value> {
