@@ -21,3 +21,6 @@
 {"name":"enhance-instructions-null","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":null,\"comment\":\"Make it clearer.\"}"}
 {"name":"tool-execute-list-agents","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
 {"name":"tool-execute-list-agents-missing-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"tool-execute-list-agents-null-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":null}"}
+{"name":"tool-execute-list-agents-false-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":false}"}
+{"name":"tool-execute-list-agents-zero-data","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":0}"}

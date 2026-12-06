@@ -2,8 +2,10 @@
 //! `tools-B7fo5-OU.js:230-255`, `agents-BahA1CGQ.js:3567-3604`,
 //! `plans-Bd8sjRNg.js:18-53`, `agents-F3VR5Dkn.js:287-325,421-445,921-924`,
 //! `agents-BahA1CGQ.js:3466-3509`.
+//! Agent execution body: `agents-F3VR5Dkn.js:708-751,245-247`.
 //! Tool execution: `tools-B7fo5-OU.js:183-227`; pure agent listing:
 //! `@mastra/code-sdk/dist/tools/workflows/list-available-agents.js:9-26`.
+//! Tool truthiness validation: `utils-D3t571cY.js:85-91`.
 //! Voice fallback/error: `agents-F3VR5Dkn.js:297-312,431-444`,
 //! `@mastra/code-sdk/dist/agents/model.js:371-374`; auth: `@mastra/factory/dist/local-auth.js:8-27`,
 //! `@mastra/factory/dist/auth.js:657-684`.
@@ -61,6 +63,70 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
         "field": field,
         "message": format!("Invalid input: expected string, received {received}")
     }))
+}
+
+#[allow(dead_code)] // Used by the parallel StoredResourcesApi generate/stream routes.
+pub(super) async fn validate_agent_execution_body(
+    request: Request,
+) -> Result<(Request, Value), Response> {
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers.clone();
+    let bytes = axum::body::to_bytes(body, 1_048_576).await.map_err(|_| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+            &headers,
+        )
+    })?;
+    let request = Request::from_parts(parts, axum::body::Body::from(bytes.clone()));
+    let payload = if bytes.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice::<Value>(&bytes).map_err(|_| {
+            native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid JSON"}]}),
+                request.headers(),
+            )
+        })?
+    };
+    let Some(object) = payload.as_object() else {
+        let received = match payload {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+            request.headers(),
+        ));
+    };
+    let Some(messages) = object.get("messages") else {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
+            request.headers(),
+        ));
+    };
+    if !messages.is_string() && !messages.is_array() {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
+            request.headers(),
+        ));
+    }
+    if messages.as_str() == Some("") {
+        return Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "messages is required"}),
+            request.headers(),
+        ));
+    }
+    Ok((request, payload))
 }
 
 pub(super) async fn list_agents(State(original): State<Original>, request: Request) -> Response {
@@ -206,10 +272,14 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     };
-    if data.is_null() || data.as_str() == Some("") {
+    if data.is_null()
+        || data.as_bool() == Some(false)
+        || data.as_str() == Some("")
+        || data.as_f64() == Some(0.0)
+    {
         return native_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": "data is required"}),
+            json!({"error": "Argument \"data\" is required"}),
             request.headers(),
         );
     }
