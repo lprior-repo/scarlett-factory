@@ -88,7 +88,7 @@ else
   for file in "$APP"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
   done
-  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql pg_dump curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-model-preferences.XXXXXX")
