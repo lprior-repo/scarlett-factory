@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (($# != 4)); then
+  printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
+  exit 2
+fi
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+lab_source=$(realpath -e -- "$1")
+recorder=$(realpath -e -- "$2")
+candidate=$(realpath -e -- "$3")
+public_dir=$(realpath -e -- "$4")
+[[ -d $lab_source && -f $lab_source/package.json ]] || { printf 'Invalid shipped lab: %s\n' "$lab_source" >&2; exit 2; }
+[[ -x $recorder ]] || { printf 'Rust Anything CLI is not executable: %s\n' "$recorder" >&2; exit 2; }
+[[ -x $candidate ]] || { printf 'Candidate is not executable: %s\n' "$candidate" >&2; exit 2; }
+[[ -f $public_dir/index.html ]] || { printf 'Dioxus public index.html is missing: %s\n' "$public_dir" >&2; exit 2; }
+for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid npm; do
+  command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
+done
+
+node_bin=$(dirname -- "$recorder")
+host_tmp="$HOME/.cache/tmp"
+mkdir -p -- "$host_tmp"
+export TMPDIR="$host_tmp"
+run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
+chmod 700 "$run_root"
+mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
+lab="$run_root/lab/original"
+mkdir "$lab"
+# A writable directory tree with links to the read-only shipped source files.
+cp -as -- "$lab_source/." "$lab/"
+for scratch in .mastra .cache tmp logs; do
+  if [[ -e $lab/$scratch || -L $lab/$scratch ]]; then rm -rf -- "$lab/$scratch"; fi
+  mkdir -p -- "$lab/$scratch"
+done
+if [[ -d $lab/node_modules/.cache || -L $lab/node_modules/.cache ]]; then
+  rm -rf -- "$lab/node_modules/.cache"
+fi
+mkdir -p "$lab/node_modules/.cache"
+
+cleanup() {
+  if [[ ${SCARLETT_REPLAY_KEEP_TMP:-no} == yes ]]; then
+    printf 'Replay workspace retained: %s\n' "$run_root" >&2
+  else
+    rm -rf -- "$run_root"
+  fi
+}
+trap cleanup EXIT
+
+tmp_mount_args=(--bind "$run_root/tmp" /tmp)
+if [[ $lab_source == /tmp/* ]]; then
+  mkdir -p -- "$run_root/tmp/${lab_source#/tmp/}"
+  tmp_mount_args+=(--ro-bind "$lab_source" "$lab_source")
+fi
+bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
+  --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
+  --setenv PATH "$node_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
+  --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
+  --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
+  --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+  --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
+  --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
+  --setenv FACTORY_STATE_SECRET scarlett-isolated-replay \
+  --setenv MASTRA_TELEMETRY_DISABLED 1 --setenv MASTRA_OFFLINE true \
+  --setenv MASTRA_AUTO_REFRESH_PROVIDERS false \
+  /bin/bash -s <<'INNER'
+set -uo pipefail
+
+pgdata="$RUN_ROOT/pgdata"
+template_db=scarlett_rust_parity_template
+template_url="postgres://factory:factory@127.0.0.1:54339/$template_db"
+server_pid=
+passed=0
+failed=0
+invocations=0
+summary="$RUN_ROOT/summary.tsv"
+: > "$summary"
+
+stop_server() {
+  if [[ -n $server_pid ]]; then
+    kill -TERM -- "-$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+    server_pid=
+  fi
+}
+cleanup() {
+  stop_server
+  pg_ctl -D "$pgdata" -w stop -m fast >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+start_server() {
+  local port=$1 log=$2
+  shift 2
+  stop_server
+  setsid env PORT="$port" "$@" >"$log" 2>&1 &
+  server_pid=$!
+  for ((attempt=0; attempt<150; attempt++)); do
+    if curl -fsS --max-time 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    if ! kill -0 "$server_pid" 2>/dev/null; then
+      tail -n 60 "$log" >&2 || true
+      return 1
+    fi
+    sleep .2
+  done
+  tail -n 60 "$log" >&2 || true
+  return 1
+}
+
+prepare_template() {
+  initdb -D "$pgdata" --auth=trust --username=factory >/dev/null || return
+  pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
+  createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
+  # Let the shipped Node app create the exact schema expected by its replay scripts.
+  start_server 4111 "$RUN_ROOT/schema-warmup.log" env -u SCARLETT_PARITY_NATIVE_ONLY -u SCARLETT_PARITY_DISPOSABLE_DB \
+    DATABASE_URL="$template_url" MASTRA_OFFLINE=true MASTRA_AUTO_REFRESH_PROVIDERS=false \
+    npm --prefix "$LAB" run dev || return
+  stop_server
+  psql "$template_url" -Xq -v ON_ERROR_STOP=1 -f "$PARITY_DIR/project-storage-fixtures.sql"
+}
+
+reset_database() {
+  dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null || return
+  createdb -h 127.0.0.1 -p 54339 -U factory -T "$template_db" scarlett_rust_parity
+}
+
+
+run_case() {
+  local script=$1 key=$2
+  shift 2
+  local name=${script##*/}
+  case $name in
+    replay-attention-read-all.sh)
+      local out="$RUN_ROOT/output/$key"
+      mkdir -p "$out"
+      if start_server 44313 "$RUN_ROOT/logs/$key.server.log" env SCARLETT_PARITY_NATIVE_ONLY=yes "$CANDIDATE"; then
+        bash "$script" "$out"
+        local result=$?
+        stop_server
+        return "$result"
+      fi
+      return 1
+      ;;
+    replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-sandbox-envs.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-native-http.sh)
+      bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$DIOXUS_PUBLIC_DIR" "$@"
+      ;;
+    *)
+      bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+  esac
+}
+
+run_invocation() {
+  local script=$1 label=$2
+  shift 2
+  local setup_log="$RUN_ROOT/logs/$label.setup.log"
+  local run_log="$RUN_ROOT/logs/$label.log"
+  local setup_rc=0 run_rc=0
+  invocations=$((invocations + 1))
+  stop_server
+  reset_database >"$setup_log" 2>&1 || setup_rc=$?
+  if ((setup_rc == 0)) && ! grep -Fq 'project-storage-fixtures.sql' "$script"; then
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$PARITY_DIR/project-storage-fixtures.sql" >>"$setup_log" 2>&1 || setup_rc=$?
+  fi
+  run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
+  stop_server
+  if ((setup_rc == 0 && run_rc == 0)); then
+    printf 'PASS %s\n' "$label"
+    printf '%s\tPASS\t0\n' "$label" >>"$summary"
+    passed=$((passed + 1))
+  else
+    printf 'FAIL %s (setup=%s run=%s)\n' "$label" "$setup_rc" "$run_rc"
+    printf '%s\tFAIL\tsetup=%s run=%s\n' "$label" "$setup_rc" "$run_rc" >>"$summary"
+    ((setup_rc == 0)) || { printf '%s setup output:\n' "$label"; tail -n 40 "$setup_log"; }
+    ((run_rc == 0)) || { printf '%s replay output:\n' "$label"; tail -n 60 "$run_log"; }
+    failed=$((failed + 1))
+  fi
+}
+
+prepare_template || {
+  printf 'FATAL: could not prepare the shipped application schema/fixture template.\n' >&2
+  tail -n 80 "$RUN_ROOT/schema-warmup.log" "$RUN_ROOT/postgres.log" 2>/dev/null >&2 || true
+  exit 1
+}
+
+mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- 'rust/parity/replay-*.sh')
+if ((${#scripts[@]} == 0)); then
+  printf 'No checked-in replay-*.sh scripts found.\n' >&2
+  exit 2
+fi
+for rel in "${scripts[@]}"; do
+  script="$REPO/$rel"
+  base=${rel##*/}
+  run_invocation "$script" "${base%.sh}"
+  case $base in
+    replay-factory-intake-dry-run.sh)
+      run_invocation "$script" "${base%.sh}-test" test
+      ;;
+    replay-factory-intake-order.sh)
+      run_invocation "$script" "${base%.sh}-catalog" --catalog
+      ;;
+  esac
+done
+
+printf '\nSummary: %d checked-in replay scripts, %d invocations, %d passed, %d failed.\n' \
+  "${#scripts[@]}" "$invocations" "$passed" "$failed"
+printf 'Detailed summary: %s\n' "$summary"
+((failed == 0))
+INNER
