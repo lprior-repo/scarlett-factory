@@ -26,6 +26,11 @@ fn registry() -> Option<Value> {
     serde_json::from_str(REGISTRY).ok()
 }
 
+#[allow(dead_code)] // Used by the schedule-run module.
+pub(super) fn agent_is_registered(agent_id: &str) -> bool {
+    registry().is_some_and(|r| r.get("agents").and_then(|map| map.get(agent_id)).is_some())
+}
+
 fn not_found(message: String, request: &Request) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
