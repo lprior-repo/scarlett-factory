@@ -66,8 +66,8 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL").as_deref() {
         Ok("github,gitlab") => Ok(&["github", "gitlab"]),
         Ok("github") => Ok(&["github"]),
-        Ok("gitlab") => Ok(&["gitlab"]),
-        Err(std::env::VarError::NotPresent) => Ok(&[]),
+        Ok("gitlab") => Ok(&["github", "gitlab"]),
+        Err(std::env::VarError::NotPresent) => Ok(&["github"]),
         _ => Err("unknown disposable source-control fixture configuration".into()),
     }
 }
@@ -106,10 +106,27 @@ fn local_ui_request(request: &Request) -> bool {
 }
 
 async fn serve_ui(State(dist): State<UiDist>, request: Request, next: Next) -> Response {
-    match dist
-        .serve(request.method(), request.uri(), request.headers())
-        .await
-    {
+    let allow_spa_fallback =
+        units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
+    let allow_vite_html_fallback = units::should_serve_vite_html_fallback(
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+    );
+    let served = dist
+        .serve(
+            request.method(),
+            request.uri(),
+            request.headers(),
+            allow_vite_html_fallback,
+        )
+        .await;
+    let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
+    let served = match served {
+        Ok(None) if spa_fallback => dist.serve_fallback_index(request.method()).await.map(Some),
+        response => response,
+    };
+    match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
                 response = (

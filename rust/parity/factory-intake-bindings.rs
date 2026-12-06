@@ -114,6 +114,87 @@ pub async fn get(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Er
     Ok(render(rows))
 }
 
+/// Set a single-source binding, moving it from any prior project. Mirrors `setBinding`
+/// (`storage/domains/intake/base.js:505-525`); shared-label binding is not configured locally.
+pub(super) async fn set_binding(
+    pool: &PgPool,
+    org_id: &str,
+    user_id: &str,
+    integration_id: &str,
+    source_id: &str,
+    factory_project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .execute(&mut *tx)
+        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id::text = $2)",
+    )
+    .bind(org_id)
+    .bind(factory_project_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !exists {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "DELETE FROM intake_source_subscriptions \
+         WHERE org_id = $1 AND integration_id = $2 AND source_id = $3 \
+           AND factory_project_id <> $4",
+    )
+    .bind(org_id)
+    .bind(integration_id)
+    .bind(source_id)
+    .bind(factory_project_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO intake_source_subscriptions \
+           (id, org_id, integration_id, source_id, factory_project_id, labels, created_by_user_id, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, NULL, $5, statement_timestamp(), statement_timestamp()) \
+         ON CONFLICT (org_id, integration_id, source_id, factory_project_id) \
+         DO UPDATE SET labels = NULL, updated_at = statement_timestamp()",
+    )
+    .bind(org_id)
+    .bind(integration_id)
+    .bind(source_id)
+    .bind(factory_project_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Remove the specified project binding, returning whether a row was removed.
+/// Mirrors `clearBinding` (`storage/domains/intake/base.js:477-489`).
+pub(super) async fn clear_binding(
+    pool: &PgPool,
+    org_id: &str,
+    integration_id: &str,
+    source_id: &str,
+    factory_project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .execute(&mut *tx)
+        .await?;
+    let removed = sqlx::query(
+        "DELETE FROM intake_source_subscriptions \
+         WHERE org_id = $1 AND integration_id = $2 AND source_id = $3 AND factory_project_id = $4",
+    )
+    .bind(org_id)
+    .bind(integration_id)
+    .bind(source_id)
+    .bind(factory_project_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(removed.rows_affected() > 0)
+}
+
 /// Whether Node's intake `init()` has already run far enough that its read path is the
 /// same as a plain table read: all subscription columns exist, and a legacy table, if
 /// present, has been copied (its marker row exists).

@@ -103,7 +103,6 @@ async fn transfer_owner(
     Ok(updated.unwrap_or(false))
 }
 
-
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
     SessionRetirement,
@@ -355,9 +354,11 @@ pub(super) async fn owner(
         .await
         {
             Ok(true) => match find_session(&storage.pool, integrations, &session_id).await {
-                Ok(Some(updated)) => {
-                    native_json(StatusCode::OK, json!({"session": updated.value}), &parts.headers)
-                }
+                Ok(Some(updated)) => native_json(
+                    StatusCode::OK,
+                    json!({"session": updated.value}),
+                    &parts.headers,
+                ),
                 Ok(None) => not_found(&parts.headers),
                 Err(error) => internal_error(
                     &parts.headers,

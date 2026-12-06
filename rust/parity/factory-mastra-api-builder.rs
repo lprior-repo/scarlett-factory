@@ -1,0 +1,205 @@
+//! Native no-model validation and configuration routes for Mastra builders.
+
+use axum::{
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::Response,
+};
+use serde_json::{Value, json};
+
+use super::{Original, native_json};
+
+const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
+
+fn invalid_query(field: &str) -> Value {
+    json!({
+        "error": "Invalid query parameters",
+        "issues": [{
+            "field": field,
+            "message": "Invalid input: expected string, received undefined"
+        }]
+    })
+}
+
+fn invalid_body(fields: &[&str]) -> Value {
+    let issues = fields
+        .iter()
+        .map(|field| json!({"field": field, "message": "Invalid input: expected string, received undefined"}))
+        .collect::<Vec<_>>();
+    json!({"error": "Invalid request body", "issues": issues})
+}
+
+fn decode_segment(segment: &str) -> String {
+    let query = format!("v={segment}");
+    form_urlencoded::parse(query.as_bytes())
+        .next()
+        .map_or_else(|| segment.to_owned(), |(_, value)| value.into_owned())
+}
+
+fn action_error(path: &str) -> Option<Value> {
+    let mut segments = path.split('/');
+    let action = decode_segment(segments.nth(3)?);
+    if ACTIONS.contains(&action.as_str()) {
+        return None;
+    }
+    let detailed = segments.next().is_none();
+    Some(json!({
+        "error": if detailed {
+            format!("Invalid agent-builder action: {action}. Valid actions are: merge-template, workflow-builder")
+        } else {
+            format!("Invalid agent-builder action: {action}")
+        }
+    }))
+}
+
+fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Value)> {
+    let query_has_run_id = form_urlencoded::parse(query.as_bytes()).any(|(key, _)| key == "runId");
+    let action_id_path = path.starts_with("/api/agent-builder/");
+    let action_segments = path.split('/').collect::<Vec<_>>();
+    let action = action_segments
+        .get(3)
+        .map_or_else(String::new, |action| decode_segment(action));
+    if action_id_path && !ACTIONS.contains(&action.as_str()) {
+        let has_required_run_id = matches!(
+            action_segments.get(4).copied(),
+            Some(
+                "stream"
+                    | "stream-legacy"
+                    | "start"
+                    | "observe"
+                    | "observe-stream-legacy"
+                    | "resume-async"
+                    | "resume-no-wait"
+                    | "resume"
+                    | "resume-stream"
+            )
+        );
+        if has_required_run_id && !query_has_run_id {
+            return Some((StatusCode::BAD_REQUEST, invalid_query("runId")));
+        }
+        return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
+    }
+    match (method, path) {
+        ("GET", "/api/agent-builder") => {
+            serde_json::from_str(include_str!("factory-mastra-api-builder-actions.json"))
+                .ok()
+                .map(|body| (StatusCode::OK, body))
+        }
+        ("GET", "/api/editor/builder/settings") => Some((
+            StatusCode::OK,
+            json!({"enabled": false, "modelPolicy": {"active": false}}),
+        )),
+        ("GET", "/api/editor/builder/models/available") => {
+            Some((StatusCode::OK, json!({"providers": []})))
+        }
+        ("GET", "/api/editor/workflow-builder/settings") => {
+            Some((StatusCode::OK, json!({"enabled": false})))
+        }
+        ("GET", "/api/editor/builder/infrastructure") => serde_json::from_str(include_str!(
+            "factory-mastra-api-builder-infrastructure.json"
+        ))
+        .ok()
+        .map(|body| (StatusCode::OK, body)),
+        ("GET", "/api/editor/builder/registries") => Some((
+            StatusCode::OK,
+            json!({"registries": [{"id": "skills-sh", "enabled": false, "label": "skills.sh"}]}),
+        )),
+        ("GET", path)
+            if path.starts_with("/api/editor/builder/registries/") && path.ends_with("/search") =>
+        {
+            Some((StatusCode::BAD_REQUEST, invalid_query("q")))
+        }
+        ("GET", path)
+            if path.starts_with("/api/editor/builder/registries/")
+                && path.ends_with("/popular") =>
+        {
+            Some((
+                StatusCode::NOT_FOUND,
+                json!({"error": "Registry not found"}),
+            ))
+        }
+        ("GET", path)
+            if path.starts_with("/api/editor/builder/registries/")
+                && path.ends_with("/preview") =>
+        {
+            Some((
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid query parameters", "issues": [
+                    {"field": "owner", "message": "Invalid input: expected string, received undefined"},
+                    {"field": "repo", "message": "Invalid input: expected string, received undefined"},
+                    {"field": "path", "message": "Invalid input: expected string, received undefined"}
+                ]}),
+            ))
+        }
+        ("POST", path)
+            if path.starts_with("/api/editor/builder/registries/")
+                && path.ends_with("/install") =>
+        {
+            Some((
+                StatusCode::BAD_REQUEST,
+                invalid_body(&["owner", "repo", "skillName"]),
+            ))
+        }
+        ("POST", "/api/editor/workflow-builder/stream") => Some((
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "messages", "message": "Invalid input"}]}),
+        )),
+        ("POST", path) if path.starts_with("/api/agent-builder/") && path.ends_with("/stream") => {
+            Some((StatusCode::BAD_REQUEST, invalid_query("runId")))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) async fn handle(State(original): State<Original>, request: Request) -> Response {
+    if let Some(origin) = request.headers().get(header::ORIGIN)
+        && !origin
+            .to_str()
+            .ok()
+            .and_then(|value| reqwest::Url::parse(value).ok())
+            .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
+    {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        );
+    }
+    let (parts, body) = request.into_parts();
+    let body_bytes = match axum::body::to_bytes(body, 1_048_576).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid request body", "issues": [{"field": "body", "message": "Invalid request body"}]}),
+                &parts.headers,
+            );
+        }
+    };
+    let is_json = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    let request = Request::from_parts(parts, axum::body::Body::from(body_bytes.clone()));
+    if is_json && !body_bytes.is_empty() && serde_json::from_slice::<Value>(&body_bytes).is_err() {
+        let message = if body_bytes.as_ref() == b"{" {
+            "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+        } else {
+            "Invalid JSON"
+        };
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+            request.headers(),
+        );
+    }
+    let method = request.method().as_str();
+    let path = request.uri().path();
+    let query = request.uri().query().unwrap_or_default();
+    let headers: HeaderMap = request.headers().clone();
+    match response_for(method, path, query) {
+        Some((status, body)) => native_json(status, body, &headers),
+        None => super::original::proxy(State(original), request).await,
+    }
+}

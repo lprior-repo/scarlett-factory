@@ -73,7 +73,7 @@ async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
         "INSERT INTO audit_events \
             (id, org_id, actor_id, actor_type, action, targets, metadata, factory_project_id, context, occurred_at) \
          VALUES (COALESCE($1::uuid, gen_random_uuid()), $2, $3, 'human', $4, $5, $6::text::jsonb, \
-                 $7, $8, date_trunc('milliseconds', statement_timestamp())) \
+                 NULLIF($7, ''), $8, date_trunc('milliseconds', statement_timestamp())) \
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)

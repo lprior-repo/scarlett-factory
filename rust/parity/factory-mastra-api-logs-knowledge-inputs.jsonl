@@ -1,0 +1,13 @@
+{"name":"logs-transports","method":"GET","path":"/api/logs/transports"}
+{"name":"logs-no-transport","method":"GET","path":"/api/logs"}
+{"name":"logs-run-id","method":"GET","path":"/api/logs/not-a-run"}
+{"name":"logs-transport-filter-page","method":"GET","path":"/api/logs?transportId=console&page=1&perPage=2"}
+{"name":"knowledge-list-opt-in-disabled","method":"GET","path":"/api/knowledge"}
+{"name":"knowledge-tree","method":"GET","path":"/api/knowledge/example/tree"}
+{"name":"knowledge-page","method":"GET","path":"/api/knowledge/example/pages/page-1"}
+{"name":"knowledge-graph","method":"GET","path":"/api/knowledge/example/graph"}
+{"name":"knowledge-link-counts","method":"GET","path":"/api/knowledge/example/link-counts"}
+{"name":"knowledge-page-links","method":"GET","path":"/api/knowledge/example/pages/page-1/links"}
+{"name":"knowledge-search","method":"GET","path":"/api/knowledge/example/search"}
+{"name":"knowledge-activity","method":"GET","path":"/api/knowledge/example/activity"}
+{"name":"knowledge-events","method":"GET","path":"/api/knowledge/example/events"}

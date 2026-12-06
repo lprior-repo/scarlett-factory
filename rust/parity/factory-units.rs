@@ -1,6 +1,7 @@
 //! Native HTTP handlers and shared boundary for disposable Factory replays.
-
 #![forbid(unsafe_code)]
+#[path = "factory-mastra-api-auth.rs"]
+mod factory_mastra_api_auth;
 
 #[path = "factory-agent-skills.rs"]
 mod factory_agent_skills;
@@ -112,6 +113,8 @@ mod factory_intake_dry_sample;
 mod factory_intake_history;
 #[path = "factory-intake-history-routes.rs"]
 mod factory_intake_history_routes;
+#[path = "factory-intake-mutation-route.rs"]
+mod factory_intake_mutation_route;
 #[path = "factory-intake-order-compare.rs"]
 mod factory_intake_order_compare;
 #[path = "factory-intake-order-input.rs"]
@@ -156,6 +159,36 @@ mod factory_intake_test_move;
 mod factory_js_text;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
+#[path = "factory-mastra-api-agent-controller.rs"]
+mod factory_mastra_api_agent_controller;
+#[path = "factory-mastra-api-builder.rs"]
+mod factory_mastra_api_builder;
+#[path = "factory-mastra-api-datasets.rs"]
+mod factory_mastra_api_datasets;
+#[path = "factory-mastra-api-knowledge.rs"]
+mod factory_mastra_api_knowledge;
+#[path = "factory-mastra-api-logs.rs"]
+mod factory_mastra_api_logs;
+#[path = "factory-mastra-api-mcp.rs"]
+mod factory_mastra_api_mcp;
+#[path = "factory-mastra-api-memory.rs"]
+mod factory_mastra_api_memory;
+#[path = "factory-mastra-api-observability.rs"]
+mod factory_mastra_api_observability;
+#[path = "factory-mastra-api-providers.rs"]
+mod factory_mastra_api_providers;
+#[path = "factory-mastra-api-schedules.rs"]
+mod factory_mastra_api_schedules;
+#[path = "factory-mastra-api-scores.rs"]
+mod factory_mastra_api_scores;
+#[path = "factory-mastra-api-stored-agents.rs"]
+mod factory_mastra_api_stored_agents;
+#[path = "factory-mastra-api-vector.rs"]
+mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-workflows.rs"]
+mod factory_mastra_api_workflows;
+#[path = "factory-mastra-api-workspaces.rs"]
+mod factory_mastra_api_workspaces;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]
@@ -200,8 +233,12 @@ mod factory_projects;
 mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
+#[path = "factory-request-gate.rs"]
+mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
 mod factory_route_dispatch_supervisor;
+#[path = "factory-route-registry.rs"]
+mod factory_route_registry;
 #[path = "factory-router.rs"]
 mod factory_router;
 #[path = "factory-run-queue.rs"]
@@ -311,12 +348,26 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use axum::extract::Request;
-use axum::http::{HeaderMap, StatusCode, header, uri::Authority};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
+pub(crate) fn should_serve_spa_fallback(
+    method: &axum::http::Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    factory_route_registry::should_serve_spa_fallback(method, path, request_headers)
+}
+pub(crate) fn should_serve_vite_html_fallback(
+    method: &axum::http::Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    factory_route_registry::should_serve_vite_html_fallback(method, path, request_headers)
+}
 
 pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
@@ -324,6 +375,10 @@ pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
 pub(crate) use factory_intake_route_again_worker::run as run_route_again;
 pub(crate) use factory_router::router;
+pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
+    factory_request_gate::response(request)
+}
+
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
 
@@ -356,41 +411,26 @@ struct BoardPath {
 }
 
 fn local_auth_host(request: &Request) -> bool {
-    // Explicit credentials let the original auth gate select or reject an organization.
-    if request.uri().authority().is_some() || request.headers().contains_key(header::AUTHORIZATION)
-    {
-        return false;
-    }
-    let mut hosts = request.headers().get_all(header::HOST).iter();
-    let Some(host) = hosts
-        .next()
-        .and_then(|host| Authority::try_from(host.as_bytes()).ok())
-    else {
-        return false;
-    };
-    hosts.next().is_none()
-        && (host.host() == "127.0.0.1" || host.host().eq_ignore_ascii_case("localhost"))
+    factory_request_gate::local_host(request)
 }
 
 fn plain_loopback_request(request: &Request) -> bool {
-    !request.headers().contains_key(header::ORIGIN) && local_auth_host(request)
+    // These deployer routes stay public (`routes/config.js:810-821`; `routes/surface.js:378-423`; `integrations/slack/connect-route.js:133-173`).
+    let path = request.uri().path();
+    matches!(
+        path,
+        "/web/config/features"
+            | "/web/linear/status"
+            | "/web/jira/status"
+            | "/web/channel-accounts"
+    ) || factory_request_gate::local_request(request)
 }
 
 fn local_mutation_request(request: &Request) -> bool {
-    if !local_auth_host(request) {
-        return false;
-    }
-    let mut origins = request.headers().get_all(header::ORIGIN).iter();
-    origins.next().is_none_or(|origin| {
-        origins.next().is_none()
-            && origin
-                .to_str()
-                .ok()
-                .and_then(|url| reqwest::Url::parse(url).ok())
-                .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
-    })
+    // Skill write contracts explicitly disable Factory auth (`routes/skills.js:317-336`).
+    request.uri().path().split('/').nth(5) == Some("skills")
+        || factory_request_gate::local_request(request)
 }
-
 fn native_json(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     let mut response = (status, axum::Json(body)).into_response();
     add_cors(headers, response.headers_mut());

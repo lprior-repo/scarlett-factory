@@ -1,0 +1,9 @@
+{"name":"factory-vectors-list","method":"GET","path":"/api/vector/factory-vectors/indexes"}
+{"name":"random-vector-list","method":"GET","path":"/api/vector/random-vector/indexes"}
+{"name":"encoded-vector-name","method":"GET","path":"/api/vector/factory%2Dvectors/indexes"}
+{"name":"encoded-index-name","method":"GET","path":"/api/vector/factory-vectors/indexes/index%2Fname"}
+{"name":"malformed-create","method":"POST","path":"/api/vector/factory-vectors/create-index","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"malformed-upsert","method":"POST","path":"/api/vector/factory-vectors/upsert","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"malformed-query","method":"POST","path":"/api/vector/factory-vectors/query","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"foreign-origin","method":"GET","path":"/api/vector/factory-vectors/indexes","headers":{"origin":"https://foreign.example"}}
+{"name":"vectors-list","method":"GET","path":"/api/vectors"}

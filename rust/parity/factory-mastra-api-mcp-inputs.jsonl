@@ -1,0 +1,13 @@
+{"name":"empty-registry","method":"GET","path":"/api/mcp/v0/servers"}
+{"name":"malformed-pagination","method":"GET","path":"/api/mcp/v0/servers?page=not-a-number"}
+{"name":"empty-registry-pagination","method":"GET","path":"/api/mcp/v0/servers?limit=1&offset=0"}
+{"name":"unknown-server-detail","method":"GET","path":"/api/mcp/v0/servers/no-such-server"}
+{"name":"unknown-server-version","method":"GET","path":"/api/mcp/v0/servers/no-such-server?version=1.0"}
+{"name":"unknown-server-tools","method":"GET","path":"/api/mcp/no-such-server/tools"}
+{"name":"agent-card-default","method":"GET","path":"/api/.well-known/code-agent/agent-card.json"}
+{"name":"agent-card-v1","method":"GET","path":"/api/.well-known/workflow-builder/agent-card.json","headers":{"A2A-Version":"1.0"}}
+{"name":"unknown-agent-card","method":"GET","path":"/api/.well-known/no-such-agent/agent-card.json"}
+{"name":"unsupported-agent-card-version","method":"GET","path":"/api/.well-known/code-agent/agent-card.json","headers":{"A2A-Version":"bogus"}}
+{"name":"foreign-origin","method":"GET","path":"/api/mcp/v0/servers","headers":{"Origin":"https://untrusted.invalid"}}
+{"name":"agent-card-foreign-origin","method":"GET","path":"/api/.well-known/code-agent/agent-card.json","headers":{"Origin":"https://untrusted.invalid"}}
+{"name":"options","method":"OPTIONS","path":"/api/mcp/v0/servers","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"GET"}}

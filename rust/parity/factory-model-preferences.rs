@@ -1,15 +1,17 @@
 //! Native local-personal model defaults and model-pack routes.
+//! Session model switches return the original unloaded-session conflict (`model-pack-routes.js:221-226`).
+//! The successful controller-owned switch and thread-metadata write path (`model-pack-routes.js:232-249`) remains bounded on the controller/sandbox runtime port.
 
 use axum::{
     Extension,
-    body::{Body, HttpBody, to_bytes},
+    body::{HttpBody, to_bytes},
     extract::{Request, State},
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, header::HOST, uri::Authority},
     response::Response,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::{net::Ipv4Addr, sync::Arc};
 use tokio::sync::OnceCell;
 
 use super::{
@@ -93,7 +95,17 @@ pub(super) async fn handle(
         && matches!(*request.method(), Method::GET | Method::PUT))
         || (path == "/web/config/model-packs" && *request.method() == Method::PUT)
         || (path == "/web/config/session-model" && *request.method() == Method::PUT);
-    if !supported || !local_auth_host(&request) {
+    if !supported {
+        return original::proxy(State(original), request).await;
+    }
+    if path == "/web/config/session-model" && !session_model_host(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
+    }
+    if path != "/web/config/session-model" && !local_auth_host(&request) {
         return original::proxy(State(original), request).await;
     }
     if !super::factory_catalog_routes::local_origin(request.headers()) {
@@ -107,7 +119,7 @@ pub(super) async fn handle(
         if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
             return response;
         }
-        return set_session_model(&storage.pool, original, request).await;
+        return set_session_model(&storage.pool, request).await;
     }
     if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
         return response;
@@ -148,7 +160,7 @@ pub(super) async fn handle(
     set_model_packs(&storage.pool, &parts.headers, &value).await
 }
 
-async fn set_session_model(pool: &PgPool, original: Original, request: Request) -> Response {
+async fn set_session_model(pool: &PgPool, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
     if body
@@ -183,19 +195,6 @@ async fn set_session_model(pool: &PgPool, original: Original, request: Request) 
             json!({"error":"invalid_session_model","message":message}),
             headers,
         );
-    }
-    // A configured local provider can produce a live controller session; preserve
-    // that controller-owned switch and thread-setting transaction in the original.
-    let has_provider = match has_local_model_provider(pool).await {
-        Ok(has_provider) => has_provider,
-        Err(error) => return storage_error(error, headers),
-    };
-    if has_provider {
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
     }
     // LocalFactoryAuth fixes the user id at "local" (local-auth.js:3-6), and
     // credential-policy.js:17-18,27 accepts that resource without a source session.
@@ -232,6 +231,29 @@ async fn set_session_model(pool: &PgPool, original: Original, request: Request) 
     session_not_running(headers)
 }
 
+// LocalFactoryAuth.isLocalRequest accepts loopback hostnames (`local-auth.js:8-27`).
+fn session_model_host(request: &Request) -> bool {
+    if let Some(authority) = request.uri().authority() {
+        return session_model_loopback_host(authority.host());
+    }
+    request
+        .headers()
+        .get(HOST)
+        .and_then(|host| Authority::try_from(host.as_bytes()).ok())
+        .is_some_and(|authority| session_model_loopback_host(authority.host()))
+}
+
+fn session_model_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .get(host.len().saturating_sub(".localhost".len())..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".localhost"))
+        || host == "[::1]"
+        || host
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 fn session_not_running(headers: &HeaderMap) -> Response {
     native_json(
         StatusCode::CONFLICT,
@@ -262,22 +284,6 @@ fn session_pack_exists(record: Option<Record>, selection: &Value) -> bool {
                         .is_some_and(|models| !models.is_empty())
             })
         })
-}
-// Shipped storage/domains/credentials/base.js:8-39 scopes provider rows by org/user.
-async fn has_local_model_provider(pool: &PgPool) -> Result<bool, sqlx::Error> {
-    let collection_exists = sqlx::query_scalar::<_, bool>(
-        "SELECT to_regclass('public.model_provider_credentials') IS NOT NULL",
-    )
-    .fetch_one(pool)
-    .await?;
-    if !collection_exists {
-        return Ok(false);
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM model_provider_credentials WHERE org_id = 'local' AND (user_id = 'local' OR user_id IS NULL))",
-    )
-    .fetch_one(pool)
-    .await
 }
 
 fn session_model_validation_error(value: &Value) -> Option<&'static str> {
