@@ -59,6 +59,13 @@ pub(super) async fn models(
     Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    if request.uri().query().is_some_and(|query| {
+        form_urlencoded::parse(query.as_bytes())
+            .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"))
+    }) {
+        return super::factory_model_catalog::handle(State(original), Extension(projects), request)
+            .await;
+    }
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }

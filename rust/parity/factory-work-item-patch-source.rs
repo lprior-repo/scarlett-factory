@@ -1,9 +1,9 @@
 //! Split joined card metadata, writing only provider facts the PATCH changed.
 
+use mastra_contracts::js_json::write_js_value;
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
 
-use super::factory_http_snapshot::write_js_value;
 use super::factory_work_item_wire::owns_provider_key;
 
 #[derive(Default)]

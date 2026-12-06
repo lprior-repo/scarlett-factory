@@ -8,8 +8,12 @@ use crate::{
     api::{self, ApiError},
 };
 
+mod builtin_providers;
 mod pack_editor;
+mod providers;
+use builtin_providers::{BuiltInProviders, ProvidersConfig};
 use pack_editor::PackEditor;
+use providers::CustomProviders;
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'~');
 
@@ -76,10 +80,8 @@ struct ModelPack {
 struct ModelProject {
     #[serde(default)]
     model_scope: Option<ModelScope>,
-    #[serde(default)]
-    model_packs: Vec<ModelPack>,
-    #[serde(default)]
-    default_model_pack_id: Option<String>,
+    #[serde(flatten)]
+    packs: PackSet,
 }
 
 #[derive(Deserialize)]
@@ -108,23 +110,17 @@ struct ModelCatalog {
     fallback_model_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct ModelState {
-    project: ModelProject,
-    catalog: ModelCatalog,
-    read_only: bool,
-}
-
-/// `PATCH /web/factory/projects/:id` body for any pack change. The server takes the whole pack set
-/// and the default together, so every change sends the full set back.
-#[derive(Serialize)]
+/// Both destinations save the pack list and its default together.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PackPatch {
+struct PackSet {
+    #[serde(default)]
     model_packs: Vec<ModelPack>,
+    #[serde(default)]
     default_model_pack_id: Option<String>,
 }
 
-impl PackPatch {
+impl PackSet {
     /// Replaces the pack with the same id, or appends it. The current default is kept; a new
     /// pack becomes the default only when none is set.
     fn with_pack(packs: &[ModelPack], default: Option<&str>, pack: ModelPack) -> Self {
@@ -166,15 +162,10 @@ impl PackPatch {
     }
 }
 
-/// `GET /web/config/providers`; `orgKeyAdmin` is absent for administrators and `false` otherwise.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProvidersConfig {
-    #[serde(default)]
-    org_key_admin: Option<bool>,
-}
-
 const PROVIDERS_PATH: &str = "/web/config/providers";
+const PERSONAL_DEFAULTS: &str = "/web/config/default-model";
+const PERSONAL_PACKS: &str = "/web/config/model-packs";
+const PERSONAL_CATALOG: &str = "/web/config/models?scope=user";
 const MAX_PACKS: usize = 8;
 const MAX_MODELS: usize = 4;
 const MAX_NAME: usize = 40;
@@ -243,21 +234,6 @@ fn catalog_path(project_id: &str) -> String {
     )
 }
 
-async fn load_models(project_id: String) -> Result<ModelState, ApiError> {
-    let project_url = project_path(&project_id);
-    let catalog_url = catalog_path(&project_id);
-    let (project, catalog, providers) = futures::try_join!(
-        api::get::<ProjectResponse>(&project_url),
-        api::get::<ModelCatalog>(&catalog_url),
-        api::get::<ProvidersConfig>(PROVIDERS_PATH),
-    )?;
-    Ok(ModelState {
-        project: project.project,
-        catalog,
-        read_only: providers.org_key_admin == Some(false),
-    })
-}
-
 async fn save_project<T: Serialize>(project_id: &str, patch: &T) -> Result<(), ApiError> {
     let response = Request::patch(&project_path(project_id))
         .header("accept", "application/json")
@@ -276,22 +252,127 @@ async fn save_project<T: Serialize>(project_id: &str, patch: &T) -> Result<(), A
     Err(ApiError::Http { status, message })
 }
 
+#[derive(Clone, PartialEq)]
+enum ModelTarget {
+    Factory(String),
+    Personal,
+}
+
+impl ModelTarget {
+    async fn save_packs(&self, packs: &PackSet) -> Result<(), ApiError> {
+        match self {
+            Self::Factory(id) => save_project(id, packs).await,
+            Self::Personal => {
+                let response = Request::put(PERSONAL_PACKS)
+                    .header("accept", "application/json")
+                    .json(packs)?
+                    .send()
+                    .await?;
+                api::decode::<PackSet>(response).await.map(|_| ())
+            }
+        }
+    }
+}
+
 #[component]
 pub(super) fn ModelSettings(project_id: String) -> Element {
-    let mut loaded = use_resource(use_reactive!(|project_id| load_models(project_id)));
-    match &*loaded.read() {
-        Some(Ok(state)) => rsx! {
+    let mut personal = use_signal(|| false);
+    let pending = use_signal(|| false);
+    rsx! {
+        section { class: "settings-group", "aria-labelledby": "settings-models",
+            h1 { id: "settings-models", "Models" }
+            div { role: "group", "aria-label": "Model defaults",
+                button { r#type: "button", "aria-pressed": !personal(), disabled: pending(),
+                    onclick: move |_| personal.set(false), "Factory defaults"
+                }
+                button { r#type: "button", "aria-pressed": personal(), disabled: pending(),
+                    onclick: move |_| personal.set(true), "Personal defaults"
+                }
+            }
+            if personal() {
+                PersonalModels { pending }
+            } else {
+                FactoryModels { key: "{project_id}", project_id, pending }
+            }
+        }
+    }
+}
+
+#[component]
+fn FactoryModels(project_id: String, pending: Signal<bool>) -> Element {
+    let mut project = use_resource(use_reactive!(|project_id| async move {
+        api::get::<ProjectResponse>(&project_path(&project_id)).await
+    }));
+    let mut catalog = use_resource(use_reactive!(|project_id| async move {
+        api::get::<ModelCatalog>(&catalog_path(&project_id)).await
+    }));
+    let access = use_resource(|| api::get::<ProvidersConfig>(PROVIDERS_PATH));
+    let writable = access.read().as_ref().and_then(|access| {
+        access
+            .as_ref()
+            .ok()
+            .map(|access| access.org_key_admin != Some(false))
+    });
+    let form = match (&*project.read(), &*catalog.read(), &*access.read()) {
+        (Some(Ok(details)), Some(Ok(available)), Some(Ok(_))) => rsx! {
             ModelForm {
-                key: "{project_id}",
-                project_id: project_id.clone(),
-                project: state.project.clone(),
-                catalog: state.catalog.clone(),
-                read_only: state.read_only,
-                on_saved: move |()| loaded.restart(),
+                target: ModelTarget::Factory(project_id),
+                packs: details.project.packs.clone(),
+                saved_scope: details.project.model_scope,
+                catalog: Some(available.clone()),
+                read_only: writable == Some(false),
+                pending,
+                on_saved: move |()| { project.restart(); catalog.restart(); },
+            }
+        },
+        (Some(Err(error)), _, _) | (_, Some(Err(error)), _) | (_, _, Some(Err(error))) => {
+            rsx! { ErrorNotice { message: error.to_string() } }
+        }
+        _ => rsx! { p { role: "status", "Loading model settings…" } },
+    };
+    rsx! {
+        {form}
+        if let Some(writable) = writable {
+            if let Some(Ok(config)) = access.read().as_ref() {
+                BuiltInProviders { providers: config.providers.clone(), personal: false }
+            }
+            CustomProviders { personal: false, writable, pending, on_catalog_change: move |()| catalog.restart() }
+        }
+    }
+}
+
+#[component]
+fn PersonalModels(pending: Signal<bool>) -> Element {
+    let mut defaults = use_resource(|| api::get::<PackSet>(PERSONAL_DEFAULTS));
+    let mut available = use_resource(|| api::get::<ModelCatalog>(PERSONAL_CATALOG));
+    let providers = use_resource(|| api::get::<ProvidersConfig>(PROVIDERS_PATH));
+    let catalog = available.read();
+    let form = match &*defaults.read() {
+        Some(Ok(packs)) => rsx! {
+            ModelForm {
+                target: ModelTarget::Personal,
+                packs: packs.clone(),
+                saved_scope: None,
+                catalog: catalog.as_ref().and_then(|result| result.as_ref().ok()).cloned(),
+                read_only: false,
+                pending,
+                on_saved: move |()| defaults.restart(),
+            }
+            if let Some(Err(error)) = catalog.as_ref() {
+                ErrorNotice { message: error.to_string() }
             }
         },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        None => rsx! { p { role: "status", "Loading model settings…" } },
+        None => rsx! { p { role: "status", "Loading your model packs…" } },
+    };
+    rsx! {
+        {form}
+        match &*providers.read() {
+            Some(Ok(config)) => rsx! { BuiltInProviders { providers: config.providers.clone(), personal: true } },
+            Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+            None => rsx! { p { role: "status", "Loading providers…" } },
+        }
+        CustomProviders { personal: true, writable: true, pending, on_catalog_change: move |()| available.restart() }
     }
 }
 
@@ -307,7 +388,7 @@ struct PackRow {
 struct ModelRow {
     id: String,
     detail: String,
-    available: bool,
+    available: Option<bool>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -316,9 +397,8 @@ struct CatalogRow {
     detail: String,
 }
 
-fn pack_rows(project: &ModelProject, catalog: &ModelCatalog) -> Vec<PackRow> {
-    project
-        .model_packs
+fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow> {
+    packs
         .iter()
         .map(|pack| PackRow {
             id: pack.id.clone(),
@@ -329,10 +409,12 @@ fn pack_rows(project: &ModelProject, catalog: &ModelCatalog) -> Vec<PackRow> {
                 .map(|model| ModelRow {
                     id: model.model_id.clone(),
                     detail: format!("thinking {}", model.thinking_level),
-                    available: catalog
-                        .models
-                        .iter()
-                        .any(|entry| entry.id == model.model_id),
+                    available: catalog.map(|catalog| {
+                        catalog
+                            .models
+                            .iter()
+                            .any(|entry| entry.id == model.model_id)
+                    }),
                 })
                 .collect(),
         })
@@ -363,17 +445,17 @@ fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
 
 #[component]
 fn ModelForm(
-    project_id: String,
-    project: ModelProject,
-    catalog: ModelCatalog,
+    target: ModelTarget,
+    packs: PackSet,
+    saved_scope: Option<ModelScope>,
+    catalog: Option<ModelCatalog>,
     read_only: bool,
+    pending: Signal<bool>,
     on_saved: EventHandler<()>,
 ) -> Element {
-    let saved_pack = project.default_model_pack_id.clone().unwrap_or_default();
-    let saved_scope = project.model_scope;
+    let saved_pack = packs.default_model_pack_id.clone().unwrap_or_default();
     let mut selected_pack = use_signal(|| saved_pack.clone());
     let mut selected_scope = use_signal(move || saved_scope);
-    let pending = use_signal(|| false);
     let failure = use_signal(|| None::<String>);
     let mut editing = use_signal(|| None::<PackEdit>);
     let mut removing = use_signal(|| None::<String>);
@@ -388,31 +470,30 @@ fn ModelForm(
         on_saved.call(());
     });
 
-    let pack_project = project_id.clone();
+    let project_id = match &target {
+        ModelTarget::Factory(id) => Some(id.clone()),
+        ModelTarget::Personal => None,
+    };
+    let personal = project_id.is_none();
 
-    let save_scope = {
-        let project_id = project_id.clone();
-        move |_| {
-            let Some(scope) = selected_scope() else {
-                return;
-            };
-            let project_id = project_id.clone();
-            spawn(async move {
-                commit(
-                    project_id,
-                    &ScopePatch { model_scope: scope },
-                    pending,
-                    failure,
-                    finish,
-                )
-                .await;
-            });
-        }
+    let save_scope = move |_| {
+        let (Some(project_id), Some(scope)) = (project_id.clone(), selected_scope()) else {
+            return;
+        };
+        spawn(async move {
+            commit(
+                save_project(&project_id, &ScopePatch { model_scope: scope }),
+                pending,
+                failure,
+                finish,
+            )
+            .await;
+        });
     };
 
     let editor = match editing() {
         Some(PackEdit::New) => Some(("new".to_owned(), None)),
-        Some(PackEdit::Existing(id)) => project
+        Some(PackEdit::Existing(id)) => packs
             .model_packs
             .iter()
             .find(|pack| pack.id == id)
@@ -421,49 +502,55 @@ fn ModelForm(
     };
 
     let scope_label = saved_scope.map_or("Not set", ModelScope::label);
-    let default_name = project
+    let default_name = packs
         .model_packs
         .iter()
-        .find(|pack| Some(&pack.id) == project.default_model_pack_id.as_ref())
+        .find(|pack| Some(&pack.id) == packs.default_model_pack_id.as_ref())
         .map_or("None", |pack| pack.name.as_str())
         .to_owned();
-    let fallback = catalog.fallback_model_id.clone();
-    let packs_view = pack_rows(&project, &catalog);
-    let catalog_view = catalog_rows(&catalog);
+    let fallback = catalog
+        .as_ref()
+        .and_then(|catalog| catalog.fallback_model_id.as_deref());
+    let packs_view = pack_rows(&packs.model_packs, catalog.as_ref());
+    let catalog_view = catalog.as_ref().map_or_else(Vec::new, catalog_rows);
     let pack_saveable = !selected_pack().is_empty() && selected_pack() != saved_pack;
     let scope_saveable = selected_scope().is_some() && selected_scope() != saved_scope;
     let scope_key = selected_scope().map_or("", ModelScope::key);
     let scope_description = selected_scope().map_or("", ModelScope::description);
     let editor_packs = if editor.is_some() {
-        project.model_packs.clone()
+        packs.model_packs.clone()
     } else {
         Vec::new()
     };
     let submit_pack = EventHandler::new(move |change| {
-        let packs = &project.model_packs;
-        let default = project.default_model_pack_id.as_deref();
-        let patch = match change {
-            PackChange::SetDefault(id) => PackPatch::with_default(packs, &id),
-            PackChange::Save(pack) => PackPatch::with_pack(packs, default, pack),
-            PackChange::Remove(id) => PackPatch::without_pack(packs, default, &id),
+        let models = &packs.model_packs;
+        let default = packs.default_model_pack_id.as_deref();
+        let next = match change {
+            PackChange::SetDefault(id) => PackSet::with_default(models, &id),
+            PackChange::Save(pack) => PackSet::with_pack(models, default, pack),
+            PackChange::Remove(id) => PackSet::without_pack(models, default, &id),
         };
-        let project_id = pack_project.clone();
+        let target = target.clone();
         spawn(async move {
-            commit(project_id, &patch, pending, failure, finish).await;
+            commit(target.save_packs(&next), pending, failure, finish).await;
         });
     });
 
     rsx! {
-        section { class: "settings-group", "aria-labelledby": "settings-models",
-            h1 { id: "settings-models", "Models" }
-            p { class: "muted", "Model packs and model scope for this factory." }
+        div {
+            id: if personal { "personal-defaults" } else { "factory-defaults" },
+            if !personal {
+                p { class: "muted", "Model packs and model scope for this factory." }
+            }
             if read_only {
                 p { class: "muted", "Organization administrator access is required to change model settings." }
             }
 
             dl {
-                dt { "Model scope" }
-                dd { "{scope_label}" }
+                if !personal {
+                    dt { "Model scope" }
+                    dd { "{scope_label}" }
+                }
                 dt { "Default pack" }
                 dd { "{default_name}" }
                 if let Some(fallback) = fallback {
@@ -472,7 +559,7 @@ fn ModelForm(
                 }
             }
 
-            h2 { "Model packs" }
+            h2 { if personal { "Your model packs" } else { "Model packs" } }
             if !read_only {
                 button { r#type: "button", disabled: pending() || packs_view.len() >= MAX_PACKS,
                     onclick: move |_| { removing.set(None); editing.set(Some(PackEdit::New)); },
@@ -480,7 +567,9 @@ fn ModelForm(
                 }
             }
             if packs_view.is_empty() {
-                p { class: "muted", role: "status", "This factory has no model packs." }
+                p { class: "muted", role: "status",
+                    if personal { "You have no model packs." } else { "This factory has no model packs." }
+                }
             } else {
                 fieldset { class: "model-packs",
                     legend { "Default pack" }
@@ -505,10 +594,10 @@ fn ModelForm(
                                     li { key: "{model.id}",
                                         code { "{model.id}" }
                                         span { class: "muted", " · {model.detail}" }
-                                        if model.available {
-                                            span { class: "muted", " · available" }
-                                        } else {
-                                            span { class: "error", " · not available in this scope" }
+                                        match model.available {
+                                            Some(true) => rsx! { span { class: "muted", " · available" } },
+                                            Some(false) => rsx! { span { class: "error", " · not available in this scope" } },
+                                            None => rsx! {},
                                         }
                                     }
                                 }
@@ -567,42 +656,46 @@ fn ModelForm(
                 }
             }
 
-            h2 { "Model scope" }
-            label { r#for: "settings-model-scope", "Scope" }
-            select {
-                id: "settings-model-scope",
-                disabled: read_only || pending(),
-                value: "{scope_key}",
-                onchange: move |event| selected_scope.set(ModelScope::parse(&event.value())),
-                if saved_scope.is_none() {
-                    option { value: "", disabled: true, "Choose a scope" }
+            if !personal {
+                h2 { "Model scope" }
+                label { r#for: "settings-model-scope", "Scope" }
+                select {
+                    id: "settings-model-scope",
+                    disabled: read_only || pending(),
+                    value: "{scope_key}",
+                    onchange: move |event| selected_scope.set(ModelScope::parse(&event.value())),
+                    if saved_scope.is_none() {
+                        option { value: "", disabled: true, "Choose a scope" }
+                    }
+                    for option in SCOPES {
+                        option { key: "{option.key()}", value: "{option.key()}", "{option.label()}" }
+                    }
                 }
-                for option in SCOPES {
-                    option { key: "{option.key()}", value: "{option.key()}", "{option.label()}" }
+                if !scope_description.is_empty() {
+                    p { class: "muted", "{scope_description}" }
                 }
-            }
-            if !scope_description.is_empty() {
-                p { class: "muted", "{scope_description}" }
-            }
-            if !read_only {
-                p { class: "muted", "Changing the model scope requires organization administrator access." }
-                button {
-                    r#type: "button",
-                    disabled: pending() || !scope_saveable,
-                    onclick: save_scope,
-                    "Save model scope"
+                if !read_only {
+                    p { class: "muted", "Changing the model scope requires organization administrator access." }
+                    button {
+                        r#type: "button",
+                        disabled: pending() || !scope_saveable,
+                        onclick: save_scope,
+                        "Save model scope"
+                    }
                 }
             }
 
-            h2 { "Available models" }
-            if catalog_view.is_empty() {
-                p { class: "muted", role: "status", "No models are available in this scope." }
-            } else {
-                ul {
-                    for entry in catalog_view.iter() {
-                        li { key: "{entry.id}",
-                            code { "{entry.id}" }
-                            span { class: "muted", " · {entry.detail}" }
+            if catalog.is_some() {
+                h2 { "Available models" }
+                if catalog_view.is_empty() {
+                    p { class: "muted", role: "status", "No models are available in this scope." }
+                } else {
+                    ul {
+                        for entry in catalog_view.iter() {
+                            li { key: "{entry.id}",
+                                code { "{entry.id}" }
+                                span { class: "muted", " · {entry.detail}" }
+                            }
                         }
                     }
                 }
@@ -615,9 +708,8 @@ fn ModelForm(
     }
 }
 
-async fn commit<T: Serialize>(
-    project_id: String,
-    patch: &T,
+async fn commit(
+    save: impl Future<Output = Result<(), ApiError>>,
     mut pending: Signal<bool>,
     mut failure: Signal<Option<String>>,
     on_saved: EventHandler<()>,
@@ -627,7 +719,7 @@ async fn commit<T: Serialize>(
     }
     pending.set(true);
     failure.set(None);
-    match save_project(&project_id, patch).await {
+    match save.await {
         Ok(()) => on_saved.call(()),
         Err(error) => failure.set(Some(error.to_string())),
     }

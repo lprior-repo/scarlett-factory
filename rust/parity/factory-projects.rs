@@ -3,14 +3,17 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use mastra_contracts::model_selection::{
+    StoredModelSelection, find_model_pack, resolve_model_selection,
+};
 use serde_json::{Value, json};
 use sqlx::{PgPool, QueryBuilder};
 
 use super::factory_project_patch::{NewProject, ProjectPatch};
 
-const LEGACY_MODEL_PACK_ID: &str = "default";
+pub(super) const LEGACY_MODEL_PACK_ID: &str = "default";
 const LEGACY_MODEL_PACK_NAME: &str = "Default";
-const DEFAULT_THINKING_LEVEL: &str = "medium";
+pub(super) const DEFAULT_THINKING_LEVEL: &str = "medium";
 pub(super) const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
 macro_rules! project_columns {
@@ -282,7 +285,7 @@ pub(super) async fn update(
             .to_owned();
         let mut next = patch.packs.unwrap_or(stored);
         if let Some(model_id) = patch.default_model_id {
-            replace_default_model(&mut next, model_id, &current_level)?;
+            replace_default_model(&mut next, &model_id, &current_level)?;
         }
         Some((next, current_level))
     } else {
@@ -318,23 +321,19 @@ pub(super) async fn update(
     Ok(Some(json!({ "project": project_dto(row) })))
 }
 
-fn replace_default_model(
+pub(super) fn replace_default_model(
     set: &mut PackSet,
-    model_id: String,
+    model_id: &str,
     thinking_level: &str,
 ) -> Result<(), sqlx::Error> {
     let packs = set
         .packs
         .as_array_mut()
         .ok_or_else(|| sqlx::Error::Protocol("stored model packs are not an array".to_owned()))?;
-    let Some(index) = packs
-        .iter()
-        .position(|pack| same_id(pack.get("id"), &set.default_id))
-    else {
-        *set = pack_set(None, None, Some(model_id), thinking_level);
+    let Some(pack) = find_model_pack(packs.iter_mut(), set.default_id.as_str()) else {
+        *set = legacy_pack_set(Some(model_id), thinking_level);
         return Ok(());
     };
-    let pack = &mut packs[index];
     let models = pack
         .get_mut("models")
         .and_then(Value::as_array_mut)
@@ -349,7 +348,7 @@ fn replace_default_model(
         let mut index = 0;
         models.retain(|item| {
             index += 1;
-            index == 1 || item.get("modelId").and_then(Value::as_str) != Some(model_id.as_str())
+            index == 1 || item.get("modelId").and_then(Value::as_str) != Some(model_id)
         });
     } else {
         models.push(first);
@@ -411,7 +410,7 @@ pub(super) struct PackSet {
 }
 
 impl PackSet {
-    pub(super) fn empty() -> Self {
+    pub(super) const fn empty() -> Self {
         Self {
             packs: Value::Array(Vec::new()),
             default_id: Value::Null,
@@ -437,11 +436,12 @@ impl PackSet {
         }
     }
 
+    #[cfg(test)]
     fn default_pack(&self) -> Option<&Value> {
         self.packs
             .as_array()?
             .iter()
-            .find(|pack| same_id(pack.get("id"), &self.default_id))
+            .find(|pack| pack.get("id").and_then(Value::as_str) == self.default_id.as_str())
     }
 
     #[cfg(test)]
@@ -465,7 +465,7 @@ pub(super) fn thinking_level(value: Option<String>) -> String {
     }
 }
 
-fn column_thinking_level(level: Option<&str>) -> &str {
+pub(super) fn column_thinking_level(level: Option<&str>) -> &str {
     level
         .filter(|level| THINKING_LEVELS.contains(level))
         .unwrap_or(DEFAULT_THINKING_LEVEL)
@@ -520,7 +520,7 @@ fn project_dto(row: ProjectRow) -> Value {
 
 // Mirrors `toFactoryProject`: a truthy `model_packs` wins; otherwise the legacy
 // `default_model_id` column yields a single "default" pack when it is non-empty.
-fn pack_set(
+pub(super) fn pack_set(
     model_packs: Option<Value>,
     default_pack_id: Option<String>,
     default_model_id: Option<String>,
@@ -531,17 +531,21 @@ fn pack_set(
             packs,
             default_id: default_pack_id.map_or(Value::Null, Value::String),
         },
-        None => match default_model_id.filter(|id| !id.is_empty()) {
-            Some(model_id) => PackSet {
-                packs: json!([{
-                    "id": LEGACY_MODEL_PACK_ID,
-                    "name": LEGACY_MODEL_PACK_NAME,
-                    "models": [{ "modelId": model_id, "thinkingLevel": column_level }],
-                }]),
-                default_id: json!(LEGACY_MODEL_PACK_ID),
-            },
-            None => PackSet::empty(),
+        None => legacy_pack_set(default_model_id.as_deref(), column_level),
+    }
+}
+
+pub(super) fn legacy_pack_set(model_id: Option<&str>, thinking_level: &str) -> PackSet {
+    match model_id.filter(|id| !id.is_empty()) {
+        Some(model_id) => PackSet {
+            packs: json!([{
+                "id": LEGACY_MODEL_PACK_ID,
+                "name": LEGACY_MODEL_PACK_NAME,
+                "models": [{ "modelId": model_id, "thinkingLevel": thinking_level }],
+            }]),
+            default_id: json!(LEGACY_MODEL_PACK_ID),
         },
+        None => PackSet::empty(),
     }
 }
 
@@ -556,17 +560,14 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-// `defaultModelPack(set)?.models[0]`, with strict equality on `pack.id`.
-fn default_model(set: &PackSet) -> Option<&Value> {
-    set.default_pack()?.get("models")?.as_array()?.first()
-}
-
-fn same_id(id: Option<&Value>, wanted: &Value) -> bool {
-    match (id, wanted) {
-        (Some(Value::String(id)), Value::String(wanted)) => id == wanted,
-        (Some(Value::Null), Value::Null) => true,
-        _ => false,
-    }
+pub(super) fn default_model(set: &PackSet) -> Option<&Value> {
+    let pack = resolve_model_selection(
+        set.packs.as_array()?,
+        set.default_id.as_str(),
+        Some(StoredModelSelection::DefaultPack),
+        None,
+    )?;
+    pack.get("models")?.as_array()?.first()
 }
 
 // `?? fallback`: a missing or JSON-null value takes the fallback.

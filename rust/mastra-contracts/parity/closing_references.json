@@ -1,0 +1,312 @@
+[
+  {
+    "name": "null",
+    "text": null,
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "undefined",
+    "text": {
+      "$undefined": true
+    },
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "empty",
+    "text": "",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "ordinary-github",
+    "text": "Fixes #12; closes acme/widget#34 and RESOLVED #56.",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      12,
+      34,
+      56
+    ]
+  },
+  {
+    "name": "realistic-gitlab-list",
+    "text": "This change closes #1, #2 and acme/widget#3, fixes #4 and implements #5.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  {
+    "name": "wrong-repository-and-duplicate",
+    "text": "Fixes ACME/WIDGET#8, closes other/widget#9, fixes #8 and resolves acme/widget#8.",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      8
+    ]
+  },
+  {
+    "name": "keyword-forms",
+    "text": "close #1; closed #2; closing #3; fix #4; fixes #5; fixed #6; resolve #7; resolves #8; resolved #9.",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  {
+    "name": "gitlab-extra-keyword-forms",
+    "text": "closing #1, #2; fixing #3; resolving #4; implemented #5; implements #6; implementing #7.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  {
+    "name": "github-no-list",
+    "text": "Closes #1, #2 and #3; Fixes #4 and #5.",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      4
+    ]
+  },
+  {
+    "name": "gitlab-separators",
+    "text": "Closes #1,#2, #3 and #4, #5; fixes #6 and #7; resolves #8, and #9.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ]
+  },
+  {
+    "name": "code-and-html-ignored",
+    "text": "Fixes #1\n`Closes #2`\n```md\nFixes #3\n~~~\nFixes #4\n~~~\n```\n<!-- Fixes #5 -->\nFixes #6",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      6
+    ]
+  },
+  {
+    "name": "unclosed-fence-and-comment",
+    "text": "Closes #1\n~~~ example\nFixes #2\n<!-- Fixes #3",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "inline-code-multiline",
+    "text": "`Fixes #1` and `Fixes\n#2` plus Fixes #3",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      2,
+      3
+    ]
+  },
+  {
+    "name": "linked-and-bare-reference",
+    "text": "[Fixes #1](https://x/#2) Fixes #3",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      3
+    ]
+  },
+  {
+    "name": "grammar-boundaries",
+    "text": "xFixes #1 /Fixes #2 #Fixes #3 Fixes #4x Fixes #5/ Fixes #6.",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      6
+    ]
+  },
+  {
+    "name": "zero-negative-leading-zeros",
+    "text": "Fixes #0, #00, #01, #0007, #8",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      7,
+      8
+    ]
+  },
+  {
+    "name": "safe-integer-boundaries",
+    "text": "Fixes #9007199254740991, #9007199254740992, #9007199254740990",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      9007199254740991
+    ]
+  },
+  {
+    "name": "path-grammar",
+    "text": "Fixes owner/repo#1, owner/repo/sub#2, acme/widget#3, acme.widget#4, acme/widget-name#5",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      3
+    ]
+  },
+  {
+    "name": "unicode-and-whitespace",
+    "text": "Fixes #10\nCloses　#11\nFixes #12",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      10,
+      11,
+      12
+    ]
+  },
+  {
+    "name": "text-overlap-keyword",
+    "text": "prefix resolved #11 and Resolves: #12. closed: #13",
+    "provider": "github",
+    "repository": "acme/widget",
+    "expected": [
+      11,
+      12,
+      13
+    ]
+  },
+  {
+    "name": "mixed-fences",
+    "text": "Fixes #1\n````js\nFixes #2\n```\nFixes #3\n````\nCloses #4\n~~~\nFixes #5\n~~~~\nFixes #6",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      4,
+      6
+    ]
+  },
+  {
+    "name": "fallback-before-malformed-target",
+    "text": "Closes #1, #2oops.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "fallback-to-longest-accepted-prefix",
+    "text": "Closes #1, #2 and #3/bad; Closes #4.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2,
+      4
+    ]
+  },
+  {
+    "name": "no-valid-first-target",
+    "text": "Closes #1oops, #2.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": []
+  },
+  {
+    "name": "and-as-path-segment",
+    "text": "Closes #1, and/repo#2, and #3.",
+    "provider": "gitlab",
+    "repository": "and/repo",
+    "expected": [
+      1,
+      2,
+      3
+    ]
+  },
+  {
+    "name": "optional-and-without-following-space",
+    "text": "Closes #1, and#2.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1
+    ]
+  },
+  {
+    "name": "unicode-context",
+    "text": "éFixes #1λ Fixes#2 Closes﻿#3.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      3
+    ]
+  },
+  {
+    "name": "comment-breaks",
+    "text": "Closes<!-- note -->#1; x<!-- -->Closes #2.",
+    "provider": "gitlab",
+    "repository": "acme/widget",
+    "expected": [
+      1,
+      2
+    ]
+  },
+  {
+    "name": "joined-and-path",
+    "text": "Closes #1, andacme/repo#2, #3.",
+    "provider": "gitlab",
+    "repository": "acme/repo",
+    "expected": [
+      1,
+      3
+    ]
+  },
+  {
+    "name": "unicode-repository-case",
+    "text": "Fixes k/repo#19.",
+    "provider": "gitlab",
+    "repository": "K/repo",
+    "expected": [
+      19
+    ]
+  }
+]

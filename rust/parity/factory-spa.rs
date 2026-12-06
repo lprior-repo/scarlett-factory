@@ -25,7 +25,15 @@ use tokio::task::{JoinError, spawn_blocking};
 use tokio_util::io::ReaderStream;
 
 /// Server-owned prefixes. A path matches when it equals a prefix or continues with `/`.
-const SERVER_OWNED_PREFIXES: [&str; 5] = ["api", "web", "auth", "connect", "health"];
+const SERVER_OWNED_PREFIXES: [&str; 7] = [
+    "api",
+    "web",
+    "auth",
+    "connect",
+    "health",
+    "mcp",
+    ".well-known",
+];
 
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
 const REVALIDATE_CACHE: &str = "no-cache";
@@ -456,8 +464,11 @@ mod tests {
         assert!(is_server_owned("/api/x"));
         assert!(is_server_owned("/connect/x"));
         assert!(is_server_owned("/health"));
+        assert!(is_server_owned("/mcp"));
+        assert!(is_server_owned("/.well-known/oauth-protected-resource/mcp"));
         assert!(!is_server_owned("/apix"));
         assert!(!is_server_owned("/healthz"));
+        assert!(!is_server_owned("/mcp-guide"));
         assert!(!is_server_owned("/projects"));
     }
 

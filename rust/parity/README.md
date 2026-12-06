@@ -124,6 +124,44 @@ rust-anything app replay "$lab" --build "$candidate" --json
 
 The front door serves `GET` and `OPTIONS /health`; selected loopback reads for projects, audit history, environment, build history, queue thresholds, Overview, and intake; project settings `PATCH` requests; and the Dioxus distribution when `MASTRACODE_UI_DIST` is set. The board catalog supports stored custom boards and retired Review when it is still in use. Individual board definitions, project rules, and metrics have narrower native coverage. Explicit authorization and unported behavior, including custom-board metrics and environment reads that may update stored settings, still run through Node. This is not an app-lift pass.
 
+The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_SCARLETT_HEALTH=original` in comparison mode to send those methods to the original again. `HEAD` and other methods still use the original regardless of the switch.
+
+### Direct GitLab reads and registration
+
+For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
+
+The native server matched 20 recorded HTTP responses: five each for issues, merge requests, subscriptions, and registration. The read cases covered validation, tenant boundaries, missing upstream records, and subscription target precedence. Registration reused the recorded installation ID on repeat; a separate first-registration check generated a fresh UUID and verified the stored org, user, host, and connection type.
+
+To record the issue and merge-request cases again, start the isolated original once to initialize the disposable database. Seed `project-storage-fixtures.sql` before recording the merge-request cases. Then run the original-only recorders:
+
+```sh
+bash rust/parity/record-gitlab-issue-read.sh "$lab" "$recorder"
+bash rust/parity/record-gitlab-merge-request-read.sh "$lab" "$recorder" \
+  rust/parity/gitlab-merge-request-read-fixture.rs
+```
+
+The printed recording directories are separate from the canonical HTTP tapes. Keep their synthetic database rows and fixture settings when replaying against the native server.
+
+### Factory MCP discovery
+
+With a nonblank `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` in the process environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. If a runtime dotenv file may have configured the original, both reads delegate. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.
+
+### Disconnected local model catalog
+
+On a fresh database in the same isolated lab, `bash rust/parity/record-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` records model and provider reads from the shipped server with empty and populated settings, then replays them using the native-only candidate. The populated database includes personal and organization custom models, projects with each model scope, and linked sessions with historical or ambiguous bindings.
+
+`SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Session billing policy and model packs are available with `SCARLETT_PARITY_NATIVE_ONLY=yes`, when no live controller can override model selection. Visible stored built-in credentials and live sessions still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
+
+The local settings catalog (`GET /web/config/models` without a session address) can also use Rust without that switch. The front door checks for a gateway key, a deployment, runtime dotenv files, and the Code SDK credential file; it continues to delegate if the original may have loaded those settings. Run `bash rust/parity/replay-default-model-catalog.sh "$lab" /path/to/native-rust-anything "$candidate"` on a fresh lab database with the candidate compiled against `RUST_ANYTHING_REPO="$lab"`. The test compares empty and populated scopes and confirms that adding an auth file sends subsequent reads back to the original.
+
+The replay also checks that unreadable custom provider credentials hide models from the affected catalog without hiding models from a separate, healthy scope.
+
+The same replay exercises native personal defaults and model-pack saves, including replacing the default pack's first model, clearing preferences, and leaving other users' defaults untouched. It also removes providers from the selected scope and checks that the matching settings and model catalog update immediately without deleting another owner's entry. Writes are enabled only in native-only mode. These routes do not change the model of a running session.
+
+In the disconnected native profile, saving or editing a custom provider updates only the selected owner's list. Moving a provider to a different origin requires new secrets. The save replay checks both scopes, duplicate names, redaction, and whether saved connection results are retained. To run only the unchecked save cases with an already migrated disposable database, set `SCARLETT_PARITY_PROVIDER_SAVE_ONLY=yes` when invoking the catalog recorder.
+
+With `SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS=yes` in the native-only profile, you can test a draft or saved connection, or require a successful test before saving. A test of a saved connection won't overwrite settings edited while the test was running. To compare with the shipped server, build the fixture with `rustc --edition 2024 rust/parity/provider-check-fixture.rs -o "$fixture"` and run `bash rust/parity/replay-factory-provider-checks.sh "$lab" "$output" "$recorder" "$fixture" "$candidate"` against the disposable database in the same isolated lab. It uses synthetic credentials and a loopback provider, checks the outbound calls and PostgreSQL results, and exercises concurrent edits. It does not verify live providers or hosted deployments.
+
 ### Populated Factory read comparison
 
 Reset the disposable database, then start the original server with synthetic GitHub and GitLab token settings in the network-isolated lab. Set `SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab` for the candidate. Build the Rust parity runner and record while the original is running:
@@ -306,7 +344,7 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-run-queue.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The installed Factory and Rust matched all eight cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all eight without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
+The installed Factory and Rust matched all nine cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all nine without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals; the extra case preserves the original 500 response for a corrupt board-to-work-item link. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
 
 The run queue route uses the quiescent fixture's server-local capacity. This does not replace live dispatcher slot accounting. Setting `SCARLETT_PARITY_NATIVE_ONLY=yes` prevents the lab front door from launching the original and returns `501` for a request that would otherwise fall back.
 
@@ -689,6 +727,12 @@ cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browse
 ```
 
 Keep the Dioxus `release/web/public` build output outside the original source copy so Rust Anything does not count generated Wasm loader JavaScript as an original export. In the isolated namespace, set `MASTRACODE_UI_DIST` to that build output's absolute path, reset the database and start the guarded front door with `PORT=4127`. The front door still starts Node for APIs not yet ported. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above.
+
+For the native-only settings scenario, keep the populated database from the [disconnected local model catalog replay](#disconnected-local-model-catalog). Start the Rust front door with `SCARLETT_PARITY_NATIVE_ONLY=yes`, `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes`, the same fixture encryption key, and the release UI distribution. Run `browser-parity 4127 --native-settings-fixture` in the lab. Chromium opens the deep link, checks the Wasm resource, and reloads after setting a theme. Under **Models**, it switches between **Factory defaults** and **Personal defaults**, verifies that model pack edits persist independently, and checks that clearing personal defaults leaves the Factory unchanged. It also verifies that Factory details edits persist and saves `native-settings.png` in the working directory.
+
+To test custom endpoints, also enable `SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS=yes` on the native front door and start the loopback fixture with `"$fixture" provider-requests.jsonl` in the same lab. Run `browser-parity 4127 --native-provider-settings-fixture`. The scenario checks draft model discovery and replies, checked saves, saved secret preservation, failure diagnostics, and removal of same-named endpoints from separate scopes. It also checks that endpoint changes refresh the personal model picker without a page reload.
+
+The disconnected browser run also checks that neither built-in provider list shows the unconnected gateway or custom endpoints. If the server supplies built-in credentials, the list displays the Factory and Personal credentials separately. Managing built-in keys and OAuth connections is not covered by this scenario.
 
 The browser scenario exercises the real Wasm asset, onboarding, live board updates over SSE, card filtering and editing, stage history after a move and reload, board creation and settings, intake rule editing and rule/board order persistence, overview range filtering, session filtering and transcript pagination. The transcript fixture supplies 102 timestamped messages and a separate empty thread. For linked repository inventory and switching between existing factories, run `browser-parity 4128 --repositories-fixture` on the populated database after the [Factory read comparison](#populated-factory-read-comparison), with the same synthetic integration settings and `MASTRACODE_UI_DIST`. That scenario also checks the inventory's narrow layout in Chromium. Neither scenario exercises live provider calls or agent runs.
 

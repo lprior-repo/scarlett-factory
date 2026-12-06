@@ -64,7 +64,7 @@ pub(super) async fn handle(
             let event = Event {
                 org: LOCAL,
                 actor: LOCAL,
-                project: &project,
+                project: project.as_str(),
                 action: "factory.work_item.deleted",
                 targets: json!([{"type":"work_item", "id":id, "name":title}]),
                 metadata: json!({}),

@@ -31,6 +31,11 @@ BEGIN;
 DROP TRIGGER IF EXISTS parity_hold_run_queue ON factory_deferred_decisions;
 DROP FUNCTION IF EXISTS parity_hold_run_queue();
 DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-run-queue-%';
+DELETE FROM factory_board_items WHERE id IN (
+    '72000000-0000-4000-8000-000000000123',
+    '72000000-0000-4000-8000-000000000321',
+    '72000000-0000-4000-8000-000000000111'
+);
 COMMIT;
 SQL
 }
@@ -55,6 +60,9 @@ jq -e '.running == 1 and .slots.inUse == 0 and .queuedCount == 4
 jq -e '.queuedCount == 55 and (.queued | length) == 50
     and [.queued[:3][] | [.lane, .position]] == [["interactive",1],["interactive",2],["automated",1]]
     and .queued[-1].position == 48' "$cases/run-queue-capped-lanes.body" >/dev/null
+jq -e '.error == "internal_error" and .message ==
+    "Board item 72000000-0000-4000-8000-000000000111 has no work item 71000000-0000-4000-8000-000000000111."' \
+    "$cases/run-queue-corrupt-linked-work-item.body" >/dev/null
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 # An absolute Bash launcher gives the candidate no npm or Node on PATH.
@@ -65,7 +73,7 @@ chmod +x "$native"
     cat -- "$report"
     exit 1
 }
-jq -e '.total == 8 and .passed == .total and .fallback.names == []' "$report" || {
+jq -e '.total == 9 and .passed == .total and .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1
 }

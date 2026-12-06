@@ -27,7 +27,6 @@ printf '%s recordings: %s/recording/rust/app-cases\n' "$worker" "$lab"
 mkdir -p "$lab/recording"
 for file in \
   "scripts/$entry.ts" \
-  src/mastra/work-models.ts \
   "rust/parity/$worker-worker-inputs.jsonl"; do
   install -D "$root/$file" "$lab/source/$file"
 done

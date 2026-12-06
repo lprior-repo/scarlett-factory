@@ -1,0 +1,12 @@
+{"id":"wf","graph":[]}
+{"id":"wf","graph":[{"type":"agent","id":"a"},{"type":"tool","id":"t"},{"type":"sleep","id":"wait"}]}
+{"id":"wf","graph":[{"type":"parallel","id":"group","steps":[{"type":"step","step":{"id":"leaf"}},{"type":"mapping","id":"mapped"}]}]}
+{"id":"wf","graph":[{"type":"parallel","steps":[{"type":"step","step":{"id":""}},{"type":"agent","id":"x"},{"type":"tool","id":"x"},{"type":"mapping","id":"m"}]}]}
+{"id":"wf","graph":[{"type":"sleep","id":"reserved"},{"type":"agent","id":"reserved"},{"type":"parallel","id":"reserved","steps":[]}]}
+{"id":"wf","graph":[{"type":"conditional","steps":[],"predicates":[]}]}
+{"id":"wf","graph":[{"type":"conditional","steps":[{"type":"agent","id":"a"},{"type":"tool","id":"b"}],"predicates":[{"id":"p","fn":"x"},null]}]}
+{"id":"wf","graph":[{"type":"conditional","steps":[{"type":"agent","id":"a"}]}]}
+{"id":"wf","graph":[{"type":"loop","step":{"type":"agent","id":"a"}},{"type":"foreach","step":{"type":"tool","id":"b"},"opts":{"concurrency":0.5}}]}
+{"id":"wf","graph":[{"type":"foreach","id":"container","step":{"type":"agent","id":"container"},"opts":{"concurrency":1}}]}
+{"id":"wf","graph":[{"type":"workflow","id":"nested","workflowId":"wf"}]}
+{"id":"wf","graph":[{"type":"loop","predicate":{"id":"p","fn":"test"},"step":{"type":"agent","id":"x"}},{"type":"foreach","opts":{"concurrency":2},"step":{"type":"workflow","id":"nested","workflowId":"other"}}]}

@@ -3,9 +3,9 @@
 
 use serde_json::{Map, Value};
 
-use super::factory_http_snapshot::write_js_value;
 use super::factory_intake_board_compile::identifier;
 use super::factory_js_text::is_whitespace;
+use mastra_contracts::js_json::write_js_value;
 
 const SOURCES: &[&str] = &[
     "github-issue",

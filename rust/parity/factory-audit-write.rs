@@ -8,10 +8,10 @@ use sqlx::PgPool;
 
 use super::factory_js_text;
 
-pub(super) struct Event<'a, T> {
+pub(super) struct Event<'a, T, P = &'a str> {
     pub(super) org: &'a str,
     pub(super) actor: &'a str,
-    pub(super) project: &'a str,
+    pub(super) project: P,
     pub(super) action: &'a str,
     pub(super) targets: Value,
     pub(super) metadata: T,
@@ -41,6 +41,14 @@ pub(super) async fn record<T: Serialize>(
     record_human(pool, event, None, headers).await
 }
 
+pub(super) async fn record_org<T: Serialize>(
+    pool: &PgPool,
+    event: Event<'_, T, Option<&str>>,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
+    record_human(pool, event, None, headers).await
+}
+
 pub(super) async fn record_human_once<T: Serialize>(
     pool: &PgPool,
     event: Event<'_, T>,
@@ -51,9 +59,9 @@ pub(super) async fn record_human_once<T: Serialize>(
     record_human(pool, event, Some(id), headers).await
 }
 
-async fn record_human<T: Serialize>(
+async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
     pool: &PgPool,
-    event: Event<'_, T>,
+    event: Event<'a, T, P>,
     id: Option<String>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
@@ -74,7 +82,7 @@ async fn record_human<T: Serialize>(
     .bind(event.action)
     .bind(event.targets)
     .bind(metadata)
-    .bind(event.project)
+    .bind(event.project.into())
     .bind(request_context(headers))
     .execute(pool)
     .await?;

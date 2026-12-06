@@ -1,0 +1,14 @@
+{"name":"empty","env":{},"linear":null,"incidentio":null,"warnings":[]}
+{"name":"linear-specific-before-general","env":{"MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS":"45000","MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS":"60000"},"linear":45000,"incidentio":null,"warnings":[]}
+{"name":"linear-specific-invalid-falls-back","env":{"MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS":"bad","MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS":"60000"},"linear":60000,"incidentio":null,"warnings":["[Linear reconciliation] MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS must be a positive integer; received \"bad\"."]}
+{"name":"linear-specific-zero-falls-back","env":{"MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS":"0","MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS":"60000"},"linear":60000,"incidentio":null,"warnings":["[Linear reconciliation] MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS must be a positive integer; received \"0\"."]}
+{"name":"linear-general-only","env":{"MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS":" 75000 "},"linear":75000,"incidentio":null,"warnings":[]}
+{"name":"linear-invalid-general","env":{"MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS":"bad"},"linear":null,"incidentio":null,"warnings":["[Linear reconciliation] MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS must be a positive integer; received \"bad\"."]}
+{"name":"incident-valid","env":{"MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS":"90000"},"linear":null,"incidentio":90000,"warnings":[]}
+{"name":"incident-invalid-no-fallback","env":{"MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS":"bad"},"linear":null,"incidentio":null,"warnings":["[incident.io reconciliation] MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS must be a positive integer; received \"bad\"."]}
+{"name":"incident-zero","env":{"MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS":"0"},"linear":null,"incidentio":null,"warnings":["[incident.io reconciliation] MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS must be a positive integer; received \"0\"."]}
+{"name":"js-radix","parser":"0x2a","parsed":42,"warnings":[]}
+{"name":"js-exponent","parser":"1.2e2","parsed":120,"warnings":[]}
+{"name":"js-safe-limit","parser":"9007199254740991","parsed":9007199254740991,"warnings":[]}
+{"name":"js-above-safe-limit","parser":"9007199254740992","parsed":null,"warnings":[]}
+{"name":"js-whitespace","parser":" 42 ","parsed":42,"warnings":[]}

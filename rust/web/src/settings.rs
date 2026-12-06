@@ -353,7 +353,6 @@ fn PreferenceSettings() -> Element {
             p { class: "muted", "Color scheme for the interface." }
             select {
                 id: "settings-theme",
-                value: "{theme().value()}",
                 onchange: move |event| {
                     if let Some(choice) = Theme::parse(&event.value()) {
                         store_theme(choice);
@@ -361,7 +360,12 @@ fn PreferenceSettings() -> Element {
                     }
                 },
                 for option in THEMES {
-                    option { key: "{option.value()}", value: "{option.value()}", "{option.label()}" }
+                    option {
+                        key: "{option.value()}",
+                        value: "{option.value()}",
+                        selected: theme() == option,
+                        "{option.label()}"
+                    }
                 }
             }
         }
