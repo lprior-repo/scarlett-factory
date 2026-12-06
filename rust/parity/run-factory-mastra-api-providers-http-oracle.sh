@@ -62,6 +62,9 @@ run_inner() {
       local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
+      if jq -e 'has("body")' >/dev/null <<<"$line"; then
+        args+=(-H 'content-type: application/json' --data-binary "$(jq -c '.body' <<<"$line")")
+      fi
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'

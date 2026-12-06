@@ -1230,6 +1230,10 @@ pub fn router(
         .route("/api/embedders", any(factory_mastra_api_providers::handle))
         .route("/api/processors", any(factory_mastra_api_providers::handle))
         .route(
+            "/api/processors/{processor_id}/execute",
+            any(factory_mastra_api_providers::handle),
+        )
+        .route(
             "/api/processors/{processor_id}",
             any(factory_mastra_api_providers::handle),
         )
