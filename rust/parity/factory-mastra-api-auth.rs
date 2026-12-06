@@ -170,6 +170,23 @@ pub(super) async fn capabilities(request: Request) -> Response {
 pub(super) async fn current_user(request: Request) -> Response {
     native_json(StatusCode::OK, serde_json::Value::Null, request.headers())
 }
+/// The deployer-owned root `/auth/me` endpoint exposes Scarlett's local identity.
+pub(super) async fn deployer_current_user(request: Request) -> Response {
+    native_json(
+        StatusCode::OK,
+        json!({
+            "authenticated": true,
+            "provider": "local",
+            "telemetryEnabled": false,
+            "user": {
+                "name": "Local user",
+                "organizationId": "local",
+                "userId": "local"
+            }
+        }),
+        request.headers(),
+    )
+}
 
 /// Scarlett's Mastra configuration registers no channel providers.
 pub(super) async fn platforms(request: Request) -> Response {

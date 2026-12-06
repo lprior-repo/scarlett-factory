@@ -46,13 +46,22 @@ run_inner() {
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
       body=$(jq -r '.body // empty' <<<"$line")
-      local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+      stream=$(jq -r '.stream // false' <<<"$line")
+      max_time=10
+      [[ $stream != true ]] || max_time=26
+      local -a args=(-sS --no-buffer --max-time "$max_time" -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      if status=$(curl "${args[@]}" "http://127.0.0.1:4127$path"); then
+        :
+      else
+        curl_status=$?
+        [[ $stream == true && $curl_status -eq 28 ]] || return "$curl_status"
+      fi
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-")) or ($name == "background-tasks-empty-manager-sse" and (.key == "cache-control" or .key == "connection" or .key == "transfer-encoding" or .key == "x-accel-buffering"))))|from_entries)}'
+      [[ $stream != true ]] || cp "$LAB/body" "$LAB/$kind-$name.body"
     done <"$input"
   }
   for kind in original native; do
@@ -62,7 +71,8 @@ run_inner() {
     replay >"$LAB/$kind.jsonl"
     stop_app
   done
-  if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
+  if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl") \
+      || ! diff -u "$LAB/original-background-tasks-empty-manager-sse.body" "$LAB/native-background-tasks-empty-manager-sse.body"; then
     printf 'Native Mastra logs/knowledge API diverged from the shipped original\n' >&2
     return 1
   fi

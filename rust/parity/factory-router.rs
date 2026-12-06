@@ -730,6 +730,14 @@ pub fn router(
         )
         .route("/api/auth/me", any(factory_mastra_api_auth::current_user))
         .route(
+            "/auth/me",
+            any(factory_mastra_api_auth::deployer_current_user),
+        )
+        .route(
+            "/api/background-tasks/stream",
+            any(factory_mastra_api_background_tasks::handle),
+        )
+        .route(
             "/api/channels/platforms",
             any(factory_mastra_api_auth::platforms),
         )

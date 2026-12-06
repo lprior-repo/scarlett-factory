@@ -11,3 +11,5 @@
 {"name":"knowledge-search","method":"GET","path":"/api/knowledge/example/search"}
 {"name":"knowledge-activity","method":"GET","path":"/api/knowledge/example/activity"}
 {"name":"knowledge-events","method":"GET","path":"/api/knowledge/example/events"}
+{"name":"deployer-auth-me-root-path","method":"GET","path":"/auth/me"}
+{"name":"background-tasks-empty-manager-sse","method":"GET","path":"/api/background-tasks/stream","stream":true}
