@@ -1,4 +1,6 @@
 {"name":"datasets-empty-list","method":"GET","path":"/api/datasets"}
+{"name":"datasets-list-foreign-origin","method":"GET","path":"/api/datasets","headers":{"Origin":"https://foreign.example"}}
+{"name":"datasets-create-foreign-origin","method":"POST","path":"/api/datasets","headers":{"Origin":"https://foreign.example","Content-Type":"application/json"},"body":"{\"name\":\"must-not-create\"}"}
 {"name":"datasets-malformed-page","method":"GET","path":"/api/datasets?page=-1"}
 {"name":"datasets-malformed-body","method":"POST","path":"/api/datasets","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"datasets-create","method":"POST","path":"/api/datasets","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"oracle-dataset\",\"description\":\"dataset parity\",\"inputSchema\":{\"type\":\"object\"},\"groundTruthSchema\":{\"type\":\"object\"},\"requestContextSchema\":{\"type\":\"object\"}}"}
@@ -8,9 +10,19 @@
 {"name":"datasets-items-empty","method":"GET","path":"/api/datasets/@datasetId/items"}
 {"name":"datasets-versions-empty","method":"GET","path":"/api/datasets/@datasetId/versions"}
 {"name":"datasets-experiment-without-items","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment-empty\"}"}
+{"name":"datasets-experiment-start-missing-target","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":true}"}
+{"name":"datasets-experiment-start-no-items","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":true,\"targetType\":\"agent\",\"targetId\":\"unknown\"}"}
 {"name":"datasets-add-item","method":"POST","path":"/api/datasets/@datasetId/items","headers":{"Content-Type":"application/json"},"body":"{\"externalId\":\"item-one\",\"input\":{\"prompt\":\"hello\"},\"groundTruth\":{\"answer\":\"hi\"}}"}
 {"name":"datasets-items-after-add","method":"GET","path":"/api/datasets/@datasetId/items"}
 {"name":"datasets-get-item","method":"GET","path":"/api/datasets/@datasetId/items/@itemId"}
+{"name":"datasets-item-patch","method":"PATCH","path":"/api/datasets/@datasetId/items/@itemId","headers":{"Content-Type":"application/json"},"body":"{\"input\":{\"prompt\":\"patched\"},\"metadata\":{\"changed\":true}}"}
+{"name":"datasets-item-patch-read","method":"GET","path":"/api/datasets/@datasetId/items/@itemId"}
+{"name":"datasets-item-history-after-patch","method":"GET","path":"/api/datasets/@datasetId/items/@itemId/history"}
+{"name":"datasets-add-purge-item","method":"POST","path":"/api/datasets/@datasetId/items","headers":{"Content-Type":"application/json"},"body":"{\"externalId\":\"item-purge\",\"input\":{\"prompt\":\"erase me\"},\"groundTruth\":{\"answer\":\"erase me\"}}"}
+{"name":"datasets-purge-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@purgeItemId/purge"}
+{"name":"datasets-purged-item-read","method":"GET","path":"/api/datasets/@datasetId/items/@purgeItemId"}
+{"name":"datasets-purged-item-history","method":"GET","path":"/api/datasets/@datasetId/items/@purgeItemId/history"}
+{"name":"datasets-get-purged-item","method":"GET","path":"/api/datasets/@datasetId/items/@purgeItemId"}
 {"name":"datasets-versions-after-add","method":"GET","path":"/api/datasets/@datasetId/versions"}
 {"name":"datasets-item-history","method":"GET","path":"/api/datasets/@datasetId/items/@itemId/history"}
 {"name":"datasets-item-version","method":"GET","path":"/api/datasets/@datasetId/items/@itemId/versions/@version"}
@@ -22,15 +34,37 @@
 {"name":"experiments-empty","method":"GET","path":"/api/experiments"}
 {"name":"datasets-experiment-create-only","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment\",\"name\":\"oracle experiment\"}"}
 {"name":"datasets-experiment-create-only-idempotent","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment\",\"name\":\"oracle experiment\"}"}
+{"name":"experiment-run-item-no-target","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-experiment/items/@itemId/run","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"experiment-run-item-unknown-dataset","method":"POST","path":"/api/datasets/does-not-exist/experiments/oracle-experiment/items/@itemId/run","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"datasets-experiment-results-empty","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results"}
+{"name":"experiments-review-summary-empty","method":"GET","path":"/api/experiments/review-summary"}
+{"name":"experiment-result-unknown-experiment","method":"POST","path":"/api/datasets/@datasetId/experiments/does-not-exist/results","headers":{"Content-Type":"application/json"},"body":"{\"itemId\":\"@itemId\"}"}
+{"name":"experiment-result-unknown-item","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results","headers":{"Content-Type":"application/json"},"body":"{\"itemId\":\"missing\"}"}
+{"name":"experiment-result-submit","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results","headers":{"Content-Type":"application/json"},"body":"{\"itemId\":\"@itemId\",\"attempt\":0,\"output\":{\"answer\":\"ok\"}}"}
+{"name":"experiment-result-read","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results"}
+{"name":"experiment-result-patch","method":"PATCH","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results/@resultId","headers":{"Content-Type":"application/json"},"body":"{\"status\":\"needs-review\",\"tags\":[\"oracle\"],\"comment\":\"review me\"}"}
+{"name":"experiment-result-read-after-patch","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results"}
+{"name":"experiment-patch","method":"PATCH","path":"/api/datasets/@datasetId/experiments/oracle-experiment","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"updated experiment\",\"metadata\":{\"reviewed\":true}}"}
+{"name":"experiment-finalize","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-experiment/finalize"}
+{"name":"experiment-finalized-read","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}
+{"name":"experiment-result-submit-after-finalize","method":"POST","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results","headers":{"Content-Type":"application/json"},"body":"{\"itemId\":\"@itemId\"}"}
+{"name":"experiment-compare-create-second","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment-2\",\"name\":\"comparison experiment\"}"}
+{"name":"experiment-compare","method":"POST","path":"/api/datasets/@datasetId/compare","headers":{"Content-Type":"application/json"},"body":"{\"experimentIds\":[\"oracle-experiment\",\"oracle-experiment-2\"],\"baselineId\":\"oracle-experiment\"}"}
+{"name":"experiment-compare-invalid-count","method":"POST","path":"/api/datasets/@datasetId/compare","headers":{"Content-Type":"application/json"},"body":"{\"experimentIds\":[\"oracle-experiment\"]}"}
+{"name":"experiment-compare-invalid-baseline","method":"POST","path":"/api/datasets/@datasetId/compare","headers":{"Content-Type":"application/json"},"body":"{\"experimentIds\":[\"oracle-experiment\",\"oracle-experiment-2\"],\"baselineId\":\"does-not-exist\"}"}
+{"name":"experiment-compare-delete-second","method":"DELETE","path":"/api/datasets/@datasetId/experiments/oracle-experiment-2"}
 {"name":"datasets-experiments-after-create","method":"GET","path":"/api/datasets/@datasetId/experiments"}
 {"name":"experiments-after-create","method":"GET","path":"/api/experiments"}
 {"name":"experiments-get-created","method":"GET","path":"/api/experiments/oracle-experiment"}
 {"name":"datasets-experiments-get-created","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}
-{"name":"datasets-experiment-results-empty","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment/results"}
-{"name":"experiments-review-summary-empty","method":"GET","path":"/api/experiments/review-summary"}
 {"name":"experiments-unknown","method":"GET","path":"/api/experiments/does-not-exist"}
+{"name":"datasets-generate-items-missing-required","method":"POST","path":"/api/datasets/@datasetId/generate-items","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"datasets-generate-items-unknown-dataset","method":"POST","path":"/api/datasets/does-not-exist/generate-items","headers":{"Content-Type":"application/json"},"body":"{\"modelId\":\"fixture\",\"prompt\":\"test\"}"}
+{"name":"datasets-cluster-failures-missing-required","method":"POST","path":"/api/datasets/cluster-failures","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"datasets-delete-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@itemId"}
 {"name":"datasets-items-after-delete","method":"GET","path":"/api/datasets/@datasetId/items"}
+{"name":"experiment-delete","method":"DELETE","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}
+{"name":"experiment-deleted-read","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}
 {"name":"datasets-delete","method":"DELETE","path":"/api/datasets/@datasetId"}
 {"name":"datasets-get-deleted","method":"GET","path":"/api/datasets/@datasetId"}
 {"name":"datasets-unknown","method":"GET","path":"/api/datasets/does-not-exist"}

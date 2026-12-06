@@ -974,6 +974,34 @@ pub fn router(
             "/api/datasets/{dataset_id}/experiments/{experiment_id}/results",
             any(factory_mastra_api_datasets::handle),
         )
+        .route(
+            "/api/datasets/{dataset_id}/items/{item_id}/purge",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/experiments/{experiment_id}/finalize",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/experiments/{experiment_id}/results/{result_id}",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/experiments/{experiment_id}/items/{item_id}/run",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/generate-items",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/compare",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/cluster-failures",
+            any(factory_mastra_api_datasets::handle),
+        )
         .route("/api/experiments", any(factory_mastra_api_datasets::handle))
         .route(
             "/api/experiments/review-summary",
