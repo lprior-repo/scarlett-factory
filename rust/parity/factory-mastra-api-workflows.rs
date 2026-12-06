@@ -82,6 +82,22 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     response
 }
 
+/// Storage-backed existence check shared with the agent-builder run routes
+/// (`agent-builder-BzgkZkc7.js:144-163` delegates to the workflow run handler).
+pub(crate) async fn run_exists(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_one(pool)
+    .await
+}
+
 fn partial_workflow(info: &Value) -> Value {
     let mut partial = Map::new();
     [
@@ -626,13 +642,7 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                let exists = sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
-                )
-                .bind(*workflow_id)
-                .bind(run_id)
-                .fetch_one(&storage.pool)
-                .await;
+                let exists = run_exists(&storage.pool, workflow_id, run_id).await;
                 match exists {
                     Ok(true) => {
                         if segments.get(1) == Some(&"stream")

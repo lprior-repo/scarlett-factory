@@ -1,13 +1,13 @@
 //! Native no-model validation and configuration routes for Mastra builders.
 
 use axum::{
-    extract::{Request, State},
+    extract::{Extension, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 
-use super::{Original, factory_health, native_json};
+use super::{Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json};
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 
@@ -185,7 +185,11 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
     }
 }
 
-pub(crate) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(crate) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     if let Some(origin) = request.headers().get(header::ORIGIN)
         && !origin
             .to_str()
@@ -233,6 +237,29 @@ pub(crate) async fn handle(State(original): State<Original>, request: Request) -
         return plain_not_found(request.headers());
     }
     let query = request.uri().query().unwrap_or_default();
+    let segments = path.split('/').collect::<Vec<_>>();
+    if method == "GET"
+        && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
+        && ACTIONS.contains(&decode_segment(action).as_str())
+    {
+        let action = decode_segment(action);
+        let run_id = decode_segment(run_id);
+        let headers = request.headers().clone();
+        return match factory_mastra_api_workflows::run_exists(&storage.pool, &action, &run_id).await
+        {
+            Ok(true) => super::original::proxy(State(original), request).await,
+            Ok(false) => native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Workflow run not found"}),
+                &headers,
+            ),
+            Err(_) => native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Error getting agent builder action run"}),
+                &headers,
+            ),
+        };
+    }
     let headers: HeaderMap = request.headers().clone();
     match response_for(method, path, query) {
         Some((status, body)) => native_json(status, body, &headers),

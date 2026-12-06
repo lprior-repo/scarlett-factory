@@ -56,9 +56,10 @@ run_inner() {
         {name:$name,status:$status,body:(if $body == "" then null else ($body|try fromjson catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
+  # The shipped app creates Mastra's storage schema on start; native reads the same database.
+  dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
+  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   for kind in original native; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
     replay >"$LAB/$kind.jsonl"
     stop_app
