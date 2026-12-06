@@ -6,6 +6,7 @@ use sqlx::{PgPool, types::Json};
 use thiserror::Error;
 
 use super::factory_metrics_storage::split_migration_pending_on;
+use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_wire::{CardWireError, card_wire};
 

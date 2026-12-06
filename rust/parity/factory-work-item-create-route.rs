@@ -84,6 +84,7 @@ pub(super) async fn handle(
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),
     };
+    let can_file = registry.prepared && !registry.keeps_review_placements();
     let boards = registry.compile();
     let explicit_board = input.get("board").and_then(Value::as_str);
     let (board_key, route_id, route_phase) = if let Some(board_key) = explicit_board {
@@ -118,7 +119,6 @@ pub(super) async fn handle(
             Err(failure) => return internal(failure, headers),
         }
     };
-    let can_file = registry.prepared && !registry.keeps_review_placements();
     // Mirrors create-work-item.js:69-74.
     let Some(board) = boards.iter().find(|board| board.arrival.id == board_key) else {
         return native_json(
@@ -206,8 +206,7 @@ pub(super) async fn handle(
         Err(failure) => return internal(failure, headers),
     };
     if let (Some(route_id), Filing::New(id)) = (route_id.as_deref(), &written)
-        && let Err(failure) =
-            stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
+        && let Err(failure) = stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
     {
         return internal(failure, headers);
     }
@@ -274,7 +273,10 @@ async fn resolve_implicit_board(
         .await
         .map_err(|error| error.to_string())?;
     let facts = create_facts(input);
-    let registry_keys = boards.iter().map(|board| board.id.clone()).collect::<Vec<_>>();
+    let registry_keys = boards
+        .iter()
+        .map(|board| board.id.clone())
+        .collect::<Vec<_>>();
     let routed = if uses_intake_order(pool, LOCAL, project)
         .await
         .map_err(|error| error.to_string())?
@@ -282,7 +284,11 @@ async fn resolve_implicit_board(
         let order = read_order(pool, LOCAL, project, &registry_keys)
             .await
             .map_err(|error| error.to_string())?;
-        let checked = order.board_keys.iter().map(String::as_str).collect::<Vec<_>>();
+        let checked = order
+            .board_keys
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
         match match_order(&rules, &checked, boards, &facts) {
             Some((route, board)) => placed(route, board),
             None => ImplicitBoard::NotRouted(no_match_reason(&checked)),
@@ -305,7 +311,10 @@ async fn resolve_implicit_board(
     Ok(routed)
 }
 
-fn placed(route: &super::factory_intake_order_compare::ArrivalRule, board: &ArrivalBoard) -> ImplicitBoard {
+fn placed(
+    route: &super::factory_intake_order_compare::ArrivalRule,
+    board: &ArrivalBoard,
+) -> ImplicitBoard {
     ImplicitBoard::Placed {
         board: board.id.clone(),
         phase: landing_phase(board, route.target.phase_key.as_deref()).to_owned(),
@@ -381,7 +390,10 @@ fn create_facts(input: &Map<String, Value>) -> Map<String, Value> {
         if let Some(key) = key.as_ref() {
             facts.insert("item.key".into(), Value::String(key.clone()));
             if let Some(repository) = key.split_once('#').map(|(repository, _)| repository) {
-                facts.insert("source.repository".into(), Value::String(repository.to_owned()));
+                facts.insert(
+                    "source.repository".into(),
+                    Value::String(repository.to_owned()),
+                );
             }
         }
         if let Some(state) = source_facts.state {

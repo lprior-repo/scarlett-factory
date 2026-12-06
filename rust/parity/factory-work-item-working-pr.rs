@@ -13,8 +13,8 @@ use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_projects::is_uuid;
 use super::factory_metrics_storage::split_migration_pending_on;
+use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_patch_source::json_changed;
 use super::factory_work_item_wire::{CardWireError, card_wire};
@@ -215,11 +215,13 @@ async fn select_working_pr(
         if !needs_legacy_card(&mut conn, LOCAL, work_item).await? {
             return Ok(Decision::NotFound);
         }
-        return Ok(if split_migration_pending_on(&mut conn, LOCAL, project).await? {
-            Decision::Legacy
-        } else {
-            Decision::NotFound
-        });
+        return Ok(
+            if split_migration_pending_on(&mut conn, LOCAL, project).await? {
+                Decision::Legacy
+            } else {
+                Decision::NotFound
+            },
+        );
     };
     let sources = read_sources(&mut conn, project, &initial.work_item_id).await?;
     let Some(source) = linked_source(&sources, selection.number) else {
@@ -248,7 +250,7 @@ async fn select_working_pr(
     if !linked_source(&sources, selection.number).is_some_and(is_open) {
         return Ok(Decision::NotOpen);
     }
-        // The source route still handles the legacy Review projection (routes/work-items.js:305-324).
+    // The source route still handles the legacy Review projection (routes/work-items.js:305-324).
     if current.board["board"] == "review" {
         // Wire conversion deliberately defers retired Review placements to the split migration.
         return Ok(Decision::Legacy);
@@ -263,11 +265,13 @@ async fn select_working_pr(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(if split_migration_pending_on(&mut tx, LOCAL, project).await? {
-            Decision::Legacy
-        } else {
-            Decision::NotFound
-        });
+        return Ok(
+            if split_migration_pending_on(&mut tx, LOCAL, project).await? {
+                Decision::Legacy
+            } else {
+                Decision::NotFound
+            },
+        );
     };
     let patch = json!({
         "openPullRequestNumber": selection.number,
