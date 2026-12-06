@@ -11,3 +11,11 @@
 {"name":"automation-run-method-miss","method":"GET","path":"/web/factory/projects/p/work-items/w/automation-runs"}
 {"name":"feed-events-foreign-host","method":"GET","path":"/web/factory/projects/p/feed-events","headers":{"Host":"foreign.example"}}
 {"name":"feed-events-method-miss","method":"POST","path":"/web/factory/projects/p/feed-events"}
+{"name":"attention-list-missing-project","method":"GET","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/attention"}
+{"name":"attention-read-all-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/attention/read-all"}
+{"name":"attention-receipt-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/attention/automation-failed/a5000000-0000-4000-8000-0000000000f1/1/archive"}
+{"name":"decision-approve-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/decisions/a5000000-0000-4000-8000-0000000000f1/approve"}
+{"name":"decision-dismiss-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/decisions/a5000000-0000-4000-8000-0000000000f1/dismiss"}
+{"name":"decision-retry-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/decisions/a5000000-0000-4000-8000-0000000000f1/retry"}
+{"name":"automation-run-missing-project","method":"POST","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/work-items/a3000000-0000-4000-8000-000000000000/automation-runs","body":"{}"}
+{"name":"feed-events-missing-project","method":"GET","path":"/web/factory/projects/a2000000-0000-4000-8000-0000000000a1/feed-events"}

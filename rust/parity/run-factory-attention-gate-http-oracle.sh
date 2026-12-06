@@ -18,6 +18,7 @@ lab=$(mktemp -d "${TMPDIR:-/tmp}/factory-attention-gate.XXXXXX")
 chmod 700 "$lab"
 mkdir -p "$lab/home" "$lab/mastra" "$lab/gate"
 cp "$source_dir/factory-attention-gate-inputs.jsonl" "$lab/gate/factory-request-gate-inputs.jsonl"
+cp "$source_dir/factory-welcome-template.html" "$lab/gate/factory-welcome-template.html"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 mkdir -p "$lab/pgsock"
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
