@@ -5,7 +5,11 @@ if (($# != 4)); then
   printf 'Usage: %s LAB NATIVE_RUST_ANYTHING CANDIDATE DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
   exit 2
 fi
-repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+if [[ -n ${SCARLETT_PARITY_REPO:-} ]]; then
+  repo=$(realpath -e -- "$SCARLETT_PARITY_REPO")
+else
+  repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
+fi
 lab_source=$(realpath -e -- "$1")
 if [[ $2 == */* ]]; then
   recorder_path=$2
@@ -36,6 +40,7 @@ recorder_bin=$(dirname -- "$recorder")
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
+replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
 chmod 700 "$run_root"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
@@ -75,6 +80,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
+  --setenv REPLAY_ONLY "$replay_only" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
@@ -93,6 +99,7 @@ server_pid=
 passed=0
 failed=0
 invocations=0
+REPLAY_ONLY=${REPLAY_ONLY:-}
 summary="$RUN_ROOT/summary.tsv"
 : > "$summary"
 
@@ -159,7 +166,7 @@ replay_gitlab_recording() {
     printf 'Could not identify the isolated %s recording from %s\n' "$root_prefix" "$log" >&2
     return 1
   fi
-  bash "$PARITY_DIR/$replay_script" "$recording" "$fixture" "$CANDIDATE"
+bash "$replay_script" "$recording" "$fixture" "$CANDIDATE"
 }
 
 run_case() {
@@ -211,6 +218,10 @@ run_case() {
     replay-native-http.sh)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$DIOXUS_PUBLIC_DIR" "$@"
       ;;
+    replay-session-rows.sh)
+      SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
+        bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
     *)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
@@ -255,9 +266,23 @@ if ((${#scripts[@]} == 0)); then
   printf 'No checked-in replay-*.sh scripts found.\n' >&2
   exit 2
 fi
+selected_count=0
 for rel in "${scripts[@]}"; do
-  script="$REPO/$rel"
   base=${rel##*/}
+  if [[ -z $REPLAY_ONLY || ",$REPLAY_ONLY," == *,"$base",* ]]; then
+    selected_count=$((selected_count + 1))
+  fi
+done
+if ((selected_count == 0)); then
+  printf 'No checked-in replay scripts match SCARLETT_REPLAY_ONLY=%s\n' "$REPLAY_ONLY" >&2
+  exit 2
+fi
+for rel in "${scripts[@]}"; do
+  base=${rel##*/}
+  if [[ -n $REPLAY_ONLY && ",$REPLAY_ONLY," != *,"$base",* ]]; then
+    continue
+  fi
+  script="$REPO/$rel"
   run_invocation "$script" "${base%.sh}"
   case $base in
     replay-factory-intake-dry-run.sh)
