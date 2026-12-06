@@ -120,6 +120,14 @@ run_inner() {
     capture "unknown-post-$suffix" POST /__route-registry-absent__
     capture "unknown-head-$suffix" HEAD /__route-registry-absent__
     capture "trailing-slash-$suffix" GET /web/__route-registry-absent__/ spa
+    # Hono's strict router treats a trailing slash as a different path, even for registered API routes.
+    capture "api-workflows-$suffix" GET /api/workflows
+    capture "api-workflows-slash-$suffix" GET /api/workflows/
+    capture "api-vector-indexes-$suffix" GET /api/vector/factory-vectors/indexes
+    capture "api-vector-indexes-slash-$suffix" GET /api/vector/factory-vectors/indexes/
+    capture "api-agent-builder-$suffix" GET /api/agent-builder/x
+    capture "api-agent-builder-slash-$suffix" GET /api/agent-builder/x/
+    capture "web-root-slash-$suffix" GET /web/ spa
     capture "encoded-$suffix" GET /%5F%5Froute-registry-absent%5F%5F spa
     capture "options-$suffix" OPTIONS /__route-registry-absent__ preflight
   }
@@ -130,10 +138,10 @@ run_inner() {
   start_native native
   run_cases native
   stop_server
-  for name in knowledge-tree knowledge-page knowledge-search knowledge-activity random root api-unknown api-html web-unknown web-html web-json web-json-zero web-json-half auth-unknown connect-unknown health-unknown accept-html accept-json dot-js dot-js-html openapi swagger html-extension method-mismatch unknown-delete unknown-post unknown-head trailing-slash encoded options; do
+  for name in knowledge-tree knowledge-page knowledge-search knowledge-activity random root api-unknown api-html web-unknown web-html web-json web-json-zero web-json-half auth-unknown connect-unknown health-unknown accept-html accept-json dot-js dot-js-html openapi swagger html-extension method-mismatch unknown-delete unknown-post unknown-head trailing-slash api-workflows api-workflows-slash api-vector-indexes api-vector-indexes-slash api-agent-builder api-agent-builder-slash web-root-slash encoded options; do
     diff -u "$LAB/$name-original.record" "$LAB/$name-native.record"
     case $name in
-      knowledge-tree|knowledge-page|knowledge-search|knowledge-activity|random|root|web-unknown|web-html|web-json-zero|auth-unknown|connect-unknown|health-unknown|accept-html|accept-json|dot-js-html|html-extension|unknown-head|trailing-slash|encoded) ;;
+      knowledge-tree|knowledge-page|knowledge-search|knowledge-activity|random|root|web-unknown|web-html|web-json-zero|auth-unknown|connect-unknown|health-unknown|accept-html|accept-json|dot-js-html|html-extension|unknown-head|trailing-slash|web-root-slash|encoded) ;;
       *) cmp "$LAB/$name-original.body" "$LAB/$name-native.body" ;;
     esac
     printf 'PASS %s\n' "$name"
