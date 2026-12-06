@@ -151,8 +151,21 @@ pub(super) async fn handle(
     {
         return original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
-        return original::proxy(State(original), request).await;
+    let Ok(Path(id)) = path else {
+        // source-control-sessions.js:697-700 returns this missing session as 404.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            request.headers(),
+        );
+    };
+    let Some(integrations) = storage.cold_session_integrations else {
+        // source-control-sessions.js:701 reports the unavailable title service as 503.
+        return native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Renaming sessions is not available on this server."}),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
