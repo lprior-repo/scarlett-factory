@@ -17,6 +17,8 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
+#[path = "factory-telemetry-activity.rs"]
+mod factory_telemetry_activity;
 
 async fn projects_or_original(
     State(original): State<Original>,
@@ -752,6 +754,10 @@ pub fn router(
                 .head(original::proxy),
         )
         .route("/web/config/features", any(features_or_original))
+        .route(
+            "/web/telemetry/activity",
+            any(factory_telemetry_activity::handle),
+        )
         .route(
             "/web/config/custom-providers",
             any(factory_custom_providers::handle).post(factory_custom_providers::save),
