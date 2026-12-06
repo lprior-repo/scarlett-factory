@@ -151,7 +151,8 @@ async fn source_control_settings_write_or_original(
     let Ok(Path(repository_id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    factory_source_control_settings_write_route::handle(storage, &repository_id, request).await
+    factory_source_control_settings_write_route::handle(original, storage, &repository_id, request)
+        .await
 }
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {

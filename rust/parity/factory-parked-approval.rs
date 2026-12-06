@@ -1,5 +1,5 @@
 //! Native authorization and validation for parked approval answers.
-use axum::body::to_bytes;
+use axum::body::{Body, to_bytes};
 
 use axum::Extension;
 use axum::extract::{Path, Request, State, rejection::PathRejection};
@@ -10,7 +10,9 @@ use sqlx::{FromRow, PgPool};
 
 use crate::original::{self, Original};
 
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{
+    ProjectReads, factory_webhooks::proxy_or_unavailable, local_mutation_request, native_json,
+};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -69,11 +71,7 @@ pub(super) async fn handle(
     {
         return reply(StatusCode::NOT_FOUND, "Session not found");
     }
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error": "native_route_unavailable"}),
-        &parts.headers,
-    )
+    proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes))).await
 }
 
 fn parse_answer(input: &Value) -> Option<()> {

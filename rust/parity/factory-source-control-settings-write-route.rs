@@ -6,12 +6,18 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::{ProjectReads, factory_source_control_settings_write as settings_write, native_json};
+use crate::original::Original;
+
+use super::{
+    ProjectReads, factory_source_control_settings_write as settings_write,
+    factory_webhooks::proxy_or_unavailable, native_json,
+};
 
 const LOCAL_ORG: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
+    original: Original,
     storage: ProjectReads,
     repository_id: &str,
     request: Request,
@@ -20,11 +26,7 @@ pub(super) async fn handle(
     {
         Ok(settings_write::Lookup::Found(id)) => id,
         Ok(settings_write::Lookup::Conflict) => {
-            return native_json(
-                StatusCode::NOT_IMPLEMENTED,
-                json!({"error":"native_route_unavailable"}),
-                request.headers(),
-            );
+            return proxy_or_unavailable(original, request).await;
         }
         Ok(settings_write::Lookup::NotFound) => return not_found(request.headers()),
         Err(error) => return internal(&error, request.headers()),

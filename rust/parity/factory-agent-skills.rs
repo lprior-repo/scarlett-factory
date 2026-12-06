@@ -1,7 +1,7 @@
 //! Native validation and local-session authorization for controller skill requests.
 
 use axum::Extension;
-use axum::body::to_bytes;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State as AxumState, rejection::PathRejection};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
@@ -10,7 +10,7 @@ use sqlx::PgPool;
 
 use crate::original::{self, Original};
 
-use super::{ProjectReads, native_json};
+use super::{ProjectReads, factory_webhooks::proxy_or_unavailable, native_json};
 
 const CONTROLLER_ID: &str = "code";
 const LOCAL_USER_ID: &str = "local";
@@ -111,11 +111,9 @@ async fn handle(
         );
     }
     match session_access(&pool, session_id).await {
-        Ok(true) => native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error": "native_route_unavailable"}),
-            &parts.headers,
-        ),
+        Ok(true) => {
+            proxy_or_unavailable(original, Request::from_parts(parts, Body::from(bytes))).await
+        }
         Ok(false) => denied(
             StatusCode::FORBIDDEN,
             "session_forbidden",

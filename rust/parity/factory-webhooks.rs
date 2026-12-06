@@ -92,19 +92,25 @@ pub(super) async fn gitlab(State(original): State<Original>, request: Request) -
     }
 }
 
+pub(super) async fn proxy_or_unavailable(original: Original, request: Request) -> Response {
+    if let Some(response) = disabled_response(&original, request.headers()) {
+        return response;
+    }
+    original::proxy(State(original), request).await
+}
+
 async fn route_to_ingress(original: Original, parts: Parts, body: Bytes) -> Response {
-    if matches!(&original, Original::Disabled) {
-        return native_json(
+    proxy_or_unavailable(original, Request::from_parts(parts, Body::from(body))).await
+}
+
+fn disabled_response(original: &Original, headers: &HeaderMap) -> Option<Response> {
+    matches!(original, Original::Disabled).then(|| {
+        native_json(
             StatusCode::NOT_IMPLEMENTED,
             json!({"error":"native_route_unavailable"}),
-            &parts.headers,
-        );
-    }
-    original::proxy(
-        State(original),
-        Request::from_parts(parts, Body::from(body)),
-    )
-    .await
+            headers,
+        )
+    })
 }
 
 fn error_response(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
@@ -367,4 +373,28 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
 
 fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     native_json(status, body, headers)
+}
+#[cfg(test)]
+mod tests {
+    use axum::body::{Body, to_bytes};
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use serde_json::{Value, json};
+
+    use crate::original::Original;
+
+    use super::proxy_or_unavailable;
+
+    #[tokio::test]
+    async fn disabled_original_returns_native_unavailable_response()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let response = proxy_or_unavailable(Original::Disabled, Request::new(Body::empty())).await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+        let body = to_bytes(response.into_body(), 1_024).await?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body)?,
+            json!({"error":"native_route_unavailable"})
+        );
+        Ok(())
+    }
 }
