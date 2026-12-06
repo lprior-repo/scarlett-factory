@@ -623,18 +623,10 @@ async fn features_or_original(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !storage.native_features {
-        return original::proxy(State(original), request).await;
-    }
-    match *request.method() {
-        Method::GET => factory_features::get(request.headers()),
-        Method::HEAD => {
-            let mut response = factory_features::get(request.headers());
-            *response.body_mut() = axum::body::Body::empty();
-            response
-        }
-        Method::OPTIONS => factory_health::options(request.headers()),
-        _ => original::proxy(State(original), request).await,
+    if storage.native_features && request.method() == Method::GET {
+        factory_features::get(request.headers())
+    } else {
+        original::proxy(State(original), request).await
     }
 }
 

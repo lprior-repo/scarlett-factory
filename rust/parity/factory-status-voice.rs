@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{
-    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
-    plain_loopback_request,
+    Original, ProjectReads, factory_request_gate::local_request, local_mutation_request,
+    native_json, native_raw_json, original, plain_loopback_request,
 };
 
 const VERSIONS: &str = include_str!("factory-status-voice-versions.json");
@@ -144,6 +144,9 @@ pub(super) async fn handle(
             return unauthorized(request.headers());
         }
         if matches!(&original_state, Original::Disabled) {
+            if local_request(&request) {
+                return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
+            }
             return unauthorized(request.headers());
         }
         return original::proxy(State(original_state), request).await;
@@ -158,6 +161,9 @@ pub(super) async fn handle(
                 .contains_key(axum::http::header::AUTHORIZATION)
             {
                 if matches!(&original_state, Original::Disabled) {
+                    if local_request(&request) {
+                        return github_configured_status(&storage.pool, request.headers()).await;
+                    }
                     return native_json(
                         StatusCode::UNAUTHORIZED,
                         json!({"error":"unauthorized","reason":"auth_required"}),
@@ -192,6 +198,9 @@ pub(super) async fn handle(
             return unauthorized(request.headers());
         }
         if matches!(&original_state, Original::Disabled) {
+            if local_request(&request) {
+                return voice_settings(&storage.pool, method, original_state, request).await;
+            }
             return unauthorized(request.headers());
         }
     }
