@@ -77,3 +77,5 @@
 {"name":"workflow-start-async-empty-processor-input","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-empty-processor-input","headers":{"content-type":"application/json"},"body":{"inputData":{}}}
 {"name":"workflow-create-empty-output-processor-run","method":"POST","path":"/api/workflows/code-agent-output-processor/create-run?runId=oracle-empty-output-processor","body":{}}
 {"name":"workflow-start-async-empty-output-processor","method":"POST","path":"/api/workflows/code-agent-output-processor/start-async?runId=oracle-empty-output-processor","headers":{"content-type":"application/json"},"body":{"inputData":{}}}
+{"name":"workflow-create-output-processor-output-step-run","method":"POST","path":"/api/workflows/code-agent-output-processor/create-run?runId=oracle-output-processor-step","body":{}}
+{"name":"workflow-start-async-output-processor-output-step","method":"POST","path":"/api/workflows/code-agent-output-processor/start-async?runId=oracle-output-processor-step","headers":{"content-type":"application/json"},"body":{"inputData":{"phase":"outputStep","messages":[],"stepNumber":0}}}

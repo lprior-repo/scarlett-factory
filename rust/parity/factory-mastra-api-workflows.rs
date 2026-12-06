@@ -525,19 +525,8 @@ const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
     "processor:factory-reply-credential",
 ];
 
-// Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
-// See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
-fn task_state_input_success(input: Value, run_id: &str) -> Value {
-    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
-
-    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
-    let mut system_messages = input
-        .get("systemMessages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
-    let message_list = json!({
+fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value {
+    json!({
         "messages": messages,
         "systemMessages": system_messages,
         "taggedSystemMessages": {},
@@ -570,7 +559,22 @@ fn task_state_input_success(input: Value, run_id: &str) -> Value {
         "seenAsStored": {},
         "livePlacement": {},
         "liveArrivals": 0
-    });
+    })
+}
+
+// Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
+// See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
+fn task_state_input_success(input: Value, run_id: &str) -> Value {
+    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
+
+    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
+    let mut system_messages = input
+        .get("systemMessages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
+    let message_list = processor_message_list(messages.clone(), system_messages.clone());
     let output = json!({
         "messageList": message_list,
         "messages": messages,
@@ -624,6 +628,49 @@ fn empty_processor_success(input: Value, run_id: &str, step_ids: &[&str]) -> Val
         "runId": run_id,
         "status": "success",
         "stepExecutionPath": step_ids,
+        "steps": steps
+    })
+}
+// These output hooks preserve an empty `outputStep`: the refusal hook sees no refusal
+// (run-registry-CCh16a_c.js:8123-8150), and credential stamping sees no response messages
+// (reply-credential-processor.js:31-41).
+fn output_step_success(input: Value, run_id: &str) -> Value {
+    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
+    let system_messages = input
+        .get("systemMessages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let message_list = processor_message_list(messages.clone(), system_messages.clone());
+    let output = json!({
+        "messageList": message_list,
+        "messages": messages,
+        "phase": "outputStep",
+        "state": {},
+        "stepNumber": input.get("stepNumber").cloned().unwrap_or(json!(0)),
+        "systemMessages": system_messages
+    });
+    let mut steps = Map::new();
+    steps.insert("input".to_owned(), input.clone());
+    for step_id in OUTPUT_PROCESSOR_STEP_IDS {
+        let started_at = Utc::now().timestamp_millis();
+        let ended_at = Utc::now().timestamp_millis();
+        steps.insert(
+            step_id.to_owned(),
+            json!({
+                "endedAt": ended_at,
+                "output": output,
+                "startedAt": started_at,
+                "status": "success"
+            }),
+        );
+    }
+    json!({
+        "input": input,
+        "result": output,
+        "runId": run_id,
+        "status": "success",
+        "stepExecutionPath": OUTPUT_PROCESSOR_STEP_IDS,
         "steps": steps
     })
 }
@@ -737,6 +784,14 @@ pub(super) async fn start_workflow_run(
         {
             task_state_input_success(input_data, run_id)
         }
+        Some(input_data)
+            if workflow_id == "code-agent-output-processor"
+                && input_data.get("phase").and_then(Value::as_str) == Some("outputStep")
+                && input_data.get("messages").is_some_and(Value::is_array) =>
+        {
+            output_step_success(input_data, run_id)
+        }
+
         Some(input_data) => json!({
             "runId": run_id,
             "status": "success",
