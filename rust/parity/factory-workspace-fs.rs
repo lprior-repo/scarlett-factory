@@ -471,10 +471,9 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             original @ Original::Comparison(_) => original::proxy(State(original), request).await,
         };
     }
-    // These routes are GET-only (fs.js:1131-1290); native-only misses are
-    // stopped by the route registry, while comparison runs defer to Hono.
+    // These routes are GET-only (fs.js:1131-1290).
     if request.method() != Method::GET {
-        return original::proxy(State(original_state), request).await;
+        return response_error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed", &request);
     }
     let session_path =
         query_value(&request, "workspacePath").is_some_and(|workspace| is_session_id(&workspace));
@@ -644,7 +643,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
                 &request,
             );
         }
-        _ => return original::proxy(State(original_state), request).await,
+        _ => return response_error(StatusCode::NOT_FOUND, "Route not found", &request),
     };
     match result {
         Ok(body) => json_response(body, &request),

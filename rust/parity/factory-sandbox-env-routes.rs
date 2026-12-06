@@ -50,9 +50,9 @@ pub(super) async fn named(
             request.headers(),
         );
     };
-    // Writes run natively only in the explicit cold lab mode; otherwise they
-    // remain with SandboxEnvHandlers' shared persistence route (sandbox-envs.js:39-59).
-    if !storage.cold_sandbox_env_writes || !matches!(original, Original::Disabled) {
+    // Writes run natively; comparison mode uses the shipped route
+    // (sandbox-envs.js:39-59).
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let (parts, body) = request.into_parts();

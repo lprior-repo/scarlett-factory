@@ -45,12 +45,11 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The shipped DELETE handler checks the project, retires sessions, then
-    // removes connections and the project (projects.js:399-429). The cold
-    // native adapter has no live session-retirement controller.
+    // removes connections and the project (projects.js:399-429). The native
+    // adapter has no live session-retirement controller; it delegates
+    // session-backed deletion to the shipped route.
     // Shared request middleware resolves Host/Origin and unsupported methods.
-    if !matches!(original, Original::Disabled)
-        || std::env::var("SCARLETT_PARITY_COLD_PROJECT_DELETES").as_deref() != Ok("yes")
-    {
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project_id)) = path else {
