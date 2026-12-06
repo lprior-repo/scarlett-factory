@@ -1,17 +1,28 @@
-# Scarlett-owned non-Mastra HTTP route inventory
+# Scarlett Factory route/proxy audit
 
-Audited upstream `main` at `54a5977942557c93a243717f523bbbaf1cbd42ac`.
+Audited Scarlett's installed `@mastra/factory` and deployer packages and the Rust HTTP router at upstream `main` `54a5977942557c93a243717f523bbbaf1cbd42ac`.
 
-## Result
+## Route registration
 
-No Scarlett-owned non-Mastra HTTP routes are registered in this revision, so there are no route gaps or implementable batches in this scope. The server entrypoint is `src/mastra/index.ts`; it constructs `MastraFactory` and calls `factory.prepare()` (lines 130–154), then exports the Mastra instance (below the entrypoint setup). It contains no HTTP route registration (`apiRoutes`, `app.get/post`, webhook handler registration, or `/web/*` routes). Its imports configure Mastra itself and integrations; route registrations emitted by those packages are Mastra routes, not Scarlett-owned routes.
+The first inventory's zero-route conclusion was incorrect: `src/mastra/index.ts` constructs `MastraFactory` and calls `factory.prepare()` (`src/mastra/index.ts:130-154`), which assembles `server.apiRoutes`. The route assembly is in `node_modules/@mastra/factory/dist/routes/surface.js:461-704`, and `factory.js:1432-1610` installs the custom routes alongside integration routes.
 
-| Method | Path | Scarlett source registration | Native handler in `rust/parity/factory-router.rs` |
-|---|---|---|---|
-| — | — | None found in Scarlett source | N/A |
+The installed package has 66 method/path contracts in `node_modules/@mastra/factory/dist/routes/contracts.js:1114-1706`; it also assembles route families from `routes/config.js`, `oauth.js`, `telemetry.js`, `fs.js`, `skills.js`, `projects.js`, `boards.js`, `work-items.js`, `intake-routes.js`, `knowledge.js`, `voice.js`, `sandbox-envs.js`, `feed-events.js`, and integration `routes.js`. The router contains native registrations for the contracted paths in `rust/parity/factory-router.rs:680-1161`, plus the board subrouter in `rust/parity/factory-board-routes.rs:15-22`. A route registration alone is not a native parity result: the handler may proxy by method, host/origin, storage state, feature flag, malformed input, or a legacy/live-service branch.
 
-## Scope boundary
+Deployer-owned routes are separate from Factory `apiRoutes`: `/health` is registered at `node_modules/@mastra/deployer/node_modules/@mastra/server/dist/index.js:5152-5156`; the deployer also mounts custom routes and Studio/SPA fallback in `dist/server/index.js`. The Factory integrations can register webhooks and OAuth/callback routes from the integration route modules; their route sets depend on configured integrations. These are not Scarlett-authored `src` handlers.
 
-`rust/parity/factory-router.rs` routes Mastra API surfaces and the generated health endpoint. Those are outside this task's Scarlett-owned non-Mastra inventory. Similarly, integration webhook behavior is configured as Mastra integration setup in `src/mastra/index.ts:48-84`; there is no Scarlett-owned webhook route registration in this source revision. The requested peer-owned route groups are not treated as scope.
+## Proxy branch audit status
 
-No native route batches or HTTP oracle runner can be produced without a Scarlett-owned route registration/source contract to reproduce. Adding inferred endpoints would invent behavior rather than preserve the shipped app contract.
+`rust/parity/factory-router.rs:1161` has an original-service fallback. Across tracked `rust/parity/factory-*.rs`, there are 264 textual `original::proxy` / `Original::Disabled` references in 45 files; each call site must be classified by its surrounding branch before calling it a parity gap. This includes many explicitly peer-owned route families and branches whose operation requires external provider/controller state. The proxy count is not a unique route count.
+
+| Family / route source | Native registration | Remaining proxy behavior |
+|---|---|---|
+| `/web/factory/projects/:id/boards` and `/boards/:boardKey` (GET/POST/PATCH/DELETE), `/reset` (POST), `/phases` (GET), `contracts.js:1230-1358` | `factory_board_routes::router`, `factory-board-routes.rs:15-22` | `factory-board-routes.rs` delegates unsupported method/host, non-native board states, invalid/fallback mutations, and read delegate/errors; `factory-board-create.rs`, `factory-board-replace.rs`, and `factory-board-delete.rs` contain body/storage/live-state fallback branches. |
+| `/web/factory/projects/:id/attention/...` list, read-all, read/archive/restore actions, `contracts.js:1625-1672` | `factory-router.rs:901-912` | List/bulk/action handlers proxy for unsupported method/host/runtime state and selected path/storage misses; see `factory-attention-list.rs`, `factory-attention-bulk.rs`, and `factory-attention-receipts.rs`. |
+| `/web/config/*` | `factory-router.rs:776-794` | Native handling is route/method-specific; models, provider/catalog, model preference, and status handlers contain additional delegation branches in `factory-models-route.rs`, `factory-model-preferences.rs`, `factory-catalog-routes.rs`, and `factory-status-voice.rs`. |
+| Health | `/health`, `factory-router.rs:734` | GET/OPTIONS handled natively; other methods delegate in `factory-router.rs:18-23`. |
+
+## Exclusions
+
+Do not count or implement peer-owned source-control connection/repository/settings POST, parked approval, session lifecycle/sandbox, telemetry, knowledge graph/events, skills prepare/invoke, GitHub/GitLab webhooks, GitHub PR projection, Jira JQL/ADF, or Linear assignee routes. Integration/OAuth success paths requiring a real external provider are outside the deterministic no-provider setup.
+
+This audit is not complete: the remaining custom route declarations and every proxy call-site condition have not yet been enumerated, and no family batch/oracle has been completed from this audit. Do not treat a generic native route registration as proof that its proxy branches are covered.
