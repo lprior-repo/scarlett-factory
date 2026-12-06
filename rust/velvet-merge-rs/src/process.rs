@@ -9,15 +9,33 @@ use tokio::time::timeout;
 
 const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
 
-#[derive(Debug, thiserror::Error)]
-#[error("command {command} failed: {reason}")]
+#[derive(Debug)]
 pub struct Failed {
     command: &'static str,
-    #[source]
+    /// `program arg…`, as Node's `execFile` words it in its failure message.
+    command_line: String,
     reason: Failure,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
 }
+
+impl std::fmt::Display for Failed {
+    /// A non-zero exit reads as Node's `Command failed: <cmd args>` followed by the raw
+    /// stderr; other failures keep the program name and the reason.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.reason {
+            Failure::Status(_) => write!(
+                f,
+                "Command failed: {}\n{}",
+                self.command_line,
+                String::from_utf8_lossy(&self.stderr)
+            ),
+            _ => write!(f, "command {} failed: {}", self.command, self.reason),
+        }
+    }
+}
+
+impl std::error::Error for Failed {}
 
 #[derive(Debug, thiserror::Error)]
 enum Failure {
@@ -32,9 +50,10 @@ enum Failure {
 }
 
 impl Failed {
-    fn new(command: &'static str, reason: Failure) -> Self {
+    fn new(command: &'static str, command_line: String, reason: Failure) -> Self {
         Self {
             command,
+            command_line,
             reason,
             stdout: Vec::new(),
             stderr: Vec::new(),
@@ -47,7 +66,7 @@ impl Failed {
         let combined = format!("{stdout}\n{stderr}");
         let message = combined.trim();
         if message.is_empty() {
-            return self.to_string();
+            return format!("Error: {self}");
         }
         let start = message
             .rmatch_indices('\n')
@@ -72,6 +91,10 @@ pub async fn run(
     scratch: &Path,
     limit: Duration,
 ) -> Result<String, Failed> {
+    let command_line = std::iter::once(program)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut child = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -81,10 +104,11 @@ pub async fn run(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| Failed::new(program, error.into()))?;
+        .map_err(|error| Failed::new(program, command_line.clone(), error.into()))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(Failed::new(
             program,
+            command_line,
             io::Error::other("missing child pipe").into(),
         ));
     };
@@ -115,6 +139,7 @@ pub async fn run(
     };
     Err(Failed {
         command: program,
+        command_line,
         reason,
         stdout: out,
         stderr: err,

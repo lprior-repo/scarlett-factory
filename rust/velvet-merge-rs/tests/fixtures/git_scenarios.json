@@ -1,0 +1,368 @@
+{
+ "provenance": "Captured by running the original scripts/velvet-merge.ts (git 84cdf9e) with `merge --once` under node 24.14.0 (--experimental-strip-types), HOME=<tempdir>, tests/support/toolchain-stub.sh installed as git, gh, jj and moon first on PATH, and a loopback Factory serving one approved card (PR 7, head bbbb...) on the first lane project. `calls` are the stub's log lines (cwd relative to HOME, HOME shown as ~); the concurrent `git rev-parse --show-toplevel` / `jj root` pair is normalized to git first; `stdout` has the ISO timestamp prefix removed and Node stack frames dropped; `state` is the raw velvet-merge.json after the pass (null when absent).",
+ "scenarios": {
+  "merged_fresh_workspace": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [
+     0
+    ],
+    "push_fail": false,
+    "workspace_exists": false,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/velvet-ballistics] fetch origin main",
+     "git [/src/velvet-ballistics] worktree add --detach ~/src/isoloated/vb-automerge origin/main",
+     "jj [/src/isoloated/vb-automerge] git init --colocate",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "moon [/src/isoloated/vb-automerge] ci",
+     "git [/src/isoloated/vb-automerge] push origin HEAD:refs/heads/main"
+    ],
+    "state": null,
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: merged into main"
+    ],
+    "exit": 0
+   }
+  },
+  "conflict_refused": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": true,
+    "moon_exits": [],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "git [/src/isoloated/vb-automerge] merge --abort",
+     "gh [/src/isoloated/vb-automerge] pr comment 7 -R lprior-repo/velvet-ballistics --body Approved head bbbbbbbbbbbb was not merged: it conflicts with main:",
+     "",
+     "```",
+     "Auto-merging a.txt",
+     "",
+     "CONFLICT (content): Merge conflict in a.txt",
+     "```",
+     "Push a fix to this branch; the new head is reviewed and merged again."
+    ],
+    "state": "{\n  \"refused\": {\n    \"#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\": \"conflicts with main:\"\n  },\n  \"deferred\": {}\n}\n",
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not merged, conflicts with main:"
+    ],
+    "exit": 0
+   }
+  },
+  "gate_failed_main_green_refused": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [
+     1,
+     0
+    ],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "moon [/src/isoloated/vb-automerge] ci",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "moon [/src/isoloated/vb-automerge] ci",
+     "gh [/src/isoloated/vb-automerge] pr comment 7 -R lprior-repo/velvet-ballistics --body Approved head bbbbbbbbbbbb was not merged: it fails `moon ci` merged onto main:",
+     "",
+     "```",
+     "gate stdout 1",
+     "",
+     "gate stderr 1",
+     "```",
+     "Push a fix to this branch; the new head is reviewed and merged again."
+    ],
+    "state": "{\n  \"refused\": {\n    \"#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\": \"fails `moon ci` merged onto main:\"\n  },\n  \"deferred\": {},\n  \"main\": {\n    \"sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"green\": true\n  }\n}\n",
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "main aaaaaaaaaaaa: running moon ci on main alone to judge the failure",
+     "main aaaaaaaaaaaa: green",
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: not merged, fails `moon ci` merged onto main:"
+    ],
+    "exit": 0
+   }
+  },
+  "gate_failed_main_red_deferred": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [
+     1,
+     1
+    ],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "moon [/src/isoloated/vb-automerge] ci",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "moon [/src/isoloated/vb-automerge] ci"
+    ],
+    "state": "{\n  \"refused\": {},\n  \"deferred\": {\n    \"#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n  },\n  \"main\": {\n    \"sha\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n    \"green\": false\n  }\n}\n",
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "main aaaaaaaaaaaa: running moon ci on main alone to judge the failure",
+     "main aaaaaaaaaaaa: red",
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: gate failed, but main aaaaaaaaaaaa fails it too; retried once main moves"
+    ],
+    "exit": 0
+   }
+  },
+  "head_moved_waits": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "cccccccccccccccccccccccccccccccccccccccc",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}"
+    ],
+    "state": null,
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: head moved to cccccccccccc before merging; waits for its review"
+    ],
+    "exit": 0
+   }
+  },
+  "pull_request_closed_skipped": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "CLOSED",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName"
+    ],
+    "state": null,
+    "stdout": [],
+    "exit": 0
+   }
+  },
+  "push_refused_fails_pass": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [
+     0
+    ],
+    "push_fail": true,
+    "workspace_exists": true,
+    "state_seed": null
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main",
+     "gh [/src/velvet-ballistics] pr view 7 -R lprior-repo/velvet-ballistics --json state,headRefOid,headRefName,baseRefName",
+     "git [/src/isoloated/vb-automerge] rev-parse --show-toplevel",
+     "jj [/src/isoloated/vb-automerge] root",
+     "git [/src/isoloated/vb-automerge] fetch origin +refs/heads/main:refs/remotes/origin/main +refs/pull/7/head:refs/automerge/pull",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify refs/automerge/pull^{commit}",
+     "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
+     "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
+     "git [/src/isoloated/vb-automerge] rev-parse HEAD",
+     "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "moon [/src/isoloated/vb-automerge] ci",
+     "git [/src/isoloated/vb-automerge] push origin HEAD:refs/heads/main"
+    ],
+    "state": null,
+    "stdout": [
+     "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
+     "pass failed: Error: Command failed: git push origin HEAD:refs/heads/main",
+     "! [rejected] HEAD -> main (fetch first)",
+     ""
+    ],
+    "exit": 1
+   }
+  },
+  "already_refused_skipped": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": {
+     "refused": {
+      "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "conflicts with main:"
+     },
+     "deferred": {}
+    }
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main"
+    ],
+    "state": "{\n  \"refused\": {\n    \"#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\": \"conflicts with main:\"\n  },\n  \"deferred\": {}\n}\n",
+    "stdout": [],
+    "exit": 0
+   }
+  },
+  "deferred_same_main_skipped": {
+   "setup": {
+    "live_main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pull_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "main_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "pr": {
+     "state": "OPEN",
+     "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "headRefName": "feat/widget",
+     "baseRefName": "main"
+    },
+    "merge_fail": false,
+    "moon_exits": [],
+    "push_fail": false,
+    "workspace_exists": true,
+    "state_seed": {
+     "refused": {},
+     "deferred": {
+      "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    }
+   },
+   "expected": {
+    "calls": [
+     "git [/src/velvet-ballistics] ls-remote origin refs/heads/main"
+    ],
+    "state": "{\n  \"refused\": {},\n  \"deferred\": {\n    \"#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n  }\n}\n",
+    "stdout": [],
+    "exit": 0
+   }
+  }
+ }
+}
