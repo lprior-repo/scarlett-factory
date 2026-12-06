@@ -7,7 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::original::{self, Original};
@@ -15,14 +15,19 @@ use crate::original::{self, Original};
 use super::factory_audit_write::{self, Event};
 use super::factory_decision_list::stored_projection_ready;
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_intake_order_compare::PhaseKind;
+use super::factory_intake_order_compare::{
+    ArrivalBoard, PhaseKind, landing_phase, match_order, match_route_list, no_match_reason,
+};
+use super::factory_intake_order_routes::routes as intake_routes;
+use super::factory_intake_order_store::{read_order, uses_intake_order};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
 use super::factory_work_item_create_store::{Filing, Placement, enter_work_intake, file_work_card};
 use super::factory_work_item_patch_input::parse_create;
+use super::factory_work_item_patch_source::IssueProvider;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -75,20 +80,46 @@ pub(super) async fn handle(
     let Some(input) = parse_create(&body) else {
         return error(StatusCode::BAD_REQUEST, "invalid_work_item", headers);
     };
-    let Some(board_key) = input.get("board").and_then(Value::as_str) else {
-        // Implicit placement depends on the project's complete arrival rules.
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
-    };
     let registry = match registry_snapshot(&storage.pool, LOCAL, &project).await {
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),
     };
-    let can_file = registry.prepared && !registry.keeps_review_placements();
     let boards = registry.compile();
+    let explicit_board = input.get("board").and_then(Value::as_str);
+    let (board_key, route_id, route_phase) = if let Some(board_key) = explicit_board {
+        (board_key.to_owned(), None, None)
+    } else {
+        let arrivals = boards
+            .iter()
+            .map(|board| board.arrival.clone())
+            .collect::<Vec<_>>();
+        match resolve_implicit_board(&storage.pool, &project, &arrivals, &input).await {
+            Ok(ImplicitBoard::Placed {
+                board,
+                phase,
+                route_id,
+            }) => {
+                if input.get("stages").is_some() {
+                    (board, None, None)
+                } else {
+                    (board, route_id, Some(phase))
+                }
+            }
+            Ok(ImplicitBoard::NotRouted(reason)) => {
+                return native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({
+                        "error":"intake_board_required",
+                        "message":format!("{reason} Pick the board to file it on.")
+                    }),
+                    headers,
+                );
+            }
+            Err(failure) => return internal(failure, headers),
+        }
+    };
+    let can_file = registry.prepared && !registry.keeps_review_placements();
+    // Mirrors create-work-item.js:69-74.
     let Some(board) = boards.iter().find(|board| board.arrival.id == board_key) else {
         return native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -97,6 +128,18 @@ pub(super) async fn handle(
         );
     };
     let initial = &board.arrival.initial_phase;
+    if route_phase
+        .as_deref()
+        .is_some_and(|phase| phase != initial.as_str())
+    {
+        // Non-initial intake placement uses the second governed move in create-work-item.js:188-215.
+        return original::proxy(
+            State(original),
+            Request::from_parts(parts, Body::from(bytes)),
+        )
+        .await;
+    }
+    // Mirrors create-work-item.js:75-80.
     if let Some(stages) = input.get("stages").and_then(Value::as_array)
         && (stages.len() != 1 || stages[0] != *initial)
     {
@@ -108,6 +151,8 @@ pub(super) async fn handle(
             headers,
         );
     }
+    // Shipped create-work-item.js:69-97 supports every registered board and provider adapter;
+    // this native store currently covers Work plus GitHub/GitLab issue sources.
     if !can_file
         || board_key != "work"
         || initial != "intake"
@@ -130,6 +175,8 @@ pub(super) async fn handle(
     match ready {
         Ok(true) => {}
         Ok(false) => {
+            // Native filing is not safe during split migration; the shipped path copies legacy
+            // parents first (base.js:1020-1025; split-migration.js:63-124).
             return original::proxy(
                 State(original),
                 Request::from_parts(parts, Body::from(bytes)),
@@ -141,12 +188,14 @@ pub(super) async fn handle(
     let written = match file_work_card(&storage.pool, LOCAL, LOCAL, &project, input).await {
         Ok(Placement::Written(written)) => written,
         Ok(Placement::OutsideContract) => {
+            // Unrecognized upsert/reuse identities remain on the shipped path (create-work-item.js:86-101).
             return original::proxy(
                 State(original),
                 Request::from_parts(parts, Body::from(bytes)),
             )
             .await;
         }
+        // The shipped route maps WorkItemRelationError to 400 (board-work-items.js:293-297).
         Ok(Placement::InvalidParent(message)) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -156,6 +205,12 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, headers),
     };
+    if let (Some(route_id), Filing::New(id)) = (route_id.as_deref(), &written)
+        && let Err(failure) =
+            stamp_intake_route(&storage.pool, LOCAL, &project, id, route_id).await
+    {
+        return internal(failure, headers);
+    }
     if let Err(failure) = bump_board_version(&storage.pool, LOCAL, &project).await {
         return internal(failure, headers);
     }
@@ -198,6 +253,188 @@ pub(super) async fn handle(
     native_json(StatusCode::OK, json!({"workItem":item}), headers)
 }
 
+enum ImplicitBoard {
+    Placed {
+        board: String,
+        phase: String,
+        route_id: Option<String>,
+    },
+    NotRouted(String),
+}
+
+// Mirrors shipped boards/intake-routing.js:126-140,326-350 and
+// work-items/create-work-item.js:26-80.
+async fn resolve_implicit_board(
+    pool: &PgPool,
+    project: &str,
+    boards: &[ArrivalBoard],
+    input: &Map<String, Value>,
+) -> Result<ImplicitBoard, String> {
+    let rules = intake_routes(pool, LOCAL, project)
+        .await
+        .map_err(|error| error.to_string())?;
+    let facts = create_facts(input);
+    let registry_keys = boards.iter().map(|board| board.id.clone()).collect::<Vec<_>>();
+    let routed = if uses_intake_order(pool, LOCAL, project)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        let order = read_order(pool, LOCAL, project, &registry_keys)
+            .await
+            .map_err(|error| error.to_string())?;
+        let checked = order.board_keys.iter().map(String::as_str).collect::<Vec<_>>();
+        match match_order(&rules, &checked, boards, &facts) {
+            Some((route, board)) => placed(route, board),
+            None => ImplicitBoard::NotRouted(no_match_reason(&checked)),
+        }
+    } else if let Some((route, board)) = match_route_list(&rules, boards, &facts) {
+        placed(route, board)
+    } else if let Some(board) = boards
+        .iter()
+        .find(|board| board.id == "work")
+        .or_else(|| boards.first())
+    {
+        ImplicitBoard::Placed {
+            board: board.id.clone(),
+            phase: board.initial_phase.clone(),
+            route_id: None,
+        }
+    } else {
+        ImplicitBoard::NotRouted("The project has no board to take it.".to_owned())
+    };
+    Ok(routed)
+}
+
+fn placed(route: &super::factory_intake_order_compare::ArrivalRule, board: &ArrivalBoard) -> ImplicitBoard {
+    ImplicitBoard::Placed {
+        board: board.id.clone(),
+        phase: landing_phase(board, route.target.phase_key.as_deref()).to_owned(),
+        route_id: Some(route.id.clone()),
+    }
+}
+
+fn create_facts(input: &Map<String, Value>) -> Map<String, Value> {
+    let metadata = input.get("metadata").and_then(Value::as_object);
+    let issue_source = input
+        .get("externalSource")
+        .filter(|source| source["type"] == "issue")
+        .and_then(|source| {
+            IssueProvider::parse(source["integrationId"].as_str()?)
+                .map(|provider| (source, provider))
+        });
+    let mut facts = Map::new();
+    facts.insert(
+        "item.title".into(),
+        input.get("title").cloned().unwrap_or(Value::Null),
+    );
+    facts.insert(
+        "item.labels".into(),
+        Value::Array(
+            metadata
+                .and_then(|metadata| metadata.get("labels"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|label| Value::String(label.to_owned()))
+                .collect(),
+        ),
+    );
+    let assignees = metadata
+        .and_then(|metadata| metadata.get("assignees"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|assignee| Value::String(assignee.to_owned()))
+        .collect::<Vec<_>>();
+    let assignees = if !assignees.is_empty() {
+        assignees
+    } else {
+        metadata
+            .and_then(|metadata| metadata.get("assignee"))
+            .and_then(Value::as_str)
+            .map(|assignee| vec![Value::String(assignee.to_owned())])
+            .unwrap_or_default()
+    };
+    facts.insert("item.assignees".into(), Value::Array(assignees));
+    let trusted = metadata.is_some_and(|metadata| {
+        metadata.get("authorTrusted") == Some(&Value::Bool(true))
+            || metadata.get("factoryAuthored") == Some(&Value::Bool(true))
+    });
+    facts.insert("item.trusted".into(), Value::Bool(trusted));
+    facts.insert("item.hasPullRequest".into(), Value::Bool(false));
+    facts.insert("item.hasIssue".into(), Value::Bool(false));
+    if let Some((source, provider)) = issue_source {
+        let integration = provider.integration();
+        let source_facts = provider.facts(source["url"].as_str(), metadata);
+        facts.insert("source.kind".into(), Value::String("issue".into()));
+        facts.insert(
+            "source.integration".into(),
+            Value::String(integration.to_owned()),
+        );
+        facts.insert(
+            "source.provider".into(),
+            Value::String(integration.to_owned()),
+        );
+        let key = source_facts.key;
+        if let Some(key) = key.as_ref() {
+            facts.insert("item.key".into(), Value::String(key.clone()));
+            if let Some(repository) = key.split_once('#').map(|(repository, _)| repository) {
+                facts.insert("source.repository".into(), Value::String(repository.to_owned()));
+            }
+        }
+        if let Some(state) = source_facts.state {
+            facts.insert("item.state".into(), Value::String(state.to_owned()));
+        }
+        if let Some(author) = source_facts.author {
+            facts.insert("item.author".into(), Value::String(author.to_owned()));
+        }
+        facts.insert(
+            "item.labels".into(),
+            Value::Array(
+                source_facts
+                    .labels
+                    .into_iter()
+                    .map(|label| Value::String(label.to_owned()))
+                    .collect(),
+            ),
+        );
+    } else if let Some(metadata) = metadata {
+        for (fact, key) in [
+            ("item.author", "author"),
+            ("item.key", "key"),
+            ("item.state", "state"),
+        ] {
+            if let Some(value) = metadata.get(key).and_then(Value::as_str) {
+                facts.insert(fact.into(), Value::String(value.to_owned()));
+            }
+        }
+    }
+    facts
+}
+
+async fn stamp_intake_route(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    item: &str,
+    route: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE factory_board_items SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('intakeRouteId', $4), \
+         revision = revision + 1, updated_at = date_trunc('milliseconds', statement_timestamp()), \
+         changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
+         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3::uuid",
+    )
+    .bind(org)
+    .bind(project)
+    .bind(item)
+    .bind(route)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 async fn project_exists(pool: &PgPool, project: &str) -> Result<bool, sqlx::Error> {
     if !is_uuid(project) {
         return Ok(false);

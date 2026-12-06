@@ -14,8 +14,9 @@ use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_projects::is_uuid;
+use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_work_item_parent::needs_legacy_card;
-use super::factory_work_item_patch_source::{json_changed, plan};
+use super::factory_work_item_patch_source::json_changed;
 use super::factory_work_item_wire::{CardWireError, card_wire};
 use super::{ProjectReads, native_json};
 
@@ -150,6 +151,8 @@ pub(super) async fn handle(
             json!({"error":"stale"}),
             &parts.headers,
         ),
+        // Preserve Node fallback only for migration-era legacy rows: base.js:1020-1025.
+        // Retired Review cards still use the legacy projection in routes/work-items.js:289-324.
         Ok(Decision::Legacy) => {
             original::proxy(
                 State(original),
@@ -207,8 +210,12 @@ async fn select_working_pr(
     selection: Selection,
 ) -> Result<Decision, WriteError> {
     let mut conn = pool.acquire().await?;
+    // The shipped split store copies a legacy row only while migration is pending (base.js:1020-1025).
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
-        return Ok(if needs_legacy_card(&mut conn, LOCAL, work_item).await? {
+        if !needs_legacy_card(&mut conn, LOCAL, work_item).await? {
+            return Ok(Decision::NotFound);
+        }
+        return Ok(if split_migration_pending_on(&mut conn, LOCAL, project).await? {
             Decision::Legacy
         } else {
             Decision::NotFound
@@ -218,10 +225,12 @@ async fn select_working_pr(
     let Some(source) = linked_source(&sources, selection.number) else {
         return Ok(Decision::NotLinked);
     };
-    if sources.first().is_some_and(|source| {
-        source["source_type"] == "pull-request"
-            && matches!(source["integration_id"].as_str(), Some("github" | "gitlab"))
-    }) {
+    // The original rejects a card whose own source is a pull request before open-state checks
+    // (routes/work-items.js:289-297).
+    if sources
+        .first()
+        .is_some_and(|source| source["source_type"] == "pull-request")
+    {
         return Ok(Decision::NotLinked);
     }
     if !is_open(source) {
@@ -239,12 +248,9 @@ async fn select_working_pr(
     if !linked_source(&sources, selection.number).is_some_and(is_open) {
         return Ok(Decision::NotOpen);
     }
-    if current.board["board"] == "review"
-        || (current.board["board"].is_null()
-            && sources
-                .first()
-                .is_some_and(|s| s["source_type"] == "pull-request"))
-    {
+        // The source route still handles the legacy Review projection (routes/work-items.js:305-324).
+    if current.board["board"] == "review" {
+        // Wire conversion deliberately defers retired Review placements to the split migration.
         return Ok(Decision::Legacy);
     }
     let Some(work): Option<Value> = sqlx::query_scalar(
@@ -257,7 +263,11 @@ async fn select_working_pr(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(Decision::Legacy);
+        return Ok(if split_migration_pending_on(&mut tx, LOCAL, project).await? {
+            Decision::Legacy
+        } else {
+            Decision::NotFound
+        });
     };
     let patch = json!({
         "openPullRequestNumber": selection.number,
@@ -265,15 +275,14 @@ async fn select_working_pr(
         "pullRequestHeadAt": null,
         "pullRequestHeadDeliveryId": null
     });
-    // These Factory-owned keys cannot modify a provider source. The shared split
-    // still matters when the primary row contains other board-owned metadata.
-    let Some(metadata) = sources
-        .first()
-        .and_then(|source| plan(&current.board, source, &patch))
-    else {
-        return Ok(Decision::Legacy);
-    };
-    let changed = json_changed(current.board.get("metadata"), Some(&metadata.board));
+    // Mirrors routes/work-items.js:299-324. These keys belong to the card, not its provider source.
+    let mut metadata = current.board["metadata"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    metadata.extend(patch.as_object().cloned().unwrap_or_default());
+    let metadata = Value::Object(metadata);
+    let changed = json_changed(current.board.get("metadata"), Some(&metadata));
     if changed {
         current.board = sqlx::query_scalar(
             "UPDATE factory_board_items b SET metadata = $3, revision = revision + 1, \
@@ -284,7 +293,7 @@ async fn select_working_pr(
         )
         .bind(LOCAL)
         .bind(work_item)
-        .bind(metadata.board)
+        .bind(metadata)
         .fetch_one(&mut *tx)
         .await?;
     }
