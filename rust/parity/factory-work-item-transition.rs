@@ -68,8 +68,16 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
-    if !storage.native_features || !matches!(original, Original::Disabled) {
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
+    }
+    if !storage.native_features {
+        // The shipped route returns 503 when its board engine is unavailable (board-work-items.js:317).
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "factory_transition_unavailable",
+            request.headers(),
+        );
     }
     let Ok(Path((project, card))) = path else {
         // The shipped transition route rejects an invalid project/card path as 404 (board-work-items.js:309-313).
