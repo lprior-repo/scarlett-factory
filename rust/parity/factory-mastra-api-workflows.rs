@@ -39,7 +39,13 @@ fn forget_ephemeral_run(workflow_id: &str, run_id: &str) -> bool {
         .is_ok_and(|mut runs| runs.remove(&(workflow_id.to_owned(), run_id.to_owned())))
 }
 
-async fn run_exists(pool: &PgPool, workflow_id: &str, run_id: &str) -> Result<bool, sqlx::Error> {
+/// Storage-backed existence check shared with the agent-builder run routes
+/// (`agent-builder-BzgkZkc7.js:144-163` delegates to the workflow run handler).
+pub(crate) async fn run_exists(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<bool, sqlx::Error> {
     let exists = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
     )
@@ -118,22 +124,6 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     );
     factory_health::add_cors(headers, response.headers_mut());
     response
-}
-
-/// Storage-backed existence check shared with the agent-builder run routes
-/// (`agent-builder-BzgkZkc7.js:144-163` delegates to the workflow run handler).
-pub(crate) async fn run_exists(
-    pool: &PgPool,
-    workflow_id: &str,
-    run_id: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
-    )
-    .bind(workflow_id)
-    .bind(run_id)
-    .fetch_one(pool)
-    .await
 }
 
 fn partial_workflow(info: &Value) -> Value {
