@@ -60,8 +60,11 @@ pub(super) async fn needs_legacy_card(
     if !legacy {
         return Ok(false);
     }
+    // PATCH 404s when #serves cannot resolve the legacy card's project (board-work-items.js:381-385).
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM work_items w WHERE w.org_id = $1 AND w.id = $2::uuid \
+        "SELECT EXISTS (SELECT 1 FROM work_items w \
+           JOIN factory_projects p ON p.org_id = w.org_id AND p.id::text = w.factory_project_id \
+         WHERE w.org_id = $1 AND w.id = $2::uuid \
            AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = w.id) \
            AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = w.id))",
     )
