@@ -167,7 +167,7 @@ pub(super) async fn handle(
         return unavailable();
     };
     let Some(compiled) = compile(&board.definition) else {
-        return fallback(parts, bytes).await;
+        return unavailable();
     };
     let phase_kind = |stage: &str| {
         compiled
@@ -201,6 +201,7 @@ pub(super) async fn handle(
     })
     .await
     {
+        // Outside this local-card subset, preserve the shipped engine's provider/rule path and rejections (board-work-items.js:335-363; transition-service.js:294-330).
         Ok(Outcome::OutsideContract) => fallback(parts, bytes).await,
         Ok(Outcome::Replay(result)) => respond(result, headers),
         Ok(Outcome::Evaluated {

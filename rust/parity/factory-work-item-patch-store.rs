@@ -21,6 +21,9 @@ pub(super) enum Error {
     Wire(#[from] CardWireError),
     #[error("work-item patch board registry failed: {0}")]
     Registry(#[from] RegistryError),
+    // The shipped route rethrows unexpected update errors (board-work-items.js:418-424).
+    #[error("work-item patch state is invalid: {0}")]
+    InvalidState(&'static str),
 }
 
 pub(super) enum Outcome {
@@ -30,13 +33,13 @@ pub(super) enum Outcome {
         changed: bool,
     },
     NotFound,
+    InvalidPatch,
     GovernedTransition,
     BoardAlreadyAssigned,
     BoardNotInstalled,
     InvalidMigrationPhase,
     RevisionConflict,
     InvalidRelation(&'static str),
-    Fallback,
 }
 
 struct Assignment<'a> {
@@ -166,7 +169,8 @@ pub(super) async fn patch(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(Outcome::Fallback);
+        // The shipped update returns 404 when its card update finds no row (board-work-items.js:410).
+        return Ok(Outcome::NotFound);
     };
     let Json(mut sources): Json<Vec<Value>> = sqlx::query_scalar(
         "SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.created_at, s.id), '[]'::jsonb) \
@@ -197,7 +201,7 @@ pub(super) async fn patch(
     let parent = parent_patch.and_then(Value::as_str);
     if let Some(parent) = parent {
         let Some(card_id) = board["id"].as_str() else {
-            return Ok(Outcome::Fallback);
+            return Err(Error::InvalidState("board item has no id"));
         };
         match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
             Relation::Valid => {}
@@ -224,7 +228,7 @@ pub(super) async fn patch(
     let mut source_patch = if let (Some(index), Some(metadata)) = (primary, incoming_metadata) {
         let Some(plan) = factory_work_item_patch_source::plan(&board, &sources[index], metadata)
         else {
-            return Ok(Outcome::Fallback);
+            return Err(Error::InvalidState("provider source patch cannot be planned"));
         };
         Some((index, plan))
     } else {
@@ -242,7 +246,7 @@ pub(super) async fn patch(
         None => next_metadata(&board, incoming_metadata),
     };
     if patch.contains_key("sessions") && sessions.is_none() {
-        return Ok(Outcome::Fallback);
+        return Ok(Outcome::InvalidPatch);
     }
     let sessions = sessions.filter(|value| json_changed(board.get("sessions"), Some(value)));
     let metadata = metadata.filter(|value| json_changed(board.get("metadata"), Some(value)));
@@ -250,7 +254,7 @@ pub(super) async fn patch(
     let stage_write = if let Some(assignment) = &assignment {
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let Some(history) = advance_history(&mut board, assignment.stage, user, &now) else {
-            return Ok(Outcome::Fallback);
+            return Err(Error::InvalidState("board stage history is invalid"));
         };
         Some((history, now))
     } else {
@@ -453,7 +457,7 @@ async fn patch_legacy(
     let sessions = next_sessions(&row, patch.get("sessions"), user);
     let metadata = next_metadata(&row, patch.get("metadata"));
     if patch.contains_key("sessions") && sessions.is_none() {
-        return Ok(Some(Outcome::Fallback));
+        return Ok(Some(Outcome::InvalidPatch));
     }
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     let assigned_history = assignment

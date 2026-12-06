@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::body::{Body, HttpBody, to_bytes};
+use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -77,6 +77,8 @@ pub(super) async fn handle(
             native_json(StatusCode::OK, json!({"workItem":item}), &parts.headers)
         }
         Ok(Outcome::NotFound) => reply(StatusCode::NOT_FOUND, "Work item not found"),
+        // board-work-items.js:376-379 rejects a patch that fails its body schema.
+        Ok(Outcome::InvalidPatch) => reply(StatusCode::BAD_REQUEST, "invalid_work_item_patch"),
         Ok(Outcome::BoardAlreadyAssigned) => reply(StatusCode::CONFLICT, "board_already_assigned"),
         Ok(Outcome::BoardNotInstalled) => reply(StatusCode::BAD_REQUEST, "board_not_installed"),
         Ok(Outcome::InvalidMigrationPhase) => {
@@ -96,13 +98,6 @@ pub(super) async fn handle(
             }),
             &parts.headers,
         ),
-        Ok(Outcome::Fallback) => {
-            original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await
-        }
         Err(error) => {
             // An ambiguous commit result must not cause the same patch to execute twice.
             eprintln!("Native work-item patch failed: {error}");
