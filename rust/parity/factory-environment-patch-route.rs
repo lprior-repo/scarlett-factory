@@ -28,10 +28,9 @@ pub(super) async fn handle(
     match factory_environment::exists(&storage.pool, LOCAL, id).await {
         Ok(true) => {}
         Ok(false) => return not_found(request.headers()),
-        Err(error) => {
-            eprintln!("Native project environment lookup fallback: {error}");
-            return original::proxy(State(original), request).await;
-        }
+        // The original handler returns an ordinary server failure on a storage
+        // lookup exception; it does not delegate that request to another runtime.
+        Err(error) => return internal(&error, request.headers()),
     }
 
     let (parts, body) = request.into_parts();
@@ -77,9 +76,13 @@ pub(super) async fn handle(
             }); count]}),
             &parts.headers,
         ),
-        Ok(Write::UseOriginal) => {
-            original::proxy(State(original), Request::from_parts(parts, bytes.into())).await
-        }
+        // Invalid stored settings cannot be merged into the Factory schema;
+        // the shipped handler reports invalid_environment (environment/handlers.js:181-184).
+        Ok(Write::UseOriginal) => response(
+            StatusCode::BAD_REQUEST,
+            "invalid_environment",
+            &parts.headers,
+        ),
         Err(error) => internal(&error, &parts.headers),
     }
 }

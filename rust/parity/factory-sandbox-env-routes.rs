@@ -26,7 +26,7 @@ pub(super) async fn collection(
     request: Request,
 ) -> Response {
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return project_not_found(request.headers());
     };
     if request.method() != Method::GET || !local_mutation_request(&request) {
         return original::proxy(State(original), request).await;
@@ -34,7 +34,9 @@ pub(super) async fn collection(
     match read::get(&storage.pool, LOCAL, &id, storage.sandbox_env_key.is_some()).await {
         Ok(read::Read::NotFound) => project_not_found(request.headers()),
         Ok(read::Read::Native(body)) => reply(StatusCode::OK, body, request.headers()),
-        Err(_) => original::proxy(State(original), request).await,
+        // Route resolution errors are returned before no-store response wrapping
+        // (sandbox-envs.js:19-49); never retry a failed storage read via proxy.
+        Err(_) => storage_failed(request.headers()),
     }
 }
 

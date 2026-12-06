@@ -38,6 +38,7 @@ struct Connection {
 enum Preflight {
     NotFound,
     Delegate,
+    SessionRetirementUnavailable,
     Ready(Vec<Connection>),
 }
 
@@ -47,8 +48,9 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // Live retirement and repository/board notifications need the original
-    // runtime. Scarlett's local sandbox has no environment build schedules.
+    // The shipped DELETE handler checks the project, retires sessions, then
+    // removes connections and the project (projects.js:399-429). The cold
+    // native adapter has no live session-retirement controller.
     if request.method() != Method::DELETE
         || !local_mutation_request(&request)
         || !matches!(original, Original::Disabled)
@@ -57,7 +59,7 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return not_found(request.headers());
     };
     let headers = request.headers();
     if !is_uuid(&project_id) {
@@ -66,6 +68,13 @@ pub(super) async fn handle(
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
         Ok(Preflight::Delegate) => original::proxy(State(original), request).await,
+        // Session retirement failure maps to 409 in the shipped handler
+        // (projects.js:414-417); the cold native process cannot retire sessions.
+        Ok(Preflight::SessionRetirementUnavailable) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"session_retirement_unavailable"}),
+            headers,
+        ),
         Ok(Preflight::Ready(connections)) => {
             if let Err(error) = delete_connections(&storage.pool, &connections).await {
                 return internal(&error, headers);
@@ -104,11 +113,11 @@ async fn preflight(
         .bind(integrations)
         .fetch_all(&mut *conn)
         .await?;
-    if connections
-        .iter()
-        .any(|connection| !connection.owned || connection.has_session)
-    {
+    if connections.iter().any(|connection| !connection.owned) {
         return Ok(Preflight::Delegate);
+    }
+    if connections.iter().any(|connection| connection.has_session) {
+        return Ok(Preflight::SessionRetirementUnavailable);
     }
     Ok(Preflight::Ready(connections))
 }

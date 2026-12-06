@@ -94,7 +94,7 @@ pub(super) async fn handle(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(project)) = path else {
-        return original::proxy(State(original), request).await;
+        return error(StatusCode::NOT_FOUND, "Project not found", request.headers());
     };
     match project_exists(&storage.pool, &project).await {
         Ok(true) => {}
@@ -105,9 +105,15 @@ pub(super) async fn handle(
                 request.headers(),
             );
         }
+        // The deployed route cannot start a run after its project lookup fails;
+        // return its ordinary server error rather than retrying the request.
         Err(failure) => {
             eprintln!("Native run start project lookup failed: {failure}");
-            return original::proxy(State(original), request).await;
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+                request.headers(),
+            );
         }
     }
     let (parts, body) = request.into_parts();
@@ -141,8 +147,20 @@ pub(super) async fn handle(
                 &parts.headers,
             );
         }
-        Err(failure) => eprintln!("Native run start preflight lookup failed: {failure}"),
+        // Never proceed to the shipped run-start action after a failed native
+        // preflight lookup; its route starts only after accepting the request
+        // contract and project scope (routes/contracts.js:1574-1581).
+        Err(failure) => {
+            eprintln!("Native run start preflight lookup failed: {failure}");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+                &parts.headers,
+            );
+        }
         Ok(None) => {}
+    // Accepted requests are handed to the shipped start coordinator, whose
+    // prepare operation creates the live session/run state (work-items.js:332-355).
     }
     original::proxy(
         State(original),

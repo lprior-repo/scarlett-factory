@@ -469,9 +469,17 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     if session_path
         && matches!(
             request.uri().path(),
-            "/web/workspace/rendered/list" | "/web/workspace/file"
+            "/web/workspace/rendered/list"
+                | "/web/workspace/file"
+                | "/web/workspace/changes"
+                | "/web/workspace/changes/patches"
+                | "/web/workspace/tree"
+                | "/web/workspace/files"
         )
     {
+        // These routes inspect the authorized session sandbox; the native
+        // server has no sandbox executor (fs.js:275-312, 332-374, 498-547,
+        // 677-746, 968-1090).
         return original::proxy(State(original_state), request).await;
     }
     let root = match resolve_fs_root() {
@@ -568,10 +576,59 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             };
             codebase(&root, &path)
         }
-        "/web/workspace/changes"
-        | "/web/workspace/changes/patches"
-        | "/web/workspace/tree"
-        | "/web/workspace/files" => return original::proxy(State(original_state), request).await,
+        "/web/workspace/changes" => {
+            let Some(workspace) = workspace else {
+                return response_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing required query param: workspacePath",
+                    &request,
+                );
+            };
+            // The shipped route returns this empty projection for non-session
+            // workspaces (fs.js:1185-1199).
+            Ok(json!({"workspacePath":workspace, "available":false, "changes":[]}))
+        }
+        "/web/workspace/changes/patches" => {
+            let Some(workspace) = workspace else {
+                return response_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing required query param: workspacePath",
+                    &request,
+                );
+            };
+            let scope = query_value(&request, "scope").unwrap_or_else(|| "branch".to_owned());
+            if scope != "branch" && scope != "uncommitted" {
+                return response_error(
+                    StatusCode::BAD_REQUEST,
+                    "scope must be branch or uncommitted",
+                    &request,
+                );
+            }
+            // The non-session fallback adds empty patch maps (fs.js:1201-1216).
+            Ok(json!({
+                "workspacePath":workspace,
+                "available":false,
+                "changes":[],
+                "scope":scope,
+                "patches":{},
+                "omittedPatches":{}
+            }))
+        }
+        "/web/workspace/tree" | "/web/workspace/files" => {
+            let Some(_) = workspace else {
+                return response_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing required query param: workspacePath",
+                    &request,
+                );
+            };
+            // Without a resolved session, neither route can inspect a sandbox (fs.js:1219-1249).
+            return response_error(
+                StatusCode::FORBIDDEN,
+                "Session workspace is not available",
+                &request,
+            );
+        }
         _ => return original::proxy(State(original_state), request).await,
     };
     match result {
