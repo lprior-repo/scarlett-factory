@@ -10,10 +10,10 @@ use axum::http::{Method, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
-use sqlx::types::Json;
 
 use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_collection};
+#[path = "factory-mastra-api-schedule-cron.rs"]
+mod schedule_cron;
 use super::{Original, ProjectReads, local_mutation_request, native_json, native_raw_json};
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
@@ -43,9 +43,6 @@ pub(super) async fn handle(
             native_raw_json(StatusCode::OK, PACKAGES, &headers)
         }
         (Method::GET, "/api/background-tasks") => list_tasks(&query, &headers),
-        (Method::GET, "/api/background-tasks/stream") => {
-            super::original::proxy(State(original), request).await
-        }
         (Method::GET, task_path) if task_path.starts_with("/api/background-tasks/") => {
             get_task(&headers)
         }
@@ -884,8 +881,8 @@ async fn schedule_action(
         Err(_) => return database_error(&headers),
     };
     if action == "run" {
-        // schedules-CP8eVRES.js:589-591 delegates firing to Mastra's runtime.
-        // Agent execution can invoke configured model providers; keep it on the shipped runtime.
+        // `Schedules.run` publishes a workflow event before recording the trigger;
+        // that runtime event bus is not part of the native schedule adapter.
         return super::original::proxy(original, request).await;
     }
     if action == "resume" {
@@ -918,8 +915,34 @@ async fn schedule_action(
                 Err(_) => database_error(&headers),
             };
         }
-        // Resuming a cron schedule recomputes its cadence; the installed service owns that evaluator.
-        return super::original::proxy(original, request).await;
+        let now = chrono::Utc::now().timestamp_millis();
+        let (status, next_fire_at) = match schedule_cron::next_fire_at(
+            &row.cron,
+            row.timezone.as_deref(),
+            now,
+        ) {
+            Ok(Some(next)) if row.end_at.is_none_or(|end_at| next <= end_at) => ("active", next),
+            Ok(_) => ("completed", row.next_fire_at),
+            Err(()) => return super::original::proxy(original, request).await,
+        };
+        if sqlx::query(
+            "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(status)
+        .bind(next_fire_at)
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await
+        .is_err()
+        {
+            return database_error(&headers);
+        }
+        return match fetch_schedule(pool, id).await {
+            Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
+            Ok(None) => schedule_not_found(&headers),
+            Err(_) => database_error(&headers),
+        };
     }
     if row.status == "completed" {
         return native_json(
