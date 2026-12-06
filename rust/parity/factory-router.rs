@@ -692,6 +692,10 @@ pub fn router(
         )
         .route("/web/config/models", any(factory_models_route::models))
         .route(
+            "/web/config/session-model",
+            any(factory_model_preferences::handle),
+        )
+        .route(
             "/web/config/custom-providers",
             any(factory_catalog_routes::custom_providers),
         )
