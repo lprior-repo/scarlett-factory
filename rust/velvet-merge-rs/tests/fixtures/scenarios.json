@@ -1,0 +1,25 @@
+{
+  "provenance": "Captured by running the original scripts/velvet-merge.ts (git 84cdf9e) under node 20.20.2 with HOME=<tempdir> against a loopback fixture; requests are method+path in order, stdout first line has the timestamp prefix removed.",
+  "projects": ["25f2524e-439f-4a78-b524-c13801228534", "21db83eb-7ae8-4284-a973-e454bb48c0ef"],
+  "scenarios": {
+    "empty": {
+      "responses": {"25f2524e-439f-4a78-b524-c13801228534": [200, "{\"workItems\":[]}"], "21db83eb-7ae8-4284-a973-e454bb48c0ef": [200, "{\"workItems\":[]}"]},
+      "exit": 0,
+      "requests": ["GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items", "GET /web/factory/projects/21db83eb-7ae8-4284-a973-e454bb48c0ef/work-items"],
+      "first_stdout_line": null
+    },
+    "http_503": {
+      "responses": {"25f2524e-439f-4a78-b524-c13801228534": [503, "{\"error\":\"service unavailable\"}"]},
+      "exit": 1,
+      "requests": ["GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items"],
+      "first_stdout_line": "pass failed: Error: work items of 25f2524e-439f-4a78-b524-c13801228534 -> 503"
+    },
+    "malformed_json": {
+      "responses": {"25f2524e-439f-4a78-b524-c13801228534": [200, "not valid json"]},
+      "exit": 1,
+      "requests": ["GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items"],
+      "first_stdout_line": "pass failed: SyntaxError: Unexpected token 'o', \"not valid json\" is not valid JSON",
+      "known_divergence": "native prints a serde decode message instead of the V8 SyntaxError text"
+    }
+  }
+}
