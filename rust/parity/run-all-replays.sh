@@ -215,8 +215,11 @@ run_case() {
       replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
         "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
       ;;
-    replay-provider-capability-source.sh|replay-whole-schema.sh)
+    replay-provider-capability-source.sh)
       bash "$script"
+      ;;
+    replay-whole-schema.sh)
+      bash "$script" "$LAB"
       ;;
     replay-factory-sandbox-envs.sh)
       mkdir -p "$RUN_ROOT/output/$key"
