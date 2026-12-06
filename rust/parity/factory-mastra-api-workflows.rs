@@ -102,6 +102,13 @@ fn invalid_query(field: &str, message: &str, headers: &HeaderMap) -> Response {
         headers,
     )
 }
+fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
+        headers,
+    )
+}
 
 fn plain_not_found(headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
@@ -414,6 +421,92 @@ fn run_result(run: StoredRun, params: &RunQuery) -> Value {
         });
     Value::Object(result)
 }
+async fn resume_async_conflict(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let status = sqlx::query_scalar::<_, String>(
+        "SELECT COALESCE(snapshot->>'status', '') FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await;
+    match status {
+        Ok(Some(status)) if status == "suspended" => None,
+        Ok(Some(_)) => Some(native_json(
+            StatusCode::CONFLICT,
+            json!({
+                "code":"WORKFLOW_RUN_NOT_SUSPENDED",
+                "error":"This workflow run was not suspended"
+            }),
+            headers,
+        )),
+        Ok(None) => Some(error(
+            StatusCode::NOT_FOUND,
+            "Workflow run not found",
+            headers,
+        )),
+        Err(_) => Some(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error getting workflow run",
+            headers,
+        )),
+    }
+}
+
+async fn restart_async_terminal_result(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let snapshot = sqlx::query_scalar::<_, Value>(
+        "SELECT snapshot FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(workflow_id)
+    .bind(run_id)
+    .fetch_optional(pool)
+    .await;
+    match snapshot {
+        Ok(Some(snapshot)) if snapshot.get("status").and_then(Value::as_str) == Some("success") => {
+            let input = snapshot
+                .get("context")
+                .and_then(|context| context.get("input"))
+                .cloned();
+            let mut result = Map::new();
+            result.insert("runId".to_owned(), json!(run_id));
+            result.insert("status".to_owned(), json!("success"));
+            result.insert(
+                "steps".to_owned(),
+                input
+                    .as_ref()
+                    .map_or(json!({}), |input| json!({"input":input})),
+            );
+            if let Some(input) = input {
+                result.insert("input".to_owned(), input);
+            }
+            if let Some(value) = snapshot.get("result") {
+                result.insert("result".to_owned(), value.clone());
+            }
+            Some(native_json(StatusCode::OK, Value::Object(result), headers))
+        }
+        Ok(Some(_)) => None,
+        Ok(None) => Some(error(
+            StatusCode::NOT_FOUND,
+            "Workflow run not found",
+            headers,
+        )),
+        Err(_) => Some(error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Error getting workflow run",
+            headers,
+        )),
+    }
+}
+
 async fn terminal_stream_error(
     pool: &PgPool,
     workflow_id: &str,
