@@ -59,6 +59,9 @@ run_inner() {
   env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
     SCARLETT_PARITY_DISPOSABLE_DB=yes \
     "$ROOT/replay-factory-work-item-legacy-delete.sh" "$APP" "$BINARY"
+  env DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+    SCARLETT_PARITY_DISPOSABLE_DB=yes \
+    "$ROOT/replay-factory-work-item-create.sh" "$APP" "$RECORDER" "$BINARY"
 }
 
 if [[ ${1:-} == --inner ]]; then
