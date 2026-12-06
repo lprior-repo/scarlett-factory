@@ -319,6 +319,7 @@ pub(super) async fn patch(
                 .map(|(history, _)| history)
                 .or_else(|| normalized.then_some(&board["stage_history"])),
         )
+        .bind(stage_write.as_ref().map(|(_, now)| now.as_str()))
         .fetch_one(&mut *tx)
         .await?
     } else {

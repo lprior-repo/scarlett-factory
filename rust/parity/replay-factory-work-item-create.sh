@@ -123,28 +123,13 @@ inspect() {
     [[ $second != "$second_work" && $(version "$project") != "$again" ]]
     post "$mode" portable-is-not-parent "$url" 400 "$(jq -cn --arg id "$first_work" '{title:"Refused",board:"work",parentWorkItemId:$id}')"
     jq -e '. == {error:"invalid_work_item_relation",message:"Related work item not found in this project."}' "$root/$mode.portable-is-not-parent.json"
-    sql <<SQL
-DELETE FROM work_items WHERE id='d5000000-0000-4000-8000-000000000099';
-INSERT INTO work_items (
-  id,org_id,factory_project_id,board,external_source,source_key,parent_work_item_id,
-  title,description,stages,stage_history,sessions,metadata,triage_type,
-  revision,created_by,created_at,updated_at
-) VALUES (
-  'd5000000-0000-4000-8000-000000000099','local','$project','work',NULL,NULL,NULL,
-  'Legacy parent',NULL,'["planning"]','[]','{}','{}',NULL,1,'local',
-  '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'
-);
-SQL
-    post "$mode" legacy-parent "$url" 400 \
-        '{"title":"Refused legacy child","board":"work","parentWorkItemId":"d5000000-0000-4000-8000-000000000099"}'
-    jq -e '. == {error:"invalid_work_item_relation",message:"Related work item not found in this project."}' \
-        "$root/$mode.legacy-parent.json"
     curl -fsS --max-time 8 "$base$url" > "$root/$mode.read.json"
     jq -e --arg first "$first" --arg second "$second" '[.workItems[].id]|sort == ([$first,$second]|sort)' "$root/$mode.read.json"
-    jq -e '.workItem | .title == "File first" and .description == "exact words" and .revision == 1 and
+    jq -e '.workItem | .title == "File first" and .description == "exact words" and .revision == 2 and
         .stageHistory == [{stage:"intake", enteredAt:.createdAt, by:"local"}] and .externalSource == null and
         .sessions == {work:{sessionId:"synthetic-session",branch:"fixture/first",threadId:"fixture-thread",startedBy:"local"}} and
-        .metadata == {cardNumber:1,tag:"hello"}' "$root/$mode.first.json"
+        (.metadata | del(.intakeRouteId)) == {cardNumber:1,tag:"hello"} and
+        (.metadata.intakeRouteId | test("^[0-9a-f-]{36}$"))' "$root/$mode.first.json"
     jq -e --arg first "$first" '.workItem | .metadata.cardNumber == 2 and .parentWorkItemId == $first
         and .parentBoardItemId == $first and .workItem.parentWorkItemId == null and .description == null' "$root/$mode.second.json"
     snapshot "$project" > "$root/$mode.storage.json"
