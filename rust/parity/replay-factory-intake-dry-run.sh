@@ -77,8 +77,13 @@ jq -cn '
     check("includes-count-for-drafted-id";draft("alpha";[rule("Renamed")+{id:"e3170000-0000-4000-8000-100000000002"}])),
     check("closed-scoped-facts";draft("alpha";[
         matches("Open linked issue";[leaf("pullRequest.closesIssue";"equals";true),leaf("closedIssue.phase";"equals";"landing"),leaf("closedIssue.hasPullRequest";"equals";true)]),
-        matches("Open multi-stage issue";[leaf("pullRequest.closesIssue";"equals";true),{field:"closedIssue.phase",operator:"not_exists"}]),
         matches("Jira facts";[leaf("source.repository";"equals";"OPS"),leaf("item.author";"equals";"casey"),leaf("item.key";"equals";"TEAM-7")])])),
+    check("linear-author";draft("alpha";[matches("Linear author";[leaf("item.author";"equals";"alex")])])),
+    check("linear-state";draft("alpha";[matches("Linear state";[leaf("item.state";"equals";"Todo")])])),
+    check("linear-key";draft("alpha";[matches("Linear key";[leaf("item.key";"equals";"ENG-42")])])),
+    check("linear-repository";draft("alpha";[matches("Linear repository";[leaf("source.repository";"equals";"ENG")])])),
+    check("linear-assignee";draft("alpha";[matches("Linear assignee";[leaf("item.assignees";"contains";"Sam")])])),
+    check("linear-invalid-filter";draft("alpha";[matches("Invalid Linear filter";[leaf("item.assignees";"unknown";"Sam")])])),
     run("refused-phase-is-not-a-match";2;{order:["review","work"],boards:[board("review";[rule("Resting")+{target:{phaseKey:"intake"}}])]}),
     request("invalid-project-before-body";"bad";"{bad"),
     request("foreign-project-before-body";project(8);"{bad"),
@@ -203,4 +208,10 @@ jq -e '.boards[0].rules[1].lost[0].boardKey == "alpha" and .boards[0].lostTo == 
 jq -e '([.items[] | select(.placement.boardKey == "alpha") | .key] | sort)
     == ["closed-open","closed-with-many-stages","closed-with-pr","jira-arrival"]' "$cases/closed-scoped-facts.body" >/dev/null
 jq -e '.evaluator == "route-list" and any(.items[]; .placement.boardKey == "work")' "$proof/forced-route-list/rust/app-cases/http/reversed-order.body" >/dev/null
+for case in linear-author linear-state linear-key linear-repository linear-assignee; do
+    jq -e 'any(.items[]; .key | startswith("linear-")) and
+        any(.items[]; .key == ("linear-" + $case) and .placement.boardKey == "alpha")' \
+        --arg case "$case" "$cases/$case.body" >/dev/null
+done
+jq -e '.error == "invalid_intake_route"' "$cases/linear-invalid-filter.body" >/dev/null
 printf 'PASS candidate cap, tie breaking, filed and closed-issue facts, and draft trace invariants\n'
