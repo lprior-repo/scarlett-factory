@@ -150,6 +150,12 @@ mod factory_intake_test_move;
 mod factory_js_text;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
+#[path = "factory-mastra-api-agent-controller.rs"]
+mod factory_mastra_api_agent_controller;
+#[path = "factory-mastra-api-vector.rs"]
+mod factory_mastra_api_vector;
+#[path = "factory-mastra-api-workflows.rs"]
+mod factory_mastra_api_workflows;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]

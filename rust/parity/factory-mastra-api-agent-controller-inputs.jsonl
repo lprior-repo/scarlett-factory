@@ -1,0 +1,3 @@
+{"name":"controller-list","method":"GET","path":"/api/agent-controller"}
+{"name":"code-controller-modes","method":"GET","path":"/api/agent-controller/code/modes"}
+{"name":"controller-list-foreign-origin","method":"GET","path":"/api/agent-controller","headers":{"Origin":"https://foreign.example"}}

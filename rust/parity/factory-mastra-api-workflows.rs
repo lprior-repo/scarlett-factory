@@ -1,0 +1,450 @@
+//! Native read-only Mastra workflow routes.
+//!
+//! Installed route handlers: `@mastra/deployer/node_modules/@mastra/server/dist/workflows-BgvRRJka.js:141-180,257-389`;
+//! workflow response schemas and query validation: `workflows-DTxiWG6x.js:63-111,185-232`.
+//! The shipped PG adapter stores v1 workflow runs in `mastra_workflow_snapshot`
+//! (`@mastra/core/dist/storage/constants.d.ts:2`; schema in
+//! `@mastra/core/dist/constants-CFWgIaqA.js:3866-3877`).
+
+use axum::{
+    Extension,
+    extract::{Query, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use sqlx::{PgPool, Postgres, QueryBuilder};
+use std::collections::BTreeSet;
+
+use super::{
+    Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
+    original,
+};
+
+const WORKFLOWS: &str = include_str!("factory-mastra-api-workflows.json");
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RunQuery {
+    partial: Option<String>,
+    page: Option<String>,
+    per_page: Option<String>,
+    limit: Option<String>,
+    offset: Option<String>,
+    from_date: Option<String>,
+    to_date: Option<String>,
+    resource_id: Option<String>,
+    status: Option<String>,
+    summary: Option<String>,
+    fields: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredRun {
+    workflow_name: String,
+    run_id: String,
+    resource_id: Option<String>,
+    snapshot: Value,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+fn workflow_map() -> Result<Value, serde_json::Error> {
+    serde_json::from_str(WORKFLOWS)
+}
+
+fn iso_time(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
+    native_json(status, json!({"error": message}), headers)
+}
+
+fn invalid_query(field: &str, message: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid query parameters","issues":[{"field":field,"message":message}]}),
+        headers,
+    )
+}
+
+fn plain_not_found(headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    factory_health::add_cors(headers, response.headers_mut());
+    response
+}
+
+fn partial_workflow(info: &Value) -> Value {
+    let mut partial = Map::new();
+    [
+        "name",
+        "description",
+        "metadata",
+        "stepGraph",
+        "options",
+        "origin",
+    ]
+    .into_iter()
+    .filter_map(|key| info.get(key).map(|value| (key.to_owned(), value.clone())))
+    .for_each(|(key, value)| {
+        partial.insert(key, value);
+    });
+    partial.insert(
+        "stepCount".to_owned(),
+        json!(
+            info.get("steps")
+                .and_then(Value::as_object)
+                .map_or(0, Map::len)
+        ),
+    );
+    partial.insert("steps".to_owned(), json!({}));
+    partial.insert("allSteps".to_owned(), json!({}));
+    Value::Object(partial)
+}
+
+fn parse_uint(value: Option<&str>) -> Result<Option<i64>, &'static str> {
+    value.map_or(Ok(None), |value| {
+        let number = value
+            .parse::<f64>()
+            .map_err(|_| "Invalid input: expected number, received NaN")?;
+        if number < 0.0 {
+            return Err("Too small: expected number to be >=0");
+        }
+        if !number.is_finite() {
+            return Err("Invalid input: expected number, received Infinity");
+        }
+        if number.fract() != 0.0 {
+            return Err("Invalid input: expected int, received float");
+        }
+        Ok(Some(number as i64))
+    })
+}
+
+fn parse_date(value: Option<&str>) -> Result<Option<DateTime<Utc>>, &'static str> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if let Ok(date) = DateTime::parse_from_rfc3339(value) {
+        return Ok(Some(date.with_timezone(&Utc)));
+    }
+    let date = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| "Invalid date")?;
+    let time = date.and_hms_opt(0, 0, 0).ok_or("Invalid date")?;
+    Ok(Some(time.and_utc()))
+}
+
+fn push_filters<'a>(
+    query: &mut QueryBuilder<'a, Postgres>,
+    workflow_id: &'a str,
+    params: &'a RunQuery,
+) -> Result<(), &'static str> {
+    query.push(" WHERE workflow_name = ").push_bind(workflow_id);
+    if let Some(date) = parse_date(params.from_date.as_deref())? {
+        query
+            .push(" AND \"createdAt\" >= ")
+            .push_bind(date.naive_utc());
+    }
+    if let Some(date) = parse_date(params.to_date.as_deref())? {
+        query
+            .push(" AND \"createdAt\" <= ")
+            .push_bind(date.naive_utc());
+    }
+    if let Some(resource_id) = params.resource_id.as_deref() {
+        query.push(" AND \"resourceId\" = ").push_bind(resource_id);
+    }
+    if let Some(status) = params.status.as_deref() {
+        query
+            .push(" AND snapshot ->> 'status' = ")
+            .push_bind(status);
+    }
+    Ok(())
+}
+
+fn filtered_runs<'a>(
+    workflow_id: &'a str,
+    params: &'a RunQuery,
+) -> Result<QueryBuilder<'a, Postgres>, &'static str> {
+    let mut query = QueryBuilder::new(
+        "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot",
+    );
+    push_filters(&mut query, workflow_id, params)?;
+    query.push(" ORDER BY \"createdAt\" DESC");
+    Ok(query)
+}
+
+fn count_runs<'a>(
+    workflow_id: &'a str,
+    params: &'a RunQuery,
+) -> Result<QueryBuilder<'a, Postgres>, &'static str> {
+    let mut query = QueryBuilder::new("SELECT COUNT(*) FROM mastra_workflow_snapshot");
+    push_filters(&mut query, workflow_id, params)?;
+    Ok(query)
+}
+
+async fn list_runs(
+    pool: &PgPool,
+    workflow_id: &str,
+    params: &RunQuery,
+    headers: &HeaderMap,
+) -> Response {
+    let page = match parse_uint(params.page.as_deref()) {
+        Ok(page) => page,
+        Err(message) => return invalid_query("page", message, headers),
+    };
+    let mut per_page = match parse_uint(params.per_page.as_deref()) {
+        Ok(per_page) => per_page,
+        Err(message) => return invalid_query("perPage", message, headers),
+    };
+    if per_page.is_none() {
+        per_page = match parse_uint(params.limit.as_deref()) {
+            Ok(limit) => limit,
+            Err(message) => return invalid_query("limit", message, headers),
+        };
+    }
+    if per_page == Some(0) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "perPage must be a positive integer",
+            headers,
+        );
+    }
+    let offset = if let Some(page) = page {
+        per_page.map(|per_page| page.saturating_mul(per_page))
+    } else {
+        match parse_uint(params.offset.as_deref()) {
+            Ok(offset) => offset,
+            Err(message) => return invalid_query("offset", message, headers),
+        }
+    };
+    if parse_date(params.from_date.as_deref()).is_err() {
+        return invalid_query(
+            "fromDate",
+            "Invalid input: expected date, received Date",
+            headers,
+        );
+    }
+    if parse_date(params.to_date.as_deref()).is_err() {
+        return invalid_query(
+            "toDate",
+            "Invalid input: expected date, received Date",
+            headers,
+        );
+    }
+    let mut query = match filtered_runs(workflow_id, params) {
+        Ok(query) => query,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid date", headers),
+    };
+    if let (Some(limit), Some(offset)) = (per_page, offset) {
+        query
+            .push(" LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset);
+    }
+    let runs = match query.build_query_as::<StoredRun>().fetch_all(pool).await {
+        Ok(runs) => runs,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error getting workflow runs",
+                headers,
+            );
+        }
+    };
+    let paginated = per_page.is_some() && offset.is_some();
+    let total = if paginated {
+        match count_runs(workflow_id, params) {
+            Ok(mut query) => match query.build_query_scalar::<i64>().fetch_one(pool).await {
+                Ok(total) => total,
+                Err(_) => {
+                    return error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Error getting workflow runs",
+                        headers,
+                    );
+                }
+            },
+            Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid date", headers),
+        }
+    } else {
+        runs.len() as i64
+    };
+    let summary = params.summary.as_deref() == Some("true");
+    let body_runs = runs
+        .into_iter()
+        .map(|run| {
+            let snapshot = if summary {
+                json!({
+                    "status": run.snapshot.get("status"),
+                    "timestamp": run.snapshot.get("timestamp")
+                })
+            } else {
+                run.snapshot
+            };
+            json!({
+                "workflowName":run.workflow_name,
+                "runId":run.run_id,
+                "snapshot":snapshot,
+                "resourceId":run.resource_id,
+                "createdAt":iso_time(run.created_at),
+                "updatedAt":iso_time(run.updated_at)
+            })
+        })
+        .collect::<Vec<_>>();
+    native_json(
+        StatusCode::OK,
+        json!({"runs":body_runs,"total":total}),
+        headers,
+    )
+}
+
+fn run_result(run: StoredRun, params: &RunQuery) -> Value {
+    let snapshot = run.snapshot;
+    let fields = params
+        .fields
+        .as_deref()
+        .map(|fields| fields.split(',').map(str::trim).collect::<BTreeSet<_>>());
+    let include = |field: &str| {
+        fields
+            .as_ref()
+            .is_none_or(|fields| fields.is_empty() || fields.contains(field))
+    };
+    let context = snapshot.get("context").and_then(Value::as_object);
+    let steps = context
+        .map(|context| {
+            context
+                .iter()
+                .filter(|(key, _)| *key != "input" && *key != "__state")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Map<String, Value>>()
+        })
+        .unwrap_or_default();
+    let initial_state = snapshot
+        .get("value")
+        .filter(|value| value.as_object().is_some_and(|object| !object.is_empty()));
+    let mut result = Map::new();
+    result.insert("runId".to_owned(), json!(run.run_id));
+    result.insert("workflowName".to_owned(), json!(run.workflow_name));
+    result.insert("resourceId".to_owned(), json!(run.resource_id));
+    result.insert("createdAt".to_owned(), json!(iso_time(run.created_at)));
+    result.insert("updatedAt".to_owned(), json!(iso_time(run.updated_at)));
+    if let Some(status) = snapshot.get("status") {
+        result.insert("status".to_owned(), status.clone());
+    }
+    if let Some(initial_state) = initial_state {
+        result.insert("initialState".to_owned(), initial_state.clone());
+    }
+    ["result", "error"].into_iter().for_each(|field| {
+        if include(field)
+            && let Some(value) = snapshot.get(field)
+        {
+            result.insert(field.to_owned(), value.clone());
+        }
+    });
+    if include("payload")
+        && let Some(input) = context.and_then(|context| context.get("input"))
+    {
+        result.insert("payload".to_owned(), input.clone());
+    }
+    if include("steps") {
+        result.insert("steps".to_owned(), Value::Object(steps));
+    }
+    ["activeStepsPath", "serializedStepGraph"]
+        .into_iter()
+        .for_each(|field| {
+            if include(field)
+                && let Some(value) = snapshot.get(field)
+            {
+                result.insert(field.to_owned(), value.clone());
+            }
+        });
+    Value::Object(result)
+}
+
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Query(params): Query<RunQuery>,
+    request: Request,
+) -> Response {
+    let headers = request.headers();
+    if request.method() != Method::GET {
+        return original::proxy(State(original), request).await;
+    }
+    if !local_auth_host(&request) || !factory_catalog_routes::local_origin(headers) {
+        return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
+    }
+    let workflows = match workflow_map() {
+        Ok(workflows) => workflows,
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error getting workflows",
+                headers,
+            );
+        }
+    };
+    let path = match request.uri().path().strip_prefix("/api/workflows") {
+        Some(path) => path,
+        None => return error(StatusCode::NOT_FOUND, "Not Found", headers),
+    };
+    let segments = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    match segments.as_slice() {
+        [] => {
+            if params.partial.as_deref() == Some("true") {
+                let mut partial = Map::new();
+                if let Some(all) = workflows.as_object() {
+                    all.iter().for_each(|(id, info)| {
+                        partial.insert(id.clone(), partial_workflow(info));
+                    });
+                }
+                native_json(StatusCode::OK, Value::Object(partial), headers)
+            } else {
+                native_json(StatusCode::OK, workflows, headers)
+            }
+        }
+        [workflow_id] => match workflows.get(*workflow_id) {
+            Some(info) => native_json(StatusCode::OK, info.clone(), headers),
+            None => error(StatusCode::NOT_FOUND, "Workflow not found", headers),
+        },
+        [workflow_id, segment] if *segment == "runs" => {
+            if workflows.get(*workflow_id).is_none() {
+                return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
+            }
+            list_runs(&storage.pool, workflow_id, &params, headers).await
+        }
+        [workflow_id, segment, run_id] if *segment == "runs" => {
+            if workflows.get(*workflow_id).is_none() {
+                return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
+            }
+            let row = sqlx::query_as::<_, StoredRun>(
+                "SELECT workflow_name, run_id, \"resourceId\" AS resource_id, snapshot, \"createdAtZ\" AS created_at, \"updatedAtZ\" AS updated_at FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 ORDER BY \"createdAt\" DESC LIMIT 1",
+            )
+            .bind(*workflow_id)
+            .bind(*run_id)
+            .fetch_optional(&storage.pool)
+            .await;
+            match row {
+                Ok(Some(run)) => native_json(StatusCode::OK, run_result(run, &params), headers),
+                Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                Err(_) => error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Error getting workflow run",
+                    headers,
+                ),
+            }
+        }
+        [_, segment, _, tail] if *segment == "runs" && *tail == "execution-result" => {
+            plain_not_found(headers)
+        }
+        _ => plain_not_found(headers),
+    }
+}

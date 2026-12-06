@@ -664,6 +664,11 @@ pub fn router(
     let boards = factory_board_routes::router(original.clone());
     // MethodRouter's per-method fallback adds Allow even to proxied error responses.
     Router::new()
+        .route("/api/workflows", any(factory_mastra_api_workflows::handle))
+        .route(
+            "/api/workflows/{*path}",
+            any(factory_mastra_api_workflows::handle),
+        )
         .route("/health", any(health_or_original))
         .route("/web/fs/list", any(factory_workspace_fs::handle))
         .route("/web/artifacts/list", any(factory_workspace_fs::handle))
@@ -826,6 +831,14 @@ pub fn router(
             any(transcript_or_original),
         )
         .route(
+            "/api/agent-controller",
+            any(factory_mastra_api_agent_controller::handle),
+        )
+        .route(
+            "/api/agent-controller/{*path}",
+            any(factory_mastra_api_agent_controller::handle),
+        )
+        .route(
             "/web/factory/projects/{id}/sessions",
             any(factory_session_reads_project::handle),
         )
@@ -904,6 +917,27 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}/metrics",
             any(metrics_or_original),
+        )
+        .route("/api/vectors", any(factory_mastra_api_vector::vectors))
+        .route(
+            "/api/vector/{vector_name}/create-index",
+            any(factory_mastra_api_vector::no_vector_post),
+        )
+        .route(
+            "/api/vector/{vector_name}/upsert",
+            any(factory_mastra_api_vector::no_vector_post),
+        )
+        .route(
+            "/api/vector/{vector_name}/query",
+            any(factory_mastra_api_vector::no_vector_post),
+        )
+        .route(
+            "/api/vector/{vector_name}/indexes",
+            any(factory_mastra_api_vector::indexes),
+        )
+        .route(
+            "/api/vector/{vector_name}/indexes/{index_name}",
+            any(factory_mastra_api_vector::describe),
         )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),
