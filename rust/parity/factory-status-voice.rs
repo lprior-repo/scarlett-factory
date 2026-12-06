@@ -143,6 +143,9 @@ pub(super) async fn handle(
         {
             return unauthorized(request.headers());
         }
+        if matches!(&original_state, Original::Disabled) {
+            return unauthorized(request.headers());
+        }
         return original::proxy(State(original_state), request).await;
     }
     if method == Method::GET && path == "/web/github/status" {
@@ -154,8 +157,16 @@ pub(super) async fn handle(
                 .headers()
                 .contains_key(axum::http::header::AUTHORIZATION)
             {
+                if matches!(&original_state, Original::Disabled) {
+                    return native_json(
+                        StatusCode::UNAUTHORIZED,
+                        json!({"error":"unauthorized","reason":"auth_required"}),
+                        request.headers(),
+                    );
+                }
                 return original::proxy(State(original_state), request).await;
             }
+
             return native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized","reason":"auth_required"}),
@@ -180,7 +191,11 @@ pub(super) async fn handle(
         {
             return unauthorized(request.headers());
         }
+        if matches!(&original_state, Original::Disabled) {
+            return unauthorized(request.headers());
+        }
     }
+
     original::proxy(State(original_state), request).await
 }
 
