@@ -14,7 +14,7 @@ for env_file in "$lab"/.env*; do
     [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing lab runtime env file.\n' >&2; exit 2; }
 done
 cd "$lab"
-root=$(mktemp -d "$lab/work-item-create-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-$lab}/work-item-create-replay.XXXXXX")
 printf 'Work-item creation replay: %s\n' "$root"
 mkdir "$root/home" "$root/recording"
 export HOME="$root/home" TZ=UTC MASTRA_TELEMETRY_DISABLED=1
