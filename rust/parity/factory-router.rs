@@ -1027,6 +1027,10 @@ pub fn router(
             any(factory_mastra_api_memory::handle),
         )
         .route(
+            "/api/memory/{*path}",
+            any(factory_mastra_api_memory::handle),
+        )
+        .route(
             "/api/agent-controller/{*path}",
             any(factory_mastra_api_agent_controller::handle),
         )

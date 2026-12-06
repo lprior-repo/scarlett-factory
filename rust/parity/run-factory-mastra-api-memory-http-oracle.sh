@@ -63,13 +63,25 @@ run_inner() {
     replay "$ROOT/factory-mastra-api-memory-inputs.jsonl" >"$LAB/$kind.empty.jsonl"
     psql "$database_url" -v ON_ERROR_STOP=1 -f "$ROOT/factory-mastra-api-memory-seed.sql" >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
-    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" >"$LAB/$kind.jsonl"
+    replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
+    jq -cS 'walk(if type == "object" then del(.createdAt,.updatedAt) else . end)' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
+    psql "$database_url" -At -v ON_ERROR_STOP=1 -c "
+      SELECT json_build_object(
+        'threads', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id) FROM mastra_threads), '[]'::json),
+        'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json)
+      )" >"$LAB/$kind.state.json"
+    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
-    printf 'Native Mastra API memory reads diverged from the shipped original\n' >&2
+    printf 'Native Mastra API memory reads or mutations diverged from the shipped original\n' >&2
     return 1
   fi
+  if ! diff -u <(jq -cS . "$LAB/original.state.json") <(jq -cS . "$LAB/native.state.json"); then
+    printf 'Native Mastra API memory database state diverged from the shipped original\n' >&2
+    return 1
+  fi
+  printf 'memory HTTP oracle cases: %s\n' "$(wc -l <"$LAB/original.jsonl")"
   cat "$LAB/original.jsonl"
 }
 

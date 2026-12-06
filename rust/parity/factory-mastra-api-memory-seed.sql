@@ -21,6 +21,15 @@ CREATE TABLE IF NOT EXISTS mastra_messages (
   "createdAtZ" timestamptz DEFAULT NOW(),
   "resourceId" text
 );
+CREATE TABLE IF NOT EXISTS mastra_resources (
+  id text PRIMARY KEY NOT NULL,
+  "workingMemory" text,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  "createdAt" timestamp NOT NULL,
+  "updatedAt" timestamp NOT NULL,
+  "createdAtZ" timestamptz DEFAULT NOW(),
+  "updatedAtZ" timestamptz DEFAULT NOW()
+);
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
 VALUES
   ('memory-thread-a', 'local', 'Alpha thread', '{"rank":1}'::jsonb, '2025-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z', '2025-01-01T01:00:00.000Z', '2025-01-01T01:00:00.000Z'),

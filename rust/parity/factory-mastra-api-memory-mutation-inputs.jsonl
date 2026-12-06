@@ -1,0 +1,7 @@
+{"name":"create-thread","method":"POST","path":"/api/memory/threads","body":"{\"threadId\":\"mutation-thread\",\"resourceId\":\"local\",\"title\":\"Mutation fixture\",\"metadata\":{\"createdBy\":\"oracle\"}}"}
+{"name":"save-message","method":"POST","path":"/api/memory/save-messages","body":"{\"messages\":[{\"id\":\"mutation-message\",\"threadId\":\"mutation-thread\",\"resourceId\":\"local\",\"role\":\"user\",\"content\":{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"mutation\"}]},\"createdAt\":\"2025-02-01T00:00:00.000Z\"}]}"}
+{"name":"update-thread","method":"PATCH","path":"/api/memory/threads/mutation-thread","body":"{\"title\":\"Updated fixture\",\"metadata\":{\"updatedBy\":\"oracle\"}}"}
+{"name":"delete-message","method":"POST","path":"/api/memory/messages/delete","body":"{\"messageIds\":[\"memory-message-a1\"]}"}
+{"name":"transfer-thread","method":"POST","path":"/api/memory/threads/memory-thread-a/transfer","body":"{\"resourceId\":\"transferred-resource\"}"}
+{"name":"delete-thread","method":"DELETE","path":"/api/memory/threads/memory-thread-b"}
+{"name":"delete-created-thread","method":"DELETE","path":"/api/memory/threads/mutation-thread"}
