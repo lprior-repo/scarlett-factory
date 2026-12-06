@@ -63,8 +63,11 @@ run_inner() {
       if [[ $name == datasets-experiments-after-create || $name == experiments-after-create ]]; then
         jq -e '.pagination.total == 1 and .experiments[0].id == "oracle-experiment"' "$LAB/body" >/dev/null || { printf 'Experiment listing failed: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
       fi
-      if [[ $name == experiments-get-created ]]; then
+      if [[ $name == experiments-get-created || $name == datasets-experiments-get-created ]]; then
         jq -e '.id == "oracle-experiment"' "$LAB/body" >/dev/null || { printf 'Experiment retrieval failed: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
+      fi
+      if [[ $name == datasets-experiment-results-empty ]]; then
+        jq -e '.results == [] and .pagination.total == 0' "$LAB/body" >/dev/null || { printf 'Empty experiment results mismatch: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
       fi
 jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|walk(if type == "object" then with_entries(if (.key == "createdAt" or .key == "updatedAt" or .key == "startedAt" or .key == "completedAt") and (.value|type)=="string" then .value="<timestamp>" elif .key == "error" and (.value|type)=="string" then .value |= gsub("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";"<uuid>") elif (.value|type)=="string" and (.value|test("^[0-9a-f]{8}-[0-9a-f-]{27}$")) then .value="<uuid>" else . end) else . end)) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'

@@ -2,7 +2,7 @@
 //! Installed handler references: `@mastra/server/dist/server/handlers/datasets.js:85-124,259-349`;
 //! schema reference: `@mastra/core/dist/constants-CFWgIaqA.js:2774-2930`.
 //! Installed version/history/batch routes: `@mastra/server/dist/server/handlers/datasets.js:979-1125`;
-//! experiment routes: `@mastra/server/dist/server/handlers/datasets.js:468-555,591-705,795-815`;
+//! experiment routes: `@mastra/server/dist/server/handlers/datasets.js:468-555,591-705,795-815,871-909`;
 //! storage implementations: `@mastra/pg/dist/index.js:7388-7419,7514-7575,7846-7877,8078-8174,8540-8559`.
 use super::*;
 use axum::{Extension, extract::State, http::Method, response::Response};
@@ -205,6 +205,7 @@ pub(super) async fn handle(
         && (path == "/api/datasets"
             || path.ends_with("/items")
             || path.ends_with("/versions")
+            || path.ends_with("/results")
             || path == "/api/experiments"
             || path.ends_with("/experiments"))
         && let Some(response) = validate_pagination(&query, request.headers())
@@ -235,6 +236,16 @@ pub(super) async fn handle(
         (Method::GET, [dataset_id, "experiments", experiment_id]) => {
             get_dataset_experiment(&storage.pool, request.headers(), dataset_id, experiment_id)
                 .await
+        }
+        (Method::GET, [dataset_id, "experiments", experiment_id, "results"]) => {
+            list_experiment_results(
+                &storage.pool,
+                request.headers(),
+                &query,
+                dataset_id,
+                experiment_id,
+            )
+            .await
         }
         (Method::POST, [id, "experiments"]) => {
             create_experiment(State(original), &storage.pool, request, id).await
@@ -786,6 +797,79 @@ async fn create_experiment(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error creating experiment"}),
             &headers,
+        ),
+    }
+}
+async fn list_experiment_results(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    query: &str,
+    dataset_id: &str,
+    experiment_id: &str,
+) -> Response {
+    if !matches!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM mastra_experiments WHERE id=$1 AND \"datasetId\"=$2)"
+        )
+        .bind(experiment_id)
+        .bind(dataset_id)
+        .fetch_one(pool)
+        .await,
+        Ok(true)
+    ) {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Experiment not found: {experiment_id}")}),
+            headers,
+        );
+    }
+    let page = query_value(query, "page")
+        .and_then(|value| value.parse::<i64>().ok())
+        .map_or(0, |value| value);
+    let per_page = query_value(query, "perPage")
+        .and_then(|value| value.parse::<i64>().ok())
+        .map_or(10, |value| value);
+    let per_page = per_page.max(1);
+    let offset = page.saturating_mul(per_page);
+    let total = match sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM mastra_experiment_results WHERE \"experimentId\"=$1",
+    )
+    .bind(experiment_id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(total) => total,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error listing experiment results"}),
+                headers,
+            );
+        }
+    };
+    let results = if total == 0 {
+        Ok(json!([]))
+    } else {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT COALESCE(jsonb_agg(((to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt') || jsonb_build_object('attempt',COALESCE(r.attempt,0))) ORDER BY r.\"startedAt\" ASC,r.id ASC),'[]'::jsonb) FROM (SELECT * FROM mastra_experiment_results WHERE \"experimentId\"=$1 ORDER BY \"startedAt\" ASC,id ASC LIMIT $2 OFFSET $3) r",
+        )
+        .bind(experiment_id)
+        .bind(per_page)
+        .bind(offset)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| ())
+    };
+    match results {
+        Ok(results) => native_json(
+            StatusCode::OK,
+            json!({"results":results,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}),
+            headers,
+        ),
+        Err(()) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error listing experiment results"}),
+            headers,
         ),
     }
 }
