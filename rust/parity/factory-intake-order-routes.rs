@@ -71,7 +71,8 @@ pub(super) async fn handle(
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native intake order read error: {error}");
-            original::proxy(State(original), request).await
+            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
+            write_error("intake order read", error, request.headers())
         }
     }
 }
@@ -115,7 +116,8 @@ pub(super) async fn reroute(
         }
         Err(error) => {
             eprintln!("Native intake reroute preview error: {error}");
-            original::proxy(State(original), request).await
+            // intake-routes.js:294-315 rethrows plan/read failures to the server's 500 handler.
+            write_error("reroute preview", error, request.headers())
         }
     }
 }

@@ -40,7 +40,12 @@ pub(super) async fn read(
         Ok(true) => {}
         Err(error) => {
             eprintln!("Native intake project lookup error: {error}");
-            return original::proxy(State(original), request).await;
+            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Internal Server Error"}),
+                headers,
+            );
         }
     }
     let result = if request.uri().path().ends_with("/skipped") {
@@ -90,7 +95,12 @@ pub(super) async fn read(
         }
         Err(error) => {
             eprintln!("Native intake history read error: {error}");
-            original::proxy(State(original), request).await
+            // intake-routes.js:294-315 rethrows storage failures to the server's 500 handler.
+            native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Internal Server Error"}),
+                headers,
+            )
         }
     }
 }
