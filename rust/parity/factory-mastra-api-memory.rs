@@ -605,7 +605,7 @@ async fn update_thread(
     let title = json_string(body, "title");
     let metadata = body.get("metadata");
     let result = sqlx::query_scalar::<_, Value>(
-        r#"UPDATE mastra_threads SET title=COALESCE($2,title), metadata=COALESCE(metadata,'{}'::jsonb) || COALESCE($3,'{}'::jsonb), "updatedAt"=NOW(), "updatedAtZ"=NOW()
+        r#"UPDATE mastra_threads SET title=COALESCE($2,title), metadata=COALESCE($3,metadata), "updatedAt"=NOW(), "updatedAtZ"=NOW()
            WHERE id=$1 RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
     )
     .bind(thread_id)
@@ -863,12 +863,29 @@ async fn update_working_memory(
             headers,
         );
     };
+    let resource_id = match sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(Some(resource_id))) => resource_id,
+        Ok(_) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Thread not found"}),
+                headers,
+            );
+        }
+        Err(_) => return storage_failure(headers),
+    };
     let result = sqlx::query(
         r#"INSERT INTO mastra_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
            VALUES ($1,$2,'{}'::jsonb,NOW(),NOW(),NOW(),NOW())
            ON CONFLICT (id) DO UPDATE SET "workingMemory"=EXCLUDED."workingMemory","updatedAt"=NOW(),"updatedAtZ"=NOW()"#,
     )
-    .bind(thread_id)
+    .bind(resource_id)
     .bind(working_memory)
     .execute(pool)
     .await;

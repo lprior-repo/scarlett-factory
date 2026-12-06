@@ -60,15 +60,27 @@ run_inner() {
     dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     start_app "$kind"
+    if [[ $kind == original ]] && ! curl -fsS http://127.0.0.1:4127/api/agents | jq -e 'has("code-agent")' >/dev/null; then
+      printf 'The fixture agent code-agent is not registered by src/mastra/index.ts\n' >&2
+      return 1
+    fi
     replay "$ROOT/factory-mastra-api-memory-inputs.jsonl" >"$LAB/$kind.empty.jsonl"
     psql "$database_url" -v ON_ERROR_STOP=1 -f "$ROOT/factory-mastra-api-memory-seed.sql" >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
     replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
-    jq -cS 'walk(if type == "object" then del(.createdAt,.updatedAt) else . end)' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
+    if ! jq -e -s 'length == 7 and all(.[]; .status == 200)' "$LAB/$kind.mutations.raw.jsonl" >/dev/null; then
+      printf 'Expected seven successful memory mutation cases (%s)\n' "$kind" >&2
+      return 1
+    fi
+    if [[ $kind == original ]]; then printf 'memory mutation success-path cases: %s\n' "$(jq -s '[.[] | select(.status == 200)] | length' "$LAB/$kind.mutations.raw.jsonl")"; fi
+    # Normalize generated create-thread timestamps and update-thread timestamps; fixture IDs/message times remain exact.
+    jq -cS 'if .name == "create-thread" or .name == "update-thread" then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
+    if [[ $kind == original ]]; then printf 'Normalization: create-thread generated createdAt/updatedAt, and update-thread generated/inherited createdAt/updatedAt are omitted; fixture IDs and save-message createdAt remain exact.\n'; fi
     psql "$database_url" -At -v ON_ERROR_STOP=1 -c "
       SELECT json_build_object(
         'threads', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id) FROM mastra_threads), '[]'::json),
-        'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json)
+        'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json),
+        'resources', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'workingMemory',\"workingMemory\",'metadata',metadata) ORDER BY id) FROM mastra_resources), '[]'::json)
       )" >"$LAB/$kind.state.json"
     cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
     stop_app
