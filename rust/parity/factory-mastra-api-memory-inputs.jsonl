@@ -1,0 +1,17 @@
+{"name":"status-missing-agent-id","method":"GET","path":"/api/memory/status"}
+{"name":"status-unknown-agent","method":"GET","path":"/api/memory/status?agentId=unknown-agent"}
+{"name":"threads-missing-agent-id","method":"GET","path":"/api/memory/threads"}
+{"name":"threads-invalid-pagination","method":"GET","path":"/api/memory/threads?page=invalid&perPage=oops"}
+{"name":"threads-empty-pagination-and-order","method":"GET","path":"/api/memory/threads?page=2&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"threads-empty-sort-order","method":"GET","path":"/api/memory/threads?resourceId=resource-a&page=0&perPage=5&orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=DESC"}
+{"name":"threads-unknown-agent","method":"GET","path":"/api/memory/threads?agentId=unknown-agent&resourceId=resource-a"}
+{"name":"threads-unknown-agent-pagination","method":"GET","path":"/api/memory/threads?agentId=unknown-agent&resourceId=resource-a&page=2&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"thread-no-agent","method":"GET","path":"/api/memory/threads/missing-thread"}
+{"name":"thread-unknown-agent","method":"GET","path":"/api/memory/threads/missing-thread?agentId=unknown-agent"}
+{"name":"messages-no-agent-pagination","method":"GET","path":"/api/memory/threads/missing-thread/messages?page=0&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"messages-unknown-agent","method":"GET","path":"/api/memory/threads/missing-thread/messages?agentId=unknown-agent&page=0&perPage=1&orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"}
+{"name":"working-memory-missing-agent-id","method":"GET","path":"/api/memory/working-memory"}
+{"name":"working-memory-unknown-agent","method":"GET","path":"/api/memory/working-memory?agentId=unknown-agent&resourceId=resource-a"}
+{"name":"thread-working-memory-unknown-agent","method":"GET","path":"/api/memory/threads/missing-thread/working-memory?agentId=unknown-agent&resourceId=resource-a"}
+{"name":"foreign-origin","method":"GET","path":"/api/memory/threads?agentId=unknown-agent","headers":{"Origin":"https://untrusted.invalid"}}
+{"name":"foreign-host","method":"GET","path":"/api/memory/threads?agentId=unknown-agent","headers":{"Host":"example.invalid"}}

@@ -3,24 +3,63 @@
 use std::sync::Arc;
 
 use axum::Extension;
-use axum::body::{HttpBody, to_bytes};
+use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
-use axum::{Router, routing::any};
+use axum::{
+    Router,
+    routing::{any, get},
+};
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::*;
 
-async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
-    match *request.method() {
-        Method::GET => factory_health::get(request.headers()),
-        Method::OPTIONS => factory_health::options(request.headers()),
-        _ => original::proxy(State(original), request).await,
+async fn native_route_registry_guard(
+    State(original): State<Original>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if matches!(original, Original::Disabled)
+        && !factory_route_registry::is_registered(request.method(), request.uri().path())
+    {
+        return if request.method() == Method::OPTIONS {
+            factory_route_registry::preflight(request.headers())
+        } else {
+            factory_route_registry::not_found(request.headers())
+        };
     }
+    next.run(request).await
+}
+
+async fn health_or_original(State(original): State<Original>, request: Request) -> Response {
+    if request.method() == Method::GET {
+        factory_health::get(request.headers())
+    } else {
+        original::proxy(State(original), request).await
+    }
+}
+
+async fn request_gate(mut request: Request, next: Next) -> Response {
+    let is_head = request.method() == Method::HEAD;
+    if let Some(mut response) = native_request_gate(&request) {
+        if is_head {
+            *response.body_mut() = Body::empty();
+        }
+        return response;
+    }
+    if is_head {
+        *request.method_mut() = Method::GET;
+    }
+    let mut response = next.run(request).await;
+    if is_head {
+        *response.body_mut() = Body::empty();
+    }
+    response
 }
 
 async fn projects_or_original(
@@ -731,20 +770,44 @@ pub fn router(
             "/api/workspaces/{workspace_id}/{*rest}",
             any(factory_mastra_api_workspaces::handle),
         )
+        .route(
+            "/api/auth/{*path}",
+            any(factory_mastra_api_auth::unconfigured_auth),
+        )
+        .route(
+            "/api/channels/{platform}/connect",
+            any(factory_mastra_api_auth::channel_action),
+        )
+        .route(
+            "/api/channels/{platform}/{agent_id}/reconcile",
+            any(factory_mastra_api_auth::channel_action),
+        )
+        .route(
+            "/api/channels/{platform}/{agent_id}/disconnect",
+            any(factory_mastra_api_auth::channel_action),
+        )
+        .route("/api/v1/{*path}", any(factory_mastra_api_auth::v1_routes))
+        .route(
+            "/api/background-tasks",
+            any(factory_mastra_api_schedules::handle),
+        )
+        .route(
+            "/api/background-tasks/{*background_task_path}",
+            any(factory_mastra_api_schedules::handle),
+        )
         .route("/health", any(health_or_original))
         .route(
             "/api/observability/{*path}",
             any(factory_mastra_api_observability::handle),
         )
-        .route("/api/logs", any(factory_mastra_api_observability::handle))
+        .route("/api/knowledge", any(factory_mastra_api_knowledge::handle))
         .route(
-            "/api/logs/transports",
-            any(factory_mastra_api_observability::handle),
+            "/api/knowledge/{*path}",
+            any(factory_mastra_api_knowledge::handle),
         )
-        .route(
-            "/api/logs/{run_id}",
-            any(factory_mastra_api_observability::handle),
-        )
+        .route("/api/logs", any(factory_mastra_api_logs::handle))
+        .route("/api/logs/transports", any(factory_mastra_api_logs::handle))
+        .route("/api/logs/{run_id}", any(factory_mastra_api_logs::handle))
         .route("/api/datasets", any(factory_mastra_api_datasets::handle))
         .route(
             "/api/datasets/{dataset_id}",
@@ -757,6 +820,43 @@ pub fn router(
         .route(
             "/api/datasets/{dataset_id}/items/{item_id}",
             any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/items/batch",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/versions",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/items/{item_id}/history",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/items/{item_id}/versions/{version}",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/datasets/{dataset_id}/experiments",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route("/api/experiments", any(factory_mastra_api_datasets::handle))
+        .route(
+            "/api/experiments/review-summary",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/experiments/{experiment_id}",
+            any(factory_mastra_api_datasets::handle),
+        )
+        .route(
+            "/api/stored/agents",
+            any(factory_mastra_api_stored_agents::handle),
+        )
+        .route(
+            "/api/stored/agents/{*path}",
+            any(factory_mastra_api_stored_agents::handle),
         )
         .route("/web/fs/list", any(factory_workspace_fs::handle))
         .route("/web/artifacts/list", any(factory_workspace_fs::handle))
@@ -937,6 +1037,27 @@ pub fn router(
         .route(
             "/api/agent-controller/code/sessions/{session_id}/threads/{thread_id}/messages",
             any(transcript_or_original),
+        )
+        .route("/api/memory/status", get(factory_mastra_api_memory::handle))
+        .route(
+            "/api/memory/threads",
+            get(factory_mastra_api_memory::handle),
+        )
+        .route(
+            "/api/memory/threads/{thread_id}",
+            get(factory_mastra_api_memory::handle),
+        )
+        .route(
+            "/api/memory/threads/{thread_id}/messages",
+            get(factory_mastra_api_memory::handle),
+        )
+        .route(
+            "/api/memory/working-memory",
+            get(factory_mastra_api_memory::handle),
+        )
+        .route(
+            "/api/memory/threads/{thread_id}/working-memory",
+            get(factory_mastra_api_memory::handle),
         )
         .route(
             "/api/agent-controller",
@@ -1151,13 +1272,43 @@ pub fn router(
             "/api/editor/builder/registries/{registry_id}/install",
             any(factory_mastra_api_builder::handle),
         )
+        .route("/api/embedders", any(factory_mastra_api_providers::handle))
+        .route("/api/processors", any(factory_mastra_api_providers::handle))
+        .route(
+            "/api/processors/{processor_id}",
+            any(factory_mastra_api_providers::handle),
+        )
+        .route(
+            "/api/processor-providers",
+            any(factory_mastra_api_providers::handle),
+        )
+        .route(
+            "/api/processor-providers/{*rest}",
+            any(factory_mastra_api_providers::handle),
+        )
+        .route(
+            "/api/tool-providers",
+            any(factory_mastra_api_providers::handle),
+        )
+        .route(
+            "/api/tool-providers/{*rest}",
+            any(factory_mastra_api_providers::handle),
+        )
         .layer(Extension(Arc::new(
             factory_model_preferences::Readiness::default(),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_stored_agents::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))
         .layer(Extension(stage_wake))
         .layer(Extension(projects))
-        .fallback(original::proxy)
+        .layer(middleware::from_fn_with_state(
+            original.clone(),
+            native_route_registry_guard,
+        ))
+        .fallback(factory_route_registry::fallback)
+        .layer(from_fn(request_gate))
         .with_state(original)
 }

@@ -1,2 +1,14 @@
 {"name":"system-api-schema","method":"GET","path":"/api/system/api-schema"}
 {"name":"system-packages","method":"GET","path":"/api/system/packages"}
+{"name":"system-packages-foreign-origin","method":"GET","path":"/api/system/packages","headers":{"Origin":"https://outside.example"}}
+{"name":"background-tasks-empty","method":"GET","path":"/api/background-tasks"}
+{"name":"background-tasks-invalid-query","method":"GET","path":"/api/background-tasks?page=invalid"}
+{"name":"background-task-unknown","method":"GET","path":"/api/background-tasks/unknown-task-id"}
+{"name":"background-task-resume-unknown","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","body":"{\"resumeData\":{\"answer\":\"ok\"}}"}
+{"name":"background-task-resume-missing-data","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","body":"{}"}
+{"name":"background-task-after-resume","method":"GET","path":"/api/background-tasks/unknown-task-id"}
+{"name":"background-tasks-foreign-origin","method":"GET","path":"/api/background-tasks","headers":{"Origin":"https://outside.example"}}
+{"name":"background-task-resume-unknown-json","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","headers":{"Content-Type":"application/json"},"body":"{\"resumeData\":{\"answer\":\"ok\"}}"}
+{"name":"background-task-resume-missing-data-json","method":"POST","path":"/api/background-tasks/unknown-task-id/resume","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"background-tasks-filtered-page","method":"GET","path":"/api/background-tasks?status=running&agentId=agent-x&runId=run-x&threadId=thread-x&resourceId=resource-x&toolName=tool-x&toolCallId=call-x&fromDate=2026-01-01T00%3A00%3A00.000Z&toDate=2027-01-01T00%3A00%3A00.000Z&dateFilterBy=completedAt&orderBy=startedAt&orderDirection=desc&page=1&perPage=2"}
+{"name":"background-tasks-zero-page","method":"GET","path":"/api/background-tasks?perPage=0"}

@@ -1,0 +1,15 @@
+{"name":"embedders","method":"GET","path":"/api/embedders"}
+{"name":"embedders-query","method":"GET","path":"/api/embedders?unexpected=value"}
+{"name":"embedders-foreign-origin","method":"GET","path":"/api/embedders","headers":{"Origin":"https://foreign.example"}}
+{"name":"processors","method":"GET","path":"/api/processors"}
+{"name":"processor-detail-known","method":"GET","path":"/api/processors/agents-md-injector"}
+{"name":"processor-detail-unknown","method":"GET","path":"/api/processors/unknown"}
+{"name":"processors-foreign-origin","method":"GET","path":"/api/processors","headers":{"Origin":"https://foreign.example"}}
+{"name":"processor-providers","method":"GET","path":"/api/processor-providers"}
+{"name":"processor-provider-unknown","method":"GET","path":"/api/processor-providers/unknown"}
+{"name":"tool-providers","method":"GET","path":"/api/tool-providers"}
+{"name":"tool-provider-toolkits","method":"GET","path":"/api/tool-providers/unknown/toolkits"}
+{"name":"tool-provider-tools","method":"GET","path":"/api/tool-providers/unknown/tools"}
+{"name":"tool-provider-schema","method":"GET","path":"/api/tool-providers/unknown/tools/unknown/schema"}
+{"name":"tool-provider-auth-status","method":"GET","path":"/api/tool-providers/unknown/auth-status/unknown"}
+{"name":"tool-provider-usage","method":"GET","path":"/api/tool-providers/unknown/connections/unknown/usage"}

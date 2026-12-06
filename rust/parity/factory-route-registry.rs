@@ -1,0 +1,187 @@
+//! Exact route-registration view captured from Scarlett's shipped Hono app.
+
+use crate::original::{self, Original};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+
+#[derive(Clone, Copy)]
+struct Route {
+    method: &'static str,
+    path: &'static str,
+}
+
+include!("factory-route-registry.generated.rs");
+
+pub(super) fn is_registered(method: &Method, path: &str) -> bool {
+    ROUTES.iter().any(|route| {
+        (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
+            && path_matches(route.path, path)
+    })
+}
+pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
+    if matches!(&original, Original::Disabled)
+        && !is_registered(request.method(), request.uri().path())
+    {
+        return if request.method() == Method::OPTIONS {
+            preflight(request.headers())
+        } else {
+            not_found(request.headers())
+        };
+    }
+    original::proxy(State(original), request).await
+}
+pub(super) fn should_serve_spa_fallback(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    let web_path = path == "/web" || path.starts_with("/web/");
+    let is_api = path == "/api" || path.starts_with("/api/");
+    let is_docs = path.starts_with("/swagger-ui") || path.starts_with("/openapi.json");
+    let is_registered = is_registered(method, path)
+        || (*method == Method::HEAD && is_registered(&Method::GET, path));
+    (*method == Method::GET || *method == Method::HEAD)
+        && !is_api
+        && !is_docs
+        && !(path.contains('.') && !path.ends_with(".html"))
+        && !(web_path && explicitly_accepts_json(request_headers))
+        && !is_registered
+}
+
+pub(super) fn should_serve_vite_html_fallback(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    let is_get_or_head = *method == Method::GET || *method == Method::HEAD;
+    let server_owned = path
+        .strip_prefix('/')
+        .and_then(|relative| relative.split('/').next())
+        .is_some_and(|prefix| matches!(prefix, "api" | "web" | "auth" | "connect" | "health"));
+    let is_registered = is_registered(method, path)
+        || (*method == Method::HEAD && is_registered(&Method::GET, path));
+    is_get_or_head
+        && (path == "/" || explicitly_accepts_html(request_headers))
+        && !server_owned
+        && !path.starts_with("/swagger-ui")
+        && !path.starts_with("/openapi.json")
+        && !is_registered
+}
+
+fn explicitly_accepts_json(request_headers: &HeaderMap) -> bool {
+    request_headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| {
+            accept.split(',').any(|media_range| {
+                let mut parameters = media_range.split(';');
+                let Some(media_type) = parameters.next() else {
+                    return false;
+                };
+                if !media_type.trim().eq_ignore_ascii_case("application/json") {
+                    return false;
+                }
+                let quality = parameters.find(|parameter| {
+                    parameter
+                        .trim()
+                        .get(..2)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("q="))
+                });
+                match quality {
+                    None => true,
+                    Some(parameter) => match parameter
+                        .trim()
+                        .get(2..)
+                        .map(str::trim)
+                        .and_then(|value| value.parse::<f64>().ok())
+                    {
+                        None => true,
+                        Some(value) => value.is_nan() || value > 0.0,
+                    },
+                }
+            })
+        })
+}
+fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
+    request_headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"))
+}
+
+fn path_matches(template: &str, path: &str) -> bool {
+    let mut template_segments = template.trim_end_matches('/').split('/').peekable();
+    let mut path_segments = path.trim_end_matches('/').split('/').peekable();
+    loop {
+        match (template_segments.next(), path_segments.next()) {
+            (None, None) => return true,
+            (Some("*"), _) => return true,
+            (Some(segment), Some(_)) if segment.starts_with(':') => {}
+            (Some(segment), Some(value)) if segment == value => {}
+            (Some(segment), None) if segment.starts_with(':') && segment.ends_with('?') => {}
+            _ => return false,
+        }
+        if template_segments.peek().is_none() && path_segments.peek().is_none() {
+            return true;
+        }
+    }
+}
+pub(super) fn not_found(request_headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    add_default_cors(request_headers, response.headers_mut());
+    response
+        .headers_mut()
+        .remove(axum::http::header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+    response
+}
+
+pub(super) fn preflight(request_headers: &HeaderMap) -> Response {
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    add_default_cors(request_headers, headers);
+    headers.remove(axum::http::header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+    headers.insert(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static("Origin, Access-Control-Request-Headers"),
+    );
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+        axum::http::HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS"),
+    );
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+        axum::http::HeaderValue::from_static(
+            "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        ),
+    );
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_MAX_AGE,
+        axum::http::HeaderValue::from_static("3600"),
+    );
+    response
+}
+
+fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMap) {
+    use axum::http::header;
+
+    if let Some(origin) = request_headers
+        .get(header::ORIGIN)
+        .filter(|value| !value.is_empty())
+    {
+        response_headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+    }
+    response_headers.insert(
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        axum::http::HeaderValue::from_static("true"),
+    );
+    response_headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate"),
+    );
+    response_headers.insert(header::VARY, axum::http::HeaderValue::from_static("Origin"));
+}

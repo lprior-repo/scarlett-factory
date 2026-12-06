@@ -164,11 +164,17 @@ impl UiDist {
         method: &Method,
         uri: &Uri,
         headers: &HeaderMap,
+        allow_vite_html_fallback: bool,
     ) -> Result<Option<Response>, AssetError> {
         if *method != Method::GET && *method != Method::HEAD {
             return Ok(None);
         }
         let raw = uri.path();
+        let accept = headers
+            .get(header::ACCEPT)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        let html_navigation = allow_vite_html_fallback && accept.contains("text/html");
         if is_server_owned(raw) {
             return Ok(None);
         }
@@ -195,21 +201,31 @@ impl UiDist {
             && let Some(file) = self.open_file(relative).await?
         {
             let immutable = nested && first == Some(Component::Normal("assets".as_ref()));
-            return serve_file(file, name, immutable, method).map(Some);
+            let vite_index = relative == "index.html";
+            return serve_file(file, name, immutable, method, vite_index, false).map(Some);
         }
 
-        let accept = headers
-            .get(header::ACCEPT)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("");
-        if raw == "/" || accept.contains("text/html") {
-            let file = self
-                .open_file("index.html")
-                .await?
-                .ok_or(AssetError::IndexMissing)?;
-            return serve_file(file, "index.html", false, method).map(Some);
+        if allow_vite_html_fallback && (raw == "/" || html_navigation) {
+            return self.serve_index(method, true, false).await.map(Some);
         }
         Ok(None)
+    }
+
+    pub async fn serve_fallback_index(&self, method: &Method) -> Result<Response, AssetError> {
+        self.serve_index(method, false, true).await
+    }
+
+    async fn serve_index(
+        &self,
+        method: &Method,
+        vite_index: bool,
+        head_body: bool,
+    ) -> Result<Response, AssetError> {
+        let file = self
+            .open_file("index.html")
+            .await?
+            .ok_or(AssetError::IndexMissing)?;
+        serve_file(file, "index.html", false, method, vite_index, head_body)
     }
 
     async fn open_file(&self, relative: &str) -> Result<Option<OpenedFile>, AssetError> {
@@ -317,8 +333,10 @@ fn serve_file(
     name: &str,
     immutable: bool,
     method: &Method,
+    vite_index: bool,
+    head_body: bool,
 ) -> Result<Response, AssetError> {
-    let body = if *method == Method::HEAD {
+    let body = if *method == Method::HEAD && !head_body {
         Body::empty()
     } else {
         Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened.file)))
@@ -328,13 +346,27 @@ fn serve_file(
     } else {
         REVALIDATE_CACHE
     };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime_for(name))
-        .header(header::CACHE_CONTROL, cache)
-        .header(header::CONTENT_LENGTH, opened.length)
-        .body(body)
-        .map_err(AssetError::Response)
+    let response = Response::builder().status(StatusCode::OK).header(
+        header::CONTENT_TYPE,
+        if name == "index.html" && vite_index {
+            "text/html; charset=utf-8"
+        } else if name == "index.html" {
+            "text/html"
+        } else {
+            mime_for(name)
+        },
+    );
+    let response = if name == "index.html" && !vite_index {
+        response
+    } else {
+        response.header(header::CACHE_CONTROL, cache)
+    };
+    let response = if *method == Method::HEAD && head_body {
+        response
+    } else {
+        response.header(header::CONTENT_LENGTH, opened.length)
+    };
+    response.body(body).map_err(AssetError::Response)
 }
 
 fn bad_request() -> Result<Response, AssetError> {
@@ -399,7 +431,7 @@ mod tests {
         if let Some(accept) = accept {
             headers.insert(header::ACCEPT, accept.parse()?);
         }
-        Ok(dist.serve(&method, &uri, &headers).await?)
+        Ok(dist.serve(&method, &uri, &headers, true).await?)
     }
 
     async fn body_text(response: Response) -> Result<String, Box<dyn Error>> {
@@ -471,6 +503,14 @@ mod tests {
         let navigation = request(&dist, Method::GET, "/projects/1", Some("text/html"))
             .await?
             .ok_or("navigation not handled")?;
+        assert_eq!(
+            navigation.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            navigation.headers()[header::CACHE_CONTROL],
+            REVALIDATE_CACHE
+        );
         assert_eq!(body_text(navigation).await?, "<main>shell</main>");
         assert!(
             request(&dist, Method::GET, "/projects/1", None)
@@ -484,6 +524,21 @@ mod tests {
         );
         Ok(())
     }
+    #[tokio::test]
+    async fn denied_html_fallback_does_not_serve_the_index() -> TestResult {
+        let (_tree, dist) = fixture().await?;
+        let uri: Uri = "/missing.js".parse()?;
+        let headers = HeaderMap::from_iter([(
+            header::ACCEPT,
+            axum::http::HeaderValue::from_static("text/html"),
+        )]);
+        assert!(
+            dist.serve(&Method::GET, &uri, &headers, false)
+                .await?
+                .is_none()
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn root_serves_index_without_accept_header() -> TestResult {
@@ -491,16 +546,35 @@ mod tests {
         let response = request(&dist, Method::GET, "/", None)
             .await?
             .ok_or("root not handled")?;
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], REVALIDATE_CACHE);
         assert_eq!(body_text(response).await?, "<main>shell</main>");
         Ok(())
     }
 
     #[tokio::test]
-    async fn server_owned_paths_pass_through_even_for_html() -> TestResult {
+    async fn generic_fallback_index_keeps_hono_catch_all_headers() -> TestResult {
         let (_tree, dist) = fixture().await?;
+        let response = dist.serve_fallback_index(&Method::GET).await?;
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "text/html");
+        assert!(!response.headers().contains_key(header::CACHE_CONTROL));
+        assert_eq!(body_text(response).await?, "<main>shell</main>");
+        Ok(())
+    }
+    #[tokio::test]
+    async fn server_owned_paths_pass_through_without_vite_permission() -> TestResult {
+        let (_tree, dist) = fixture().await?;
+        let headers = HeaderMap::from_iter([(
+            header::ACCEPT,
+            axum::http::HeaderValue::from_static("text/html"),
+        )]);
         for path in ["/api/x", "/web", "/auth/login", "/connect", "/health"] {
+            let uri: Uri = path.parse()?;
             assert!(
-                request(&dist, Method::GET, path, Some("text/html"))
+                dist.serve(&Method::GET, &uri, &headers, false)
                     .await?
                     .is_none(),
                 "{path} must pass through"

@@ -41,22 +41,24 @@ run_inner() {
   }
   replay() {
     local input="$ROOT/factory-mastra-api-datasets-inputs.jsonl"
-    local dataset_id='' item_id='' line name method path body status
+    local dataset_id='' item_id='' version='' batch_item_id='' line name method path body status
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       name=$(jq -r '.name' <<<"$line")
       method=$(jq -r '.method' <<<"$line")
-      path=$(jq -r '.path' <<<"$line" | sed "s/@datasetId/$dataset_id/g; s/@itemId/$item_id/g")
-      body=$(jq -r '.body // empty' <<<"$line")
+      path=$(jq -r '.path' <<<"$line" | sed "s/@datasetId/$dataset_id/g; s/@itemId/$item_id/g; s/@version/$version/g")
+      body=$(jq -r '.body // empty' <<<"$line" | sed "s/@batchItemId/$batch_item_id/g")
       local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      if (( status >= 400 )); then printf 'oracle case %s: %s %s -> %s (%s)\n' "$name" "$method" "$path" "$status" "$(tr -d '\n' < "$LAB/body")" >&2; fi
       if [[ $name == datasets-create ]]; then dataset_id=$(jq -r '.id' "$LAB/body"); fi
-      if [[ $name == datasets-add-item ]]; then item_id=$(jq -r '.id' "$LAB/body"); fi
-      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson|walk(if type == "object" then with_entries(if .key == "createdAt" or .key == "updatedAt" then .value="<timestamp>" elif (.value|type)=="string" and (.value|test("^[0-9a-f]{8}-[0-9a-f-]{27}$")) then .value="<uuid>" else . end) else . end)) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      if [[ $name == datasets-add-item ]]; then item_id=$(jq -r '.id' "$LAB/body"); version=$(jq -r '.datasetVersion' "$LAB/body"); fi
+      if [[ $name == datasets-batch-add ]]; then batch_item_id=$(jq -r '.items[0].id' "$LAB/body"); fi
+jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|walk(if type == "object" then with_entries(if .key == "createdAt" or .key == "updatedAt" then .value="<timestamp>" elif (.value|type)=="string" and (.value|test("^[0-9a-f]{8}-[0-9a-f-]{27}$")) then .value="<uuid>" else . end) else . end)) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
   for kind in original native; do

@@ -53,21 +53,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             headers,
         );
     }
-    if path == "/api/logs/transports" {
-        return native_json(StatusCode::OK, json!({"transports":[]}), headers);
-    }
-    if (path == "/api/logs" || log_run_path(&path))
-        && !query_has(request.uri().query(), "transportId")
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid query parameters","issues":[{"field":"transportId","message":"Invalid input: expected string, received undefined"}]}),
-            headers,
-        );
-    }
-    if path == "/api/logs" || log_run_path(&path) {
-        return native_json(StatusCode::OK, log_list(request.uri().query()), headers);
-    }
     if is_score_path(&path) {
         return native_json(StatusCode::OK, score_list(request.uri().query()), headers);
     }
@@ -107,11 +92,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         return observability_unavailable(request.uri().query(), headers);
     }
     original::proxy(State(original), request).await
-}
-
-fn log_run_path(path: &str) -> bool {
-    path.strip_prefix("/api/logs/")
-        .is_some_and(|suffix| !suffix.is_empty() && !suffix.contains('/'))
 }
 
 fn is_query_only_path(path: &str) -> bool {
@@ -305,16 +285,6 @@ fn observability_unavailable(query: Option<&str>, headers: &axum::http::HeaderMa
         json!({"error":DOMAIN_UNAVAILABLE}),
         headers,
     )
-}
-
-fn log_list(query: Option<&str>) -> Value {
-    let page = query_value(query, "page")
-        .and_then(|value| value.parse::<u64>().ok())
-        .map_or(1, |value| value);
-    let per_page = query_value(query, "perPage")
-        .and_then(|value| value.parse::<u64>().ok())
-        .map_or(100, |value| value);
-    json!({"hasMore": false, "logs": [], "page": page, "perPage": per_page, "total": 0})
 }
 
 fn query_has(query: Option<&str>, key: &str) -> bool {

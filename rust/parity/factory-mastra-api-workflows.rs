@@ -1,6 +1,6 @@
-//! Native read-only Mastra workflow routes.
+//! Native Mastra workflow catalog and storage-backed run routes.
 //!
-//! Installed route handlers: `@mastra/deployer/node_modules/@mastra/server/dist/workflows-BgvRRJka.js:141-180,257-389`;
+//! Installed route handlers: `@mastra/deployer/node_modules/@mastra/server/dist/workflows-BgvRRJka.js:141-255,257-419`;
 //! workflow response schemas and query validation: `workflows-DTxiWG6x.js:63-111,185-232`.
 //! The shipped PG adapter stores v1 workflow runs in `mastra_workflow_snapshot`
 //! (`@mastra/core/dist/storage/constants.d.ts:2`; schema in
@@ -39,6 +39,7 @@ pub(super) struct RunQuery {
     status: Option<String>,
     summary: Option<String>,
     fields: Option<String>,
+    run_id: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -373,9 +374,6 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     let headers = request.headers();
-    if request.method() != Method::GET {
-        return original::proxy(State(original), request).await;
-    }
     if !local_auth_host(&request) || !factory_catalog_routes::local_origin(headers) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
     }
@@ -397,6 +395,142 @@ pub(super) async fn handle(
         .split('/')
         .filter(|segment| !segment.is_empty())
         .collect::<Vec<_>>();
+    if request.method() == Method::GET && segments.as_slice() == ["run-counts"] {
+        let workflow_ids = workflows
+            .as_object()
+            .into_iter()
+            .flat_map(|all| all.keys())
+            .cloned()
+            .collect::<Vec<_>>();
+        let rows = sqlx::query_as::<_, (String, i64, i64)>(
+            "SELECT workflow_name, COUNT(*) FILTER (WHERE snapshot->>'status' = 'running'), COUNT(*) FILTER (WHERE snapshot->>'status' = 'suspended') FROM mastra_workflow_snapshot WHERE workflow_name = ANY($1) GROUP BY workflow_name",
+        )
+        .bind(&workflow_ids)
+        .fetch_all(&storage.pool)
+        .await;
+        let rows = match rows {
+            Ok(rows) => rows,
+            Err(_) => {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Error getting workflow run counts",
+                    headers,
+                );
+            }
+        };
+        let run_counts = rows
+            .into_iter()
+            .map(|(id, running, suspended)| (id, json!({"running":running,"suspended":suspended})))
+            .collect::<Map<_, _>>();
+        let body = workflow_ids
+            .into_iter()
+            .map(|id| {
+                let counts = run_counts
+                    .get(&id)
+                    .cloned()
+                    .map_or(json!({"running":0,"suspended":0}), |counts| counts);
+                (id, counts)
+            })
+            .collect::<Map<_, _>>();
+        return native_json(StatusCode::OK, Value::Object(body), headers);
+    }
+    if request.method() != Method::GET {
+        if let Some(workflow_id) = segments.first() {
+            if workflows.get(*workflow_id).is_none() {
+                return error(StatusCode::NOT_FOUND, "Workflow not found", headers);
+            }
+            let run_requirement = match segments.get(1).copied() {
+                Some("stream" | "stream-legacy") => Some("runId required to stream workflow"),
+                Some("resume-stream" | "resume-async" | "resume-no-wait" | "resume") => {
+                    Some("runId required to resume workflow")
+                }
+                Some("start") => Some("runId required to start run"),
+                Some("observe" | "observe-stream-legacy") => {
+                    Some("runId required to observe workflow stream")
+                }
+                Some("restart" | "restart-async") => Some("runId required to restart workflow"),
+                Some("time-travel" | "time-travel-async" | "time-travel-stream") => {
+                    Some("runId required to time travel workflow")
+                }
+                _ => None,
+            };
+            if run_requirement.is_some() {
+                let run_id = match params.run_id.as_deref() {
+                    Some(run_id) => run_id,
+                    None => {
+                        return invalid_query(
+                            "runId",
+                            "Invalid input: expected string, received undefined",
+                            headers,
+                        );
+                    }
+                };
+                let exists = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
+                )
+                .bind(*workflow_id)
+                .bind(run_id)
+                .fetch_one(&storage.pool)
+                .await;
+                match exists {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return error(StatusCode::NOT_FOUND, "Workflow run not found", headers);
+                    }
+                    Err(_) => {
+                        return error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Error getting workflow run",
+                            headers,
+                        );
+                    }
+                }
+            }
+            if request.method() == Method::DELETE
+                && let [_, "runs", run_id] = segments.as_slice()
+            {
+                let deleted = sqlx::query_scalar::<_, String>(
+                        "DELETE FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 RETURNING run_id",
+                    )
+                    .bind(*workflow_id)
+                    .bind(*run_id)
+                    .fetch_optional(&storage.pool)
+                    .await;
+                return match deleted {
+                    Ok(Some(_)) => native_json(
+                        StatusCode::OK,
+                        json!({"message":"Workflow run deleted"}),
+                        headers,
+                    ),
+                    Ok(None) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(_) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Error deleting workflow run",
+                        headers,
+                    ),
+                };
+            }
+            if let [_, "runs", run_id, "cancel"] = segments.as_slice() {
+                let exists = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
+                )
+                .bind(*workflow_id)
+                .bind(*run_id)
+                .fetch_one(&storage.pool)
+                .await;
+                return match exists {
+                    Ok(true) => original::proxy(State(original), request).await,
+                    Ok(false) => error(StatusCode::NOT_FOUND, "Workflow run not found", headers),
+                    Err(_) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Error getting workflow run",
+                        headers,
+                    ),
+                };
+            }
+        }
+        return original::proxy(State(original), request).await;
+    }
     match segments.as_slice() {
         [] => {
             if params.partial.as_deref() == Some("true") {

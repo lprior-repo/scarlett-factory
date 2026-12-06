@@ -1,0 +1,797 @@
+//! Stored-agent CRUD/version routes backed by the shipped PG domain tables.
+//! Schema/API: `@mastra/pg/dist/storage/domains/agents/index.d.ts:5-50`.
+
+use axum::{
+    body::to_bytes,
+    extract::{Extension, Request, State},
+    http::{Method, StatusCode},
+    response::Response,
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row};
+
+use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+
+const BODY_LIMIT: usize = 1_048_576;
+const CONFIG: [&str; 21] = [
+    "name",
+    "description",
+    "instructions",
+    "model",
+    "modelList",
+    "tools",
+    "defaultOptions",
+    "workflows",
+    "agents",
+    "integrationTools",
+    "toolProviders",
+    "mcpClients",
+    "inputProcessors",
+    "outputProcessors",
+    "memory",
+    "scorers",
+    "skills",
+    "workspace",
+    "browser",
+    "durable",
+    "requestContextSchema",
+];
+const VERSION_CONFIG: [&str; 22] = [
+    "name",
+    "description",
+    "instructions",
+    "model",
+    "modelList",
+    "tools",
+    "defaultOptions",
+    "workflows",
+    "agents",
+    "integrationTools",
+    "toolProviders",
+    "inputProcessors",
+    "outputProcessors",
+    "memory",
+    "scorers",
+    "requestContextSchema",
+    "mcpClients",
+    "skills",
+    "workspace",
+    "browser",
+    "durable",
+    "skillsFormat",
+];
+const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS mastra_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS mastra_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
+#[derive(Default)]
+pub(super) struct Readiness(tokio::sync::OnceCell<()>);
+
+async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
+    readiness
+        .0
+        .get_or_try_init(|| async {
+            sqlx::query(CREATE_AGENTS).execute(pool).await?;
+            sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
+            Ok(())
+        })
+        .await
+        .map(|_| ())
+}
+
+fn response(
+    status: StatusCode,
+    message: impl Into<String>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    native_json(status, json!({"error": message.into()}), headers)
+}
+fn invalid_body(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": "Invalid request body",
+            "issues": [{
+                "field": "root",
+                "message": "Invalid input: expected object, received undefined"
+            }]
+        }),
+        headers,
+    )
+}
+fn malformed_json(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":"body","message":"Expected property name or '}' in JSON at position 1 (line 1 column 2)"}]}),
+        headers,
+    )
+}
+#[derive(Debug)]
+enum BodyError {
+    Read,
+    Json,
+}
+
+async fn read_body(request: Request) -> Result<Value, BodyError> {
+    let bytes = to_bytes(request.into_body(), BODY_LIMIT)
+        .await
+        .map_err(|_| BodyError::Read)?;
+    serde_json::from_slice(&bytes).map_err(|_| BodyError::Json)
+}
+
+fn merged(parent: &mut Value, version: &Value) {
+    if let (Some(record), Some(config)) = (parent.as_object_mut(), version.as_object()) {
+        VERSION_CONFIG
+            .iter()
+            .filter_map(|field| {
+                config
+                    .get(*field)
+                    .filter(|value| {
+                        !value.is_null() || *field == "description" || *field == "skillsFormat"
+                    })
+                    .map(|value| ((*field).to_owned(), value.clone()))
+            })
+            .for_each(|(field, value)| {
+                record.insert(field, value);
+            });
+        if let Some(version_id) = version.get("id").cloned() {
+            record.insert("resolvedVersionId".to_owned(), version_id);
+        }
+        record.remove("favoriteCount");
+        record.remove("createdAtZ");
+        record.remove("updatedAtZ");
+        if record.get("metadata").is_some_and(Value::is_null) {
+            record.remove("metadata");
+        }
+    }
+}
+
+async fn get_resolved(pool: &PgPool, id: &str, status: &str) -> Result<Option<Value>, sqlx::Error> {
+    let row = sqlx::query("SELECT to_jsonb(a) AS parent, to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id = CASE WHEN $2 = 'draft' THEN (SELECT id FROM mastra_agent_versions WHERE \"agentId\"=a.id ORDER BY \"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END WHERE a.id=$1")
+        .bind(id).bind(status).fetch_optional(pool).await?;
+    Ok(row.map(|row| {
+        let mut parent: Value = row.get("parent");
+        let version: Value = row.get("version");
+        if !version.is_null() {
+            merged(&mut parent, &version);
+        }
+        parent
+    }))
+}
+
+async fn make_version(
+    pool: &PgPool,
+    id: &str,
+    config: &Value,
+    message: Option<&str>,
+    changed: Value,
+) -> Result<Value, sqlx::Error> {
+    let config_exprs = VERSION_CONFIG
+        .iter()
+        .map(|field| match *field {
+            "name" | "instructions" => format!("COALESCE($2::jsonb ->> '{field}', '')"),
+            "description" | "skillsFormat" => format!("$2::jsonb ->> '{field}'"),
+            "model" => format!("COALESCE($2::jsonb -> '{field}', '{{}}'::jsonb)"),
+            _ => format!("$2::jsonb -> '{field}'"),
+        })
+        .collect::<Vec<_>>();
+    let mut columns = vec![
+        "id".to_owned(),
+        "\"agentId\"".to_owned(),
+        "\"versionNumber\"".to_owned(),
+    ];
+    columns.extend(VERSION_CONFIG.iter().map(|field| format!("\"{field}\"")));
+    columns.extend([
+        "\"changedFields\"".to_owned(),
+        "\"changeMessage\"".to_owned(),
+        "\"createdAt\"".to_owned(),
+    ]);
+    let mut values = vec![
+        "gen_random_uuid()::text".to_owned(), "$1".to_owned(),
+        "COALESCE((SELECT MAX(\"versionNumber\")+1 FROM mastra_agent_versions WHERE \"agentId\"=$1),1)::int".to_owned(),
+    ];
+    values.extend(config_exprs);
+    values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned()]);
+    let sql = format!(
+        "INSERT INTO mastra_agent_versions ({}) VALUES ({}) RETURNING to_jsonb(mastra_agent_versions.*)",
+        columns.join(","),
+        values.join(",")
+    );
+    sqlx::query(&sql)
+        .bind(id)
+        .bind(config)
+        .bind(changed)
+        .bind(message)
+        .fetch_one(pool)
+        .await
+        .map(|row| parsed_version(row.get(0)))
+}
+
+async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error> {
+    sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.\"agentId\"=$1 ORDER BY v.\"versionNumber\" DESC")
+        .bind(id).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
+}
+fn parsed_version(mut version: Value) -> Value {
+    if let Some(record) = version.as_object_mut() {
+        record.remove("createdAtZ");
+        let optional_nulls = VERSION_CONFIG
+            .iter()
+            .filter(|field| **field != "description" && **field != "skillsFormat")
+            .filter(|field| record.get(**field).is_some_and(Value::is_null))
+            .copied()
+            .collect::<Vec<_>>();
+        for field in optional_nulls {
+            record.remove(field);
+        }
+    }
+    version
+}
+
+async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
+    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" WHERE a.status='published' ORDER BY a.\"createdAt\" DESC")
+        .fetch_all(pool).await { Ok(rows) => rows, Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) };
+    let agents = rows
+        .into_iter()
+        .map(|row| {
+            let mut parent: Value = row.get("parent");
+            let version: Value = row.get("version");
+            if !version.is_null() {
+                merged(&mut parent, &version);
+            }
+            parent
+        })
+        .collect::<Vec<_>>();
+    let total = agents.len();
+    native_json(
+        StatusCode::OK,
+        json!({"agents":agents,"total":total,"page":0,"perPage":100,"hasMore":false}),
+        headers,
+    )
+}
+
+async fn create(pool: &PgPool, request: Request, headers: &axum::http::HeaderMap) -> Response {
+    let body = match read_body(request).await {
+        Ok(body) => body,
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let Some(name) = body.get("name").and_then(Value::as_str) else {
+        return invalid_body(headers);
+    };
+    let id = body.get("id").and_then(Value::as_str).map_or_else(
+        || {
+            name.to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-")
+        },
+        str::to_owned,
+    );
+    if id.is_empty() {
+        return response(
+            StatusCode::BAD_REQUEST,
+            "Could not derive agent ID from name. Please provide an explicit id.",
+            headers,
+        );
+    }
+    let metadata = body.get("metadata").cloned();
+    let visibility = body
+        .get("visibility")
+        .and_then(Value::as_str)
+        .unwrap_or("private");
+    match sqlx::query("INSERT INTO mastra_agents (id,status,\"authorId\",visibility,metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,$4,now(),now()) ON CONFLICT (id) DO NOTHING")
+        .bind(&id).bind(body.get("authorId").and_then(Value::as_str).or(Some("local"))).bind(visibility).bind(metadata).execute(pool).await {
+        Ok(result) if result.rows_affected() == 1 => (),
+        Ok(_) => return response(StatusCode::CONFLICT,format!("Agent with id {id} already exists"),headers),
+        Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers),
+    }
+    let changed = CONFIG.iter().map(|field| json!(field)).collect::<Vec<_>>();
+    if make_version(
+        pool,
+        &id,
+        &body,
+        Some("Initial version"),
+        Value::Array(changed),
+    )
+    .await
+    .is_err()
+    {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    if body.get("autoPublish").and_then(Value::as_bool) != Some(false)
+        && sqlx::query("UPDATE mastra_agents SET status='published',\"activeVersionId\"=(SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1),\"updatedAt\"=now() WHERE id=$1")
+            .bind(&id).execute(pool).await.is_err()
+    {
+        return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers);
+    }
+    let status = if body.get("autoPublish").and_then(Value::as_bool) == Some(false) {
+        "draft"
+    } else {
+        "published"
+    };
+    match get_resolved(pool, &id, status).await {
+        Ok(Some(agent)) => native_json(StatusCode::OK, agent, headers),
+        _ => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
+}
+
+async fn update(
+    pool: &PgPool,
+    id: &str,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let body = match read_body(request).await {
+        Ok(body) => body,
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let mut existing = match get_resolved(pool, id, "draft").await {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Stored agent with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let mut config = existing.clone();
+    if let (Some(current), Some(patch)) = (config.as_object_mut(), body.as_object()) {
+        patch
+            .iter()
+            .filter(|(field, _)| CONFIG.contains(&field.as_str()))
+            .for_each(|(field, value)| {
+                current.insert(field.clone(), value.clone());
+            });
+    }
+    let old = existing
+        .get("metadata")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let patch = body
+        .get("metadata")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let merged = old
+        .into_iter()
+        .chain(patch)
+        .collect::<serde_json::Map<_, _>>();
+    if let Some(record) = existing.as_object_mut() {
+        record.insert("metadata".to_owned(), Value::Object(merged.clone()));
+    }
+    if sqlx::query("UPDATE mastra_agents SET metadata=$2,\"updatedAt\"=now() WHERE id=$1")
+        .bind(id)
+        .bind(Value::Object(merged))
+        .execute(pool)
+        .await
+        .is_err()
+    {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    let fields = CONFIG
+        .iter()
+        .filter(|field| existing.get(**field) != body.get(**field))
+        .map(|field| json!(field))
+        .collect::<Vec<_>>();
+    if fields.is_empty() {
+        return native_json(StatusCode::OK, existing, headers);
+    }
+    if make_version(
+        pool,
+        id,
+        &config,
+        body.get("changeMessage").and_then(Value::as_str),
+        Value::Array(fields),
+    )
+    .await
+    .is_err()
+    {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    if body.get("autoPublish").and_then(Value::as_bool)==Some(true) && sqlx::query("UPDATE mastra_agents SET status='published',\"activeVersionId\"=(SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1),\"updatedAt\"=now() WHERE id=$1").bind(id).execute(pool).await.is_err(){return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
+    match get_resolved(pool, id, "draft").await {
+        Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
+        _ => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
+}
+
+async fn agent_delete(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let deleted = sqlx::query("DELETE FROM mastra_agents WHERE id=$1 RETURNING id")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await;
+    match deleted {
+        Ok(Some(_)) => (),
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Stored agent with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    }
+    if sqlx::query("DELETE FROM mastra_agent_versions WHERE \"agentId\"=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+    {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    if tx.commit().await.is_err() {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"success":true,"message":format!("Agent {id} deleted successfully")}),
+        headers,
+    )
+}
+
+async fn versions(
+    pool: &PgPool,
+    id: &str,
+    tail: &[&str],
+    method: Method,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    if tail.is_empty() {
+        if method == Method::GET {
+            let versions = match get_versions(pool, id).await {
+                Ok(values) => values,
+                Err(_) => {
+                    return response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        headers,
+                    );
+                }
+            };
+            let total = versions.len();
+            return native_json(
+                StatusCode::OK,
+                json!({"versions":versions,"total":total,"page":0,"perPage":20,"hasMore":false}),
+                headers,
+            );
+        }
+        if method == Method::POST {
+            let body = match read_body(request).await {
+                Ok(body) => body,
+                Err(BodyError::Json) => return malformed_json(headers),
+                Err(BodyError::Read) => return invalid_body(headers),
+            };
+            let config = match get_resolved(pool, id, "draft").await {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return response(
+                        StatusCode::NOT_FOUND,
+                        format!("Agent with id {id} not found"),
+                        headers,
+                    );
+                }
+                Err(_) => {
+                    return response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        headers,
+                    );
+                }
+            };
+            return match make_version(
+                pool,
+                id,
+                &config,
+                body.get("changeMessage").and_then(Value::as_str),
+                json!([]),
+            )
+            .await
+            {
+                Ok(value) => native_json(StatusCode::OK, value, headers),
+                Err(_) => response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                ),
+            };
+        }
+    }
+    if tail.len() == 2 && tail[1] == "compare" && method == Method::GET {
+        let query = request.uri().query().map_or("", |value| value);
+        let from = query
+            .split('&')
+            .find_map(|entry| entry.strip_prefix("from="));
+        let to = query.split('&').find_map(|entry| entry.strip_prefix("to="));
+        let (Some(from), Some(to)) = (from, to) else {
+            return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+        };
+        let versions = match get_versions(pool, id).await {
+            Ok(values) => values,
+            Err(_) => {
+                return response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
+        };
+        let from_version = versions
+            .iter()
+            .find(|version| version.get("id").and_then(Value::as_str) == Some(from));
+        let to_version = versions
+            .iter()
+            .find(|version| version.get("id").and_then(Value::as_str) == Some(to));
+        let (Some(from_version), Some(to_version)) = (from_version, to_version) else {
+            return response(StatusCode::NOT_FOUND, "Version not found", headers);
+        };
+        let diffs = CONFIG
+            .iter()
+            .filter_map(|field| {
+                let left = from_version.get(*field);
+                let right = to_version.get(*field);
+                (left != right).then(|| json!({"field":field,"from":left,"to":right}))
+            })
+            .collect::<Vec<_>>();
+        return native_json(
+            StatusCode::OK,
+            json!({"diffs":diffs,"fromVersion":from_version,"toVersion":to_version}),
+            headers,
+        );
+    }
+    let Some(version_selector) = tail.get(1).copied() else {
+        return response(StatusCode::NOT_FOUND, "Not Found", headers);
+    };
+    let version_id = if version_selector == "@latest" {
+        match sqlx::query_scalar::<_, String>("SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1")
+            .bind(id).fetch_optional(pool).await {
+            Ok(Some(version_id)) => version_id,
+            Ok(None) => return response(StatusCode::NOT_FOUND, "Version not found", headers),
+            Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        }
+    } else {
+        version_selector.to_owned()
+    };
+    let version=match sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1 AND v.\"agentId\"=$2").bind(&version_id).bind(id).fetch_optional(pool).await {Ok(Some(row))=>parsed_version(row.get::<Value,_>("version")),Ok(None)=>return response(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found for agent {id}"),headers),Err(_)=>return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)};
+    if tail.len() == 2 && method == Method::GET {
+        return native_json(StatusCode::OK, version, headers);
+    }
+    if tail.len() == 3 && tail[2] == "activate" && method == Method::POST {
+        return match sqlx::query("UPDATE mastra_agents SET \"activeVersionId\"=$2,status='published',\"updatedAt\"=now() WHERE id=$1").bind(id).bind(&version_id).execute(pool).await {
+            Ok(_) => native_json(StatusCode::OK,json!({"success":true,"message":format!("Version {} is now active",version.get("versionNumber").and_then(Value::as_i64).map_or(0, |value| value)),"activeVersionId":version_id}),headers),
+            Err(_) => response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers),
+        };
+    }
+    if tail.len() == 3 && tail[2] == "restore" && method == Method::POST {
+        let number = version
+            .get("versionNumber")
+            .and_then(Value::as_i64)
+            .map_or(0, |value| value);
+        return match make_version(
+            pool,
+            id,
+            &version,
+            Some(&format!("Restored from version {number}")),
+            json!([]),
+        )
+        .await
+        {
+            Ok(value) => native_json(StatusCode::OK, value, headers),
+            Err(_) => response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            ),
+        };
+    }
+    if tail.len() == 2 && method == Method::DELETE {
+        let active =
+            sqlx::query("SELECT 1 FROM mastra_agents WHERE id=$1 AND \"activeVersionId\"=$2")
+                .bind(id)
+                .bind(&version_id)
+                .fetch_optional(pool)
+                .await;
+        match active {
+            Ok(Some(_)) => {
+                return response(
+                    StatusCode::BAD_REQUEST,
+                    "Cannot delete the active version. Activate a different version first.",
+                    headers,
+                );
+            }
+            Err(_) => {
+                return response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
+            Ok(None) => (),
+        }
+        return match sqlx::query("DELETE FROM mastra_agent_versions WHERE id=$1")
+            .bind(&version_id)
+            .execute(pool)
+            .await
+        {
+            Ok(_) => native_json(
+                StatusCode::OK,
+                json!({"success":true,"message":format!("Version {} deleted successfully",version.get("versionNumber").and_then(Value::as_i64).map_or(0, |value| value))}),
+                headers,
+            ),
+            Err(_) => response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            ),
+        };
+    }
+    response(StatusCode::NOT_FOUND, "Not Found", headers)
+}
+
+pub(super) async fn handle(
+    State(original_state): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
+    request: Request,
+) -> Response {
+    if !request.uri().path().starts_with("/api/stored/agents") {
+        return original::proxy(State(original_state), request).await;
+    }
+    let headers = request.headers().clone();
+    if request.method() == Method::OPTIONS {
+        return super::factory_health::options(&headers);
+    }
+    if !local_mutation_request(&request) {
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            &headers,
+        );
+    }
+    let path = request.uri().path().to_owned();
+    if ensure_tables(&storage.pool, &readiness).await.is_err() {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            &headers,
+        );
+    }
+    let method = request.method().clone();
+    if path == "/api/stored/agents" {
+        return match method {
+            Method::GET => collection(&storage.pool, &headers).await,
+            Method::POST => create(&storage.pool, request, &headers).await,
+            _ => response(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method Not Allowed",
+                &headers,
+            ),
+        };
+    }
+    let Some(tail) = path.strip_prefix("/api/stored/agents/") else {
+        return response(StatusCode::NOT_FOUND, "Not Found", &headers);
+    };
+    let segments = tail.split('/').collect::<Vec<_>>();
+    if segments.first() == Some(&"preview-instructions")
+        || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
+    {
+        return original::proxy(State(original_state), request).await;
+    }
+    let Some(id) = segments.first().filter(|value| !value.is_empty()).copied() else {
+        return response(StatusCode::NOT_FOUND, "Not Found", &headers);
+    };
+    if segments.len() == 1 {
+        let status = request
+            .uri()
+            .query()
+            .and_then(|query| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("status="))
+            })
+            .map_or("published", |value| value);
+        return match method {
+            Method::GET => match get_resolved(&storage.pool, id, status).await {
+                Ok(Some(value)) => native_json(StatusCode::OK, value, &headers),
+                Ok(None) => response(
+                    StatusCode::NOT_FOUND,
+                    format!("Stored agent with id {id} not found"),
+                    &headers,
+                ),
+                Err(_) => response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    &headers,
+                ),
+            },
+            Method::PATCH => update(&storage.pool, id, request, &headers).await,
+            Method::DELETE => agent_delete(&storage.pool, id, &headers).await,
+            _ => response(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method Not Allowed",
+                &headers,
+            ),
+        };
+    }
+    if segments.get(1) == Some(&"versions") {
+        let exists = sqlx::query("SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)")
+            .bind(id)
+            .fetch_one(&storage.pool)
+            .await;
+        match exists {
+            Ok(row) if !row.get::<bool, _>(0) => {
+                return response(
+                    StatusCode::NOT_FOUND,
+                    format!("Agent with id {id} not found"),
+                    &headers,
+                );
+            }
+            Err(_) => {
+                return response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    &headers,
+                );
+            }
+            _ => (),
+        }
+    }
+    let version_tail = if segments.len() == 2 {
+        &segments[2..]
+    } else {
+        &segments[1..]
+    };
+    versions(&storage.pool, id, version_tail, method, request, &headers).await
+}
