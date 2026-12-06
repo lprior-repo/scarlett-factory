@@ -68,6 +68,67 @@ async fn project_or_original(
         }
     }
 }
+async fn source_control_connections_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(project_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_source_control_reads::connections(
+        &storage.pool,
+        "local",
+        &project_id,
+        storage.integrations,
+    )
+    .await
+    {
+        Ok(Some(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        ),
+        Err(error) => {
+            eprintln!("Native source-control connection read failed: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
+async fn source_control_settings_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::GET || !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(repository_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_source_control_reads::settings(&storage.pool, "local", &repository_id).await {
+        Ok(Some(body)) if body.get("error").is_some() => {
+            native_json(StatusCode::CONFLICT, body, request.headers())
+        }
+        Ok(Some(body)) => native_json(StatusCode::OK, body, request.headers()),
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "project_repository_not_found" }),
+            request.headers(),
+        ),
+        Err(error) => {
+            eprintln!("Native source-control settings read failed: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
 
 async fn patch_project(pool: &PgPool, id: &str, request: Request) -> Response {
     use factory_project_patch::ProjectPatch;
@@ -744,6 +805,10 @@ pub fn router(
             any(project_or_original).delete(factory_project_delete::handle),
         )
         .route(
+            "/web/factory/projects/{id}/source-control-connections",
+            any(original::proxy).get(source_control_connections_or_original),
+        )
+        .route(
             "/web/factory/projects/{id}/feed-events",
             any(factory_feed_events::handle),
         )
@@ -923,6 +988,10 @@ pub fn router(
         .route(
             "/web/factory/projects/{id}/metrics",
             any(metrics_or_original),
+        )
+        .route(
+            "/web/source-control/projects/{id}/settings",
+            any(original::proxy).get(source_control_settings_or_original),
         )
         .fallback(factory_web_not_found::handle)
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))

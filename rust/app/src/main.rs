@@ -11,6 +11,9 @@ mod units;
 #[path = "units/mod.rs"]
 mod wired;
 
+#[path = "../../parity/factory-fresh-schema.rs"]
+mod fresh_schema;
+
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -156,7 +159,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect_lazy(LAB_DATABASE)?;
+        .connect(LAB_DATABASE)
+        .await?;
+    let mut connection = pool.acquire().await?;
+    let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("native startup schema check failed: {error}");
+            return Err(error.into());
+        }
+    };
+    eprintln!("public schema startup: {schema_outcome:?}");
+    drop(connection);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?
         .tap_io(|connection| {

@@ -2,7 +2,7 @@ use std::error::Error;
 
 use sqlx::{Connection, PgConnection};
 
-use super::{FRESH_SCHEMA_STATEMENT_COUNT, apply, sources};
+use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
 
 #[test]
 fn statement_count_and_tables_match_the_pinned_manifest() {
@@ -51,7 +51,14 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         "database must have an empty public schema"
     );
 
-    apply(&mut connection).await?;
+    assert_eq!(
+        ensure_public_schema(&mut connection).await?,
+        StartupSchemaOutcome::Created
+    );
+    assert_eq!(
+        ensure_public_schema(&mut connection).await?,
+        StartupSchemaOutcome::AlreadyPresent
+    );
 
     let actual: Vec<String> = sqlx::query_scalar(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",

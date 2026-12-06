@@ -78,9 +78,6 @@ mod factory_features;
 mod factory_feed_events;
 #[path = "factory-filter-options.rs"]
 mod factory_filter_options;
-#[cfg(test)]
-#[path = "factory-fresh-schema.rs"]
-mod factory_fresh_schema;
 #[path = "factory-gitlab-project-identity-store.rs"]
 mod factory_gitlab_identity_store;
 #[path = "factory-http-snapshot.rs"]
@@ -205,6 +202,8 @@ mod factory_skill_write_routes;
 mod factory_skill_write_validation;
 #[path = "factory-skill-yaml.rs"]
 mod factory_skill_yaml;
+#[path = "factory-source-control-reads.rs"]
+mod factory_source_control_reads;
 #[path = "factory-stage-message.rs"]
 mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
