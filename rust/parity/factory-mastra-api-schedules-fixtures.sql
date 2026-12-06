@@ -5,7 +5,7 @@ INSERT INTO "mastra_schedules" (
 ) VALUES (
   'schedule-fixture',
   '{"type":"workflow","workflowId":"missing-workflow","inputData":{"fixture":true}}'::jsonb,
-  '0 0 * * *', 'UTC', 'active', 4102444800000,
+  '0 0 1 JAN *', 'UTC', 'paused', 4102444800000,
   1700000000000, 'run-fixture', 1700000000000, 1700000000000,
   '{"source":"oracle"}'::jsonb,
   NULL, NULL, NULL, NULL

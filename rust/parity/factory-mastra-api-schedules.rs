@@ -10,6 +10,8 @@ use axum::http::{Method, StatusCode, header};
 use axum::response::Response;
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+use sqlx::types::Json;
 
 use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 #[path = "factory-mastra-api-schedule-cron.rs"]
