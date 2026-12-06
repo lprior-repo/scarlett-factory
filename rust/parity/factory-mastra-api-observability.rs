@@ -81,7 +81,11 @@ pub(super) async fn handle(State(_original): State<Original>, request: Request) 
         );
     }
     if is_observability_path(&path) {
-        return observability_unavailable(request.uri().query(), headers);
+        let query = request.uri().query();
+        if let Some(validation_error) = validate_pagination_and_filters(query, headers) {
+            return validation_error;
+        }
+        return observability_unavailable(query, headers);
     }
     not_found()
 }
@@ -300,4 +304,83 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .find_map(|(name, value)| (name == key).then_some(value))
+}
+
+fn validate_pagination_and_filters(
+    query: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Option<Response> {
+    let mut issues = Vec::new();
+
+    // Validate page parameter (must be integer >= 0)
+    if let Some(page_str) = query_value(query, "page") {
+        match page_str.parse::<i64>() {
+            Ok(page) if page < 0 => {
+                issues.push(
+                    json!({"field": "page", "message": "Too small: expected number to be >=0"}),
+                );
+            }
+            Ok(_) => {}
+            Err(_) => {
+                issues.push(json!({"field": "page", "message": "Invalid input: expected number, received NaN"}));
+            }
+        }
+    }
+
+    // Validate perPage parameter (must be integer >= 1 and <= 100)
+    if let Some(per_page_str) = query_value(query, "perPage") {
+        match per_page_str.parse::<i64>() {
+            Ok(per_page) if per_page < 1 => {
+                issues.push(
+                    json!({"field": "perPage", "message": "Too small: expected number to be >=1"}),
+                );
+            }
+            Ok(per_page) if per_page > 100 => {
+                issues.push(
+                    json!({"field": "perPage", "message": "Too big: expected number to be <=100"}),
+                );
+            }
+            Ok(_) => {}
+            Err(_) => {
+                issues.push(json!({"field": "perPage", "message": "Invalid input: expected number, received NaN"}));
+            }
+        }
+    }
+
+    // Validate entityType parameter (must be one of the enum values)
+    if let Some(entity_type) = query_value(query, "entityType") {
+        let valid_types = [
+            "agent",
+            "scorer",
+            "rag_ingestion",
+            "trajectory",
+            "input_processor",
+            "input_step_processor",
+            "output_processor",
+            "output_step_processor",
+            "tool_result_processor",
+            "workflow_step",
+            "tool",
+            "mcp_server",
+            "workflow_run",
+            "memory",
+            "classifier",
+        ];
+        if !valid_types.contains(&entity_type) {
+            issues.push(json!({
+                "field": "entityType",
+                "message": "Invalid option: expected one of \"agent\"|\"scorer\"|\"rag_ingestion\"|\"trajectory\"|\"input_processor\"|\"input_step_processor\"|\"output_processor\"|\"output_step_processor\"|\"tool_result_processor\"|\"workflow_step\"|\"tool\"|\"mcp_server\"|\"workflow_run\"|\"memory\"|\"classifier\""
+            }));
+        }
+    }
+
+    if issues.is_empty() {
+        None
+    } else {
+        Some(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid query parameters", "issues": issues}),
+            headers,
+        ))
+    }
 }
