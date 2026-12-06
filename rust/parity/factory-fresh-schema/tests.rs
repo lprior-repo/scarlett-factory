@@ -1,12 +1,31 @@
 use std::error::Error;
 
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
+use std::str::FromStr;
 
 use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
 use crate::units::factory_pg_collection::{
     CollectionSchema, Column, ColumnType, ensure_collection,
 };
 
+/// Creates an empty throwaway database for one test so opted-in DB tests never share state
+/// or depend on execution order. Returns the admin connection and the scratch options.
+async fn scratch_database(
+    database_url: &str,
+    tag: &str,
+) -> Result<(PgConnection, PgConnectOptions, String), Box<dyn Error>> {
+    let mut admin = PgConnection::connect(database_url).await?;
+    let name = format!("scarlett_{tag}_{}", std::process::id());
+    sqlx::query(&format!("DROP DATABASE IF EXISTS {name}"))
+        .execute(&mut admin)
+        .await?;
+    sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&mut admin)
+        .await?;
+    let options = PgConnectOptions::from_str(database_url)?.database(&name);
+    Ok((admin, options, name))
+}
 #[test]
 fn statement_count_and_tables_match_the_pinned_manifest() {
     let statements = sources::statements();
@@ -43,7 +62,8 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         return Ok(());
     }
 
-    let mut connection = PgConnection::connect(&database_url).await?;
+    let (mut admin, options, scratch) = scratch_database(&database_url, "empty").await?;
+    let mut connection = PgConnection::connect_with(&options).await?;
     let existing_tables: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')",
     )
@@ -75,6 +95,10 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         .map(str::to_owned)
         .collect();
     assert_eq!(actual, expected);
+    connection.close().await?;
+    sqlx::query(&format!("DROP DATABASE {scratch}"))
+        .execute(&mut admin)
+        .await?;
     Ok(())
 }
 
@@ -94,7 +118,8 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         return Ok(());
     }
 
-    let mut connection = PgConnection::connect(&database_url).await?;
+    let (mut admin, options, scratch) = scratch_database(&database_url, "partial").await?;
+    let mut connection = PgConnection::connect_with(&options).await?;
 
     // Pre-seed one table using the actual DDL, then insert a row
     // factory_boards is created by whole-schema-boards.sql
@@ -169,6 +194,10 @@ async fn applies_schema_to_a_partial_existing_schema() -> Result<(), Box<dyn Err
         StartupSchemaOutcome::AlreadyPresent { altered: 0 }
     );
 
+    connection.close().await?;
+    sqlx::query(&format!("DROP DATABASE {scratch}"))
+        .execute(&mut admin)
+        .await?;
     Ok(())
 }
 
@@ -293,7 +322,13 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         eprintln!("ignored: DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes are required");
         return Ok(());
     };
-    let mut connection = PgConnection::connect(&database_url).await?;
+    let (mut admin, options, scratch) = scratch_database(&database_url, "noop").await?;
+    let mut connection = PgConnection::connect_with(&options).await?;
+    let existing: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM pg_tables WHERE schemaname = 'public'")
+            .fetch_one(&mut connection)
+            .await?;
+    assert_eq!(existing, 0, "scratch database must start empty");
     ensure_public_schema(&mut connection).await?;
     let snapshot = "SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '') FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2";
     let indexes = "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexdef";
@@ -303,7 +338,7 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         .fetch_all(&mut connection)
         .await?;
 
-    let pool = sqlx::PgPool::connect(&database_url).await?;
+    let pool = sqlx::PgPool::connect_with(options).await?;
     super::reconcile_mastra_tables(&pool).await?;
 
     let after: Vec<(String, String, String, String, String)> =
@@ -321,5 +356,10 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         before_indexes, after_indexes,
         "indexes changed by reconcile"
     );
+    pool.close().await;
+    connection.close().await?;
+    sqlx::query(&format!("DROP DATABASE {scratch}"))
+        .execute(&mut admin)
+        .await?;
     Ok(())
 }
