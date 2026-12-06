@@ -316,6 +316,9 @@ fn auth_mode(path: &str) -> Option<AuthMode> {
         | "/web/config/default-model"
         | "/web/config/model-packs"
         | "/web/config/custom-providers"
+        // Integration status routes answer their own auth (`auth_required` when configured);
+        // see factory-status-voice.rs.
+        | "/web/github/status"
         | "/web/linear/status"
         | "/web/jira/status"
         | "/web/channel-accounts"
