@@ -1,0 +1,11 @@
+{"name":"api-missing-auth-loopback","method":"GET","path":"/api/vectors"}
+{"name":"api-invalid-auth-loopback","method":"GET","path":"/api/vectors","headers":{"Authorization":"Bearer invalid"}}
+{"name":"api-foreign-origin-unknown","method":"GET","path":"/api/not-registered","headers":{"Origin":"https://foreign.example"}}
+{"name":"api-foreign-origin-route-auth","method":"GET","path":"/api/vectors","headers":{"Origin":"https://foreign.example"}}
+{"name":"api-preflight","method":"OPTIONS","path":"/api/vectors","headers":{"Origin":"https://foreign.example","Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization,content-type"}}
+{"name":"head-vectors","method":"HEAD","path":"/api/vectors"}
+{"name":"vector-method-miss","method":"PATCH","path":"/api/vectors"}
+{"name":"scores-method-miss","method":"PATCH","path":"/api/scores/scorers"}
+{"name":"logs-method-miss","method":"PATCH","path":"/api/logs"}
+{"name":"providers-method-miss","method":"PATCH","path":"/api/tool-providers"}
+{"name":"api-unknown-route","method":"GET","path":"/api/no-such-route"}

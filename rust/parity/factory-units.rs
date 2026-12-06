@@ -171,6 +171,8 @@ mod factory_mastra_api_background_tasks;
 mod factory_mastra_api_builder;
 #[path = "factory-mastra-api-datasets.rs"]
 mod factory_mastra_api_datasets;
+#[path = "factory-mastra-api-gate.rs"]
+mod factory_mastra_api_gate;
 #[path = "factory-mastra-api-knowledge.rs"]
 mod factory_mastra_api_knowledge;
 #[path = "factory-mastra-api-logs.rs"]
