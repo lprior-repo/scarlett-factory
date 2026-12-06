@@ -34,8 +34,8 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if !local_mutation_request(&request)
-        || !matches!(original, Original::Disabled)
+    // The outer request gate reproduces host/origin gating before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
+    if !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
     {
         return original::proxy(State(original), request).await;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::{Path, Request, State, rejection::PathRejection};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -17,7 +17,7 @@ use super::factory_feed_events::Feed;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_patch_input::{FIELDS, parse};
 use super::factory_work_item_patch_store::{Outcome, patch};
-use super::{ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -29,9 +29,8 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::PATCH
-        || !local_mutation_request(&request)
-        || !matches!(original, Original::Disabled)
+    // The outer gate reproduces host/origin and method misses before dispatch (factory-router.rs:37-50; factory-request-gate.rs:271-297).
+    if !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").is_ok_and(|mode| mode == "dry-run")
     {
         return original::proxy(State(original), request).await;
