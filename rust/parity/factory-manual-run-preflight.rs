@@ -86,8 +86,8 @@ pub(super) async fn handle(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    // Native execution is disabled for work-item split dry runs; otherwise the
-    // accepted run must use the live coordinator (work-items.js:332-355).
+    // Native preflight requires enabled features; dry-run and disabled-feature
+    // modes remain on the shipped route (work-items.js:332-355).
     if !storage.native_features
         || !matches!(original, Original::Disabled)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
