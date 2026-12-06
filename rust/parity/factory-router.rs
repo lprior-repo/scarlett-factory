@@ -79,7 +79,11 @@ async fn project_or_original(
 ) -> Response {
     if request.method() == Method::PATCH && local_mutation_request(&request) {
         let Ok(Path(id)) = path else {
-            return original::proxy(State(original), request).await;
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Project not found" }),
+                request.headers(),
+            );
         };
         return patch_project(&storage.pool, &id, request).await;
     }
@@ -87,7 +91,11 @@ async fn project_or_original(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_projects::get(&storage.pool, "local", &id).await {
         Ok(Some(body)) => native_json(StatusCode::OK, body, request.headers()),
@@ -266,7 +274,11 @@ async fn environment_or_original(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     if patch {
         return factory_environment_patch_route::handle(original, storage, &id, request).await;
@@ -301,7 +313,11 @@ async fn local_build_unavailable_or_original(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(BuildProjectPath { id })) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_build_history::read(&storage.pool, "local", &id).await {
         Ok(read) => native_json(StatusCode::NOT_FOUND, read.body(), request.headers()),
@@ -323,7 +339,14 @@ async fn audit_or_original(
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let (Ok(Path(id)), Some(query)) = (path, query_pairs(&request)) else {
+    let Ok(Path(id)) = path else {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
+    };
+    let Some(query) = query_pairs(&request) else {
         return original::proxy(State(original), request).await;
     };
     let pairs = query
@@ -544,7 +567,11 @@ async fn thresholds_or_original(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_queue_health::get(&storage.pool, "local", &id).await {
         Ok(Some(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
@@ -659,7 +686,11 @@ async fn metrics_or_original(
         return original::proxy(State(original), request).await;
     }
     let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        );
     };
     match factory_metrics_route::get(&storage.pool, "local", &id, request.uri().query()).await {
         Ok(Overview::Native(body)) => native_json(StatusCode::OK, body, request.headers()),

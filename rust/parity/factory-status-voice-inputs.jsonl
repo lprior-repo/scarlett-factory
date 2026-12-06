@@ -11,6 +11,14 @@
 {"name":"versions-loopback-origin-authenticated","method":"GET","path":"/web/config/versions","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"http://localhost:3000","Authorization":"Bearer local-only"}}
 {"name":"github-status-loopback-origin-authenticated","method":"GET","path":"/web/github/status","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"http://localhost:3000","Authorization":"Bearer local-only"}}
 {"name":"voice-settings-loopback-origin-authenticated","method":"GET","path":"/web/voice/settings","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"http://localhost:3000","Authorization":"Bearer local-only"}}
+{"name":"project-invalid-utf8-path","method":"GET","path":"/web/factory/projects/%FF","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"project-patch-invalid-utf8-path","method":"PATCH","path":"/web/factory/projects/%FF","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only","Content-Type":"application/json"},"body":"{\"name\":\"unused\"}"}
+{"name":"environment-invalid-utf8-project-path","method":"GET","path":"/web/factory/projects/%FF/environment","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"build-history-invalid-utf8-project-path","method":"GET","path":"/web/factory/projects/%FF/environment/builds","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"audit-invalid-utf8-project-path","method":"GET","path":"/web/factory/projects/%FF/audit?limit=20","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"thresholds-invalid-utf8-project-path","method":"GET","path":"/web/factory/projects/%FF/health/thresholds","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"metrics-invalid-utf8-project-path","method":"GET","path":"/web/factory/projects/%FF/metrics","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Authorization":"Bearer local-only"}}
+{"name":"health-post-method-not-found","method":"POST","path":"/health","headers":{"Host":"127.0.0.1:4111","Accept":"application/json"}}
 {"name":"features-get-external-origin","method":"GET","path":"/web/config/features","headers":{"Host":"127.0.0.1:4111","Accept":"application/json","Origin":"https://example.test"}}
 {"name":"features-head-external-origin","method":"HEAD","path":"/web/config/features","headers":{"Host":"127.0.0.1:4111","Origin":"https://example.test"}}
 {"name":"features-options-preflight","method":"OPTIONS","path":"/web/config/features","headers":{"Host":"127.0.0.1:4111","Origin":"https://example.test","Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization"}}
