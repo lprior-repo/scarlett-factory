@@ -55,12 +55,26 @@ run_inner() {
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         {name:$name,status:$status,body:(if $body == "" then null else ($body|try fromjson catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
+  seed_snapshot() {
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 <<'SQL'
+TRUNCATE mastra_workflow_snapshot;
+INSERT INTO mastra_workflow_snapshot
+  (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+VALUES
+  ('merge-template', 'oracle-seeded-run', NULL,
+   '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
+   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z'),
+  ('workflow-builder', 'oracle-seeded-run', NULL,
+   '{"status":"success","timestamp":"2025-01-02T03:04:05.678Z","value":{},"context":{"input":{"seed":"oracle"}},"result":{"output":"done"},"activeStepsPath":[],"serializedStepGraph":[]}'::jsonb,
+   '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z', '2025-01-02T03:04:05.678Z');
+SQL
   }
   # The shipped app creates Mastra's storage schema on start; native reads the same database.
   dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   for kind in original native; do
     start_app "$kind"
+    seed_snapshot
     replay >"$LAB/$kind.jsonl"
     stop_app
   done

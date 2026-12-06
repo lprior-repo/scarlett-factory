@@ -52,3 +52,6 @@
 {"name":"agent-builder-empty-action-segment","method":"GET","path":"/api/agent-builder//runs"}
 {"name":"agent-builder-encoded-dot-action","method":"GET","path":"/api/agent-builder/%2e%2e/runs"}
 {"name":"agent-builder-workflow-builder-unknown-run","method":"GET","path":"/api/agent-builder/workflow-builder/runs/no-such-run"}
+{"name":"agent-builder-known-run","method":"GET","path":"/api/agent-builder/merge-template/runs/oracle-seeded-run"}
+{"name":"agent-builder-known-run-fields","method":"GET","path":"/api/agent-builder/merge-template/runs/oracle-seeded-run?fields=result,payload,steps"}
+{"name":"agent-builder-workflow-builder-known-run","method":"GET","path":"/api/agent-builder/workflow-builder/runs/oracle-seeded-run"}
