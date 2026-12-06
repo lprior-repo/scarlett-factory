@@ -180,6 +180,8 @@ mod factory_sandbox_env_store;
 mod factory_session_cards;
 #[path = "factory-session-model-policy.rs"]
 mod factory_session_model_policy;
+#[path = "factory-session-mutations.rs"]
+mod factory_session_mutations;
 #[path = "factory-session-reads.rs"]
 mod factory_session_reads;
 #[path = "factory-session-repository.rs"]

@@ -936,6 +936,18 @@ pub fn router(
             any(factory_session_title::handle),
         )
         .route(
+            "/web/user-sessions/{session_id}",
+            any(factory_session_mutations::delete),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/owner",
+            any(factory_session_mutations::owner),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/visibility",
+            any(factory_session_mutations::visibility),
+        )
+        .route(
             "/web/factory/projects/{id}/intake-routes",
             any(intake_rules_or_original),
         )
