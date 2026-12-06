@@ -42,3 +42,24 @@
 {"name":"workspace-skills-sh-popular-offset-nan","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/popular?offset=NaN"}
 {"name":"workspace-skills-sh-search-limit-infinity","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/search?q=agent&limit=Infinity"}
 {"name":"workspace-skills-sh-popular-offset-infinity","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/popular?offset=Infinity"}
+{"name":"workspace-filesystem-read-double-traversal","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=..%2F..%2Fetc%2Fpasswd"}
+{"name":"workspace-filesystem-read-underscore-traversal","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=%2e%2e%2F%2e%2e%2Fetc%2Fpasswd"}
+{"name":"workspace-filesystem-read-backslash-traversal","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=..%5C..%5Cetc%5Cpasswd"}
+{"name":"workspace-filesystem-read-dot-slash","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=./README.md"}
+{"name":"workspace-filesystem-read-trailing-slash","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=subdir/"}
+{"name":"workspace-filesystem-list-dot-slash","method":"GET","path":"/api/workspaces/unknown-workspace/fs/list?path=./"}
+{"name":"workspace-very-long-path","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path="}
+{"name":"workspace-very-long-id","method":"GET","path":"/api/workspaces/a"}
+{"name":"workspace-filesystem-read-multi-slash","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=//etc//passwd"}
+{"name":"workspace-filesystem-read-unicode","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=%E4%B8%AD%E6%96%87.txt"}
+{"name":"workspace-filesystem-read-space","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=my%20file.txt"}
+{"name":"workspace-filesystem-read-query-in-path","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=file.txt?debug=1"}
+{"name":"workspace-filesystem-read-tab","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=file%09name.txt"}
+{"name":"workspace-filesystem-list-multi-slash","method":"GET","path":"/api/workspaces/unknown-workspace/fs/list?path=//var//log"}
+{"name":"workspace-filesystem-write-multi-slash","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"//tmp//test.txt\",\"content\":\"x\"}"}
+{"name":"workspace-filesystem-write-unicode","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"\\u4e2d\\u6587.txt\",\"content\":\"x\"}"}
+{"name":"workspace-filesystem-write-space","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"my file.txt\",\"content\":\"x\"}"}
+{"name":"workspace-filesystem-write-query-in-path","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"file.txt?debug=1\",\"content\":\"x\"}"}
+{"name":"workspace-filesystem-write-empty-content","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"test.txt\",\"content\":\"\"}"}
+{"name":"workspace-filesystem-mkdir-multi-slash","method":"POST","path":"/api/workspaces/unknown-workspace/fs/mkdir","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"//tmp//test\"}"}
+{"name":"workspace-filesystem-read-null-byte","method":"GET","path":"/api/workspaces/unknown-workspace/fs/read?path=file%00.txt"}

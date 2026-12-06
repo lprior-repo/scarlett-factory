@@ -476,9 +476,5 @@ fn query_bytes(request: &Request) -> Option<&[u8]> {
 type QueryPairs<'a> = Vec<(Cow<'a, str>, Cow<'a, str>)>;
 
 fn query_pairs(request: &Request) -> Option<QueryPairs<'_>> {
-    form_urlencoded::parse(query_bytes(request)?)
-        .map(|(key, value)| {
-            (!key.contains('\u{fffd}') && !value.contains('\u{fffd}')).then_some((key, value))
-        })
-        .collect()
+    Some(form_urlencoded::parse(query_bytes(request)?).collect())
 }

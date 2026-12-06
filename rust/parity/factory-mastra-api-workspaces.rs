@@ -17,7 +17,8 @@ use super::{Original, native_json, original};
 const BODY_LIMIT: usize = 4_718_592;
 
 fn query(request: &Request, name: &str) -> Option<String> {
-    super::query_pairs(request)?
+    let pairs = super::query_pairs(request)?;
+    pairs
         .into_iter()
         .find_map(|(key, value)| (key == name).then(|| value.into_owned()))
 }
