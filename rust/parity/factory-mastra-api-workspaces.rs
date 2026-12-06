@@ -37,8 +37,47 @@ fn missing_query_issue(name: &str) -> Value {
     json!({"field": name, "message": "Invalid input: expected string, received undefined"})
 }
 
-fn number_query_issue(name: &str) -> Value {
-    json!({"field": name, "message": "Invalid input: expected number, received NaN"})
+fn number_query_issue(name: &str, value: &str) -> Value {
+    let received = match query_number_value(value) {
+        Some(number) if number.is_infinite() && number.is_sign_negative() => "-Infinity",
+        Some(number) if number.is_infinite() => "Infinity",
+        _ => "NaN",
+    };
+    json!({"field": name, "message": format!("Invalid input: expected number, received {received}")})
+}
+
+fn query_number_value(value: &str) -> Option<f64> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Some(0.0);
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0b", 2),
+        ("0B", 2),
+        ("0o", 8),
+        ("0O", 8),
+    ] {
+        if let Some(digits) = value.strip_prefix(prefix) {
+            if digits.is_empty() {
+                return None;
+            }
+            let mut number = 0.0_f64;
+            for digit in digits.chars() {
+                number = number * f64::from(radix) + f64::from(digit.to_digit(radix)?);
+                if !number.is_finite() {
+                    return Some(number);
+                }
+            }
+            return Some(number);
+        }
+    }
+    value.parse::<f64>().ok()
+}
+
+fn valid_query_number(value: &str) -> bool {
+    query_number_value(value).is_some_and(f64::is_finite)
 }
 fn invalid_body(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Response {
     native_json(
@@ -307,31 +346,30 @@ async fn skills_sh_mutation(request: Request, rest: &str) -> Response {
 }
 
 async fn skills_sh_search(original_state: Original, request: Request) -> Response {
-    let Some(query_value) = query(&request, "q") else {
+    let Some(_) = query(&request, "q") else {
         return invalid_query(vec![missing_query_issue("q")], &request);
     };
-    if query_value.is_empty() {
-        // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:49-71).
-        return original::proxy(State(original_state), request).await;
+    if let Some(limit) = query(&request, "limit")
+        && !valid_query_number(&limit)
+    {
+        return invalid_query(vec![number_query_issue("limit", &limit)], &request);
     }
-    if query(&request, "limit").is_some_and(|limit| limit.parse::<f64>().is_err()) {
-        return invalid_query(vec![number_query_issue("limit")], &request);
-    }
-    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:49-71).
-    original::proxy(State(original_state), request).await
+    proxy_skills_sh_upstream(original_state, request).await
 }
 
 async fn skills_sh_popular(original_state: Original, request: Request) -> Response {
-    let issues = ["limit", "offset"]
-        .into_iter()
-        .filter(|name| query(&request, name).is_some_and(|value| value.parse::<f64>().is_err()))
-        .map(number_query_issue)
-        .collect::<Vec<_>>();
+    let mut issues = Vec::new();
+    for name in ["limit", "offset"] {
+        if let Some(value) = query(&request, name)
+            && !valid_query_number(&value)
+        {
+            issues.push(number_query_issue(name, &value));
+        }
+    }
     if !issues.is_empty() {
         return invalid_query(issues, &request);
     }
-    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:73-97).
-    original::proxy(State(original_state), request).await
+    proxy_skills_sh_upstream(original_state, request).await
 }
 
 async fn skills_sh_preview(original_state: Original, request: Request) -> Response {
@@ -343,6 +381,11 @@ async fn skills_sh_preview(original_state: Original, request: Request) -> Respon
     if !issues.is_empty() {
         return invalid_query(issues, &request);
     }
-    // Only the live upstream lookup remains proxied (@mastra/server/dist/server/handlers/skills-sh-shared.js:98-120).
+    proxy_skills_sh_upstream(original_state, request).await
+}
+
+// Only the validated fetches themselves remain proxied:
+// workspace-CgIZRc2P.js:844-868,880-905,952-968.
+async fn proxy_skills_sh_upstream(original_state: Original, request: Request) -> Response {
     original::proxy(State(original_state), request).await
 }

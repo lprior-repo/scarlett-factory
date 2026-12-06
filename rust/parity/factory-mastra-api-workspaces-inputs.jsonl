@@ -37,3 +37,8 @@
 {"name":"workspace-filesystem-write-empty-path","method":"POST","path":"/api/workspaces/unknown-workspace/fs/write","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"\",\"content\":\"text\"}"}
 {"name":"workspace-filesystem-mkdir-empty-path","method":"POST","path":"/api/workspaces/unknown-workspace/fs/mkdir","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"\"}"}
 {"name":"workspace-index-empty-path","method":"POST","path":"/api/workspaces/unknown-workspace/index","headers":{"Content-Type":"application/json"},"body":"{\"path\":\"\",\"content\":\"text\"}"}
+{"name":"workspace-skills-sh-search-limit-nan","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/search?q=agent&limit=NaN"}
+{"name":"workspace-skills-sh-search-empty-query-invalid-limit","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/search?q=&limit=NaN"}
+{"name":"workspace-skills-sh-popular-offset-nan","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/popular?offset=NaN"}
+{"name":"workspace-skills-sh-search-limit-infinity","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/search?q=agent&limit=Infinity"}
+{"name":"workspace-skills-sh-popular-offset-infinity","method":"GET","path":"/api/workspaces/unknown-workspace/skills-sh/popular?offset=Infinity"}
