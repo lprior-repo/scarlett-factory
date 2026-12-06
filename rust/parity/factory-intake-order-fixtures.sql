@@ -14,7 +14,7 @@ INSERT INTO factory_projects (id, org_id, created_by, name, auto_run_enabled, se
 SELECT ('e3100000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid,
        CASE WHEN i = 8 THEN 'other-org' ELSE 'local' END, 'local', 'Intake order ' || i,
        i = 7, i <> 7, '2026-01-01', '2026-01-01'
-FROM generate_series(1, 8) i;
+FROM generate_series(1, 9) i;
 
 INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
 SELECT gen_random_uuid(), p.org_id, p.id::text, b.key, b.name, b.pos, 1, b.actor, '2026-01-01', b.actor, '2026-01-01'
@@ -26,7 +26,9 @@ FROM (VALUES
     (4,'custom','Custom only', 0, 'local'), (5,'work','Work', 0, 'local'),
     (6,'review','Review', 0, 'factory'),
     (7,'migrated','Migrated custom board', 0, 'local'),
-    (8,'hidden','Foreign board', 0, 'other-user')
+    (8,'hidden','Foreign board', 0, 'other-user'),
+(9,'work','Route work',0,'local'), (9,'new','Route new',1,'local'),
+(9,'zebra','Route zebra',2,'local'), (9,'alpha','Route alpha',3,'local')
 ) AS b(project,key,name,pos,actor)
 JOIN factory_projects p ON p.id::text = 'e3100000-0000-4000-8000-' || lpad(b.project::text,12,'0');
 
@@ -65,10 +67,12 @@ WITH rules_done(defaults) AS (VALUES ('["outside-authors","outside-author-pull-r
 INSERT INTO factory_intake_route_locks (id, org_id, factory_project_id, locked_at, seeded_defaults, intake_order, intake_order_origin, intake_evaluator)
 SELECT gen_random_uuid(), 'local', 'e3100000-0000-4000-8000-' || lpad(i::text,12,'0'), '2026-01-01',
     defaults,
-    CASE i WHEN 1 THEN '["work","missing","work"]'::jsonb WHEN 5 THEN '["work"]'::jsonb END,
-    CASE i WHEN 1 THEN 'explicit' WHEN 5 THEN 'explicit' END,
-    CASE i WHEN 1 THEN 'intake-order' WHEN 2 THEN 'route-list' END
-FROM rules_done, unnest(ARRAY[1,2,4,5]) i;
+    CASE i WHEN 1 THEN '["work","missing","work"]'::jsonb
+        WHEN 5 THEN '["work"]'::jsonb
+        WHEN 9 THEN '["alpha","work","new","zebra"]'::jsonb END,
+    CASE i WHEN 1 THEN 'explicit' WHEN 5 THEN 'explicit' WHEN 9 THEN 'explicit' END,
+    CASE i WHEN 1 THEN 'intake-order' WHEN 2 THEN 'route-list' WHEN 9 THEN 'intake-order' END
+FROM rules_done, unnest(ARRAY[1,2,4,5,9]) i;
 
 INSERT INTO factory_intake_routes (id, org_id, factory_project_id, name, enabled, position, when_condition,
     board_key, phase_key, on_events, join_closed_issue, opened_files_pull_requests, outsider_pull_requests_gated,
@@ -87,7 +91,9 @@ FROM (VALUES
    (2, 'Orphan route', true, 2, NULL, 'gone', NULL, NULL, false, true, false),
    (2, 'Terminal route', true, 3, NULL, 'work', 'done', NULL, false, true, false),
    (2, 'Retired join', false, 4, NULL, 'work', 'landing', '["pull_request.opened"]', true, false, false),
-   (5, 'Retired review lane', true, 0, NULL, 'review', 'review', '["pull_request.opened"]', false, true, false)
+   (5, 'Retired review lane', true, 0, NULL, 'review', 'review', '["pull_request.opened"]', false, true, false),
+   (9, 'Route work fallback', true, 0, NULL, 'work', NULL, NULL, false, true, false),
+   (9, 'Route alpha fallback', true, 1, NULL, 'alpha', NULL, NULL, false, true, false)
 ) r(i,name,enabled,pos,predicate,board,phase,on_events,join_issue,files_pr,gate);
 
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
