@@ -75,3 +75,5 @@
 {"name":"workflow-start-async-board-suspend","method":"POST","path":"/api/workflows/factory-board/start-async?runId=oracle-board","headers":{"content-type":"application/json"},"body":{}}
 {"name":"workflow-create-empty-processor-input-run","method":"POST","path":"/api/workflows/code-agent-input-processor/create-run?runId=oracle-empty-processor-input","body":{}}
 {"name":"workflow-start-async-empty-processor-input","method":"POST","path":"/api/workflows/code-agent-input-processor/start-async?runId=oracle-empty-processor-input","headers":{"content-type":"application/json"},"body":{"inputData":{}}}
+{"name":"workflow-create-empty-output-processor-run","method":"POST","path":"/api/workflows/code-agent-output-processor/create-run?runId=oracle-empty-output-processor","body":{}}
+{"name":"workflow-start-async-empty-output-processor","method":"POST","path":"/api/workflows/code-agent-output-processor/start-async?runId=oracle-empty-output-processor","headers":{"content-type":"application/json"},"body":{"inputData":{}}}

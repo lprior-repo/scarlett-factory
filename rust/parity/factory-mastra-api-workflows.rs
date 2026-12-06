@@ -520,6 +520,10 @@ const INPUT_PROCESSOR_STEP_IDS: [&str; 9] = [
     "processor:agents-md-injector",
     "processor:mastracode-account-start-notice",
 ];
+const OUTPUT_PROCESSOR_STEP_IDS: [&str; 2] = [
+    "processor:cyber-refusal-handler",
+    "processor:factory-reply-credential",
+];
 
 // Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
 // See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
@@ -598,14 +602,14 @@ fn task_state_input_success(input: Value, run_id: &str) -> Value {
         "steps": steps
     })
 }
-fn empty_processor_input_success(input: Value, run_id: &str) -> Value {
+fn empty_processor_success(input: Value, run_id: &str, step_ids: &[&str]) -> Value {
     let mut steps = Map::new();
     steps.insert("input".to_owned(), input.clone());
-    for step_id in INPUT_PROCESSOR_STEP_IDS {
+    for step_id in step_ids {
         let started_at = Utc::now().timestamp_millis();
         let ended_at = Utc::now().timestamp_millis();
         steps.insert(
-            step_id.to_owned(),
+            (*step_id).to_owned(),
             json!({
                 "endedAt": ended_at,
                 "output": {},
@@ -619,7 +623,7 @@ fn empty_processor_input_success(input: Value, run_id: &str) -> Value {
         "result": {},
         "runId": run_id,
         "status": "success",
-        "stepExecutionPath": INPUT_PROCESSOR_STEP_IDS,
+        "stepExecutionPath": step_ids,
         "steps": steps
     })
 }
@@ -713,12 +717,18 @@ pub(super) async fn start_workflow_run(
             })
         }
         // With no phase, the processor runner's switch does not invoke a processor hook
-        // (run-registry-CCh16a_c.js:7875-7981); the run graph reports empty successful steps.
+        // (run-registry-CCh16a_c.js:7875-8160); the run graph reports empty successful steps.
         Some(input_data)
-            if workflow_id == "code-agent-input-processor"
-                && input_data.as_object().is_some_and(Map::is_empty) =>
+            if input_data.as_object().is_some_and(Map::is_empty)
+                && workflow_id == "code-agent-input-processor" =>
         {
-            empty_processor_input_success(input_data, run_id)
+            empty_processor_success(input_data, run_id, &INPUT_PROCESSOR_STEP_IDS)
+        }
+        Some(input_data)
+            if input_data.as_object().is_some_and(Map::is_empty)
+                && workflow_id == "code-agent-output-processor" =>
+        {
+            empty_processor_success(input_data, run_id, &OUTPUT_PROCESSOR_STEP_IDS)
         }
         Some(input_data)
             if workflow_id == "code-agent-input-processor"
@@ -735,7 +745,10 @@ pub(super) async fn start_workflow_run(
         }),
     };
     if !stored_run
-        && workflow_id != "code-agent-input-processor"
+        && !matches!(
+            workflow_id,
+            "code-agent-input-processor" | "code-agent-output-processor"
+        )
         && result.get("status").and_then(Value::as_str) == Some("success")
     {
         let workflow = workflow_map()
