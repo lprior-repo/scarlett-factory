@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
@@ -470,14 +470,6 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             ),
             original @ Original::Comparison(_) => original::proxy(State(original), request).await,
         };
-    }
-    // These routes are GET-only (fs.js:1131-1290).
-    if request.method() != Method::GET {
-        return response_error(
-            StatusCode::METHOD_NOT_ALLOWED,
-            "Method not allowed",
-            &request,
-        );
     }
     let session_path =
         query_value(&request, "workspacePath").is_some_and(|workspace| is_session_id(&workspace));

@@ -50,6 +50,12 @@ createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 inputs="$LAB/inputs.jsonl"
 printf '%s\n' \
   '{"name":"list-root","method":"GET","path":"/web/fs/list"}' \
+  '{"name":"fs-list-delete-method","method":"DELETE","path":"/web/fs/list"}' \
+  '{"name":"codebase-head-method","method":"HEAD","path":"/web/codebase/resolve?path=work"}' \
+  '{"name":"workspace-file-post-method","method":"POST","path":"/web/workspace/file?workspacePath=work&path=x","headers":{"Content-Type":"application/json"}}' \
+  '{"name":"codebase-put-method","method":"PUT","path":"/web/codebase/resolve?path=work"}' \
+  '{"name":"fs-list-foreign-origin","method":"GET","path":"/web/fs/list","headers":{"Origin":"https://untrusted.invalid"}}' \
+  '{"name":"fs-list-foreign-host","method":"GET","path":"/web/fs/list","headers":{"Host":"example.invalid"}}' \
   '{"name":"list-outside-clamps","method":"GET","path":"/web/fs/list?path=%2Fetc"}' \
   '{"name":"list-symlink-escape-clamps","method":"GET","path":"/web/fs/list?path=escape"}' \
   '{"name":"list-nul-clamps","method":"GET","path":"/web/fs/list?path=bad%00path"}' \
@@ -107,11 +113,13 @@ replay() {
     name=$(jq -r '.name' <<<"$line")
     method=$(jq -r '.method' <<<"$line")
     path=$(jq -r '.path' <<<"$line")
-    local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+    : >"$LAB/body"
+    local -a args=(-sS --max-time 10 -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
+    if [[ $method == HEAD ]]; then args+=(--head); else args+=(-X "$method"); fi
     while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
     jq -nc --arg stage "$stage" --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-      {$stage,$name,$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key=="content-type" or .key=="vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      {$stage,$name,$status,body:(if $body == "" then null else (try ($body|fromjson) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key=="content-type" or .key=="vary" or (.key|startswith("access-control-"))))|from_entries)}'
   done <"$inputs"
 }
 
