@@ -150,3 +150,7 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 | Storage and providers | Factory storage domains, `@mastra/pg` behavior Factory uses, and Factory integrations | Prove schema reconciliation and compatibility on existing data, writes, memory/vector behavior where used, and provider effects. Trace from Factory wiring rather than the lockfile. |
 | Ingress and identity | `dist/auth.js`, `dist/mcp/routes.js`, integration registration and server adapters | Built-in local, bearer, and organization-scoped requests, webhook validation, and stream/connection lifecycle need independent evidence. |
 | Browser | Shipped Factory SPA routes and `rust/web` | Compare routes and flows, not just route counts. Record browser and HTTP evidence separately; a Dioxus flow that works through Node is not native backend evidence. |
+
+## Scanner scope: vendored GEPA mirror
+
+`.ignore` excludes `src/mastra/factory-skills/skill-writer/references/gepa-site/` from the Rust Anything scan. That directory is a third-party static-site mirror (GEPA docs, minified bundle) kept as skill reference material; it is not authored Scarlett code and has no Rust equivalent to port. This is a scan-scope decision, not a waiver: no obligation is waived or attested, and the gate must still pass for everything else. Excluding it removes 43 minified-bundle error-path blockers (52 to 9 on this branch; remaining blockers are Python skill scripts and two env reads). Decision pending from the repository owner.
