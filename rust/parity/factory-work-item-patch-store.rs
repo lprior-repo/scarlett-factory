@@ -52,6 +52,9 @@ pub(super) async fn patch(
     id: &str,
     patch: &Map<String, Value>,
 ) -> Result<Outcome, Error> {
+    if let Some(outcome) = patch_legacy(pool, org, user, id, patch).await? {
+        return Ok(outcome);
+    }
     // The original validates against an unlocked snapshot before updating. Even if the
     // locked row still has no board, a different revision must reject the assignment.
     let assignment = if let Some(key) = patch.get("board").and_then(Value::as_str) {
@@ -76,7 +79,8 @@ pub(super) async fn patch(
         let current: Option<String> = row.try_get("board")?;
         let source_type: Option<String> = row.try_get("source_type")?;
         if legacy_placement(current.as_deref(), source_type.as_deref()) {
-            return Ok(Outcome::Fallback);
+            // The shipped updater reads legacy placements as assigned Work cards (legacy-review.js:99-129).
+            return Ok(Outcome::BoardAlreadyAssigned);
         }
         let boards = registry(pool, org, &project).await?;
         if current.is_some() {
@@ -96,9 +100,6 @@ pub(super) async fn patch(
             .is_some_and(|stage| board.arrival.phase_kinds.contains_key(stage))
         {
             return Ok(Outcome::InvalidMigrationPhase);
-        }
-        if key == "review" {
-            return Ok(Outcome::Fallback);
         }
         Some(Assignment {
             board: key,
@@ -179,6 +180,8 @@ pub(super) async fn patch(
     ) {
         return Ok(Outcome::Fallback);
     }
+    let normalized =
+        legacy && normalize_split_legacy_review(&mut board, review_in_use, primary_type);
     if assignment.is_none() && patch.contains_key("stages") {
         return Ok(Outcome::GovernedTransition);
     }
@@ -189,7 +192,14 @@ pub(super) async fn patch(
         };
         match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent).await? {
             Relation::Valid => {}
-            Relation::Legacy => return Ok(Outcome::Fallback),
+            Relation::Legacy => {
+                // The shipped updater checks relations across the project card snapshot (base.js:283-295).
+                if let Some(message) =
+                    validate_project_relation(&mut tx, org, &project, card_id, parent).await?
+                {
+                    return Ok(Outcome::InvalidRelation(message));
+                }
+            }
             Relation::Invalid(message) => return Ok(Outcome::InvalidRelation(message)),
         }
     }
@@ -234,7 +244,8 @@ pub(super) async fn patch(
         || sessions.is_some()
         || metadata.is_some()
         || parent_changed
-        || stage_write.is_some();
+        || stage_write.is_some()
+        || normalized;
     let wrote_work = title_changed || description_changed;
 
     if wrote_work {
@@ -292,13 +303,35 @@ pub(super) async fn patch(
         .bind(assignment.as_ref().map(|assignment| assignment.stages))
         .bind(stage_write.as_ref().map(|(history, _)| history))
         .bind(stage_write.as_ref().map(|(_, now)| now.as_str()))
+        .bind(
+            assignment
+                .as_ref()
+                .map(|assignment| assignment.board)
+                .or_else(|| normalized.then(|| board["board"].as_str()).flatten()),
+        )
+        .bind(
+            assignment
+                .as_ref()
+                .map(|assignment| assignment.stages)
+                .or_else(|| normalized.then_some(&board["stages"])),
+        )
+        .bind(
+            stage_write
+                .as_ref()
+                .map(|(history, _)| history)
+                .or_else(|| normalized.then_some(&board["stage_history"])),
+        )
         .fetch_one(&mut *tx)
         .await?
     } else {
         board
     };
 
-    let item = card_wire(&board, &work, &sources)?;
+    let item = if legacy || board["board"].as_str() == Some("review") {
+        legacy_split_wire(&board, &work, &sources)?
+    } else {
+        card_wire(&board, &work, &sources)?
+    };
     tx.commit().await?;
     if changed {
         bump_board_version(pool, org, &project).await?;
@@ -313,7 +346,25 @@ pub(super) async fn patch(
 fn legacy_placement(board: Option<&str>, source_type: Option<&str>) -> bool {
     board == Some("review") || (board.is_none() && source_type == Some("pull-request"))
 }
+        if !row["board"].is_null() || row["external_source"]["type"] == "pull-request" {
+    let parent = patch
+        .get("parentWorkItemId")
+        .filter(|value| !value.is_null());
+        && let Some(message) = validate_project_relation(&mut tx, org, &project, id, parent).await?
 
+    const SPLIT_CARDS: &str = "SELECT id::text, parent_board_item_id::text FROM factory_board_items \
+    const ALL_CARDS: &str = "SELECT b.id::text, b.parent_board_item_id::text FROM factory_board_items b \
+    let board = board.as_object_mut().ok_or(CardWireError::Shape("board"))?;
+    board.insert(
+        "parent_board_item_id".into(),
+        row["parent_work_item_id"].clone(),
+    );
+    let work = work.as_object_mut().ok_or(CardWireError::Shape("work"))?;
+    let mut wire = card_wire(
+        &Value::Object(board.clone()),
+        &Value::Object(work.clone()),
+        &[],
+    )?;
 fn advance_history(board: &mut Value, next: &Value, user: &str, now: &str) -> Option<Value> {
     let mut history = board.get_mut("stage_history")?.take();
     let entries = history.as_array_mut()?;

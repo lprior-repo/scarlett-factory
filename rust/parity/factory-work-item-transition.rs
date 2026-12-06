@@ -128,9 +128,6 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
-    if matches!(input.board, "work" | "review") {
-        return fallback(parts, bytes).await;
-    }
     match split_migration_pending(pool, LOCAL, &project).await {
         Ok(false) => {}
         Ok(true) => return fallback(parts, bytes).await,
@@ -140,27 +137,40 @@ pub(super) async fn handle(
         Ok(registry) => registry,
         Err(failure) => return internal(failure, headers),
     };
-    if !registry.prepared || registry.keeps_review_placements() {
-        return fallback(parts, bytes).await;
+    // Retired Review has no stored board definition; its implicit projection is only used to route arrivals (review.js:3-7; factory-intake-registry.rs:255-268).
+    if !registry.prepared
+        || (registry.keeps_review_placements()
+            && input.board != "work"
+            && !registry.stored.iter().any(|board| board.key == input.board))
+    {
+        return unavailable();
     }
-    let Some(board) = registry
-        .stored
-        .into_iter()
-        .find(|board| board.key == input.board)
-    else {
-        return fallback(parts, bytes).await;
+    let board = if input.board == "work" {
+        registry.work.as_ref()
+    } else {
+        registry
+            .stored
+            .iter()
+            .find(|board| board.key == input.board)
+    };
+    let Some(board) = board else {
+        return unavailable();
     };
     let Some(compiled) = compile(&board.definition) else {
         return fallback(parts, bytes).await;
     };
-    let is_resting = |stage: &str| {
+    let phase_kind = |stage: &str| {
         compiled
             .phases
             .iter()
-            .any(|(phase, kind)| phase == stage && kind == "resting")
+            .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
-    if !is_resting(input.stage) {
-        return fallback(parts, bytes).await;
+    let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
+    let is_terminal = |stage: &str| phase_kind(stage) == Some("terminal");
+    // The installed Work board allows explicit intake-to-terminal moves (work.js:24-32).
+    if !is_resting(input.stage) && !(input.board == "work" && is_terminal(input.stage)) {
+        // Working targets can start or interrupt a runner and use the asynchronous input path (workflow-engine.js:159-190; board-work-items.js:334-363).
+        return unavailable();
     }
     let request = Move {
         org: LOCAL,
@@ -174,6 +184,7 @@ pub(super) async fn handle(
         expected: input.expected,
         ingress: &identity,
         cause: input.cause,
+        queue_stage_move: is_resting(input.stage),
     };
     match commit(pool, &request, |from| {
         is_resting(from) && allowed(&board.definition, from, input.stage)

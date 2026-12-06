@@ -8,7 +8,6 @@ use super::factory_work_item_wire::unprefixed_external_id;
 
 pub(super) enum Outcome {
     NotFound,
-    Legacy,
     Deleted {
         id: String,
         title: String,
@@ -29,15 +28,7 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     .fetch_optional(pool)
     .await?;
     let Some(project) = project else {
-        return Ok(
-            if factory_work_item_parent::needs_legacy_card(&mut *pool.acquire().await?, org, id)
-                .await?
-            {
-                Outcome::Legacy
-            } else {
-                Outcome::NotFound
-            },
-        );
+        return delete_legacy(pool, org, id).await;
     };
     let (_guard, mut tx) = factory_work_item_parent::begin(pool, org, &project).await?;
     sqlx::query(
@@ -68,11 +59,8 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     let Some((id, work, title)) = card else {
         return Ok(Outcome::NotFound);
     };
-    // Retired Review children can be projected to Work on detach. Leave that
-    // migration to the original until the same registry/legacy flags are ported.
-    if has_review_children(&mut tx, org, &id).await? {
-        return Ok(Outcome::Legacy);
-    }
+    // The shipped delete removes the card and detaches its children; it does not migrate
+    // retired Review children (board-work-items.js:438-448, base.js:3158-3195).
 
     let source: Option<(String, Option<String>, String)> = sqlx::query_as(
         "SELECT source_type, workspace_id, external_id FROM factory_work_item_sources \
@@ -163,21 +151,112 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     })
 }
 
-async fn has_review_children(
-    conn: &mut PgConnection,
-    org: &str,
-    parent: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = $1 \
-         AND b.parent_board_item_id = $2 AND (b.board = 'review' OR (b.board IS NULL AND \
-           (SELECT s.source_type FROM factory_work_item_sources s WHERE s.work_item_id = b.work_item_id \
-            ORDER BY s.role IS NOT DISTINCT FROM 'attached', s.created_at, s.id LIMIT 1) = 'pull-request')))",
+// Legacy deletes preserve row placement while clearing parent references and subscriptions (base.js:3158-3195; legacy-review.js:21-53).
+async fn delete_legacy(pool: &PgPool, org: &str, id: &str) -> Result<Outcome, sqlx::Error> {
+    let legacy_table: bool = sqlx::query_scalar("SELECT to_regclass('work_items') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
+    if !legacy_table {
+        return Ok(Outcome::NotFound);
+    }
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT w.factory_project_id FROM work_items w \
+         JOIN factory_projects p ON p.org_id = w.org_id AND p.id::text = w.factory_project_id \
+         WHERE w.org_id = $1 AND w.id = $2::uuid \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id)",
     )
     .bind(org)
-    .bind(parent)
-    .fetch_one(conn)
-    .await
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(project) = project else {
+        return Ok(Outcome::NotFound);
+    };
+    let (_guard, mut tx) = factory_work_item_parent::begin(pool, org, &project).await?;
+    let item: Option<(String, String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT w.id::text, w.title, w.external_source FROM work_items w \
+         JOIN factory_projects p ON p.org_id = w.org_id AND p.id::text = w.factory_project_id \
+         WHERE w.org_id = $1 AND w.id = $2::uuid AND w.factory_project_id = $3 \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.org_id = w.org_id AND b.id = w.id) \
+           AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.org_id = w.org_id AND t.id = w.id) \
+         FOR UPDATE OF w",
+    )
+    .bind(org)
+    .bind(id)
+    .bind(&project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, title, external_source)) = item else {
+        return Ok(Outcome::NotFound);
+    };
+    let deleted = sqlx::query("DELETE FROM work_items WHERE org_id = $1 AND id = $2::uuid")
+        .bind(org)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Ok(Outcome::NotFound);
+    }
+    let unfollowed = sqlx::query(
+        "DELETE FROM factory_work_item_subscriptions WHERE org_id = $1 AND work_item_id = $2",
+    )
+    .bind(org)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    sqlx::query(
+        "UPDATE work_items SET parent_work_item_id = NULL, updated_at = date_trunc('milliseconds', statement_timestamp()) \
+         WHERE org_id = $1 AND parent_work_item_id = $2",
+    )
+    .bind(org)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_work_items SET parent_work_item_id = NULL, updated_at = date_trunc('milliseconds', statement_timestamp()) \
+         WHERE org_id = $1 AND parent_work_item_id = $2",
+    )
+    .bind(org)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    let other_projects: Vec<String> = sqlx::query_scalar(
+        "WITH children AS (UPDATE factory_board_items SET parent_board_item_id = NULL, \
+           updated_at = date_trunc('milliseconds', statement_timestamp()), \
+           changed_at = GREATEST(date_trunc('milliseconds', clock_timestamp()), \
+             date_trunc('milliseconds', changed_at) + interval '1 millisecond') \
+         WHERE org_id = $1 AND parent_board_item_id = $2 RETURNING factory_project_id) \
+         SELECT DISTINCT factory_project_id FROM children WHERE factory_project_id <> $3",
+    )
+    .bind(org)
+    .bind(&id)
+    .bind(&project)
+    .fetch_all(&mut *tx)
+    .await?;
+    if let Some(source) = external_source
+        && let (Some(kind), Some(external_id)) =
+            (source["type"].as_str(), source["externalId"].as_str())
+    {
+        let key = unprefixed_external_id(kind, source["workspaceId"].as_str(), external_id);
+        if !key.is_empty() {
+            purge_rule_state(&mut tx, org, &project, key).await?;
+        }
+    }
+    tx.commit().await?;
+    bump_board_version(pool, org, &project).await?;
+    for child_project in &other_projects {
+        bump_board_version(pool, org, child_project).await?;
+    }
+    Ok(Outcome::Deleted {
+        id,
+        title,
+        project,
+        other_projects,
+        unfollowed,
+    })
 }
 
 async fn purge_rule_state(

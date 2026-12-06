@@ -75,7 +75,6 @@ pub(super) async fn handle(
             native_json(StatusCode::OK, json!({"ok":true}), headers)
         }
         Ok(Outcome::NotFound) => not_found(),
-        Ok(Outcome::Legacy) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native work-item deletion failed: {error}");
             let message = error

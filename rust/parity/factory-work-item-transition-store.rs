@@ -37,6 +37,7 @@ pub(super) struct Move<'a> {
     pub(super) expected: i64,
     pub(super) ingress: &'a str,
     pub(super) cause: &'a str,
+    pub(super) queue_stage_move: bool,
 }
 
 #[derive(FromRow)]
@@ -217,7 +218,7 @@ async fn commit_once(
         .execute(&mut *tx)
         .await?;
     }
-    let queued = moved && request.cause != "run_start";
+    let queued = moved && request.queue_stage_move && request.cause != "run_start";
     let decisions = if queued {
         json!([{"type":"sendMessage", "idempotencyKey":format!("factory-stage:{transition}"),
             "message":format!("This work was moved from the {from} stage to the {} stage.", request.stage),
