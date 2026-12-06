@@ -26,6 +26,8 @@ const BOARD_ORDER: &str = "b.created_at DESC, b.id DESC";
 const PROJECT_EXISTS: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)";
 const LEGACY_TABLE_EXISTS: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+const LEGACY_PROJECT_ROWS: &str =
+    "SELECT EXISTS (SELECT 1 FROM work_items WHERE org_id = $1 AND factory_project_id = $2)";
 const ORPHAN_ACTIVITY_CARD: &str = "SELECT b.id::text, b.work_item_id \
     FROM factory_board_items b \
     LEFT JOIN factory_work_items w ON w.id::text = b.work_item_id \
@@ -296,11 +298,21 @@ async fn read(
     } else {
         None
     };
-    let legacy: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
+    // The shipped list assembles project-scoped shared items (board-work-items.js:149-155).
+    // Table existence is global; only rows for this project require the legacy path
+    // (work-item-schema.js:233-238).
+    let legacy_table: bool = sqlx::query_scalar(LEGACY_TABLE_EXISTS)
         .fetch_one(&mut *tx)
         .await?;
-    if legacy {
-        return Ok(WorkItemRead::Delegate);
+    if legacy_table {
+        let legacy_rows: bool = sqlx::query_scalar(LEGACY_PROJECT_ROWS)
+            .bind(org_id)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if legacy_rows {
+            return Ok(WorkItemRead::Delegate);
+        }
     }
     // The original builds the full activity board before applying `since`; an orphan therefore
     // fails even when it predates the cursor and the seeded-board fast path cannot serve it.
