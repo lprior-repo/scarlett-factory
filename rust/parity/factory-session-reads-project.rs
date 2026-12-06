@@ -281,7 +281,12 @@ pub(super) async fn handle(
         );
     }
     let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
-        return original::proxy(State(original_state), request).await;
+        // source-control-sessions.js:277-278 returns 404 when the project cannot resolve.
+        return native_raw_json(
+            StatusCode::NOT_FOUND,
+            r#"{"error":"Factory not found"}"#,
+            request.headers(),
+        );
     };
     match project_sessions(&storage.pool, &id, integrations).await {
         Ok(Read::Found(body)) => native_raw_json(StatusCode::OK, body, request.headers()),
