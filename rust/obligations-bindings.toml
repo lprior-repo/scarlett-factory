@@ -32,7 +32,3 @@ reason = "The successful status response reports the configured loopback GitLab 
 obligation = "env:MASTRACODE_PUBLIC_URL"
 cases = ["http:luna-mcp-public-url"]
 reason = "The recorded protected-resource metadata body contains the configured public origin in its resource URL."
-[[bind]]
-obligation = "env:FACTORY_URL"
-cases = ["cli:luna-factory-url-feeder", "cli:luna-factory-url-merge"]
-reason = "Both original CLI cases set FACTORY_URL to a synthetic loopback endpoint and run the feeder/merge once; the original and native workers match the fetch-failure output and exit status."

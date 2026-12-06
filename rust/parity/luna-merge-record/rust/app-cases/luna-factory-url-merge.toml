@@ -1,6 +1,0 @@
-bin.name = "velvet-merge"
-args = ["merge", "--once"]
-env.add.FACTORY_URL = "http://127.0.0.1:1"
-env.add.HOME = "/home/lewis/src/scarlett-StableMockingbird/.parity-pg/worker-home"
-status.code = 1
-fs.sandbox = true

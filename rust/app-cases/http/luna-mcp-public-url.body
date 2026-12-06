@@ -1,0 +1,1 @@
+{"resource":"https://factory.example.test/base/mcp","authorization_servers":["https://auth.example.test"],"bearer_methods_supported":["header"],"resource_name":"Mastra Factory"}
