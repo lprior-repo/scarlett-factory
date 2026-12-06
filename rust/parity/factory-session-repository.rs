@@ -117,11 +117,17 @@ pub(super) async fn handle(
     if request.method() != Method::GET
         || !plain_loopback_request(&request)
         || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
+            && !matches!(original, Original::Disabled)
     {
         return original::proxy(State(original), request).await;
     }
     let Ok(Path((project, card))) = path else {
-        return original::proxy(State(original), request).await;
+        // work-items.js:240-244 returns invalid work-item addresses as 404.
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Work item not found"}),
+            request.headers(),
+        );
     };
     match read(&storage.pool, &project, &card, storage.integrations).await {
         Ok(Read::Native(status, value)) => native_json(status, value, request.headers()),
