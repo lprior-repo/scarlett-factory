@@ -470,7 +470,10 @@ async fn session_rows_or_original(
     if request.method() != Method::GET || !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(id))) = (storage.cold_session_integrations, path) else {
+    let session_integrations = storage
+        .cold_session_integrations
+        .or_else(|| matches!(&original, Original::Disabled).then_some(storage.integrations));
+    let (Some(integrations), Ok(Path(id))) = (session_integrations, path) else {
         return original::proxy(State(original), request).await;
     };
     let snapshot = if request.uri().path().ends_with("/session-activity") {
@@ -628,7 +631,7 @@ async fn run_queue_or_original(
     request: Request,
 ) -> Response {
     if request.method() != Method::GET
-        || !storage.cold_run_queue
+        || (!storage.cold_run_queue && !matches!(&original, Original::Disabled))
         || !plain_loopback_request(&request)
     {
         return original::proxy(State(original), request).await;

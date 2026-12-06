@@ -20,11 +20,14 @@ done </proc/net/dev
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
+app=$(realpath -e -- "${SCARLETT_SHIPPED_APP:-$lab}")
+recordings=$(realpath -e -- "${SCARLETT_PARITY_RECORDINGS_DIR:-$lab}")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/factory-run-queue-replay.XXXXXX")
+recording=$(mktemp -d "$recordings/factory-run-queue-replay.XXXXXX")
 printf 'Run queue replay: %s\n' "$recording"
-export TZ=UTC SCARLETT_PARITY_COLD_RUN_QUEUE=yes
+export TZ=UTC
+unset SCARLETT_PARITY_COLD_RUN_QUEUE
 cleanup() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
@@ -44,7 +47,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-run-queue-fi
 
 "$recorder" app record "$recording" --name factory-run-queue --http --no-traps \
     --inputs "$source_dir/factory-run-queue-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- npm --prefix "$app" run dev
 cases=$recording/rust/app-cases/http
 if grep -Fq '[..]' "$cases"/*.body; then
     printf 'The original run queue responses changed between recordings.\n' >&2

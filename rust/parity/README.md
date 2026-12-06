@@ -344,9 +344,9 @@ With `project-storage-fixtures.sql` loaded and the original stopped, run inside 
 bash rust/parity/replay-factory-run-queue.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The installed Factory and Rust matched all nine cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all nine without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals; the extra case preserves the original 500 response for a corrupt board-to-work-item link. The runner blocks the original dispatcher from claiming only the synthetic rows, then removes its fixtures.
+The installed Factory and Rust matched all nine cases without normalization. The candidate ran with no Node process or Node on `PATH` and handled all nine without fallback. The populated cases compare active and expired leases, not-yet-available work, tenant and card scoping, interactive-before-automated order, and the 50-row limit with uncapped totals; the extra case preserves the original 500 response for a corrupt board-to-work-item link. The runner blocks the original dispatcher from claiming only the synthetic rows, removes its fixtures, and clears the test-only cold-queue override to exercise native-only dispatch.
 
-The run queue route uses the quiescent fixture's server-local capacity. This does not replace live dispatcher slot accounting. Setting `SCARLETT_PARITY_NATIVE_ONLY=yes` prevents the lab front door from launching the original and returns `501` for a request that would otherwise fall back.
+Native-only mode serves the PostgreSQL queue projection without the cold-queue override. It reports no active local slots (capacity 8 automated, 2 interactive); this is not live dispatcher slot accounting. Requests requiring unsupported legacy migration still delegate and return `501` when the original is disabled.
 
 ### Factory decision list
 
@@ -629,7 +629,7 @@ With the original stopped, start the disposable PostgreSQL database already warm
 bash rust/parity/replay-session-rows.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, and exact response bytes and cache validators. Rust handles only the explicitly opted-in, quiescent view of unattached sessions. Requests involving card attachments or follows, noncanonical project IDs, or configurations without the cold opt-in use Node. Do not enable the opt-in for live runs or parked sessions.
+The replay covers sort and grouping order, owner and source visibility, pins and deep-open windows, query limits, exact response bytes and cache validators, plus empty, seeded, unknown-project, and bad-query cases. Rust handles the quiescent PostgreSQL view of unattached sessions. In comparison mode, card attachments, follows, and noncanonical project IDs delegate to Node; native-only mode serves this projection without the cold-session opt-in and returns `501` for those delegated shapes. Active and parked controller sessions are not represented by this database snapshot.
 
 For activity, run `replay-session-activity.sh` with the same arguments; the runner uses a GitHub-only profile with no provider credentials. The quiescent profile also counts visible card sessions awaiting a person after a proposal or failure. The replay checks the activity JSON and cache validator without Node fallback. Running and parked sessions still require the original controller.
 

@@ -22,9 +22,11 @@ done </proc/net/dev
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
+app=$(realpath -e -- "${SCARLETT_SHIPPED_APP:-$lab}")
+recordings=$(realpath -e -- "${SCARLETT_PARITY_RECORDINGS_DIR:-$lab}")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/session-rows-replay.XXXXXX")
+recording=$(mktemp -d "$recordings/session-rows-replay.XXXXXX")
 printf 'Session rows replay: %s\n' "$recording"
 export TZ=UTC SCARLETT_PARITY_COLD_SESSIONS=yes
 cold=/web/factory/projects/a1000000-0000-4000-8000-000000000011/session-rows
@@ -103,9 +105,15 @@ verify_snapshot() {
     [[ $code == 400 ]]
     jq -e '. == {error:"invalid_session_rows_query"}' "$prefix.invalid"
 }
+verify_native_only_case() {
+    local name=$1 path=$2 expected_status=$3 prefix="$recording/native-only-$1" status
+    status=$(curl -sS --max-time 10 -o "$prefix.body" -w '%{http_code}' "$base$path")
+    [[ $status == "$expected_status" ]]
+    cmp -- "$cases/$name.body" "$prefix.body"
+}
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
-start_server original 4127 npm --prefix "$lab" run dev
+start_server original 4127 npm --prefix "$app" run dev
 verify_snapshot original 8
 curl -fsS --max-time 10 "$base$attached" |
     jq -e 'any(.groups[].rows[]; (.cardSessionIds // []) | sort == ["scarlett-rows-card-exec", "scarlett-rows-card-plan"])'
@@ -113,14 +121,17 @@ stop_server
 
 "$recorder" app record "$recording" --name session-rows --http --no-traps \
     --inputs "$source_dir/session-rows-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- npm --prefix "$app" run dev
+cases=$recording/rust/app-cases/http
+jq -e '.total == 0 and .matching == 0 and .groups == [] and .boards == [] and .owners == []' \
+    "$cases/rows-empty-project.body" >/dev/null
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 39 and .total == 39 and (.fallback.names | sort) == ([
+jq -e '.passed == 40 and .total == 40 and (.fallback.names | sort) == ([
     "rows-children-true-attached-project", "rows-attached-project-default",
     "rows-attached-project-status-idle-children", "rows-uppercase-project-delegated"] | sort)' "$report" || {
     cat -- "$report"
@@ -134,10 +145,23 @@ cmp -- "$recording/original.json" "$recording/native.json"
 cmp -- "$recording/original.etag" "$recording/native.etag"
 [[ ! -s $recording/native.journal ]]
 stop_server
+start_server native-only 4128 env -u SCARLETT_PARITY_COLD_SESSIONS \
+    PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes "$candidate"
+verify_snapshot native-only 8
+cmp -- "$recording/original.json" "$recording/native-only.json"
+cmp -- "$recording/original.etag" "$recording/native-only.etag"
+verify_native_only_case rows-empty-project \
+    /web/factory/projects/a1000000-0000-4000-8000-000000000003/session-rows 200
+verify_native_only_case rows-default-no-query "$cold" 200
+verify_native_only_case rows-unknown-project-beats-invalid-query \
+    /web/factory/projects/a1000000-0000-4000-8000-0000000000ff/session-rows?sort=bogus 404
+verify_native_only_case rows-invalid-sort "$cold?sort=bogus" 400
+[[ ! -s $recording/native-only.journal ]]
+stop_server
 
 unset GITLAB_ACCESS_TOKEN
 export SCARLETT_PARITY_SOURCE_CONTROL=github
-start_server original-github 4127 npm --prefix "$lab" run dev
+start_server original-github 4127 npm --prefix "$app" run dev
 verify_snapshot original-github 7
 stop_server
 start_server native-github 4128 "$candidate"
