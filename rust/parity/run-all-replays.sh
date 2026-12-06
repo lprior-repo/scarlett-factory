@@ -7,14 +7,20 @@ if (($# != 4)); then
 fi
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 lab_source=$(realpath -e -- "$1")
-recorder=$(realpath -e -- "$2")
+if [[ $2 == */* ]]; then
+  recorder_path=$2
+else
+  recorder_path=$(command -v "$2") || { printf 'Rust Anything CLI was not found: %s\n' "$2" >&2; exit 2; }
+fi
+recorder_dir=$(realpath -e -- "$(dirname -- "$recorder_path")")
+recorder="$recorder_dir/${recorder_path##*/}"
 candidate=$(realpath -e -- "$3")
 public_dir=$(realpath -e -- "$4")
 [[ -d $lab_source && -f $lab_source/package.json ]] || { printf 'Invalid shipped lab: %s\n' "$lab_source" >&2; exit 2; }
 [[ -x $recorder ]] || { printf 'Rust Anything CLI is not executable: %s\n' "$recorder" >&2; exit 2; }
 [[ -x $candidate ]] || { printf 'Candidate is not executable: %s\n' "$candidate" >&2; exit 2; }
 [[ -f $public_dir/index.html ]] || { printf 'Dioxus public index.html is missing: %s\n' "$public_dir" >&2; exit 2; }
-for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm; do
+for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm rustc; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
 
@@ -26,12 +32,16 @@ if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
   exit 2
 fi
 node_bin=$(dirname -- "$node_path")
+recorder_bin=$(dirname -- "$recorder")
 host_tmp="$HOME/.cache/tmp"
 mkdir -p -- "$host_tmp"
 export TMPDIR="$host_tmp"
 run_root=$(mktemp -d "$host_tmp/scarlett-all-replays.XXXXXX")
 chmod 700 "$run_root"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
+rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
+rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
+rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -61,7 +71,7 @@ if [[ $lab_source == /tmp/* ]]; then
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
-  --setenv PATH "$node_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+  --setenv PATH "$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
@@ -137,6 +147,21 @@ reset_database() {
 }
 
 
+replay_gitlab_recording() {
+  local recorder_script=$1 replay_script=$2 root_prefix=$3 fixture=$4 log=$5
+  bash "$PARITY_DIR/$recorder_script" "$LAB" "$RECORDER" "$fixture" >"$log" 2>&1 || {
+    tail -n 80 "$log" >&2
+    return 1
+  }
+  local recording
+  recording=$(tail -n 1 "$log" | awk '{print $NF}')
+  if [[ $recording != "$LAB/$root_prefix".* || ! -d $recording ]]; then
+    printf 'Could not identify the isolated %s recording from %s\n' "$root_prefix" "$log" >&2
+    return 1
+  fi
+  bash "$PARITY_DIR/$replay_script" "$recording" "$fixture" "$CANDIDATE"
+}
+
 run_case() {
   local script=$1 key=$2
   shift 2
@@ -155,6 +180,29 @@ run_case() {
       ;;
     replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
+    replay-custom-provider-settings.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" "$CANDIDATE" "$@"
+      ;;
+    replay-factory-provider-checks.sh)
+      mkdir -p "$RUN_ROOT/output/$key"
+      bash "$script" "$LAB" "$RUN_ROOT/output/$key" "$RECORDER" \
+        "$RUN_ROOT/output/provider-check-fixture" "$CANDIDATE" "$@"
+      ;;
+    replay-gitlab-project-identities.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$RUN_ROOT/output/gitlab-projects-fixture" "$@"
+      ;;
+    replay-gitlab-projects.sh)
+      replay_gitlab_recording record-gitlab-projects.sh "$script" gitlab-projects-oracle \
+        "$RUN_ROOT/output/gitlab-projects-fixture" "$RUN_ROOT/logs/$key.record.log"
+      ;;
+    replay-gitlab-status.sh)
+      replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
+        "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
+      ;;
+    replay-provider-capability-source.sh|replay-whole-schema.sh)
+      bash "$script"
       ;;
     replay-factory-sandbox-envs.sh)
       mkdir -p "$RUN_ROOT/output/$key"
