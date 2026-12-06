@@ -1088,6 +1088,14 @@ pub fn router(
             any(factory_mastra_api_stored_agents::handle),
         )
         .route(
+            "/api/stored/mcp-clients",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/mcp-clients/{*path}",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
             "/api/stored/prompt-blocks",
             any(factory_mastra_api_stored_resources::handle),
         )
@@ -1102,6 +1110,30 @@ pub fn router(
         .route(
             "/api/stored/scorers/{*path}",
             any(factory_mastra_api_stored_resources::handle),
+        )
+        .route(
+            "/api/stored/skills",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/skills/{*path}",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workflows",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workflows/{*path}",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workspaces",
+            any(factory_mastra_api_stored_extra::handle),
+        )
+        .route(
+            "/api/stored/workspaces/{*path}",
+            any(factory_mastra_api_stored_extra::handle),
         )
         .route("/web/fs/list", any(factory_workspace_fs::handle))
         .route("/web/artifacts/list", any(factory_workspace_fs::handle))
@@ -1564,6 +1596,9 @@ pub fn router(
         )))
         .layer(Extension(Arc::new(
             factory_mastra_api_stored_resources::Readiness::default(),
+        )))
+        .layer(Extension(Arc::new(
+            factory_mastra_api_stored_extra::Readiness::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(feed))

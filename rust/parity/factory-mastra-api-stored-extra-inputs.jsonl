@@ -1,0 +1,50 @@
+{"name":"mcp-list-empty","method":"GET","path":"/api/stored/mcp-clients"}
+{"name":"mcp-get-missing","method":"GET","path":"/api/stored/mcp-clients/missing-mcp"}
+{"name":"mcp-create-invalid","method":"POST","path":"/api/stored/mcp-clients","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"mcp-create","method":"POST","path":"/api/stored/mcp-clients","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-mcp\",\"name\":\"Oracle MCP\",\"description\":\"Initial\",\"servers\":{\"local\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:9999\"}},\"metadata\":{\"origin\":\"oracle\"}}"}
+{"name":"mcp-get-draft","method":"GET","path":"/api/stored/mcp-clients/oracle-mcp"}
+{"name":"mcp-list-draft","method":"GET","path":"/api/stored/mcp-clients?status=draft"}
+{"name":"mcp-patch","method":"PATCH","path":"/api/stored/mcp-clients/oracle-mcp","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"Oracle MCP v2\",\"description\":\"Changed\",\"servers\":{\"local\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:9999\"}}}"}
+{"name":"mcp-versions","method":"GET","path":"/api/stored/mcp-clients/oracle-mcp/versions"}
+{"name":"mcp-create-version","method":"POST","path":"/api/stored/mcp-clients/oracle-mcp/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"manual\"}"}
+{"name":"mcp-get-version","method":"GET","path":"/api/stored/mcp-clients/oracle-mcp/versions/@mcp-v1"}
+{"name":"mcp-compare-versions","method":"GET","path":"/api/stored/mcp-clients/oracle-mcp/versions/compare?from=@mcp-v1&to=@mcp-v2"}
+{"name":"mcp-activate-version","method":"POST","path":"/api/stored/mcp-clients/oracle-mcp/versions/@mcp-v2/activate"}
+{"name":"mcp-delete-version","method":"DELETE","path":"/api/stored/mcp-clients/oracle-mcp/versions/@mcp-v1"}
+{"name":"mcp-restore-version","method":"POST","path":"/api/stored/mcp-clients/oracle-mcp/versions/@mcp-v2/restore"}
+{"name":"mcp-delete","method":"DELETE","path":"/api/stored/mcp-clients/oracle-mcp"}
+{"name":"mcp-get-deleted","method":"GET","path":"/api/stored/mcp-clients/oracle-mcp"}
+{"name":"skill-list-empty","method":"GET","path":"/api/stored/skills"}
+{"name":"skill-get-missing","method":"GET","path":"/api/stored/skills/missing-skill"}
+{"name":"skill-create","method":"POST","path":"/api/stored/skills","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-skill\",\"name\":\"Oracle Skill\",\"description\":\"Initial skill\",\"instructions\":\"Do the thing\",\"metadata\":{\"origin\":\"oracle\"}}"}
+{"name":"skill-get","method":"GET","path":"/api/stored/skills/oracle-skill"}
+{"name":"skill-list-draft","method":"GET","path":"/api/stored/skills?status=draft"}
+{"name":"skill-patch","method":"PATCH","path":"/api/stored/skills/oracle-skill","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"Changed skill\",\"metadata\":{\"updated\":true}}"}
+{"name":"skill-publish-outside","method":"POST","path":"/api/stored/skills/oracle-skill/publish","headers":{"Content-Type":"application/json"},"body":"{\"skillPath\":\"/tmp/oracle-skill-outside\"}"}
+{"name":"skill-publish","method":"POST","path":"/api/stored/skills/oracle-skill/publish","headers":{"Content-Type":"application/json"},"body":"{\"skillPath\":\"@skill-path\"}"}
+{"name":"skill-get-published","method":"GET","path":"/api/stored/skills/oracle-skill"}
+{"name":"skill-list-published","method":"GET","path":"/api/stored/skills?status=published"}
+{"name":"skill-favorite-disabled","method":"PUT","path":"/api/stored/skills/oracle-skill/favorite"}
+{"name":"skill-unfavorite-disabled","method":"DELETE","path":"/api/stored/skills/oracle-skill/favorite"}
+{"name":"skill-delete","method":"DELETE","path":"/api/stored/skills/oracle-skill"}
+{"name":"workflow-list-empty","method":"GET","path":"/api/stored/workflows"}
+{"name":"workflow-get-missing","method":"GET","path":"/api/stored/workflows/missing-workflow"}
+{"name":"workflow-create","method":"POST","path":"/api/stored/workflows","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-workflow\",\"description\":\"Initial workflow\",\"inputSchema\":{},\"outputSchema\":{},\"graph\":[]}"}
+{"name":"workflow-get","method":"GET","path":"/api/stored/workflows/oracle-workflow"}
+{"name":"workflow-list","method":"GET","path":"/api/stored/workflows"}
+{"name":"workflow-update","method":"POST","path":"/api/stored/workflows","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-workflow\",\"description\":\"Changed workflow\",\"inputSchema\":{},\"outputSchema\":{},\"graph\":[]}"}
+{"name":"workflow-create-valid","method":"POST","path":"/api/stored/workflows","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-workflow-valid\",\"description\":\"Initial workflow\",\"inputSchema\":{},\"outputSchema\":{},\"graph\":[{\"type\":\"sleep\",\"id\":\"pause\",\"duration\":1}]}"}
+{"name":"workflow-get-valid","method":"GET","path":"/api/stored/workflows/oracle-workflow-valid"}
+{"name":"workflow-update-valid","method":"POST","path":"/api/stored/workflows","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-workflow-valid\",\"description\":\"Changed workflow\",\"inputSchema\":{},\"outputSchema\":{},\"graph\":[{\"type\":\"sleep\",\"id\":\"pause\",\"duration\":1}]}"}
+{"name":"workflow-list-valid","method":"GET","path":"/api/stored/workflows"}
+{"name":"workflow-get-valid-updated","method":"GET","path":"/api/stored/workflows/oracle-workflow-valid"}
+{"name":"workflow-delete-valid","method":"DELETE","path":"/api/stored/workflows/oracle-workflow-valid"}
+{"name":"workflow-delete","method":"DELETE","path":"/api/stored/workflows/oracle-workflow"}
+{"name":"workflow-delete-missing","method":"DELETE","path":"/api/stored/workflows/missing-workflow"}
+{"name":"workspace-list-empty","method":"GET","path":"/api/stored/workspaces"}
+{"name":"workspace-get-missing","method":"GET","path":"/api/stored/workspaces/missing-workspace"}
+{"name":"workspace-create","method":"POST","path":"/api/stored/workspaces","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-workspace\",\"name\":\"Oracle Workspace\",\"filesystem\":{\"provider\":\"local\",\"config\":{}},\"sandbox\":{\"provider\":\"local\",\"config\":{}},\"mounts\":{},\"search\":{},\"skills\":[],\"tools\":{}}"}
+{"name":"workspace-get","method":"GET","path":"/api/stored/workspaces/oracle-workspace"}
+{"name":"workspace-patch","method":"PATCH","path":"/api/stored/workspaces/oracle-workspace","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"Changed workspace\",\"autoSync\":true}"}
+{"name":"workspace-delete","method":"DELETE","path":"/api/stored/workspaces/oracle-workspace"}
+{"name":"workspace-delete-missing","method":"DELETE","path":"/api/stored/workspaces/missing-workspace"}
