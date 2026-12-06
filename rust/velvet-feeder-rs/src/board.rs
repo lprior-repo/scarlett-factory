@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -186,6 +186,10 @@ struct BaseConnection {
     repository_id: String,
 }
 
+fn missing_repository_error() -> anyhow::Error {
+    anyhow!("The base velvet-ballistics project has no linked repository")
+}
+
 pub(crate) fn reconcile(io: &Effects) -> Result<Vec<ReadyLane>> {
     let Catalog { models } = io.get("/web/config/models")?;
     let Projects { projects } = io.get("/web/factory/projects")?;
@@ -210,7 +214,7 @@ pub(crate) fn reconcile(io: &Effects) -> Result<Vec<ReadyLane>> {
                 })
         });
     let Some(base) = base else {
-        bail!("The base velvet-ballistics project has no linked repository");
+        return Err(missing_repository_error());
     };
     LANES
         .iter()
@@ -440,4 +444,20 @@ fn intake(io: &Effects, project_id: &str, lane: &Lane) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod error_recording_tests {
+    use super::missing_repository_error;
+
+    #[test]
+    fn missing_base_repository_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
+        let expected = cases["ready_lanes_no_repository"]["message"]
+            .as_str()
+            .ok_or_else(|| std::io::Error::other("recorded message"))?;
+        assert_eq!(missing_repository_error().to_string(), expected);
+        Ok(())
+    }
 }

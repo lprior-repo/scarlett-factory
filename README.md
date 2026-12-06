@@ -6,7 +6,7 @@ It runs a patched Mastra build: `vendor/*.tgz` are packed from the `factory-loca
 
 ## Velvet feeder
 
-`scripts/velvet-factory.ts` keeps each model lane full of velvet-ballistics beads:
+`scripts/velvet-feed` launches the native Rust feeder in `rust/velvet-feeder-rs`:
 
 - **Lanes** are Factory projects, one per model. A lane takes up to 2 cards in a run-starting phase (`planning`, `execute`, `review`, `pr-review`).
 - **Dispatch** picks ready, non-epic, open beads that are unassigned or assigned to Lewis, in priority order. It marks each bead in progress as `scarlett-factory` (`bd --actor scarlett-factory`), creates a card titled `[vb-id] title`, and moves it to Planning. Beads held by other agents are skipped.
@@ -14,13 +14,15 @@ It runs a patched Mastra build: `vendor/*.tgz` are packed from the `factory-loca
 - **Sync:** every pass that changes a bead pushes the beads database to DoltHub. A failed push is retried on the next pass.
 - **State** lives in `~/.local/state/scarlett/velvet-feeder.json`.
 
-Run one pass by hand with `node --no-warnings scripts/velvet-factory.ts feed --once`; without `--once` it repeats every 2 minutes.
+`scripts/velvet-merge` launches the native Rust merger in `rust/velvet-merge-rs`. Run one pass with `scripts/velvet-merge merge --once`; without `--once` it repeats every 5 minutes.
+
+Run one pass by hand with `scripts/velvet-feed feed --once`; without `--once` it repeats every 2 minutes. The wrapper builds and runs the locked Rust crate.
 
 Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its own `TMPDIR` in `.tmp/`.
 
 ## Services and logs
 
-Both run as systemd user services (linger is on, so they survive logout and reboot). Copies of the units are in `deploy/systemd/`; they read `~/.config/scarlett/env`, which holds `PATH` (Node 24.14.0 plus the mise tool paths for `bd`, `jj`, `gh`, `cargo`) and `NODE_NO_WARNINGS=1`.
+Both run as systemd user services (linger is on, so they survive logout and reboot). Copies of the units are in `deploy/systemd/`; they read `~/.config/scarlett/env`, which holds `PATH` (mise tool paths for `bd`, `jj`, `gh`, and `cargo`).
 
 | Service | What it runs | Logs |
 | --- | --- | --- |

@@ -7,7 +7,7 @@ Requires=scarlett.service
 Type=simple
 WorkingDirectory=%h/src/Scarlett
 EnvironmentFile=%h/.config/scarlett/env
-ExecStart=%h/.local/share/mise/installs/node/24.14.0/bin/node --no-warnings scripts/velvet-factory.ts feed
+ExecStart=%h/src/Scarlett/scripts/velvet-feed feed
 Restart=always
 RestartSec=60
 

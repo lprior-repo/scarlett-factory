@@ -3,7 +3,7 @@ use std::fmt::Arguments;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow};
 use chrono::{SecondsFormat, Utc};
 use tokio::fs;
 
@@ -77,7 +77,7 @@ impl Worker {
                 .with_context(|| format!("work items of {project}"))?;
             let status = response.status();
             if !status.is_success() {
-                bail!("work items of {project} -> {}", status.as_u16());
+                return Err(work_items_http_error(project, status.as_u16()));
             }
             let board: Board = response
                 .json()
@@ -142,10 +142,7 @@ impl Worker {
             ),
         )?;
         if Path::new(&git_root) != self.workspace || Path::new(&jj_root) != self.workspace {
-            bail!(
-                "workspace roots differ: git {git_root}, jj {jj_root}; expected {}",
-                self.workspace.display()
-            );
+            return Err(root_mismatch(&git_root, &jj_root, &self.workspace));
         }
         fs::create_dir_all(&self.scratch)
             .await
@@ -216,7 +213,7 @@ impl Worker {
             return Ok(main.green);
         }
         if self.checkout_main().await? != sha {
-            bail!("main moved off {} before its own gate", short_sha(sha));
+            return Err(main_moved_off(sha));
         }
         log(format_args!(
             "main {}: running moon ci on main alone to judge the failure",
@@ -359,4 +356,48 @@ pub fn log(message: Arguments<'_>) {
         "{} {message}",
         Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
     );
+}
+
+fn work_items_http_error(project: &str, status: u16) -> anyhow::Error {
+    anyhow!("work items of {project} -> {status}")
+}
+
+fn root_mismatch(git_root: &str, jj_root: &str, workspace: &Path) -> anyhow::Error {
+    anyhow!(
+        "workspace roots differ: git {git_root}, jj {jj_root}; expected {}",
+        workspace.display()
+    )
+}
+
+fn main_moved_off(sha: &str) -> anyhow::Error {
+    anyhow!("main moved off {} before its own gate", short_sha(sha))
+}
+
+#[cfg(test)]
+mod error_recording_tests {
+    use super::{main_moved_off, root_mismatch, work_items_http_error};
+    use std::path::Path;
+
+    #[test]
+    fn merge_errors_match_node_recordings() -> Result<(), Box<dyn std::error::Error>> {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
+        for (case, actual) in [
+            (
+                "merge_http_503",
+                work_items_http_error("25f2524e-439f-4a78-b524-c13801228534", 503),
+            ),
+            (
+                "workspace_roots_differ",
+                root_mismatch("/tmp/git", "/tmp/jj", Path::new("/tmp/work")),
+            ),
+            ("main_moved_off", main_moved_off("abcdef0123456789")),
+        ] {
+            let expected = cases[case]["message"]
+                .as_str()
+                .ok_or_else(|| std::io::Error::other("recorded message"))?;
+            assert_eq!(actual.to_string(), expected);
+        }
+        Ok(())
+    }
 }
