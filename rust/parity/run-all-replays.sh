@@ -120,7 +120,7 @@ start_server() {
 }
 
 prepare_template() {
-  initdb -D "$pgdata" --auth=trust --username=factory >/dev/null || return
+  initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null || return
   pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT/pgsock" -l "$RUN_ROOT/postgres.log" start >/dev/null || return
   createdb -h 127.0.0.1 -p 54339 -U factory "$template_db" || return
   # Let the shipped Node app create the exact schema expected by its replay scripts.
