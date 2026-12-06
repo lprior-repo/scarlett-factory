@@ -232,6 +232,10 @@ pub(super) async fn handle(
         (Method::GET, [id, "experiments"]) => {
             list_experiments(&storage.pool, request.headers(), &query, Some(id), 10).await
         }
+        (Method::POST, [id, "experiments"]) => {
+            create_experiment(State(original), &storage.pool, request, id).await
+        }
+
         (Method::GET, [id, "versions"]) => {
             list_versions(&storage.pool, request.headers(), id, &query).await
         }
@@ -558,6 +562,229 @@ async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -
     )
 }
 
+async fn create_experiment(
+    original: State<Original>,
+    pool: &PgPool,
+    request: Request,
+    dataset_id: &str,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers.clone();
+    let bytes = match axum::body::to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body"}),
+                &headers,
+            );
+        }
+    };
+    let value = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(value) => value,
+        Err(_) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body"}),
+                &headers,
+            );
+        }
+    };
+    let targets_specified = value.get("targetType").is_some() || value.get("targetId").is_some();
+    let scorers_specified = value
+        .get("scorerIds")
+        .is_some_and(|scorers| !scorers.as_array().is_some_and(Vec::is_empty));
+    if value.get("start").and_then(Value::as_bool) != Some(false)
+        || targets_specified
+        || scorers_specified
+    {
+        return original::proxy(
+            original,
+            Request::from_parts(parts, axum::body::Body::from(bytes)),
+        )
+        .await;
+    }
+    let dataset = sqlx::query_as::<_, (i32, Option<String>, Option<String>)>(
+        "SELECT version,\"organizationId\",\"projectId\" FROM mastra_datasets WHERE id=$1",
+    )
+    .bind(dataset_id)
+    .fetch_optional(pool)
+    .await;
+    let (current_version, organization_id, project_id) = match dataset {
+        Ok(Some(dataset)) => dataset,
+        Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Dataset not found: {dataset_id}")}),
+                &headers,
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error creating experiment"}),
+                &headers,
+            );
+        }
+    };
+    let id = value.get("id").and_then(Value::as_str);
+    if let Some(id) = id {
+        let existing = sqlx::query_as::<
+            _,
+            (
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                String,
+                i32,
+                Option<i32>,
+                Option<String>,
+            ),
+        >(
+            "SELECT \"datasetId\",\"targetType\",\"targetId\",status,\"totalItems\",\"datasetVersion\",CASE WHEN \"startedAt\" IS NULL THEN NULL ELSE to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') END FROM mastra_experiments WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await;
+        match existing {
+            Ok(Some((
+                Some(existing_dataset_id),
+                existing_target_type,
+                existing_target_id,
+                existing_status,
+                total_items,
+                dataset_version,
+                started_at,
+            ))) if existing_dataset_id == dataset_id
+                && existing_target_type.is_none()
+                && existing_target_id.is_none() =>
+            {
+                let (status, started_at) = if existing_status == "pending" {
+                    match sqlx::query_scalar::<_, String>(
+                        "UPDATE mastra_experiments SET status='running',\"startedAt\"=now(),\"startedAtZ\"=now(),\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 RETURNING to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+                    )
+                    .bind(id)
+                    .fetch_one(pool)
+                    .await
+                    {
+                        Ok(started_at) => ("running", Some(started_at)),
+                        Err(_) => {
+                            return native_json(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                json!({"error":"Error creating experiment"}),
+                                &headers,
+                            );
+                        }
+                    }
+                } else {
+                    (existing_status.as_str(), started_at)
+                };
+                return native_json(
+                    StatusCode::OK,
+                    json!({
+                        "experimentId":id,
+                        "status":status,
+                        "totalItems":total_items,
+                        "datasetVersion":dataset_version.map_or(current_version, |version| version),
+                        "succeededCount":0,
+                        "failedCount":0,
+                        "startedAt":started_at,
+                        "completedAt":null,
+                        "results":[]
+                    }),
+                    &headers,
+                );
+            }
+            Ok(Some(_)) => {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":format!("Experiment id {id} already exists and does not match this experiment's dataset or target")}),
+                    &headers,
+                );
+            }
+            Ok(None) => {}
+            Err(_) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error creating experiment"}),
+                    &headers,
+                );
+            }
+        }
+    }
+    let version = value
+        .get("version")
+        .and_then(Value::as_i64)
+        .map_or(current_version, |version| version as i32);
+    let item_count = match sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"datasetVersion\"<=$2 AND (\"validTo\" IS NULL OR \"validTo\">$2) AND NOT \"isDeleted\"",
+    )
+    .bind(dataset_id)
+    .bind(version)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(count) => count,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error creating experiment"}),
+                &headers,
+            );
+        }
+    };
+    if item_count == 0 {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":format!("Cannot create experiment: dataset \"{dataset_id}\" has no items at version {version}")}),
+            &headers,
+        );
+    }
+    let result = sqlx::query_as::<_, (String, String)>(
+        "INSERT INTO mastra_experiments(id,name,description,metadata,provenance,\"experimentSetId\",\"comparisonId\",\"variantId\",\"trialIndex\",\"datasetId\",\"datasetVersion\",\"targetType\",\"targetId\",\"scorerIds\",status,\"totalItems\",\"succeededCount\",\"failedCount\",\"skippedCount\",\"startedAt\",\"organizationId\",\"projectId\",\"createdAt\",\"updatedAt\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::integer,$10,$11::integer,$12,$13,$14::jsonb,'running',$15::integer,0,0,0,now(),$16,$17,now(),now()) RETURNING id,to_char(\"startedAt\" AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')",
+    )
+    .bind(id)
+    .bind(value.get("name").and_then(Value::as_str))
+    .bind(value.get("description").and_then(Value::as_str))
+    .bind(json_field(&value, "metadata"))
+    .bind(json_field(&value, "provenance"))
+    .bind(value.pointer("/grouping/experimentSetId").and_then(Value::as_str))
+    .bind(value.pointer("/grouping/comparisonId").and_then(Value::as_str))
+    .bind(value.pointer("/grouping/variantId").and_then(Value::as_str))
+    .bind(value.pointer("/grouping/trialIndex").and_then(Value::as_i64))
+    .bind(dataset_id)
+    .bind(version)
+    .bind(value.get("targetType").and_then(Value::as_str))
+    .bind(value.get("targetId").and_then(Value::as_str))
+    .bind(value.get("scorerIds").and_then(|scorers| (!scorers.is_null()).then(|| scorers.to_string())))
+    .bind(item_count)
+    .bind(organization_id)
+    .bind(project_id)
+    .fetch_one(pool)
+    .await;
+    match result {
+        Ok((experiment_id, started_at)) => native_json(
+            StatusCode::OK,
+            json!({
+                "experimentId":experiment_id,
+                "status":"running",
+                "totalItems":item_count,
+                "datasetVersion":version,
+                "succeededCount":0,
+                "failedCount":0,
+                "startedAt":started_at,
+                "completedAt":null,
+                "results":[]
+            }),
+            &headers,
+        ),
+        Err(_) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Error creating experiment"}),
+            &headers,
+        ),
+    }
+}
 async fn experiments(
     pool: &PgPool,
     method: Method,
@@ -581,7 +808,7 @@ async fn experiments(
     }
     if method == Method::GET && segments.len() == 1 {
         let id = segments[0];
-        return match sqlx::query_scalar::<_, Value>("SELECT to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ' FROM mastra_experiments e WHERE id=$1").bind(id).fetch_optional(pool).await {
+        return match sqlx::query_scalar::<_, Value>("SELECT (to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END FROM mastra_experiments e WHERE id=$1").bind(id).fetch_optional(pool).await {
             Ok(Some(experiment)) => native_json(StatusCode::OK, experiment, headers),
             Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Experiment not found: {id}")}), headers),
             Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error getting experiment"}), headers),
@@ -624,9 +851,9 @@ async fn list_experiments(
         .max(1);
     let offset = page.saturating_mul(per_page);
     let sql = if dataset_id.is_some() {
-        "SELECT COALESCE(jsonb_agg(to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ' ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments WHERE \"datasetId\"=$1) FROM (SELECT * FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY \"createdAt\" DESC,id ASC LIMIT $2 OFFSET $3) e"
+        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments WHERE \"datasetId\"=$1) FROM (SELECT * FROM mastra_experiments WHERE \"datasetId\"=$1 ORDER BY \"createdAt\" DESC,id ASC LIMIT $2 OFFSET $3) e"
     } else {
-        "SELECT COALESCE(jsonb_agg(to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ' ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments) FROM (SELECT * FROM mastra_experiments ORDER BY \"createdAt\" DESC,id ASC LIMIT $1 OFFSET $2) e"
+        "SELECT COALESCE(jsonb_agg(((to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata') || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM mastra_experiments) FROM (SELECT * FROM mastra_experiments ORDER BY \"createdAt\" DESC,id ASC LIMIT $1 OFFSET $2) e"
     };
     let result = if let Some(dataset_id) = dataset_id {
         sqlx::query_as::<_, (Value, i64)>(sql)

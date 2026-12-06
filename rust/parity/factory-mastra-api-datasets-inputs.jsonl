@@ -7,6 +7,7 @@
 {"name":"datasets-list-after-patch","method":"GET","path":"/api/datasets"}
 {"name":"datasets-items-empty","method":"GET","path":"/api/datasets/@datasetId/items"}
 {"name":"datasets-versions-empty","method":"GET","path":"/api/datasets/@datasetId/versions"}
+{"name":"datasets-experiment-without-items","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment-empty\"}"}
 {"name":"datasets-add-item","method":"POST","path":"/api/datasets/@datasetId/items","headers":{"Content-Type":"application/json"},"body":"{\"externalId\":\"item-one\",\"input\":{\"prompt\":\"hello\"},\"groundTruth\":{\"answer\":\"hi\"}}"}
 {"name":"datasets-items-after-add","method":"GET","path":"/api/datasets/@datasetId/items"}
 {"name":"datasets-get-item","method":"GET","path":"/api/datasets/@datasetId/items/@itemId"}
@@ -19,6 +20,11 @@
 {"name":"datasets-versions-after-batch-delete","method":"GET","path":"/api/datasets/@datasetId/versions"}
 {"name":"datasets-experiments-empty","method":"GET","path":"/api/datasets/@datasetId/experiments"}
 {"name":"experiments-empty","method":"GET","path":"/api/experiments"}
+{"name":"datasets-experiment-create-only","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment\",\"name\":\"oracle experiment\"}"}
+{"name":"datasets-experiment-create-only-idempotent","method":"POST","path":"/api/datasets/@datasetId/experiments","headers":{"Content-Type":"application/json"},"body":"{\"start\":false,\"id\":\"oracle-experiment\",\"name\":\"oracle experiment\"}"}
+{"name":"datasets-experiments-after-create","method":"GET","path":"/api/datasets/@datasetId/experiments"}
+{"name":"experiments-after-create","method":"GET","path":"/api/experiments"}
+{"name":"experiments-get-created","method":"GET","path":"/api/experiments/oracle-experiment"}
 {"name":"experiments-review-summary-empty","method":"GET","path":"/api/experiments/review-summary"}
 {"name":"experiments-unknown","method":"GET","path":"/api/experiments/does-not-exist"}
 {"name":"datasets-delete-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@itemId"}

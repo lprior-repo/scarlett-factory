@@ -57,8 +57,17 @@ run_inner() {
       if [[ $name == datasets-create ]]; then dataset_id=$(jq -r '.id' "$LAB/body"); fi
       if [[ $name == datasets-add-item ]]; then item_id=$(jq -r '.id' "$LAB/body"); version=$(jq -r '.datasetVersion' "$LAB/body"); fi
       if [[ $name == datasets-batch-add ]]; then batch_item_id=$(jq -r '.items[0].id' "$LAB/body"); fi
+      if [[ $name == datasets-experiment-create-only || $name == datasets-experiment-create-only-idempotent ]]; then
+        jq -e '.experimentId == "oracle-experiment"' "$LAB/body" >/dev/null || { printf 'Create-only experiment failed: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
+      fi
+      if [[ $name == datasets-experiments-after-create || $name == experiments-after-create ]]; then
+        jq -e '.pagination.total == 1 and .experiments[0].id == "oracle-experiment"' "$LAB/body" >/dev/null || { printf 'Experiment listing failed: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
+      fi
+      if [[ $name == experiments-get-created ]]; then
+        jq -e '.id == "oracle-experiment"' "$LAB/body" >/dev/null || { printf 'Experiment retrieval failed: %s\n' "$(cat "$LAB/body")" >&2; return 1; }
+      fi
 jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|walk(if type == "object" then with_entries(if .key == "createdAt" or .key == "updatedAt" then .value="<timestamp>" elif (.value|type)=="string" and (.value|test("^[0-9a-f]{8}-[0-9a-f-]{27}$")) then .value="<uuid>" else . end) else . end)) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|walk(if type == "object" then with_entries(if (.key == "createdAt" or .key == "updatedAt" or .key == "startedAt" or .key == "completedAt") and (.value|type)=="string" then .value="<timestamp>" elif .key == "error" and (.value|type)=="string" then .value |= gsub("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";"<uuid>") elif (.value|type)=="string" and (.value|test("^[0-9a-f]{8}-[0-9a-f-]{27}$")) then .value="<uuid>" else . end) else . end)) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
   for kind in original native; do
@@ -72,7 +81,7 @@ jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/hea
     printf 'Native datasets HTTP diverged from the shipped original\n' >&2
     return 1
   fi
-  printf 'PASS native datasets CRUD/items: %s HTTP cases\n' "$(jq -s length "$LAB/original.jsonl")"
+  printf 'PASS native datasets/experiments: %s HTTP cases\n' "$(jq -s length "$LAB/original.jsonl")"
 }
 
 if [[ ${1:-} == --inner ]]; then
