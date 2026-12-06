@@ -4,7 +4,7 @@
 {"name":"automation-runs-foreign-origin","method":"GET","path":"/web/factory/projects/p/work-items/w/automation-runs","headers":{"Origin":"https://foreign.example"}}
 {"name":"board-create-foreign-host","method":"POST","path":"/web/factory/projects/p/boards","headers":{"Host":"foreign.example"}}
 {"name":"board-delete-foreign-origin","method":"DELETE","path":"/web/factory/projects/p/boards/b","headers":{"Origin":"https://foreign.example"}}
-{"name":"board-replace-foreign-host","method":"PUT","path":"/web/factory/projects/p/boards/b","headers":{"Host":"foreign.example"}}
+{"name":"board-replace-foreign-host","method":"PATCH","path":"/web/factory/projects/p/boards/b","headers":{"Host":"foreign.example"}}
 {"name":"board-routes-foreign-origin","method":"GET","path":"/web/factory/projects/p/boards/b/phases","headers":{"Origin":"https://foreign.example"}}
 {"name":"decision-actions-foreign-host","method":"POST","path":"/web/factory/projects/p/decisions/d/approve","headers":{"Host":"foreign.example"}}
 {"name":"environment-patch-foreign-origin","method":"PATCH","path":"/web/factory/projects/p/environment","headers":{"Origin":"https://foreign.example"}}
@@ -52,3 +52,10 @@
 {"name":"127-range-origin-is-loopback","method":"GET","path":"/web/factory/projects/p","headers":{"Origin":"http://127.0.0.2:4127"}}
 {"name":"protected-route-unsupported-method-is-404","method":"POST","path":"/web/factory/projects/p"}
 {"name":"head-foreign-host-keeps-empty-body","method":"HEAD","path":"/web/factory/projects/p","headers":{"Host":"foreign.example"}}
+{"name":"board-replace-patch-native-only","method":"PATCH","path":"/web/factory/projects/b1000000-0000-4000-8000-000000000099/boards/b","headers":{"Host":"foreign.example"}}
+{"name":"work-item-working-pr-put-native-only","method":"PUT","path":"/web/factory/projects/b1000000-0000-4000-8000-000000000099/work-items/b2000000-0000-4000-8000-000000000001/working-pull-request","headers":{"Host":"foreign.example"}}
+{"name":"work-item-automation-run-post-native-only","method":"POST","path":"/web/factory/projects/b1000000-0000-4000-8000-000000000099/work-items/b2000000-0000-4000-8000-000000000001/automation-runs","headers":{"Host":"foreign.example"}}
+{"name":"work-item-update-patch-native-only","method":"PATCH","path":"/web/factory/work-items/b2000000-0000-4000-8000-000000000001","headers":{"Host":"foreign.example"}}
+{"name":"intake-route-update-patch-native-only","method":"PATCH","path":"/web/factory/projects/b1000000-0000-4000-8000-000000000099/intake-routes/b3000000-0000-4000-8000-000000000001","headers":{"Host":"foreign.example"}}
+{"name":"duplicate-origin-loopback-before-foreign","method":"GET","path":"/web/factory/projects/p","headerPairs":[["Origin","http://127.0.0.1:4127"],["Origin","https://foreign.example"]]}
+{"name":"duplicate-origin-foreign-before-loopback","method":"GET","path":"/web/factory/projects/p","headerPairs":[["Origin","https://foreign.example"],["Origin","http://127.0.0.1:4127"]]}

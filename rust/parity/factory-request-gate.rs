@@ -12,7 +12,7 @@
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 struct Route {
@@ -103,7 +103,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/factory/projects/{id}/boards/{board_key}",
-        methods: &["GET", "PUT", "DELETE"],
+        methods: &["GET", "PATCH", "DELETE"],
     },
     Route {
         path: "/web/factory/projects/{id}/boards/{board_key}/phases",
@@ -135,11 +135,11 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
-        methods: &["GET"],
+        methods: &["PUT"],
     },
     Route {
         path: "/web/factory/projects/{id}/work-items/{work_item_id}/automation-runs",
-        methods: &["GET"],
+        methods: &["POST"],
     },
     Route {
         path: "/web/factory/projects/{id}/work-items/{work_item_id}/transition",
@@ -151,7 +151,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/factory/work-items/{id}",
-        methods: &["PUT", "DELETE"],
+        methods: &["PATCH", "DELETE"],
     },
     Route {
         path: "/web/factory/projects/{id}/session-rows",
@@ -215,7 +215,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/factory/projects/{id}/intake-routes/{route_id}",
-        methods: &["GET", "PUT", "PATCH", "DELETE"],
+        methods: &["GET", "PATCH", "DELETE"],
     },
     Route {
         path: "/web/factory/projects/{id}/intake-order",
@@ -267,12 +267,14 @@ const ROUTES: &[Route] = &[
     },
 ];
 
+const CONTRACT_ROUTES: &[Route] = include!("factory-request-gate-contract-routes.rs");
 pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
     }
-    let route = ROUTES
+    let route = CONTRACT_ROUTES
         .iter()
+        .chain(ROUTES.iter())
         .find(|route| route_matches(route.path, request.uri().path()))?;
     if let Some(mode) = auth_mode(route.path)
         && !local_request(request)
@@ -334,9 +336,15 @@ pub(super) fn local_request(request: &Request) -> bool {
     if !local_host(request) {
         return false;
     }
-    let Some(origin) = request.headers().get(header::ORIGIN) else {
+    // Node combines repeated Origin headers before Headers.get; the resulting comma-separated
+    // value is not a URL (local-auth.js:19-27).
+    let mut origins = request.headers().get_all(header::ORIGIN).iter();
+    let Some(origin) = origins.next() else {
         return true;
     };
+    if origins.next().is_some() {
+        return false;
+    }
     origin
         .to_str()
         .ok()
@@ -386,6 +394,29 @@ fn route_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
+fn add_gate_cors(headers: &HeaderMap, response: &mut HeaderMap) {
+    super::factory_health::add_cors(headers, response);
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let Some(first) = origins.next() else {
+        return;
+    };
+    let Some(second) = origins.next() else {
+        return;
+    };
+    // Hono's Headers.get comma-joins repeated values; the CORS middleware echoes that value.
+    let combined = std::iter::once(second).chain(origins).fold(
+        first.as_bytes().to_vec(),
+        |mut combined, origin| {
+            combined.extend_from_slice(b", ");
+            combined.extend_from_slice(origin.as_bytes());
+            combined
+        },
+    );
+    if let Ok(origin) = HeaderValue::from_bytes(&combined) {
+        response.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+}
+
 fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
     let body = match mode {
         AuthMode::Standard => r#"{"error":"unauthorized"}"#,
@@ -400,7 +431,7 @@ fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
         Body::from(body),
     )
         .into_response();
-    super::factory_health::add_cors(headers, response.headers_mut());
+    add_gate_cors(headers, response.headers_mut());
     response
 }
 
@@ -411,6 +442,6 @@ fn not_found(request: &Request) -> Response {
         Body::from("404 Not Found"),
     )
         .into_response();
-    super::factory_health::add_cors(request.headers(), response.headers_mut());
+    add_gate_cors(request.headers(), response.headers_mut());
     response
 }
