@@ -128,6 +128,14 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
+    // When the board engine cannot serve a transition, the shipped route returns this 503 (board-work-items.js:317).
+    let unavailable = || {
+        error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "factory_transition_unavailable",
+            headers,
+        )
+    };
     match split_migration_pending(pool, LOCAL, &project).await {
         Ok(false) => {}
         Ok(true) => return fallback(parts, bytes).await,
