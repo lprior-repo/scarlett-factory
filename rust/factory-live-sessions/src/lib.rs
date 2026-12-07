@@ -13,6 +13,7 @@
 
 pub mod live_sessions;
 pub mod org_seed;
+pub mod project_routes;
 pub mod sandbox_lifecycle;
 pub mod session_access;
 pub mod session_access_paths;
