@@ -14,6 +14,8 @@ use std::collections::{HashMap, HashSet};
 mod analysis;
 #[path = "factory-mastra-api-datasets-experiments.rs"]
 mod experiments;
+#[path = "factory-mastra-api-datasets-structured.rs"]
+mod structured;
 use analysis::*;
 use experiments::*;
 
@@ -265,9 +267,9 @@ pub(super) async fn handle(
             compare_experiments(&storage.pool, request, dataset_id).await
         }
         (Method::POST, [dataset_id, "generate-items"]) => {
-            generate_dataset_items(State(original), &storage.pool, request, dataset_id).await
+            generate_dataset_items(&storage.pool, request, dataset_id).await
         }
-        (Method::POST, ["cluster-failures"]) => cluster_failures(State(original), request).await,
+        (Method::POST, ["cluster-failures"]) => cluster_failures(request).await,
         (
             Method::POST,
             [

@@ -203,6 +203,8 @@ mod factory_mastra_api_vector;
 mod factory_mastra_api_workflows;
 #[path = "factory-mastra-api-workspaces.rs"]
 mod factory_mastra_api_workspaces;
+#[path = "factory-mastra-model-dispatch.rs"]
+mod factory_mastra_model_dispatch;
 #[path = "factory-metrics.rs"]
 mod factory_metrics;
 #[path = "factory-metrics-route.rs"]
