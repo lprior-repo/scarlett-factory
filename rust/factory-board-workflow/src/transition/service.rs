@@ -1,0 +1,221 @@
+//! The transition service (`FactoryTransitionService` in `rules/transition-service.js`):
+//! replays a stored answer, reconciles a stale move, decides the move and commits it.
+
+use super::board::TransitionBoard;
+use super::consent::{ConsentEffect, consent_effect};
+use super::evaluation::Evaluation;
+use super::pipeline::{self, BUSY_CARD_MOVE_REFUSAL, Refusal, refuse};
+use super::policy::TransitionPolicy;
+use super::rejection::{
+    CurrentPosition, Rejection, is_revision_conflict, rejection, stale_rejection,
+};
+use super::request::{TransitionRequest, reached_target};
+use super::store::{CommitInput, TransitionResult, TransitionStore, WorkItem};
+
+/// A board the service routes moves over, with the policy its phases answer to.
+pub struct InstalledBoard {
+    pub board: TransitionBoard,
+    pub policy: Option<Box<dyn TransitionPolicy>>,
+}
+
+/// One transition request as the service receives it: the move, its storage scope, and the
+/// facts the rules read beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TransitionCall {
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub request: TransitionRequest,
+    pub causal_chain: Vec<String>,
+    pub plan_approved: bool,
+    pub completed_tool: Option<String>,
+}
+
+/// The transition service over the installed boards and a store.
+pub struct TransitionService<'s> {
+    boards: Vec<InstalledBoard>,
+    store: &'s dyn TransitionStore,
+    mint_id: &'s dyn Fn() -> String,
+}
+
+impl<'s> TransitionService<'s> {
+    /// A service over `boards`, committing through `store`; `mint_id` names a transition the
+    /// ingress did not.
+    pub fn new(
+        boards: Vec<InstalledBoard>,
+        store: &'s dyn TransitionStore,
+        mint_id: &'s dyn Fn() -> String,
+    ) -> Self {
+        Self {
+            boards,
+            store,
+            mint_id,
+        }
+    }
+
+    /// Answers a transition request (`transition`).
+    pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
+        if let Some(stored) = self.store.result_by_ingress(&call.request.ingress.identity) {
+            return stored;
+        }
+        let transition_id = call
+            .request
+            .ingress
+            .transition_id
+            .clone()
+            .unwrap_or_else(|| (self.mint_id)());
+        let Some(item) = self.store.get(&call.work_item_id) else {
+            return TransitionResult::Rejected(rejection(
+                &transition_id,
+                &call.work_item_id,
+                "invalid_transition",
+                "Work item not found.",
+            ));
+        };
+        let request = &mut call.request;
+        if request.is_human_transition() && !request.event_route && request.to_board.is_none() {
+            let item_board = item.board_id();
+            if request.board != item_board {
+                let original = std::mem::replace(&mut request.board, item_board.to_owned());
+                request.to_board = Some(original);
+            }
+        }
+        let result = self.evaluate_and_commit(&call, &transition_id, &item, false);
+        if !conflicts(&result) {
+            return result;
+        }
+        let Some(current) = self.store.get(&call.work_item_id) else {
+            return result;
+        };
+        let TransitionResult::Rejected(conflict) = result else {
+            return result;
+        };
+        if reached_target(&call.request, current.board_id(), &current.stages) {
+            let mut retry = call.clone();
+            retry.request.expected_revision = current.revision;
+            let again = self.evaluate_and_commit(&retry, &transition_id, &current, true);
+            return match again {
+                TransitionResult::Rejected(again) if is_revision_conflict(&again) => {
+                    match self.store.get(&call.work_item_id) {
+                        Some(latest) => stale(&again, &latest),
+                        None => TransitionResult::Rejected(again),
+                    }
+                }
+                other => other,
+            };
+        }
+        stale(&conflict, &current)
+    }
+
+    /// Routes and decides the move, then commits its evaluation (`#evaluateAndCommit`).
+    fn evaluate_and_commit(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+        item: &WorkItem,
+        reached: bool,
+    ) -> TransitionResult {
+        let route = match pipeline::route(&self.boards, call, item) {
+            Ok(route) => route,
+            Err(refusal) => return self.refused(call, transition_id, refusal),
+        };
+        if pipeline::busy_check_applies(call, &route) && self.store.card_busy(&call.work_item_id) {
+            let refusal = refuse("card_busy", BUSY_CARD_MOVE_REFUSAL);
+            return self.refused(call, transition_id, refusal);
+        }
+        let request = &call.request;
+        match pipeline::decide(call, transition_id, item, &route) {
+            Err(refusal) => self.refused(call, transition_id, refusal),
+            Ok(accepted) => {
+                let consent = if reached {
+                    ConsentEffect {
+                        autonomy: None,
+                        consented_by: None,
+                    }
+                } else {
+                    consent_effect(request, accepted.works, accepted.human_move)
+                };
+                let evaluation = Evaluation::Accepted {
+                    accepted_intent: accepted.accepted_intent,
+                    decisions: accepted.decisions,
+                };
+                self.commit(call, transition_id, evaluation, consent)
+            }
+        }
+    }
+
+    /// Commits a refusal, which carries no consent.
+    fn refused(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+        refusal: Refusal,
+    ) -> TransitionResult {
+        let evaluation = Evaluation::Rejected {
+            code: refusal.code,
+            reason: refusal.reason,
+        };
+        let none = ConsentEffect {
+            autonomy: None,
+            consented_by: None,
+        };
+        self.commit(call, transition_id, evaluation, none)
+    }
+
+    /// Hands the evaluation to the store (`#commit`).
+    fn commit(
+        &self,
+        call: &TransitionCall,
+        transition_id: &str,
+        evaluation: Evaluation,
+        consent: ConsentEffect,
+    ) -> TransitionResult {
+        let request = &call.request;
+        let destination_board = if request.moves_between_boards() {
+            request.to_board.clone()
+        } else {
+            None
+        };
+        let input = CommitInput {
+            autonomy: consent.autonomy,
+            consented_by: consent.consented_by,
+            org_id: call.org_id.clone(),
+            factory_project_id: call.factory_project_id.clone(),
+            work_item_id: call.work_item_id.clone(),
+            expected_revision: request.expected_revision,
+            destination_stage: request.stage.clone(),
+            destination_board,
+            actor_id: request.actor.id(),
+            ingress_identity: request.ingress.identity.clone(),
+            transition_id: transition_id.to_owned(),
+            causal_chain: call.causal_chain.clone(),
+            evaluation,
+        };
+        self.store.commit(input).unwrap_or_else(|| {
+            TransitionResult::Rejected(rejection(
+                transition_id,
+                &call.work_item_id,
+                "invalid_transition",
+                "Work item not found.",
+            ))
+        })
+    }
+}
+
+/// Whether a result is the commit losing the card's revision race.
+fn conflicts(result: &TransitionResult) -> bool {
+    matches!(result, TransitionResult::Rejected(r) if is_revision_conflict(r))
+}
+
+/// The stale rejection that names where the card is now (`staleRejection`).
+fn stale(result: &Rejection, current: &WorkItem) -> TransitionResult {
+    let position = CurrentPosition {
+        revision: current.revision,
+        stages: &current.stages,
+    };
+    TransitionResult::Rejected(stale_rejection(
+        &result.transition_id,
+        &result.item_id,
+        &position,
+    ))
+}

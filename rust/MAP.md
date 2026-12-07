@@ -388,7 +388,7 @@ Not ported:
 - startsInAutoPhase body, board registry, Mastra workflow adapter and registration, discoverPullRequests, real sleep/clock.
 - Input ids (UUID bookkeeping), workItemId mismatch guard (run id derives from the same card, so dead here).
 - Phase runner step: already ported in `mastra-agent::phase_runner`, not repeated here.
-## factory-board-workflow: transition service rules (`rules/transition-service.js`), partial
+## factory-board-workflow: transition service rules (`rules/transition-service.js`), partial (service and pipeline added)
 
 Source: `@mastra/factory/dist/rules/transition-service.js`, `boards/semantics.js` (`boardFlow`, `pullRequestCardRejection`).
 
@@ -404,10 +404,20 @@ Ported (`src/transition/`):
 
 Fixtures (`tests/fixtures/transition_boards.json`, `transition_board_flow.json`). Capture: the original JS under node 20 (mise) from a throwaway `flow_capture.mjs` in /tmp, importing `boards/registry.js` (`defaultBoards`), `boards/define-board.js`, and `boards/semantics.js`. Boards are the installed objects serialised with `JSON.stringify`; flows are `boardFlow(board)` output. The script fails if any flow is empty. Not committed.
 
+- `pipeline.rs` (`evaluateAndCommit` decision steps): route and board checks, cross-board crossing, busy check (via `TransitionStore::card_busy`), approval gate, policy call (`TransitionPolicy`), run and stage-message decisions, `decide`.
+- `evaluation.rs`: `Decision` and `Evaluation` as the store receives them.
+- `policy.rs`: `TransitionPolicy` trait, `PolicyContext`, `PolicyVerdict`, `RuleFailure`, `reason_failure` (512-unit cut). The policy runner's timeout and thrown-error handling are not ported.
+- `store.rs`: `WorkItem`, `TransitionResult`, `CommitInput` (`to_json` matches the JS `commitTransition` argument), and the `TransitionStore` trait (`result_by_ingress`, `get`, `commit`, `card_busy`). Defined here by this crate; the real store is a different slice.
+- `phase_run.rs`: `phase_run_decision` (runner decision for a phase entry).
+- `service.rs`: `TransitionService::transition` (ingress replay, human board swap, stale reconciliation over a revision conflict) and `evaluate_and_commit`. Written against the store trait; only the first path below is replayed.
+- Replay: `tests/transition_service_replay.rs` replays the first 5 of 24 scenarios in `tests/fixtures/transition_service.json` (human intake to planning; agent other role invokes skill; agent same role drops skill; planning to execute needs approval; planning to execute with plan approved). Each request's result and the commit the store receives are compared exactly. The store there is in-memory and returns no stored ingress result, so ingress replay, stale reconciliation and board swap are not replayed. Policies are empty in these scenarios.
+- Fixture capture (`tests/fixtures/transition_service.json`): the original JS under node 20 (mise) from a throwaway `transition_capture.mjs` in /tmp (not committed). It runs `FactoryTransitionService` over the real Work board and a `defineBoard()` board with a fake store that mirrors the `commitTransition` contract (stale on revision mismatch, rejected evaluations recorded as ingress results, accepted moves restage and bump revision). The results and commits are the JS outputs and the script checks they are non-null.
+
 Not ported (this slice is incomplete):
-- `evaluateAndCommit` and the evaluation order (causal depth, board and phase checks, cross-board rules, approval gate, policy, timeout, rule error).
-- `phaseRunDecision` (the runner that produces `RunDecision` values); `startsRun` and `runAlreadyUnderway` take a decision the caller supplies.
-- Storage commit, the policy runner (`transitionPolicy`), and the `card_busy` check are behind traits not yet defined.
+- The remaining scenarios (19 of 24) and the stored-ingress, stale, and board-swap paths have no replay yet. The `finalItems` in the fixture are not compared.
+- The policy runner's timeout and thrown-error handling; `transitionPolicy` in the JS is not replayed against any policy.
+- The transition-rule helpers (`consentEffect`, `stageTransitionMessage`, `startsRun`, `runAlreadyUnderway`, `rejection`) remain expectation-derived, not captured. The JS does not export them from `dist`; capturing them needs a harness that reaches them through the service.
+- The real storage implementation (`commitTransition`) is outside this crate.
 - `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
 
 ## factory-gitlab (slice 12): direct webhook ingress (partial)

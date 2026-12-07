@@ -5,9 +5,15 @@ pub mod actor;
 pub mod board;
 pub mod consent;
 pub mod decision;
+pub mod evaluation;
 pub mod flow;
+pub mod phase_run;
+mod pipeline;
+pub mod policy;
 pub mod rejection;
 pub mod request;
+pub mod service;
+pub mod store;
 
 pub use actor::{
     AuditActor, TransitionActor, audit_actor_of, is_agent_actor, is_factory_principal_id,

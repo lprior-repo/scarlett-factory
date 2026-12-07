@@ -1,0 +1,2959 @@
+{
+  "boards": {
+    "work": {
+      "id": "work",
+      "name": "Work",
+      "title": "Work",
+      "initialPhase": "intake",
+      "phases": {
+        "intake": {
+          "name": "Intake",
+          "title": "Intake",
+          "kind": "resting",
+          "nextPhases": [
+            "planning",
+            "pr-review",
+            "done",
+            "canceled"
+          ]
+        },
+        "planning": {
+          "name": "Planning",
+          "title": "Planning",
+          "kind": "working",
+          "nextPhases": [
+            "execute",
+            "intake",
+            "done",
+            "canceled"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "work",
+            "skill": "factory-plan"
+          },
+          "role": "work",
+          "exitTool": {
+            "id": "submit_plan",
+            "autoApprove": false
+          },
+          "outcomes": [
+            {
+              "key": "advance",
+              "label": "Plan approved",
+              "to": "execute"
+            },
+            {
+              "key": "rest",
+              "label": "Needs a person before planning can go on",
+              "to": "intake"
+            },
+            {
+              "key": "done",
+              "label": "Already done; nothing to build",
+              "to": "done"
+            },
+            {
+              "key": "cancel",
+              "label": "Not worth doing",
+              "to": "canceled"
+            }
+          ]
+        },
+        "execute": {
+          "name": "Building",
+          "title": "Building",
+          "kind": "working",
+          "nextPhases": [
+            "pr-review",
+            "planning",
+            "done",
+            "canceled"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "work",
+            "skill": "factory-build",
+            "goal": {
+              "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+              "maxRuns": 20
+            }
+          },
+          "role": "work",
+          "outcomes": [
+            {
+              "key": "review",
+              "label": "Change request opened for review",
+              "to": "pr-review"
+            },
+            {
+              "key": "replan",
+              "label": "The plan proved wrong",
+              "to": "planning"
+            },
+            {
+              "key": "done",
+              "label": "Nothing left to change",
+              "to": "done"
+            },
+            {
+              "key": "cancel",
+              "label": "Not worth doing",
+              "to": "canceled"
+            }
+          ]
+        },
+        "pr-review": {
+          "name": "Review",
+          "title": "Review",
+          "kind": "working",
+          "nextPhases": [
+            "intake",
+            "planning",
+            "execute",
+            "done",
+            "canceled"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "review",
+            "skill": "factory-review"
+          },
+          "role": "review",
+          "tools": [
+            "factory_record_review_verdict",
+            "factory_review_source"
+          ]
+        },
+        "done": {
+          "name": "Done",
+          "title": "Done",
+          "kind": "terminal",
+          "nextPhases": [
+            "pr-review"
+          ]
+        },
+        "canceled": {
+          "name": "Canceled",
+          "title": "Canceled",
+          "kind": "terminal",
+          "nextPhases": [
+            "intake",
+            "pr-review"
+          ]
+        }
+      },
+      "transitions": {
+        "intake": [
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "pr-review"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
+        ],
+        "planning": [
+          {
+            "outcome": null,
+            "to": "execute"
+          },
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
+        ],
+        "execute": [
+          {
+            "outcome": null,
+            "to": "pr-review"
+          },
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
+        ],
+        "pr-review": [
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "planning"
+          },
+          {
+            "outcome": null,
+            "to": "execute"
+          },
+          {
+            "outcome": null,
+            "to": "done"
+          },
+          {
+            "outcome": null,
+            "to": "canceled"
+          }
+        ],
+        "done": [
+          {
+            "outcome": null,
+            "to": "pr-review"
+          }
+        ],
+        "canceled": [
+          {
+            "outcome": null,
+            "to": "intake"
+          },
+          {
+            "outcome": null,
+            "to": "pr-review"
+          }
+        ]
+      },
+      "tools": {},
+      "events": {},
+      "sourceClosed": {
+        "completed": "done",
+        "canceled": "canceled"
+      }
+    },
+    "other": {
+      "id": "other",
+      "name": "Other",
+      "title": "Other",
+      "initialPhase": "triage",
+      "phases": {
+        "triage": {
+          "name": "Triage",
+          "title": "Triage",
+          "kind": "resting",
+          "nextPhases": [
+            "doing"
+          ]
+        },
+        "doing": {
+          "name": "Doing",
+          "title": "Doing",
+          "kind": "working",
+          "nextPhases": [
+            "closed"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "doer",
+            "skill": "do"
+          },
+          "role": "doer"
+        },
+        "closed": {
+          "name": "Closed",
+          "title": "Closed",
+          "kind": "terminal",
+          "nextPhases": []
+        }
+      },
+      "transitions": {
+        "triage": [
+          {
+            "outcome": null,
+            "to": "doing"
+          }
+        ],
+        "doing": [
+          {
+            "outcome": null,
+            "to": "closed"
+          }
+        ],
+        "closed": []
+      },
+      "tools": {},
+      "events": {}
+    }
+  },
+  "scenarios": [
+    {
+      "name": "human_intake_to_planning_starts_skill",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:h1",
+              "transitionId": "tr-h1"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-h1",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:h1:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:h1",
+            "transitionId": "tr-h1"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": true
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:h1:planning:factory-plan",
+                "role": "work",
+                "skillName": "factory-plan",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "agent_other_role_planning_invokes_skill",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "planner"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:a1",
+              "transitionId": "tr-a1"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-a1",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:a1:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:a1",
+            "transitionId": "tr-a1"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:a1:planning:factory-plan",
+                "role": "work",
+                "skillName": "factory-plan",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "agent_same_role_drops_skill",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:a2",
+              "transitionId": "tr-a2"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-a2",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:a2:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:a2",
+            "transitionId": "tr-a2"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:a2:planning:factory-plan",
+                "role": "work",
+                "skillName": "factory-plan",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "agent_planning_to_execute_needs_approval",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "execute",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:a3",
+              "transitionId": "tr-a3"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-a3",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Planning ends when submit_plan comes back with an approved plan; until then the card stays here. Call submit_plan and wait for a person to approve the plan (or for it to be approved automatically); its approval is the outcome that moves the card into Building."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:a3",
+            "transitionId": "tr-a3"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Planning ends when submit_plan comes back with an approved plan; until then the card stays here. Call submit_plan and wait for a person to approve the plan (or for it to be approved automatically); its approval is the outcome that moves the card into Building."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "agent_planning_to_execute_plan_approved",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "execute",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:a4",
+              "transitionId": "tr-a4"
+            },
+            "cause": "agent",
+            "planApproved": true
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-a4",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "execute",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:a4:execute:factory-build",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true,
+              "goal": {
+                "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                "maxRuns": 20
+              }
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:a4",
+            "transitionId": "tr-a4"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:a4:execute:factory-build",
+                "role": "work",
+                "skillName": "factory-build",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true,
+                "goal": {
+                  "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                  "maxRuns": 20
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "execute"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "human_planning_to_execute_no_approval_needed",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "execute",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:h2",
+              "transitionId": "tr-h2"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-h2",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "execute",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:h2:execute:factory-build",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the planning stage to the execute stage.",
+              "startsAfterOwnMove": true,
+              "goal": {
+                "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                "maxRuns": 20
+              }
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:h2",
+            "transitionId": "tr-h2"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:h2:execute:factory-build",
+                "role": "work",
+                "skillName": "factory-build",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the planning stage to the execute stage.",
+                "startsAfterOwnMove": true,
+                "goal": {
+                  "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                  "maxRuns": 20
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "execute"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "disallowed_intake_to_execute",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "execute",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:d1",
+              "transitionId": "tr-d1"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-d1",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:d1",
+            "transitionId": "tr-d1"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "unknown_phase_refused",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "nowhere",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:d2",
+              "transitionId": "tr-d2"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-d2",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "The Work board does not allow moving from intake to nowhere. Next stages declared from intake: planning, pr-review, done, canceled."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "nowhere",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:d2",
+            "transitionId": "tr-d2"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to nowhere. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "item_not_found",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:nf",
+              "transitionId": "tr-nf"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-nf",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "Work item not found."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:nf",
+            "transitionId": "tr-nf"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "Work item not found."
+          }
+        }
+      ],
+      "finalItems": []
+    },
+    {
+      "name": "request_board_mismatch",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:wb",
+              "transitionId": "tr-wb"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-wb",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "The work item belongs to board \"work\", not \"other\"."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:wb",
+            "transitionId": "tr-wb"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "The work item belongs to board \"work\", not \"other\"."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "item_on_uninstalled_board",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "ghost",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "ghost",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:ni",
+              "transitionId": "tr-ni"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-ni",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "Board \"ghost\" is not installed."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:ni",
+            "transitionId": "tr-ni"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "Board \"ghost\" is not installed."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "ghost",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "human_cross_board_to_other_triage",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          null
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "triage",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:cb",
+              "transitionId": "tr-cb"
+            },
+            "cause": "human",
+            "toBoard": "other"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-cb",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "triage",
+          "decisions": [
+            {
+              "type": "sendMessage",
+              "idempotencyKey": "factory-stage:tr-cb",
+              "message": "This work was moved from the intake stage on the Work board to the triage stage on the Other board.",
+              "priority": "urgent",
+              "idleBehavior": "wake"
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "disarm",
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "triage",
+          "destinationBoard": "other",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:cb",
+            "transitionId": "tr-cb"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "sendMessage",
+                "idempotencyKey": "factory-stage:tr-cb",
+                "message": "This work was moved from the intake stage on the Work board to the triage stage on the Other board.",
+                "priority": "urgent",
+                "idleBehavior": "wake"
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "triage"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "human_cross_board_into_terminal_refused",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          null
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "closed",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:ct",
+              "transitionId": "tr-ct"
+            },
+            "cause": "human",
+            "toBoard": "other"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-ct",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "A card finishes on its own board; move it to a non-terminal Other phase instead."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "closed",
+          "destinationBoard": "other",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:ct",
+            "transitionId": "tr-ct"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "A card finishes on its own board; move it to a non-terminal Other phase instead."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "agent_cross_board_refused",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          null
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "triage",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:ac",
+              "transitionId": "tr-ac"
+            },
+            "cause": "agent",
+            "toBoard": "other"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-ac",
+          "itemId": "w1",
+          "code": "invalid_transition",
+          "reason": "Only a card-move rule or a person can move a card to another board."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "triage",
+          "destinationBoard": "other",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:ac",
+            "transitionId": "tr-ac"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "invalid_transition",
+            "reason": "Only a card-move rule or a person can move a card to another board."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "card_busy_refused",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:cbz",
+              "transitionId": "tr-cbz"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": true,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-cbz",
+          "itemId": "w1",
+          "code": "card_busy",
+          "reason": "Another run can't start while this card is busy."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:cbz",
+            "transitionId": "tr-cbz"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "card_busy",
+            "reason": "Another run can't start while this card is busy."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "causal_depth_exceeded",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:cd",
+              "transitionId": "tr-cd"
+            },
+            "cause": "human",
+            "causalChain": [
+              "a",
+              "b",
+              "c",
+              "d",
+              "e",
+              "f",
+              "g",
+              "h",
+              "i"
+            ]
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-cd",
+          "itemId": "w1",
+          "code": "causal_depth_exceeded",
+          "reason": "Factory rule causal depth exceeded."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:cd",
+            "transitionId": "tr-cd"
+          },
+          "causalChain": [
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i"
+          ],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "causal_depth_exceeded",
+            "reason": "Factory rule causal depth exceeded."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "intake"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "replayed_ingress_returns_stored_result",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "intake"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:rp",
+              "transitionId": "tr-rp"
+            },
+            "cause": "human"
+          },
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:rp",
+              "transitionId": "tr-rp"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-rp",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:rp:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        },
+        {
+          "status": "accepted",
+          "transitionId": "tr-rp",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:rp:planning:factory-plan",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:rp",
+            "transitionId": "tr-rp"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": true
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:rp:planning:factory-plan",
+                "role": "work",
+                "skillName": "factory-plan",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the intake stage to the planning stage.",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "stale_human_move_reports_current_position",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 2,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:sh",
+              "transitionId": "tr-sh"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-sh",
+          "itemId": "w1",
+          "code": "stale",
+          "reason": "The card changed (now revision 2, in planning). Retry with expectedRevision 2 if the move still applies."
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:sh",
+            "transitionId": "tr-sh"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": []
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "stale_agent_already_at_target_accepted",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 2,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "work",
+            "stage": "planning",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:rt",
+              "transitionId": "tr-rt"
+            },
+            "cause": "agent"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-rt",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "planning",
+          "decisions": []
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:rt",
+            "transitionId": "tr-rt"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": []
+          }
+        },
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 2,
+          "destinationStage": "planning",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:rt",
+            "transitionId": "tr-rt"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": []
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "policy_rejects_with_long_reason",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          {
+            "type": "reject",
+            "code": "forbidden",
+            "reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "other",
+            "stages": [
+              "triage"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "doing",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:pr",
+              "transitionId": "tr-pr"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-pr",
+          "itemId": "w1",
+          "code": "rule_error",
+          "reason": "Factory rule failed: [\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 512,\n    \"inclusive\": true,\n    \"path\": [\n      \"reason\"\n    ],\n    \"message\": \"Too big: expected string to have <=512 characters\"\n  }\n]"
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "doing",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:pr",
+            "transitionId": "tr-pr"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "rule_error",
+            "reason": "Factory rule failed: [\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 512,\n    \"inclusive\": true,\n    \"path\": [\n      \"reason\"\n    ],\n    \"message\": \"Too big: expected string to have <=512 characters\"\n  }\n]"
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "triage"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "policy_rejects_short_reason",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          {
+            "type": "reject",
+            "code": "forbidden",
+            "reason": "No."
+          }
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "other",
+            "stages": [
+              "triage"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "doing",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:ps",
+              "transitionId": "tr-ps"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-ps",
+          "itemId": "w1",
+          "code": "forbidden",
+          "reason": "No."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "doing",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:ps",
+            "transitionId": "tr-ps"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "forbidden",
+            "reason": "No."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "triage"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "policy_allow_accepts",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          {
+            "type": "allow"
+          }
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "other",
+            "stages": [
+              "triage"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "doing",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:pa",
+              "transitionId": "tr-pa"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-pa",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "doing",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:pa:doing:do",
+              "role": "doer",
+              "skillName": "do",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the triage stage to the doing stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "u1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "doing",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:pa",
+            "transitionId": "tr-pa"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:pa:doing:do",
+                "role": "doer",
+                "skillName": "do",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the triage stage to the doing stage.",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "doing"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "policy_throws_rule_error",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          {
+            "type": "throw"
+          }
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "other",
+            "stages": [
+              "triage"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "doing",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:pt",
+              "transitionId": "tr-pt"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-pt",
+          "itemId": "w1",
+          "code": "rule_error",
+          "reason": "Factory rule failed: boom"
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "doing",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:pt",
+            "transitionId": "tr-pt"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "rule_error",
+            "reason": "Factory rule failed: boom"
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "triage"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "policy_hangs_timeout",
+      "input": {
+        "boards": [
+          "work",
+          "other"
+        ],
+        "policies": [
+          {
+            "type": "hang"
+          }
+        ],
+        "items": [
+          {
+            "id": "w1",
+            "board": "other",
+            "stages": [
+              "triage"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": []
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "board": "other",
+            "stage": "doing",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "u1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:ph",
+              "transitionId": "tr-ph"
+            },
+            "cause": "human"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": 20
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-ph",
+          "itemId": "w1",
+          "code": "timeout",
+          "reason": "Factory rule evaluation timed out."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "doing",
+          "actorId": "u1",
+          "ingress": {
+            "identity": "ing:ph",
+            "transitionId": "tr-ph"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "timeout",
+            "reason": "Factory rule evaluation timed out."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "other",
+          "stages": [
+            "triage"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": []
+        }
+      ]
+    }
+  ]
+}
