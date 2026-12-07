@@ -41,7 +41,13 @@ clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LA
 original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 printf '#!/bin/bash\nexport PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$root/run-native"
 chmod +x "$root/run-native"
-jq -nc --arg path "$settings_path" '{name:"settings",method:"GET",path:$path,headers:{accept:"application/json"}}' > "$root/inputs.jsonl"
+cat > "$root/inputs.jsonl" <<'JSON'
+{"name":"settings","method":"GET","path":"/web/config/custom-providers","headers":{"accept":"application/json"}}
+{"name":"save-remote-origin","method":"POST","path":"/web/config/custom-providers","headers":{"origin":"http://evil.example","content-type":"application/json"},"body":"{\"name\":\"Remote Save\",\"url\":\"https://fixture.example.invalid/v1\",\"models\":[\"remote\"],\"check\":false}"}
+{"name":"remove-undecodable-id","method":"DELETE","path":"/web/config/custom-providers/%FF"}
+{"name":"post-provider-id-not-check","method":"POST","path":"/web/config/custom-providers/remote-save","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"post-encoded-check-path","method":"POST","path":"/web/config/custom-providers/ch%65ck","headers":{"content-type":"application/json"},"body":"{}"}
+JSON
 record() {
     local dir=$root/$1
     "${original_env[@]}" "$recorder" app record "$dir" --name custom-provider-settings --http --no-traps \
@@ -51,7 +57,7 @@ record() {
         jq . "$dir/replay.json" >&2
         return 1
     }
-    jq -e '.total == 1 and .passed == 1 and .fallback.cases == 0' "$dir/replay.json"
+    jq -e '.total == 5 and .passed == 5 and .fallback.cases == 0' "$dir/replay.json"
 }
 record empty
 jq -e '. == {providers:[]}' "$root/empty/rust/app-cases/http/settings.body"
