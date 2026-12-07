@@ -151,7 +151,7 @@ struct LightningArgs {
     #[arg(long, default_value_t = 2)]
     flashes: i64,
     /// Explicit flash start frames; replaces the random spread.
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 0..)]
     frames: Vec<i64>,
     /// Return strokes per flash.
     #[arg(long, default_value_t = 3)]
@@ -387,10 +387,10 @@ struct GeometryNodesArgs {
     #[arg(long)]
     apply: Option<String>,
     /// `Name=value` modifier input (`@attr` reads an attribute); repeatable.
-    #[arg(long = "set", num_args = 1..)]
+    #[arg(long = "set", num_args = 0..)]
     set: Vec<String>,
     /// Node types to describe (sockets and properties); skips building.
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 0..)]
     describe: Vec<String>,
     /// Save the .blend after building.
     #[arg(long)]
@@ -484,10 +484,10 @@ struct ApplyStackArgs {
     #[arg(long, num_args = 0..)]
     cutters: Vec<String>,
     /// Boolean solver.
-    #[arg(long, value_enum, default_value = "exact")]
+    #[arg(long, value_enum, default_value = "EXACT")]
     solver: hardsurface_stack::Solver,
     /// Boolean operation.
-    #[arg(long, value_enum, default_value = "difference")]
+    #[arg(long, value_enum, default_value = "DIFFERENCE")]
     operation: hardsurface_stack::Operation,
     /// Add a Triangulate modifier (keeps custom normals).
     #[arg(long)]
@@ -511,7 +511,7 @@ struct SculptArgs {
     objects: Vec<String>,
     /// Ops in order: remesh=<size>, mirror=<axis>, multires=<levels>, displace=<strength>,
     /// smooth=<factor>, apply, ...
-    #[arg(long = "op", value_name = "OP")]
+    #[arg(long, num_args = 0..)]
     ops: Vec<String>,
     /// Save the .blend after the edits.
     #[arg(long)]
@@ -528,7 +528,7 @@ struct SceneAuditArgs {
     #[arg(long, num_args = 0..)]
     objects: Vec<String>,
     /// Fixes to apply after the audit: purge, scale, paths.
-    #[arg(long, num_args = 0..)]
+    #[arg(long, num_args = 0.., value_parser = clap::builder::PossibleValuesParser::new(["purge", "scale", "paths"]))]
     fix: Vec<String>,
     /// Save the .blend after the fixes.
     #[arg(long)]
@@ -551,7 +551,7 @@ struct SimSetupArgs {
     #[arg(long, num_args = 0..)]
     passive: Vec<String>,
     /// Collision shape: CONVEX_HULL, MESH, BOX, SPHERE, CAPSULE, CYLINDER, CONE, COMPOUND.
-    #[arg(long, default_value = "CONVEX_HULL")]
+    #[arg(long, default_value = "CONVEX_HULL", value_parser = clap::builder::PossibleValuesParser::new(["CONVEX_HULL", "MESH", "BOX", "SPHERE", "CAPSULE", "CYLINDER", "CONE", "COMPOUND"]))]
     shape: String,
     /// Active body density in kg/m^3 (wood 500, concrete 2400, steel 7850).
     #[arg(long, default_value_t = 500.0)]
@@ -564,7 +564,7 @@ struct SimSetupArgs {
     #[arg(long)]
     cloth: Option<String>,
     /// Classic cloth preset: cotton, denim, leather, rubber, silk.
-    #[arg(long, default_value = "cotton")]
+    #[arg(long, default_value = "cotton", value_parser = clap::builder::PossibleValuesParser::new(["cotton", "denim", "leather", "rubber", "silk"]))]
     preset: String,
     /// Vertex group whose weight-1 vertices are pinned.
     #[arg(long)]
@@ -649,7 +649,7 @@ struct RenderBatchArgs {
     #[arg(long)]
     frames: Option<String>,
     /// Camera object names (default: scene camera).
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 0..)]
     cameras: Vec<String>,
     /// View transform, e.g. AgX, "Khronos PBR Neutral", Standard.
     #[arg(long)]
@@ -953,5 +953,74 @@ fn main() -> ExitCode {
             shard: a.shard,
             child: a.child,
         })),
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cmd, clap::Error> {
+        Cli::try_parse_from(std::iter::once("blender-tools-b").chain(args.iter().copied())).map(|c| c.cmd)
+    }
+
+    #[test]
+    fn lightning_frames_takes_zero_or_more_values() {
+        match parse(&["lightning", "--frames"]).unwrap() {
+            Cmd::Lightning(a) => assert!(a.frames.is_empty()),
+            _ => panic!("not lightning"),
+        }
+        match parse(&["lightning", "--frames", "40", "90"]).unwrap() {
+            Cmd::Lightning(a) => assert_eq!(a.frames, vec![40, 90]),
+            _ => panic!("not lightning"),
+        }
+    }
+
+    #[test]
+    fn sculpt_flag_is_plural_ops() {
+        match parse(&["sculpt", "--ops", "remesh=0.1", "apply"]).unwrap() {
+            Cmd::Sculpt(a) => assert_eq!(a.ops, vec!["remesh=0.1", "apply"]),
+            _ => panic!("not sculpt"),
+        }
+        assert!(parse(&["sculpt", "--op", "apply"]).is_err());
+    }
+
+    #[test]
+    fn geometry_nodes_describe_takes_zero_or_more_values() {
+        assert!(matches!(parse(&["geometry-nodes", "--describe"]), Ok(Cmd::GeometryNodes(a)) if a.describe.is_empty()));
+    }
+
+    #[test]
+    fn render_batch_cameras_zero_or_more_and_device_names_are_upper_case() {
+        assert!(matches!(parse(&["render-batch", "--cameras", "--device", "GPU"]), Ok(Cmd::RenderBatch(a)) if a.cameras.is_empty()));
+        assert!(parse(&["render-batch", "--device", "gpu"]).is_err());
+        assert!(parse(&["render-batch", "--device", "CPU"]).is_ok());
+    }
+
+    #[test]
+    fn apply_stack_solver_and_operation_use_blender_enum_names() {
+        assert!(parse(&["apply-stack", "--solver", "MANIFOLD", "--operation", "UNION"]).is_ok());
+        assert!(parse(&["apply-stack", "--solver", "manifold"]).is_err());
+        assert!(parse(&["apply-stack", "--operation", "difference"]).is_err());
+    }
+
+    #[test]
+    fn scene_audit_fix_accepts_only_its_choices() {
+        assert!(matches!(parse(&["scene-audit", "--fix", "purge", "paths"]), Ok(Cmd::SceneAudit(a)) if a.fix.len() == 2));
+        assert!(parse(&["scene-audit", "--fix", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn sim_setup_shape_and_preset_are_choices() {
+        assert!(parse(&["sim-setup", "--shape", "BOX", "--preset", "silk"]).is_ok());
+        assert!(parse(&["sim-setup", "--shape", "box"]).is_err());
+        assert!(parse(&["sim-setup", "--preset", "wool"]).is_err());
+    }
+
+    #[test]
+    fn batch_process_op_choices_match_original() {
+        assert!(parse(&["batch-process", "--in", "a.blend", "--op", "script"]).is_ok());
+        assert!(parse(&["batch-process", "--in", "a.blend", "--op", "run"]).is_err());
+        assert!(parse(&["batch-process", "--op", "report"]).is_err(), "--in is required");
     }
 }

@@ -91,7 +91,9 @@ impl Format {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Device {
+    #[value(name = "GPU")]
     Gpu,
+    #[value(name = "CPU")]
     Cpu,
 }
 
