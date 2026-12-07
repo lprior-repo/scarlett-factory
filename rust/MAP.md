@@ -388,6 +388,23 @@ Not ported:
 - startsInAutoPhase body, board registry, Mastra workflow adapter and registration, discoverPullRequests, real sleep/clock.
 - Input ids (UUID bookkeeping), workItemId mismatch guard (run id derives from the same card, so dead here).
 - Phase runner step: already ported in `mastra-agent::phase_runner`, not repeated here.
+## factory-board-workflow: transition service rules (`rules/transition-service.js`), partial
+
+Source: `@mastra/factory/dist/rules/transition-service.js`, `boards/semantics.js` (`boardFlow`, `pullRequestCardRejection`).
+
+Ported (`src/transition/`):
+- `board.rs`: the board's phase table as the rules read it (`TransitionBoard::from_json`), keeping declaration order because `boardFlow`'s `find`/`findLast` depend on it. Phases carry kind, name, `runner.context`, granted tools, and `exitTool.id`.
+- `flow.rs`: `board_flow` (`boardFlow`): initial, completed/canceled, triage, pull-request review, self-review, build, build role. Replayed against the JS for the real Work board, a defined board with no build, and a synthetic review board with self and pull-request review.
+- `actor.rs`: `actorId`, `auditActorOf`, `isAgentActor`, `isFactoryPrincipalId`. Checked against the JS source by reading; not replayed.
+
+Fixtures (`tests/fixtures/transition_boards.json`, `transition_board_flow.json`). Capture: the original JS under node 20 (mise) from a throwaway `flow_capture.mjs` in /tmp, importing `boards/registry.js` (`defaultBoards`), `boards/define-board.js`, and `boards/semantics.js`. Boards are the installed objects serialised with `JSON.stringify`; flows are `boardFlow(board)` output. The script fails if any flow is empty. Not committed.
+
+Not ported (this slice is incomplete):
+- `evaluateAndCommit` and the evaluation order (causal depth, board and phase checks, cross-board rules, approval gate, policy, timeout, rule error).
+- Rejection shaping (`rejection` reason slice, stale and revision-conflict messages), consent (`autonomy`, `consentedBy`), `acceptsWork`, `phaseRunDecision`, run-in-flight checks, stage transition messages.
+- Storage commit, the policy runner (`transitionPolicy`), and the `card_busy` check are behind traits not yet defined.
+- `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
+
 ## factory-gitlab (slice 12): direct webhook ingress (partial)
 
 Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`, `handleGitLabWebhook` (192-197) and `processGitLabWebhook` (155-191, no-controller branch). Crate: `rust/factory-gitlab`.

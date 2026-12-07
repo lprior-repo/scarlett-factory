@@ -7,6 +7,7 @@ mod board;
 mod engine;
 mod ports;
 mod states;
+pub mod transition;
 
 pub use board::Board;
 pub use engine::Engine;
