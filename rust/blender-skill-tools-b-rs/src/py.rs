@@ -239,7 +239,10 @@ fn render_expr(e: &Expr) -> String {
             format!("{{{}}}", body.join(", "))
         }
         Expr::Attr(base, field) => format!("{}.{field}", render_atom(base)),
-        Expr::Index(base, idx) => format!("{}[{}]", render_atom(base), render_expr(idx)),
+        Expr::Index(base, idx) => match idx.as_ref() {
+            Expr::Tuple(items) if items.len() > 1 => format!("{}[{}]", render_atom(base), join(items)),
+            _ => format!("{}[{}]", render_atom(base), render_expr(idx)),
+        },
         Expr::Slice(lo, hi) => {
             let lo = lo.as_ref().map(|x| render_expr(x)).unwrap_or_default();
             let hi = hi.as_ref().map(|x| render_expr(x)).unwrap_or_default();

@@ -180,6 +180,7 @@ Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, b
 - `src/skills/make_lods.rs`: 239 lines total; emitted decimate/cleanup programme. Residual.
 - `src/skills/mesh_stats.rs`: 314 lines total; emitted mesh/material/texture inspection programme. Residual.
 - `src/skills/export_asset.rs`: 944 lines total; emitted export and scene-prep programme. Residual.
-- `src/py.rs`: 558 lines; the typed Python emitter itself (native Rust, not residual).
+- `src/skills/shapekeys.rs`: 429 lines total; emitted face shape-key programme (create, split, mirror, report, drivers). Residual.
+- `src/py.rs`: 561 lines; the typed Python emitter itself (native Rust, not residual).
 
-Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.
+Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`), `blender-facial-shapekeys` (`shape-keys`; its `shapekeys.py` and `_bpyx.py` removed). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.

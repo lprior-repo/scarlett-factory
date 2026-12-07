@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use skills::export_asset::{self, Preset, Request};
 use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
+use skills::shapekeys;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -35,6 +36,8 @@ enum Cmd {
     MeshStats(MeshStatsArgs),
     /// LOD chain `<name>_LOD1..N` via Decimate, optionally after a merge-by-distance cleanup.
     MakeLods(MakeLodsArgs),
+    /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
+    ShapeKeys(ShapeKeysArgs),
 }
 
 #[derive(clap::Args)]
@@ -109,6 +112,40 @@ struct MeshStatsArgs {
     budget: Option<String>,
 }
 
+#[derive(clap::Args)]
+struct ShapeKeysArgs {
+    /// Object with the shape keys (a Basis key is created if it has none).
+    #[arg(long)]
+    mesh: String,
+    /// Create the full key set.
+    #[arg(long, value_enum)]
+    create: Option<shapekeys::Create>,
+    /// Split a symmetric key into its left and right halves.
+    #[arg(long)]
+    split: Option<String>,
+    /// Mirror a sided key across the X axis.
+    #[arg(long)]
+    mirror: Option<String>,
+    /// Report unsculpted keys and missing ARKit names (default when no action is given).
+    #[arg(long)]
+    report: bool,
+    /// Wire a controller object's custom properties to drive the keys.
+    #[arg(long)]
+    drivers: Option<String>,
+    /// Blend width for `--split`.
+    #[arg(long, default_value_t = 0.02)]
+    falloff: f64,
+    /// Side naming style for `--split`.
+    #[arg(long, value_enum, default_value = "arkit")]
+    style: shapekeys::Style,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -154,6 +191,20 @@ fn main() -> ExitCode {
         Cmd::MeshStats(a) => print_result(mesh_stats::run(
             &a.objects,
             a.budget.as_deref(),
+            a.blend.as_deref(),
+        )),
+        Cmd::ShapeKeys(a) => print_result(shapekeys::run(
+            &shapekeys::Options {
+                mesh: a.mesh,
+                create: a.create,
+                split: a.split,
+                mirror: a.mirror,
+                report: a.report,
+                drivers: a.drivers,
+                falloff: a.falloff,
+                style: a.style,
+                save: a.save,
+            },
             a.blend.as_deref(),
         )),
     }
