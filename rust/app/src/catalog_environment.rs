@@ -94,13 +94,10 @@ fn parse_dotenv(content: &str) -> impl Iterator<Item = (String, String)> + '_ {
 }
 
 async fn no_configuration_files(root: &Path) -> bool {
-    let Some(data) = app_data_dir(root) else {
+    if app_data_dir(root).is_none() {
         return false;
-    };
-    for path in dotenv_paths(root)
-        .into_iter()
-        .chain([data.join("auth.json")])
-    {
+    }
+    for path in dotenv_paths(root) {
         if !is_absent(&path).await {
             return false;
         }
