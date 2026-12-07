@@ -1,0 +1,250 @@
+{
+  "steps": [
+    {
+      "label": "tool_suspended c1 at 2000",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "tool_suspended c0 same ms",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "message_update ignored",
+      "notify": false,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "agent_end suspended",
+      "notify": false,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "tool_suspension_cancelled c0",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "agent_end done",
+      "notify": true,
+      "parked": {
+        "a": null,
+        "b": null
+      },
+      "running": {
+        "a": false,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b",
+        "t3": null
+      },
+      "parkedInP": []
+    },
+    {
+      "label": "thread_changed",
+      "notify": true,
+      "parked": {
+        "a": null,
+        "b": null
+      },
+      "running": {
+        "a": false,
+        "b": false
+      },
+      "onThread": {
+        "t1": null,
+        "t2": "b",
+        "t3": "a"
+      },
+      "parkedInP": []
+    },
+    {
+      "label": "text_delta ignored",
+      "notify": false,
+      "parked": {
+        "a": null,
+        "b": null
+      },
+      "running": {
+        "a": false,
+        "b": false
+      },
+      "onThread": {
+        "t1": null,
+        "t2": "b",
+        "t3": "a"
+      },
+      "parkedInP": []
+    },
+    {
+      "label": "b suspended, seen-at fallback unused",
+      "notify": true,
+      "parked": {
+        "a": null,
+        "b": {
+          "toolName": "q",
+          "suspendedAt": 3300
+        }
+      },
+      "running": {
+        "a": false,
+        "b": false
+      },
+      "onThread": {
+        "t1": null,
+        "t2": "b",
+        "t3": "a"
+      },
+      "parkedInP": [
+        {
+          "sessionId": "b",
+          "run": {
+            "toolName": "q",
+            "suspendedAt": 3300
+          }
+        }
+      ]
+    },
+    {
+      "label": "deleted b",
+      "notify": true,
+      "parked": {
+        "a": null,
+        "b": null
+      },
+      "running": {
+        "a": false,
+        "b": false
+      },
+      "onThread": {
+        "t1": null,
+        "t2": null,
+        "t3": "a"
+      },
+      "parkedInP": []
+    }
+  ]
+}

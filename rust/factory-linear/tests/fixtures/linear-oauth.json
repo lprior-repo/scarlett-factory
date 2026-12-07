@@ -1,0 +1,824 @@
+{
+  "source": "installed @mastra/factory dist, integrations/linear/integration.js; fetch, Date.now and storage stubbed; captured with Node v26.13.1",
+  "scenarios": [
+    {
+      "name": "authorize_url",
+      "input": {
+        "clientId": "cid",
+        "redirectUri": "https://factory.example/auth/linear/callback?x=1",
+        "state": "st.ate"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": "https://linear.app/oauth/authorize?client_id=cid&redirect_uri=https%3A%2F%2Ffactory.example%2Fauth%2Flinear%2Fcallback%3Fx%3D1&response_type=code&scope=read%2Ccomments%3Acreate&state=st.ate&prompt=consent"
+      }
+    },
+    {
+      "name": "exchange_code_success",
+      "input": {
+        "code": "code-1",
+        "redirectUri": "https://factory.example/auth/linear/callback",
+        "nowMs": 1800000000000,
+        "store": null
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "authorization_code",
+            "code": "code-1",
+            "redirect_uri": "https://factory.example/auth/linear/callback",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "access_token": "tok-new",
+            "refresh_token": "rt-x",
+            "expires_in": 3600,
+            "scope": null
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-new",
+          "tokens": {
+            "accessToken": "tok-new",
+            "refreshToken": "rt-x",
+            "expiresInMs": 3600000,
+            "scope": null
+          },
+          "stored": null,
+          "writes": []
+        }
+      }
+    },
+    {
+      "name": "exchange_code_rejected_400",
+      "input": {
+        "code": "bad",
+        "redirectUri": "https://factory.example/auth/linear/callback",
+        "nowMs": 1800000000000,
+        "store": null
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "authorization_code",
+            "code": "bad",
+            "redirect_uri": "https://factory.example/auth/linear/callback",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 400,
+          "responseBody": {
+            "error": "invalid_grant"
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear token exchange failed (400)",
+          "code": null,
+          "status": 400,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "exchange_code_no_access_token",
+      "input": {
+        "code": "code-2",
+        "redirectUri": "https://factory.example/auth/linear/callback",
+        "nowMs": 1800000000000,
+        "store": null
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "authorization_code",
+            "code": "code-2",
+            "redirect_uri": "https://factory.example/auth/linear/callback",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "refresh_token": "rt-x"
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear token exchange returned no access token.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "fresh_token_no_refresh",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1800003600000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1800003600000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-a",
+          "stored": {
+            "accessToken": "tok-a",
+            "refreshToken": "rt-1",
+            "expiresAtMs": 1800003600000,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": []
+        }
+      }
+    },
+    {
+      "name": "fresh_token_no_expiry",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": null
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": null,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-a",
+          "stored": {
+            "accessToken": "tok-a",
+            "refreshToken": "rt-1",
+            "expiresAtMs": null,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": []
+        }
+      }
+    },
+    {
+      "name": "expiring_within_skew_refreshes",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1800000030000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1800000030000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "access_token": "tok-new",
+            "refresh_token": "rt-2",
+            "expires_in": 3600,
+            "scope": "read,comments:create"
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-new",
+          "stored": {
+            "accessToken": "tok-new",
+            "refreshToken": "rt-2",
+            "expiresAtMs": 1800003600000,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": [
+            [
+              "update",
+              "org1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "expired_token_refreshes",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "access_token": "tok-new",
+            "refresh_token": "rt-2",
+            "expires_in": 3600,
+            "scope": "read,comments:create"
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-new",
+          "stored": {
+            "accessToken": "tok-new",
+            "refreshToken": "rt-2",
+            "expiresAtMs": 1800003600000,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": [
+            [
+              "update",
+              "org1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "refresh_without_rotation_clears_refresh_token",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "access_token": "tok-new",
+            "expires_in": 60
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-new",
+          "stored": {
+            "accessToken": "tok-new",
+            "refreshToken": null,
+            "expiresAtMs": 1800000060000,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": [
+            [
+              "update",
+              "org1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "expired_no_refresh_token_reauth",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": null,
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": null,
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": true
+        }
+      }
+    },
+    {
+      "name": "expired_connection_removed_reauth",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": null
+      },
+      "requests": [],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": true
+        }
+      }
+    },
+    {
+      "name": "expired_stored_already_refreshed_by_other",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-other",
+          "refreshToken": "rt-9",
+          "expiresAtMs": 1800003600000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": {
+          "token": "tok-other",
+          "stored": {
+            "accessToken": "tok-other",
+            "refreshToken": "rt-9",
+            "expiresAtMs": 1800003600000,
+            "scope": "read,comments:create",
+            "workspaceName": null,
+            "workspaceUrlKey": null
+          },
+          "writes": []
+        }
+      }
+    },
+    {
+      "name": "refresh_rejected_400",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 400,
+          "responseBody": {
+            "error": "invalid_grant"
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": true
+        }
+      }
+    },
+    {
+      "name": "refresh_rejected_401",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 401,
+          "responseBody": {
+            "error": "invalid_grant"
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear authorization expired. Reconnect Linear to keep syncing intake issues.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": true
+        }
+      }
+    },
+    {
+      "name": "refresh_rejected_500",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 500,
+          "responseBody": {
+            "error": "invalid_grant"
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear token refresh failed (500)",
+          "code": null,
+          "status": 500,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "refresh_no_access_token",
+      "input": {
+        "connection": {
+          "orgId": "org1",
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAt": null,
+          "scope": "read,comments:create",
+          "expiresAtMs": 1799999999000
+        },
+        "nowMs": 1800000000000,
+        "store": {
+          "accessToken": "tok-a",
+          "refreshToken": "rt-1",
+          "expiresAtMs": 1799999999000,
+          "scope": "read,comments:create",
+          "workspaceName": null,
+          "workspaceUrlKey": null
+        }
+      },
+      "requests": [
+        {
+          "url": "https://api.linear.app/oauth/token",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "form": {
+            "grant_type": "refresh_token",
+            "refresh_token": "rt-1",
+            "client_id": "cid",
+            "client_secret": "csec"
+          },
+          "responseStatus": 200,
+          "responseBody": {
+            "expires_in": 10
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear token refresh returned no access token.",
+          "code": null,
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "can_post_comments null",
+      "input": {
+        "scope": null
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "name": "can_post_comments \"\"",
+      "input": {
+        "scope": ""
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "name": "can_post_comments \"read\"",
+      "input": {
+        "scope": "read"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "name": "can_post_comments \"read,comments:create\"",
+      "input": {
+        "scope": "read,comments:create"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "can_post_comments \"read write\"",
+      "input": {
+        "scope": "read write"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "can_post_comments \"admin\"",
+      "input": {
+        "scope": "admin"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "can_post_comments \"read  ,  comments:create\"",
+      "input": {
+        "scope": "read  ,  comments:create"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": true
+      }
+    },
+    {
+      "name": "can_post_comments \"comments:create-ish\"",
+      "input": {
+        "scope": "comments:create-ish"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": false
+      }
+    },
+    {
+      "name": "can_post_comments \"read\\tadmin\"",
+      "input": {
+        "scope": "read\tadmin"
+      },
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": true
+      }
+    }
+  ]
+}

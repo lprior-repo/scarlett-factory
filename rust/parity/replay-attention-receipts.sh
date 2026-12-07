@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the disposable lab after loading the project and work-item schema.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -147,7 +149,7 @@ run_flow() {
     printf '%s: %s receipt responses and database snapshots verified\n' "$label" "$count"
 }
 
-run_flow original npm --prefix "$lab" run dev
+run_flow original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 run_flow native "$native"
 cmp "$root/original/normalized.jsonl" "$root/native/normalized.jsonl"
 
@@ -159,7 +161,7 @@ jq -c 'select(.name | test("invalid-project|unknown-project|unknown-kind|noncano
     "$inputs" > "$root/stable-inputs.jsonl"
 sql -f "$fixture"
 "$recorder" app record "$stable" --name attention-receipts --http --no-traps \
-    --inputs "$root/stable-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$root/stable-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 sql -f "$fixture"
 "$recorder" app replay "$stable" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"

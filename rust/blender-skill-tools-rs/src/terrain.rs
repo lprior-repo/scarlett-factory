@@ -88,7 +88,7 @@ impl TerrainArgs {
         if self
             .flatten
             .as_ref()
-            .is_some_and(|f| f.len() != 3 || !(f[2] > 0.0))
+            .is_some_and(|f| f.len() != 3 || f[2].is_nan() || f[2] <= 0.0)
         {
             bail!("--flatten needs X Y and a positive RADIUS");
         }

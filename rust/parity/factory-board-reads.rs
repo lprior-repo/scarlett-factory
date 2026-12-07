@@ -13,7 +13,8 @@ use super::factory_boards::{
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
-    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot, work_definition_ready,
+    REVIEW_PHASES, RegistryError, StoredBoard, hidden_review_board, registry_snapshot,
+    work_definition_ready,
 };
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
@@ -81,10 +82,6 @@ pub(super) async fn get(
     project_id: &str,
     board_key: Option<&str>,
 ) -> Result<BoardRead, BoardCatalogError> {
-    if is_uuid(project_id) && project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // Project lookup is UUID-typed; board storage uses the raw text scope.
-        return Ok(delegate(unsupported("noncanonical project scope")));
-    }
     match board_key {
         None => catalog(pool, org_id, project_id).await,
         Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id).await,
@@ -102,7 +99,15 @@ async fn work_detail(
         project_skills: &skills,
         local_skill_exists: &|_| false,
     };
-    let board = match read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await? {
+    let mut get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    if matches!(get, BoardGet::WorkNotSeeded) {
+        // The original's describe() seeds a missing Work row, then reads it.
+        if !registry_snapshot(pool, org_id, project_id).await?.prepared {
+            return Ok(delegate(DelegateReason::RegistryNotReady));
+        }
+        get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    }
+    let board = match get {
         BoardGet::Found(board) => board,
         BoardGet::InvalidProjectId | BoardGet::ProjectNotFound => {
             return Ok(BoardRead::ProjectNotFound);
@@ -143,12 +148,6 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if board_key == REVIEW_BOARD_KEY {
-        // The registry hides untouched Review rows; detail may still return their stored definition.
-        return Ok(delegate(unsupported(
-            "the Review definition may be retired",
-        )));
-    }
     if split_requires_original(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
@@ -156,11 +155,18 @@ async fn custom_detail(
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
+    let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
         .stored
         .into_iter()
         .find(|board| board.key == board_key)
     else {
+        if board_key == REVIEW_BOARD_KEY {
+            // The registry hides an untouched Review seed; the original still returns its stored row.
+            if let Some(hidden) = hidden_review_board(pool, org_id, project_id).await? {
+                return hidden_review_detail(hidden, review_in_use);
+            }
+        }
         return Ok(BoardRead::BoardNotFound(json!({
             "error": "board_not_found",
             "message": format!("Board \"{board_key}\" does not exist.")
@@ -182,6 +188,36 @@ async fn custom_detail(
             source: BoardSource::Stored,
             code_behaviour: None,
             problems,
+        },
+        true,
+    )))
+}
+
+/// The untouched Review seed the registry hides. The original's detail returns its stored row with
+/// no problems: its definition is builtin while the retired Review board is in use.
+fn hidden_review_detail(
+    stored: StoredBoard,
+    review_in_use: bool,
+) -> Result<BoardRead, BoardCatalogError> {
+    let revision = stored.revision;
+    let board = match BoardDefinition::from_stored(stored) {
+        Ok(board) => board,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    Ok(BoardRead::Native(detail_response(
+        &BoardProjection {
+            key: board.key,
+            name: board.name,
+            description: board.description,
+            phases: board.phases,
+            revision,
+            source: if review_in_use {
+                BoardSource::Builtin
+            } else {
+                BoardSource::Stored
+            },
+            code_behaviour: None,
+            problems: Vec::new(),
         },
         true,
     )))

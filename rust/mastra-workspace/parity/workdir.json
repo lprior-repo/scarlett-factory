@@ -1,0 +1,338 @@
+{
+  "repoDirCases": [
+    {
+      "input": "acme/web",
+      "expected": "web"
+    },
+    {
+      "input": "acme/web.git",
+      "expected": "web.git"
+    },
+    {
+      "input": "acme/",
+      "expected": "repo"
+    },
+    {
+      "input": "acme",
+      "expected": "repo"
+    },
+    {
+      "input": "",
+      "expected": "repo"
+    },
+    {
+      "input": "a/b/..",
+      "expected": "repo"
+    },
+    {
+      "input": "a/.hidden",
+      "expected": "hidden"
+    },
+    {
+      "input": "a/..",
+      "expected": "repo"
+    },
+    {
+      "input": "a/..x",
+      "expected": "x"
+    },
+    {
+      "input": "acme/my repo",
+      "expected": "my-repo"
+    },
+    {
+      "input": "acme/ünï",
+      "expected": "-n-"
+    },
+    {
+      "input": "acme/a+b",
+      "expected": "a-b"
+    },
+    {
+      "input": "org/a/b/last",
+      "expected": "last"
+    },
+    {
+      "input": "x/---",
+      "expected": "---"
+    },
+    {
+      "input": "x/.../y",
+      "expected": "y"
+    },
+    {
+      "input": "acme/😀x",
+      "expected": "--x"
+    }
+  ],
+  "sanitizeCases": [
+    {
+      "input": "a b",
+      "expected": "a-b"
+    },
+    {
+      "input": "..x",
+      "expected": "x"
+    },
+    {
+      "input": "...",
+      "expected": "repo"
+    },
+    {
+      "input": "",
+      "expected": "repo"
+    },
+    {
+      "input": "ok.name_1-2",
+      "expected": "ok.name_1-2"
+    },
+    {
+      "input": "é",
+      "expected": "-"
+    },
+    {
+      "input": "a/b",
+      "expected": "a-b"
+    },
+    {
+      "input": "😀",
+      "expected": "--"
+    }
+  ],
+  "repoDirUnder": [
+    {
+      "parent": "/srv/root",
+      "repo": "acme/web",
+      "expected": "/srv/root/web"
+    },
+    {
+      "parent": "/srv/root",
+      "repo": "acme",
+      "expected": "/srv/root/repo"
+    },
+    {
+      "parent": "/srv/root/",
+      "repo": "acme/web",
+      "expected": "/srv/root/web"
+    },
+    {
+      "parent": "/srv/root/",
+      "repo": "acme",
+      "expected": "/srv/root/repo"
+    },
+    {
+      "parent": "/",
+      "repo": "acme/web",
+      "expected": "/web"
+    },
+    {
+      "parent": "/",
+      "repo": "acme",
+      "expected": "/repo"
+    },
+    {
+      "parent": "//",
+      "repo": "acme/web",
+      "expected": "/web"
+    },
+    {
+      "parent": "//",
+      "repo": "acme",
+      "expected": "/repo"
+    },
+    {
+      "parent": "/a//",
+      "repo": "acme/web",
+      "expected": "/a/web"
+    },
+    {
+      "parent": "/a//",
+      "repo": "acme",
+      "expected": "/a/repo"
+    }
+  ],
+  "containedCases": [
+    {
+      "root": "/srv/root",
+      "segments": [
+        "acme-web"
+      ],
+      "ok": {
+        "path": "/srv/root/acme-web"
+      }
+    },
+    {
+      "root": "/srv/root/",
+      "segments": [
+        "acme-web"
+      ],
+      "ok": {
+        "path": "/srv/root/acme-web"
+      }
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "."
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /srv/root"
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        ".."
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /srv"
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "../escape"
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /srv/escape"
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "a/../b"
+      ],
+      "ok": {
+        "path": "/srv/root/b"
+      }
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "a/./b"
+      ],
+      "ok": {
+        "path": "/srv/root/a/b"
+      }
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "/etc"
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /etc"
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        "x",
+        "..",
+        "x"
+      ],
+      "ok": {
+        "path": "/srv/root/x"
+      }
+    },
+    {
+      "root": "/",
+      "segments": [
+        "x"
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /x"
+    },
+    {
+      "root": "/srv/root",
+      "segments": [
+        ""
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /srv/root"
+    },
+    {
+      "root": "/srv/root/",
+      "segments": [
+        "./"
+      ],
+      "error": "Refusing to use local sandbox path outside configured root: /srv/root"
+    }
+  ],
+  "deriveCases": [
+    {
+      "sandbox": {
+        "provider": "local",
+        "workingDirectory": "/srv/sessions/s1"
+      },
+      "repo": "acme/web",
+      "local": {
+        "ok": {
+          "path": "/srv/sessions/s1/web"
+        }
+      },
+      "remote": {
+        "ok": {
+          "path": null
+        }
+      }
+    },
+    {
+      "sandbox": {
+        "provider": "local",
+        "workingDirectory": ""
+      },
+      "repo": "acme/web",
+      "local": {
+        "ok": {
+          "path": null
+        }
+      },
+      "remote": {
+        "ok": {
+          "path": null
+        }
+      }
+    },
+    {
+      "sandbox": {
+        "provider": "local"
+      },
+      "repo": "acme/web",
+      "local": {
+        "ok": {
+          "path": null
+        }
+      },
+      "remote": {
+        "ok": {
+          "path": null
+        }
+      }
+    },
+    {
+      "sandbox": {
+        "provider": "e2b",
+        "workingDirectory": "/srv/sessions/s1"
+      },
+      "repo": "acme/web",
+      "local": {
+        "ok": {
+          "path": null
+        }
+      },
+      "remote": {
+        "ok": {
+          "path": "/srv/sessions/s1/web"
+        }
+      }
+    },
+    {
+      "sandbox": {
+        "provider": "local",
+        "workingDirectory": "/srv/sessions/s1"
+      },
+      "repo": "acme/..",
+      "local": {
+        "ok": {
+          "path": "/srv/sessions/s1/repo"
+        }
+      },
+      "remote": {
+        "ok": {
+          "path": null
+        }
+      }
+    }
+  ]
+}

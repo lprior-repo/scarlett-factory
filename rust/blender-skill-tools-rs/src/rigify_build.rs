@@ -96,7 +96,12 @@ impl RigifyBuildArgs {
     }
 }
 
-pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RigifyBuildArgs) -> Result<Value> {
+pub fn run(
+    exe: &Path,
+    blend: Option<&Path>,
+    user_prefs: bool,
+    args: &RigifyBuildArgs,
+) -> Result<Value> {
     let program = bpy::program(&args.program_args(blend)?, BODY);
     run_program(exe, blend, user_prefs, &program)
 }
@@ -272,27 +277,75 @@ mod tests {
 
     #[test]
     fn generate_needs_a_metarig_source() {
-        assert!(RigifyBuildArgs { generate: true, ..args() }.validate().is_err());
-        assert!(RigifyBuildArgs { generate: true, add: Some("cat".into()), ..args() }.validate().is_ok());
+        assert!(
+            RigifyBuildArgs {
+                generate: true,
+                ..args()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            RigifyBuildArgs {
+                generate: true,
+                add: Some("cat".into()),
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
     fn game_skeleton_needs_a_rig_source() {
-        assert!(RigifyBuildArgs { game_skeleton: true, ..args() }.validate().is_err());
-        assert!(RigifyBuildArgs { game_skeleton: true, rig: Some("RIG".into()), ..args() }.validate().is_ok());
-        assert!(RigifyBuildArgs { game_skeleton: true, generate: true, metarig: Some("META".into()), ..args() }
+        assert!(
+            RigifyBuildArgs {
+                game_skeleton: true,
+                ..args()
+            }
             .validate()
-            .is_ok());
+            .is_err()
+        );
+        assert!(
+            RigifyBuildArgs {
+                game_skeleton: true,
+                rig: Some("RIG".into()),
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            RigifyBuildArgs {
+                game_skeleton: true,
+                generate: true,
+                metarig: Some("META".into()),
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
     fn no_face_needs_a_metarig_source() {
-        assert!(RigifyBuildArgs { no_face: true, ..args() }.validate().is_err());
+        assert!(
+            RigifyBuildArgs {
+                no_face: true,
+                ..args()
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[test]
     fn add_type_maps_to_its_operator() -> Result<()> {
-        let v = RigifyBuildArgs { add: Some("basic_human".into()), ..args() }.program_args(None)?;
+        let v = RigifyBuildArgs {
+            add: Some("basic_human".into()),
+            ..args()
+        }
+        .program_args(None)?;
         assert_eq!(v["add_op"], "armature_basic_human_metarig_add");
         assert!(v["save"].is_null());
         Ok(())
@@ -301,7 +354,14 @@ mod tests {
     #[test]
     fn keep_prefix_turns_off_prefix_stripping() -> Result<()> {
         assert_eq!(args().program_args(None)?["strip_prefix"], true);
-        assert_eq!(RigifyBuildArgs { keep_prefix: true, ..args() }.program_args(None)?["strip_prefix"], false);
+        assert_eq!(
+            RigifyBuildArgs {
+                keep_prefix: true,
+                ..args()
+            }
+            .program_args(None)?["strip_prefix"],
+            false
+        );
         Ok(())
     }
 }

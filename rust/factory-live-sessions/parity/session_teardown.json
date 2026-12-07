@@ -1,0 +1,345 @@
+{
+  "scenarios": [
+    {
+      "name": "get_unknown_is_undefined",
+      "steps": [
+        {
+          "op": "get",
+          "id": "nope"
+        }
+      ],
+      "expected": [
+        {
+          "op": "get",
+          "found": false,
+          "resourceId": null
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "create_then_get_finds_by_session_id",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "op": "get",
+          "id": "s1"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "get",
+          "found": true,
+          "resourceId": "res-a"
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "get_defaults_session_id_to_resource",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a"
+        },
+        {
+          "op": "get",
+          "id": "res-a"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "res-a",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "get",
+          "found": true,
+          "resourceId": "res-a"
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "delete_unknown_returns_false",
+      "steps": [
+        {
+          "op": "delete",
+          "id": "nope"
+        }
+      ],
+      "expected": [
+        {
+          "op": "delete",
+          "result": false
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "delete_live_session_tears_down",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "op": "delete",
+          "id": "s1"
+        },
+        {
+          "op": "get",
+          "id": "s1"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "delete",
+          "result": true
+        },
+        {
+          "log": [
+            "lock.release <thread>",
+            "deleted-listener"
+          ]
+        },
+        {
+          "op": "get",
+          "found": false,
+          "resourceId": null
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "delete_twice_second_is_false",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "op": "delete",
+          "id": "s1"
+        },
+        {
+          "op": "delete",
+          "id": "s1"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "delete",
+          "result": true
+        },
+        {
+          "log": [
+            "lock.release <thread>",
+            "deleted-listener"
+          ]
+        },
+        {
+          "op": "delete",
+          "result": false
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "delete_then_recreate_same_id",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "op": "delete",
+          "id": "s1"
+        },
+        {
+          "op": "create",
+          "resourceId": "res-b",
+          "id": "s1"
+        },
+        {
+          "op": "get",
+          "id": "s1"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "delete",
+          "result": true
+        },
+        {
+          "log": [
+            "lock.release <thread>",
+            "deleted-listener"
+          ]
+        },
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-b",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "get",
+          "found": true,
+          "resourceId": "res-b"
+        },
+        {
+          "log": []
+        }
+      ]
+    },
+    {
+      "name": "delete_keeps_other_sessions",
+      "steps": [
+        {
+          "op": "create",
+          "resourceId": "res-a",
+          "id": "s1"
+        },
+        {
+          "op": "create",
+          "resourceId": "res-b",
+          "id": "s2"
+        },
+        {
+          "op": "delete",
+          "id": "s1"
+        },
+        {
+          "op": "get",
+          "id": "s2"
+        }
+      ],
+      "expected": [
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s1",
+          "resourceId": "res-a",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "create",
+          "ok": true,
+          "sessionId": "s2",
+          "resourceId": "res-b",
+          "threadId": "<set>"
+        },
+        {
+          "log": [
+            "lock.acquire <thread>"
+          ]
+        },
+        {
+          "op": "delete",
+          "result": true
+        },
+        {
+          "log": [
+            "lock.release <thread>",
+            "deleted-listener"
+          ]
+        },
+        {
+          "op": "get",
+          "found": true,
+          "resourceId": "res-b"
+        },
+        {
+          "log": []
+        }
+      ]
+    }
+  ]
+}

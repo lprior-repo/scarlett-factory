@@ -68,7 +68,10 @@ pub fn dict(items: Vec<(Expr, Expr)>) -> Expr {
     Expr::Dict(items)
 }
 pub fn lambda(params: &[&str], body: Expr) -> Expr {
-    Expr::Lambda(params.iter().map(|p| (*p).to_owned()).collect(), Box::new(body))
+    Expr::Lambda(
+        params.iter().map(|p| (*p).to_owned()).collect(),
+        Box::new(body),
+    )
 }
 /// `[elt for target in iter if cond]`
 pub fn comp(elt: Expr, target: Expr, iter: Expr, cond: Option<Expr>) -> Expr {
@@ -143,16 +146,13 @@ impl Expr {
     pub fn ge(self, rhs: Expr) -> Expr {
         self.bin(">=", rhs)
     }
-    pub fn le(self, rhs: Expr) -> Expr {
-        self.bin("<=", rhs)
-    }
-    pub fn is_in(self, rhs: Expr) -> Expr {
+    pub fn in_(self, rhs: Expr) -> Expr {
         self.bin("in", rhs)
     }
-    pub fn is_none(self) -> Expr {
+    pub fn identical_none(self) -> Expr {
         self.bin("is", Expr::None)
     }
-    pub fn is_not_none(self) -> Expr {
+    pub fn not_identical_none(self) -> Expr {
         self.bin("is not", Expr::None)
     }
     pub fn and(self, rhs: Expr) -> Expr {
@@ -248,7 +248,9 @@ fn render_expr(e: &Expr) -> String {
         }
         Expr::Attr(base, field) => format!("{}.{field}", render_atom(base)),
         Expr::Index(base, idx) => match idx.as_ref() {
-            Expr::Tuple(items) if items.len() > 1 => format!("{}[{}]", render_atom(base), join(items)),
+            Expr::Tuple(items) if items.len() > 1 => {
+                format!("{}[{}]", render_atom(base), join(items))
+            }
             _ => format!("{}[{}]", render_atom(base), render_expr(idx)),
         },
         Expr::Slice(lo, hi) => {
@@ -272,9 +274,19 @@ fn render_expr(e: &Expr) -> String {
         Expr::Not(x) => format!("(not {})", render_expr(x)),
         Expr::Neg(x) => format!("(-{})", render_atom(x)),
         Expr::Ternary(c, a, b) => {
-            format!("({} if {} else {})", render_expr(a), render_expr(c), render_expr(b))
+            format!(
+                "({} if {} else {})",
+                render_expr(a),
+                render_expr(c),
+                render_expr(b)
+            )
         }
-        Expr::Comp { elt, target, iter, cond } => {
+        Expr::Comp {
+            elt,
+            target,
+            iter,
+            cond,
+        } => {
             let guard = cond
                 .as_ref()
                 .map(|c| format!(" if {}", render_expr(c)))
@@ -339,7 +351,6 @@ pub enum Stmt {
     Return(Expr),
     Break,
     Continue,
-    Pass,
     Comment(String),
 }
 
@@ -369,9 +380,6 @@ impl Block {
     }
     pub fn comment(&mut self, text: &str) -> &mut Self {
         self.push(Stmt::Comment(text.to_owned()))
-    }
-    pub fn pass(&mut self) -> &mut Self {
-        self.push(Stmt::Pass)
     }
     pub fn brk(&mut self) -> &mut Self {
         self.push(Stmt::Break)
@@ -470,7 +478,12 @@ impl Block {
         fin(&mut f);
         self.push(Stmt::TryFinally(a, f))
     }
-    pub fn def(&mut self, fname: &str, params: &[&str], body: impl FnOnce(&mut Block)) -> &mut Self {
+    pub fn def(
+        &mut self,
+        fname: &str,
+        params: &[&str],
+        body: impl FnOnce(&mut Block),
+    ) -> &mut Self {
         let mut blk = Block::new();
         body(&mut blk);
         self.push(Stmt::Def(
@@ -503,7 +516,11 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
     match st {
         Stmt::Assign(t, v) => line(out, d, &format!("{} = {}", render_expr(t), render_expr(v))),
         Stmt::AugAssign(t, op, v) => {
-            line(out, d, &format!("{} {op}= {}", render_expr(t), render_expr(v)));
+            line(
+                out,
+                d,
+                &format!("{} {op}= {}", render_expr(t), render_expr(v)),
+            );
         }
         Stmt::Expr(e) => line(out, d, &render_expr(e)),
         Stmt::If(arms, otherwise) => {
@@ -518,7 +535,11 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
             }
         }
         Stmt::For(t, it, body) => {
-            line(out, d, &format!("for {} in {}:", render_expr(t), render_expr(it)));
+            line(
+                out,
+                d,
+                &format!("for {} in {}:", render_expr(t), render_expr(it)),
+            );
             render_block(out, body, d + 1);
         }
         Stmt::While(c, body) => {
@@ -566,7 +587,6 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
         Stmt::Return(e) => line(out, d, &format!("return {}", render_expr(e))),
         Stmt::Break => line(out, d, "break"),
         Stmt::Continue => line(out, d, "continue"),
-        Stmt::Pass => line(out, d, "pass"),
         Stmt::Comment(text) => {
             for part in text.lines() {
                 line(out, d, &format!("# {part}"));
@@ -595,7 +615,10 @@ mod tests {
     fn floats_stay_python_floats() {
         assert_eq!(render(&Block(vec![Stmt::Expr(float(2.0))])), "2.0\n");
         assert_eq!(render(&Block(vec![Stmt::Expr(float(0.125))])), "0.125\n");
-        assert_eq!(render(&Block(vec![Stmt::Expr(float(f64::NAN))])), "float('nan')\n");
+        assert_eq!(
+            render(&Block(vec![Stmt::Expr(float(f64::NAN))])),
+            "float('nan')\n"
+        );
     }
 
     #[test]
@@ -612,6 +635,9 @@ mod tests {
             t.expr(call("print", vec![pos(s("y"))]));
         });
         b.for_(name("i"), name("xs"), |_| {});
-        assert_eq!(render(&b), "if x:\n    print('y')\nfor i in xs:\n    pass\n");
+        assert_eq!(
+            render(&b),
+            "if x:\n    print('y')\nfor i in xs:\n    pass\n"
+        );
     }
 }

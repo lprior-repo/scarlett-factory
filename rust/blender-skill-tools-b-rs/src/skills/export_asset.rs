@@ -14,8 +14,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::blender;
-use crate::pyrepr::list_repr;
 use crate::py::{self, Arg, Block, Expr, boolean, call, kw, name, none, pos, s, ternary, tuple};
+use crate::pyrepr::list_repr;
 
 const MESH_LIKE: &[&str] = &["MESH", "ARMATURE", "EMPTY"];
 const COLLECTION_TYPES: &[&str] = &["MESH", "ARMATURE", "EMPTY", "CURVE"];
@@ -88,7 +88,10 @@ impl Val {
             Val::Bool(b) => boolean(*b),
             Val::Int(i) => py::int(*i),
             Val::Float(f) => py::float(*f),
-            Val::StrSet(items) => call("set", vec![pos(py::list(items.iter().map(|i| s(i)).collect()))]),
+            Val::StrSet(items) => call(
+                "set",
+                vec![pos(py::list(items.iter().map(|i| s(i)).collect()))],
+            ),
         }
     }
 
@@ -133,7 +136,10 @@ fn kv(pairs: Vec<(&str, Val)>) -> Kwargs {
 fn fbx_base() -> Kwargs {
     kv(vec![
         ("use_selection", Val::Bool(true)),
-        ("object_types", Val::StrSet(vec!["MESH".into(), "ARMATURE".into(), "EMPTY".into()])),
+        (
+            "object_types",
+            Val::StrSet(vec!["MESH".into(), "ARMATURE".into(), "EMPTY".into()]),
+        ),
         ("use_mesh_modifiers", Val::Bool(true)),
         ("mesh_smooth_type", st("FACE")),
         ("add_leaf_bones", Val::Bool(false)),
@@ -336,11 +342,19 @@ impl Inspect {
                 pool.push(self.obj(n)?);
             }
         }
-        let selected: Vec<String> = pool.iter().filter(|o| o.selected).map(|o| o.name.clone()).collect();
+        let selected: Vec<String> = pool
+            .iter()
+            .filter(|o| o.selected)
+            .map(|o| o.name.clone())
+            .collect();
         if !selected.is_empty() {
             return Ok(selected);
         }
-        Ok(pool.iter().filter(|o| o.visible).map(|o| o.name.clone()).collect())
+        Ok(pool
+            .iter()
+            .filter(|o| o.visible)
+            .map(|o| o.name.clone())
+            .collect())
     }
 
     /// Python `_gather`: the collection's exportable members, or the named objects with their
@@ -380,7 +394,10 @@ impl Inspect {
 
 fn dedupe(items: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
-    items.into_iter().filter(|i| seen.insert(i.clone())).collect()
+    items
+        .into_iter()
+        .filter(|i| seen.insert(i.clone()))
+        .collect()
 }
 
 /// Python tuple repr of a rounded float vector, as the warnings print it.
@@ -393,12 +410,21 @@ fn tuple_repr(values: &[f64]) -> String {
 }
 
 /// Warnings, in the order the Python script emits them. May set `export_anim_single_armature`.
-pub fn warnings(inspect: &Inspect, fmt: Fmt, kwargs: &mut Kwargs, obs: &[String]) -> Result<Vec<String>> {
+pub fn warnings(
+    inspect: &Inspect,
+    fmt: Fmt,
+    kwargs: &mut Kwargs,
+    obs: &[String],
+) -> Result<Vec<String>> {
     let mut warn = Vec::new();
     for o in obs {
         let rec = inspect.obj(o)?;
         if rec.kind == "MESH" && rec.scale.iter().any(|s| (s - 1.0).abs() > 1e-4) {
-            warn.push(format!("{}: unapplied scale {}", rec.name, tuple_repr(&rec.scale)));
+            warn.push(format!(
+                "{}: unapplied scale {}",
+                rec.name,
+                tuple_repr(&rec.scale)
+            ));
         }
     }
     for o in obs {
@@ -409,7 +435,10 @@ pub fn warnings(inspect: &Inspect, fmt: Fmt, kwargs: &mut Kwargs, obs: &[String]
             && !truthy(kwargs, "use_triangles")
             && rec.has_ngon
         {
-            warn.push(format!("{}: n-gons present; tangents need tris/quads", rec.name));
+            warn.push(format!(
+                "{}: n-gons present; tangents need tris/quads",
+                rec.name
+            ));
         }
     }
     // glTF single-armature mode adds every armature action in the file, even ones driving other
@@ -450,7 +479,10 @@ fn blend_folder(filepath: &str) -> PathBuf {
     Path::new(filepath)
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
-        .map_or_else(|| std::env::current_dir().unwrap_or_default(), Path::to_path_buf)
+        .map_or_else(
+            || std::env::current_dir().unwrap_or_default(),
+            Path::to_path_buf,
+        )
 }
 
 /// Output path for the whole selection (or the batch folder when `out` is empty).
@@ -480,7 +512,9 @@ pub struct Job {
 
 /// Python batch mode: one file per top-level object of the selection, in the output's folder.
 pub fn batch_jobs(inspect: &Inspect, obs: &[String], out: &str, fmt: Fmt) -> Result<Vec<Job>> {
-    let dir = Path::new(out).parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let dir = Path::new(out)
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf);
     let mut jobs = Vec::new();
     for o in obs {
         let rec = inspect.obj(o)?;
@@ -489,7 +523,12 @@ pub fn batch_jobs(inspect: &Inspect, obs: &[String], out: &str, fmt: Fmt) -> Res
             continue;
         }
         let mut members = vec![o.clone()];
-        members.extend(rec.children_recursive.iter().filter(|c| obs.contains(c)).cloned());
+        members.extend(
+            rec.children_recursive
+                .iter()
+                .filter(|c| obs.contains(c))
+                .cloned(),
+        );
         jobs.push(Job {
             path: dir.join(format!("{o}{}", fmt.ext())),
             members,
@@ -509,14 +548,26 @@ pub fn glb_summary(bytes: &[u8]) -> Result<Value> {
         .and_then(|b| b.try_into().ok())
         .context("GLB has no JSON chunk header")?;
     let clen = u32::from_le_bytes(clen_bytes) as usize;
-    let chunk = bytes.get(20..20 + clen).context("GLB JSON chunk is truncated")?;
+    let chunk = bytes
+        .get(20..20 + clen)
+        .context("GLB JSON chunk is truncated")?;
     let doc: Value = serde_json::from_slice(chunk).context("parsing GLB JSON chunk")?;
 
     let count = |key: &str| doc.get(key).and_then(Value::as_array).map_or(0, Vec::len);
     let accessors = doc.get("accessors").and_then(Value::as_array);
     let mut tris: u64 = 0;
-    for mesh in doc.get("meshes").and_then(Value::as_array).into_iter().flatten() {
-        for prim in mesh.get("primitives").and_then(Value::as_array).into_iter().flatten() {
+    for mesh in doc
+        .get("meshes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for prim in mesh
+            .get("primitives")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             if let Some(idx) = prim.get("indices").and_then(Value::as_u64) {
                 let acc = accessors
                     .and_then(|a| a.get(idx as usize))
@@ -548,15 +599,25 @@ pub fn glb_summary(bytes: &[u8]) -> Result<Value> {
 
 /// Python `_bpyx.object_mode()`: leave a non-object mode before touching the data.
 fn object_mode(b: &mut Block) {
-    b.set("_ob", name("bpy").attr("context").attr("view_layer").attr("objects").attr("active"));
-    b.if_(name("_ob").and(name("_ob").attr("mode").ne(s("OBJECT"))), |t| {
-        t.expr(
-            name("bpy")
-                .attr("ops")
-                .attr("object")
-                .method("mode_set", vec![kw("mode", s("OBJECT"))]),
-        );
-    });
+    b.set(
+        "_ob",
+        name("bpy")
+            .attr("context")
+            .attr("view_layer")
+            .attr("objects")
+            .attr("active"),
+    );
+    b.if_(
+        name("_ob").and(name("_ob").attr("mode").ne(s("OBJECT"))),
+        |t| {
+            t.expr(
+                name("bpy")
+                    .attr("ops")
+                    .attr("object")
+                    .method("mode_set", vec![kw("mode", s("OBJECT"))]),
+            );
+        },
+    );
 }
 
 /// Blender-side read of the scene: object records, collections, actions and the file path.
@@ -577,13 +638,17 @@ pub fn inspect_program() -> Block {
     let o = || name("o");
     let in_scene = o()
         .attr("name")
-        .is_in(name("bpy").attr("context").attr("scene").attr("objects"));
+        .in_(name("bpy").attr("context").attr("scene").attr("objects"));
     let record = py::dict(vec![
         (s("name"), o().attr("name")),
         (s("type"), o().attr("type")),
         (
             s("parent"),
-            ternary(o().attr("parent").is_not_none(), o().attr("parent").attr("name"), none()),
+            ternary(
+                o().attr("parent").not_identical_none(),
+                o().attr("parent").attr("name"),
+                none(),
+            ),
         ),
         (s("scale"), call("list", vec![pos(o().attr("scale"))])),
         (
@@ -604,20 +669,37 @@ pub fn inspect_program() -> Block {
         ),
         (
             s("children_recursive"),
-            py::comp(name("c").attr("name"), name("c"), o().attr("children_recursive"), None),
+            py::comp(
+                name("c").attr("name"),
+                name("c"),
+                o().attr("children_recursive"),
+                None,
+            ),
         ),
         (
             s("selected"),
-            ternary(in_scene.clone(), o().method("select_get", vec![]), boolean(false)),
+            ternary(
+                in_scene.clone(),
+                o().method("select_get", vec![]),
+                boolean(false),
+            ),
         ),
-        (s("visible"), ternary(in_scene, o().method("visible_get", vec![]), boolean(false))),
+        (
+            s("visible"),
+            ternary(in_scene, o().method("visible_get", vec![]), boolean(false)),
+        ),
     ]);
     let collections = call(
         "dict",
         vec![pos(py::comp(
             tuple(vec![
                 name("c").attr("name"),
-                py::comp(name("o").attr("name"), name("o"), name("c").attr("all_objects"), None),
+                py::comp(
+                    name("o").attr("name"),
+                    name("o"),
+                    name("c").attr("all_objects"),
+                    None,
+                ),
             ]),
             name("c"),
             name("bpy").attr("data").attr("collections"),
@@ -637,7 +719,12 @@ pub fn inspect_program() -> Block {
         ("filepath", name("bpy").attr("data").attr("filepath")),
         (
             "objects",
-            py::comp(record, name("o"), name("bpy").attr("data").attr("objects"), None),
+            py::comp(
+                record,
+                name("o"),
+                name("bpy").attr("data").attr("objects"),
+                None,
+            ),
         ),
         (
             "scene_order",
@@ -660,7 +747,12 @@ pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
     let mut b = Block::new();
     object_mode(&mut b);
     let objects = || name("bpy").attr("data").attr("objects");
-    let view = || name("bpy").attr("context").attr("view_layer").attr("objects");
+    let view = || {
+        name("bpy")
+            .attr("context")
+            .attr("view_layer")
+            .attr("objects")
+    };
     b.set("_out", py::list(vec![]));
     for job in jobs {
         let Some(first) = job.members.first() else {
@@ -670,7 +762,11 @@ pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
             t.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
         });
         for m in &job.members {
-            b.expr(objects().at(s(m)).method("select_set", vec![pos(boolean(true))]));
+            b.expr(
+                objects()
+                    .at(s(m))
+                    .method("select_set", vec![pos(boolean(true))]),
+            );
         }
         b.assign(view().attr("active"), objects().at(s(first)));
 
@@ -685,7 +781,10 @@ pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
                 let root_loc = || name("_root").attr("location");
                 b.set("_root", objects().at(s(root)));
                 b.set("_loc", call("tuple", vec![pos(root_loc())]));
-                b.assign(root_loc(), tuple(vec![py::float(0.0), py::float(0.0), py::float(0.0)]));
+                b.assign(
+                    root_loc(),
+                    tuple(vec![py::float(0.0), py::float(0.0), py::float(0.0)]),
+                );
                 b.try_(
                     "_e",
                     |t| {
@@ -701,7 +800,10 @@ pub fn export_program(fmt: Fmt, kwargs: &Kwargs, jobs: &[Job]) -> Block {
         }
         b.expr(name("_out").method(
             "append",
-            vec![pos(call("sorted", vec![pos(call("list", vec![pos(name("_res"))]))]))],
+            vec![pos(call(
+                "sorted",
+                vec![pos(call("list", vec![pos(name("_res"))]))],
+            ))],
         ));
     }
     b.push(blender::emit_result(vec![("results", name("_out"))]));
@@ -731,8 +833,16 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
         }
     }
     if req.draco && fmt == Fmt::Gltf {
-        put(&mut kwargs, "export_draco_mesh_compression_enable", Val::Bool(true));
-        put(&mut kwargs, "export_meshopt_compression_enable", Val::Bool(false));
+        put(
+            &mut kwargs,
+            "export_draco_mesh_compression_enable",
+            Val::Bool(true),
+        );
+        put(
+            &mut kwargs,
+            "export_meshopt_compression_enable",
+            Val::Bool(false),
+        );
     }
     for item in &req.set {
         let (k, v) = item
@@ -752,14 +862,20 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
 
     let folder = blend_folder(&inspect.filepath);
     let out_path = output_path(&req.out, fmt, first, &folder);
-    let out_dir = Path::new(&out_path).parent().filter(|p| !p.as_os_str().is_empty());
+    let out_dir = Path::new(&out_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty());
     if let Some(dir) = out_dir {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let jobs = if req.batch {
         batch_jobs(&inspect, &obs, &out_path, fmt)?
     } else {
-        vec![Job { path: PathBuf::from(&out_path), members: obs.clone(), root: None }]
+        vec![Job {
+            path: PathBuf::from(&out_path),
+            members: obs.clone(),
+            root: None,
+        }]
     };
 
     let produced = blender::execute(export_program(fmt, &kwargs, &jobs), blend)?;
@@ -774,7 +890,11 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
         let finished = res == &json!(["FINISHED"]);
         let ok = finished && exists;
         let size = fs::metadata(&job.path).map_or(0, |m| m.len());
-        let kb = if exists { json!((size as f64 / 1024.0 * 10.0).round() / 10.0) } else { json!(0) };
+        let kb = if exists {
+            json!((size as f64 / 1024.0 * 10.0).round() / 10.0)
+        } else {
+            json!(0)
+        };
         let mut rec = json!({
             "file": job.path.to_string_lossy(),
             "ok": ok,
@@ -782,7 +902,8 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
             "objects": job.members,
         });
         if job.path.extension().and_then(|e| e.to_str()) == Some("glb") && ok {
-            let bytes = fs::read(&job.path).with_context(|| format!("reading {}", job.path.display()))?;
+            let bytes =
+                fs::read(&job.path).with_context(|| format!("reading {}", job.path.display()))?;
             rec["summary"] = glb_summary(&bytes)?;
         }
         files.push(rec);
@@ -801,8 +922,8 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
 mod tests {
     use super::*;
 
-    fn inspect(value: Value) -> Inspect {
-        serde_json::from_value(value).unwrap_or_else(|e| panic!("bad fixture: {e}"))
+    fn inspect(value: Value) -> anyhow::Result<Inspect> {
+        Ok(serde_json::from_value(value)?)
     }
 
     fn rec(name: &str, kind: &str, parent: Option<&str>, children: &[&str]) -> Value {
@@ -817,7 +938,10 @@ mod tests {
     fn unreal_preset_overrides_fbx_base() {
         let (fmt, kwargs) = preset(Preset::Unreal);
         assert_eq!(fmt, Fmt::Fbx);
-        assert_eq!(get(&kwargs, "apply_scale_options"), Some(&st("FBX_SCALE_UNITS")));
+        assert_eq!(
+            get(&kwargs, "apply_scale_options"),
+            Some(&st("FBX_SCALE_UNITS"))
+        );
         assert_eq!(get(&kwargs, "use_tspace"), Some(&Val::Bool(true)));
         assert_eq!(get(&kwargs, "axis_up"), Some(&st("Y")));
     }
@@ -838,20 +962,21 @@ mod tests {
     }
 
     #[test]
-    fn gather_adds_children_and_armature_parent() {
+    fn gather_adds_children_and_armature_parent() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [rec("Rig", "ARMATURE", None, &["Body"]), rec("Body", "MESH", Some("Rig"), &[])],
             "scene_order": ["Rig", "Body"],
             "collections": {},
             "actions": [],
-        }));
+        }))?;
         let got = scene.gather(&["Body".to_owned()], None).unwrap_or_default();
         assert_eq!(got, vec!["Body".to_owned(), "Rig".to_owned()]);
+        Ok(())
     }
 
     #[test]
-    fn batch_groups_each_top_level_object_with_its_children() {
+    fn batch_groups_each_top_level_object_with_its_children() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [
@@ -862,7 +987,7 @@ mod tests {
             "scene_order": ["A", "B"],
             "collections": {},
             "actions": [],
-        }));
+        }))?;
         let obs = vec!["A".to_owned(), "A_child".to_owned(), "B".to_owned()];
         let jobs = batch_jobs(&scene, &obs, "/p/export/x.fbx", Fmt::Fbx).unwrap_or_default();
         assert_eq!(jobs.len(), 2);
@@ -870,10 +995,11 @@ mod tests {
         assert_eq!(jobs[0].members, vec!["A".to_owned(), "A_child".to_owned()]);
         assert_eq!(jobs[0].root.as_deref(), Some("A"));
         assert_eq!(jobs[1].members, vec!["B".to_owned()]);
+        Ok(())
     }
 
     #[test]
-    fn foreign_actions_disable_single_armature_and_warn() {
+    fn foreign_actions_disable_single_armature_and_warn() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [rec("Hero", "ARMATURE", None, &[])],
@@ -883,19 +1009,29 @@ mod tests {
                 {"name": "Walk", "users": ["Hero"]},
                 {"name": "RigCtl", "users": ["Control"]},
             ],
-        }));
+        }))?;
         let (fmt, mut kwargs) = preset(Preset::Godot);
         let warn = warnings(&scene, fmt, &mut kwargs, &["Hero".to_owned()]).unwrap_or_default();
-        assert_eq!(get(&kwargs, "export_anim_single_armature"), Some(&Val::Bool(false)));
+        assert_eq!(
+            get(&kwargs, "export_anim_single_armature"),
+            Some(&Val::Bool(false))
+        );
         assert_eq!(warn.len(), 1);
         assert!(warn[0].contains("['RigCtl']"));
+        Ok(())
     }
 
     #[test]
     fn usd_output_gets_usdz_suffix_when_missing() {
         let folder = Path::new("/p");
-        assert_eq!(output_path("/p/out/hero", Fmt::Usd, "Hero", folder), "/p/out/hero.usdz");
-        assert_eq!(output_path("/p/out/hero.usda", Fmt::Usd, "Hero", folder), "/p/out/hero.usda");
+        assert_eq!(
+            output_path("/p/out/hero", Fmt::Usd, "Hero", folder),
+            "/p/out/hero.usdz"
+        );
+        assert_eq!(
+            output_path("/p/out/hero.usda", Fmt::Usd, "Hero", folder),
+            "/p/out/hero.usda"
+        );
     }
 
     #[test]

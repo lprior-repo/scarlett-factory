@@ -229,6 +229,7 @@ Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, b
 - `src/skills/hardsurface_stack.rs`: 311 lines total; emitted modifier-stack programme (booleans, Bevel, Weighted Normal or Subdivision + Smooth by Angle, triangulate, apply). Residual.
 - `src/skills/retopo_uv.rs`: 924 lines total; emitted auto-retopo (Quadriflow, Decimate, planar), texel-density measure/set and uv-pack (smart, seams, min_stretch, lightmap) programmes. Residual.
 - `src/skills/turntable.rs`: 603 lines total; emitted look-dev programme (studio/HDRI rigs, cyclorama, framed camera, looping pivot). Residual.
+- `src/skills/lightning.rs`: 855 lines total; emitted storm programme (cleanup, keyed multi-stroke envelope, flash light, branching emissive bolt, sky flash). Residual.
 - `src/skills/pbr_materials.rs`: 577 lines total; emitted Principled node-graph programme (texture hookup, DirectX normal flip, ORM split, preset values, material assign). Map classification and DX detection are native Rust. Residual.
 - `src/skills/batch_process.rs`: 517 lines total; file gathering, sharding, exporter kwargs and `run` are native Rust. The emitted report/convert bpy programme is residual.
 - `src/skills/render_batch.rs`: 484 lines total; frame-spec parsing, preset/format/device tables, the GPU backend probe, and the render-settings and per-camera frame loop are typed Rust builders. The emitted bpy programme is residual.
@@ -245,8 +246,180 @@ Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` r
 Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
 - `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.
 
+Also ported: `blender-stylized-npr` (`toon-setup`; its `toon_setup.py` and `_bpyx.py` removed).
+- `src/skills/toon_setup.rs`: emitted NPR_Toon group, key/scene lighting drivers, outline shell, Line Art and restore programme; option wiring and `smooth_outline_normals` helper are native Rust. Residual: removal of the stored record is emitted as `.pop(KEY)` (`py.rs` has no `del` node).
 Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
 - `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
+
+## Slice 6: session memory, embedder, and Knowledge route guards
+
+Crate: `rust/mastra-memory`. Originals under `factory/dist/session/{org-seed,memory-settings-hydration}.js`, `factory/dist/memory-embedder.js`, `code-sdk/dist/knowledge-scope.js`, and `factory/dist/routes/knowledge.js` (`boundedId`, `boundedLimit`, `visibleChange`, `withDisplayLabel`, and view resolution).
+
+Ported with replay tests against `parity/session_memory_capture.jsonl` (80 cases) and `parity/knowledge_route_capture.jsonl` (66 cases), captured by running the pinned original JS under Node (one-off, script not kept; no JS is committed to this repo):
+- org seeding, org-id reading, and best-effort warning on state-write failure;
+- memory-settings hydration with the same lookup count and warnings;
+- knowledge scope resolution and scope-id encoding;
+- factory embedder resolution, including the `vector` requirement and router-build failures;
+- Knowledge query bounds (`boundedId`, `boundedLimit`), change visibility, display labels, and view-refusal shaping.
+
+Open dependencies (narrow traits; no behavior is stubbed):
+- `RouterBuilder`: the `@mastra/core` `ModelRouterEmbeddingModel` construction. Its failure text is the input to the factory's `could not build the embedder` wrapper.
+- `SessionState` and `HydrationSession`: adapters over the `@mastra/core` session state object (`snapshot`, `set`, `session_id`). The JS-only guard for a state without `get`/`set` is not expressible in the typed trait. The single fixture row for it asserts no-throw and is checked explicitly.
+- `OrgLookup`: `sourceControl.sessions` org lookup. Its error type is opaque to this crate; the caller decides whether it is a warning.
+- Knowledge runtime, project store, and auth I/O: `resolve_view` takes `ViewFacts` and closures for project existence and runtime access, so it does not perform those lookups.
+- `visible_change` takes an `at` timestamp already rendered as ISO-8601 by the caller.
+- Vector store and recall behavior are not ported here; only the embedder resolution contract is.
+
+## Mastra session environment and workspace (slice 2)
+
+Pure library ports in [`mastra-workspace`](mastra-workspace/) and [`mastra-sandbox`](mastra-sandbox/), checked against JSON fixtures in [`mastra-workspace/parity`](mastra-workspace/parity/) captured from the installed `@mastra/factory` dist: workdir naming and containment, project environment resolution, grouped repository-access planning and its provider-call trace, session repository resolution, environment state snapshots and cache keys, the local sandbox spec and env allow-list, and sandbox-gone classification with UTF-16-exact error bounding. `cargo test` passes in both crates (23 and 6 tests) and clippy is clean. No `rust/app` route is wired to these modules yet, and no database is touched.
+
+Not ported, and still running in the original:
+
+- Filesystem, git and toolchain operations, and the sandbox create/destroy lifecycle.
+- The session-sandbox memo, the async retirement coordinator and per-session locks, and destroy-for-recreate.
+- Settings schema validation, project-environment payload and build handling, and the remote working-directory probe.
+- Metrics and warning sinks, and in-flight de-duplication of grouped repository access (the Rust planner is synchronous).
+- Database loaders for the rows these functions consume.
+- The `index.ts` `TMPDIR` directory creation: `scarlett_session_env` returns the path and the caller must create it.
+- Capture method: a throwaway Node script (kept outside the repo, not committed) imported the installed `@mastra/factory` dist, ran each function with the inputs listed in the fixture, and wrote the outputs as JSON. The repo keeps only the JSON, which the Rust tests read; re-capture needs Node and the pinned package.
+- Known gap: the `String`-form `bounded_error` replaces lone surrogates with U+FFFD. The UTF-16 form `bounded_error_utf16` is exact.
+
+Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files and `_bpyx.py` removed).
+- `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.
+- `src/skills/smart_material.rs`: emitted layer insertion, curvature attribute, bake-map and restore programme; option wiring and validation are native Rust. Residual.
+
+## factory-github: GitHub webhook receiver (pure layers)
+
+Crate `rust/factory-github` ports `integrations/github/webhook.js` (`handleGithubWebhook`, `dispatchGithubWebhook`, `classifyGithubWebhook`, `isAuthorizedGithubSender`, `isIgnoredFactoryAppComment`), `review-verdict.js` (`requestsChangesVerdict`), `app-identity.js` (`GithubAppIdentity`), and the collaborator permission cache and REST path from `integration.js`. The crate owns no I/O.
+
+- `src/request.rs`: delivery headers, HMAC-SHA256 signature check (`hmac` `verify_slice`, constant-time), JSON parse, supported event set, acknowledgement bodies.
+- `src/classify.rs`: payload to `Notification` (kind, priority, summary, terminal flag, metadata, target, payload).
+- `src/verdict.rs`: request-changes verdict detection on comment bodies.
+- `src/identity.rs`: `GithubAppIdentity` (observed author wins over configured slug), `is_factory_app_sender`.
+- `src/sender.rs`: author-gated sender authorization. Collaborator permission arrives through the `CollaboratorPermissions` trait.
+- `src/dispatch.rs`: per-subscription plan (`Plan::Ignored` for unauthorized or unclassified; `Plan::Dispatch` with `Action::Deliver { draft, retire, announce_merged }` or `SkipIgnoredFactoryComment`).
+- `src/metadata.rs`, `src/js.rs` (JS trim and number-to-string), `src/rest.rs` (`owner/repo` split, RFC 3986 segment encoding, `/repos/{o}/{r}/collaborators/{u}/permission`), `src/permission_cache.rs` (JS `Map`-order TTL cache: 30 min, 1000 entries, expired reads removed, errors never stored).
+
+Fixture: `tests/fixtures/github_webhook.jsonl` (74 records: handle 36, classify 20, verdict 12, app_sender 3, bots_env 2, resolve_bots 1). Capture method: a throwaway Node script in `/tmp` (not committed; the repo carries no JS) imported the installed `@mastra/factory/dist` modules (`integrations/github/webhook.js`, `app-identity.js`) and wrote one JSON line per case. For `handle`, the script's fake `getRepositoryCollaboratorPermission`, `listSubscriptions`, and `retireSubscription` record the listed, retired, signal, skipped, error, and rejected effects.
+
+Replay tests: `tests/github_webhook_replay.rs` (6 tests, all fixture-driven) and `tests/permission_cache.rs` (TTL expiry and eviction edges). Clippy `--all-targets -D warnings` clean; test-only `unwrap`/`expect`/`panic` allowed in those files with a reason.
+
+Decisions and findings:
+- The capture harness builds the JS identity as `new GithubAppIdentity(slug)` and never calls `observeSelfAuthor`, even though the fixture records an `observed` field. The replay test therefore does not observe either. `observe_self_author` is implemented and must be wired by the adapter after Factory's own writes.
+- Three `handle` cases depend on session-row resolution (skipped or errored subscriptions). The replay compares listed, rejected, and body for them, but not signals. The test pins that count at 3 so the set cannot grow silently.
+
+Open dependencies (adapter-owned; not ported here, no stubs):
+- Subscription listing: `listSubscriptions(target, { includeTerminal })` storage query, and `retireSubscription(id, status)`.
+- Session resolution (live session, session row owner/tenant), signal send, and the `announceMerged` chat-thread notification.
+- Pull-request head and branch-head REST lookups; GraphQL review-thread reads used by review-comment flows.
+- Collaborator permission HTTP transport (`GET` path from `rest.rs`), with the 10 s upstream lookup timeout, in-flight dedupe for overlapping callers, and the cache from `permission_cache.rs`.
+- The 5 s webhook race timeout (`PERMISSION_CHECK_TIMEOUT_MS`) around the permission lookup.
+- Route wiring, body reading, and the `ingestFactoryEvent` hook.
+
+## factory-integration-core: shared provider-integration helpers
+
+Crate `rust/factory-integration-core` ports the pure helpers that the GitHub, GitLab, Slack and Linear webhook paths share: `integrations/subscription-session.js`, `integrations/pull-request-head.js`, `integrations/channel-thread-announcements.js`, and the GitLab sender gate `isTrustedGitLabSender` from `integrations/gitlab/webhook-dispatch.js`. `integrations/base.js` compiles to `export {};` and has no runtime behavior to port. The crate owns no I/O.
+
+- `src/subscription_session.rs`: `subscription_run_context` (subscribing user in the subscription's org, with session-row fallback) and `prepare_session_run_context` (`session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`). `hasResolvedOrg` is reused from `mastra-memory`. Session lookup and tenant priming are the traits `SessionLookup` and `TenantCredentialPrimer`.
+- `src/pull_request_contract.rs`: the `factory-contract` pull-request helpers the head recorder reads (source enumeration, provider number, reported status, working pull request). JSON-shaped, reproducing JS `??` and `typeof` checks.
+- `src/pull_request_head.rs`: `record_pull_request_head` with the `WorkItemStore` trait. Writes at most three attempts; only a revision conflict is retried. Writes the rule-dispatcher user and `pullRequestHead{Sha,At,DeliveryId}` metadata.
+- `src/channel_announcements.rs`: `announce_pull_request` with the 15 merged templates, the opened line, and the Slack-only `white_check_mark` reaction on merged. The reaction needs a Slack root ts in the thread id. `ChannelSink` and `ChannelRender` are the traits. A missing sink or render context posts nothing.
+- `src/member_access.rs`: `is_trusted_gitlab_sender` over `GitLabMemberAccess`. Author-driven kinds (`issue-comment-created`, `review-comment-created`, `review-approved`, `review-dismissed`) need Maintainer (level 30) or above. Ungated kinds pass without a lookup. The lookup runs on a detached thread with a 5 s timeout (`PERMISSION_CHECK_TIMEOUT`), so a hung provider fails closed and the thread is abandoned.
+
+Fixtures (JSON only, no JS committed):
+- `tests/fixtures/integration_core.jsonl`: 66 records (`prepare_session_run_context` 9, `subscription_run_context` 13, `record_pull_request_head` 18, `announce_pull_request` 11, `merged_message` 15). The capture script also emits `has_resolved_org`, `read_request_context_org_id` and `seed_session_org` rows; those belong to `mastra-memory` and are not copied here.
+- `tests/fixtures/gitlab_member_gate.jsonl`: 11 rows covering level 40, the level-30 boundary, level 20 and 10 refusal, not-a-member, null lookup, throwing lookup, hanging lookup (timeout), no sender, ungated merge with no lookup, and no GitLab client.
+
+Capture method: throwaway Node 20 scripts in `/tmp/viwaf` (`capture.mjs`, `capture_gitlab.mjs`; not committed, the repo carries no JS). They `import()` the installed `@mastra/factory/dist` modules (`integrations/subscription-session.js`, `channel-thread-announcements.js`, `pull-request-head.js`, `storage/domains/work-items/base.js`, `session/org-seed.js`) and the `@mastra/core` `RequestContext`. Fake session, work-item and channel objects record each effect, and each record is one JSON line. Refusal outcomes are recorded as explicit `null` users and empty lists, which the replay compares exactly. The GitLab gate was captured by calling the dispatch's `isTrustedGitLabSender` with fake `GitLab` clients whose `resolve`/`lookup` calls are logged. The `result` field in the GitLab fixture is not compared: it is the whole-dispatch tally, which the gate test does not model.
+
+Replay tests: `tests/integration_core_replay.rs` (5 tests, one per function) and `tests/gitlab_member_gate_replay.rs` (1 test, 11 rows, including the 5 s hang row). Every test compares exact outputs and returns `Result`; no unwrap, expect, or panic.
+
+Not ported (honest):
+- `resolveSubscriptionSession`, `createSessionAsRowOwner`, and the session-controller/thread runtime they drive. Named in the `subscription_session.rs` header. Belongs to slice 1 session ownership and the controller.
+- `seedSessionOrg` and `readRequestContextOrgId` are already in `mastra-memory` (`org_seed.rs`); they are not re-ported here.
+- The GitLab `webhook-dispatch.js` remainder (event classification, delivery, the subscription loop). Only the sender gate is ported.
+- The GitHub author gate (`isAuthorizedGithubSender`) is ported in `factory-github`, not here.
+- Slack, Linear and Jira consumers of `announcePullRequest` and the subscription context. Their adapters are not in this crate.
+- The live `WorkItemStore`, `ChannelSink` and GitLab HTTP transport. Only the traits are defined; their implementations belong to the storage, Slack and GitLab adapters.
+- Slice 3 tool registry (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): not started in this commit.
+
+## factory-metrics: Factory metrics pure logic (slice 17)
+
+Ported from `@mastra/factory/dist/metrics/{metrics,config,intake,sandbox}.js`: metric config resolution, service labels, the series store (counter, keep-counter, observe with reservoir), tick emission with collector failures isolated, intake sweep bookkeeping, and sandbox labels.
+
+Oracle: `factory-metrics/tests/fixtures/metrics_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/metrics` modules, runs each aggregation case's steps (`count`, `keep`, `observe`, `clock` as cumulative advance, `tick`, and intake calls) against a fixed clock and a seeded Park-Miller reservoir, and writes the emitted records per tick. JSON `null` stands for NaN or Infinity. `cargo test -p factory-metrics` replays the file.
+
+Open dependencies (not ported, no behavior stubbed):
+- Process, Postgres and Redis collectors: other slices own their sources.
+- `startFactoryMetrics` composition: requires the wiring slice to choose collectors and the tick loop.
+- Sandbox start instrumentation (`_start` patch, `sandboxStartsCollector`) and session first-output recording: owned by the sandbox and session slices, which must call `record_*`.
+- Process-global `factoryMetrics()` / `installFactoryMetrics`: replaced by an explicit `FactoryMetrics` handle passed by the caller.
+
+## factory-mcp: Factory MCP endpoint decision logic (slice 18)
+
+Ported from `@mastra/factory/dist/mcp/{routes,config}.js`: authorization-server resolution, the stable connector session id (`connectorSessionId`), the bearer-token extraction and the admission order of the `/mcp` handler (token, verified tenant, organization, oldest Factory project, then session lookup), the 401/403/404 refusal replies with `WWW-Authenticate`, the protected-resource metadata and route table, and the visible tool list (`factory_message_origin` excluded; `factory_start_session` only with a persisted connector session; `search` and `fetch` appended).
+
+Oracle: `factory-mcp/tests/fixtures/mcp_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/mcp` modules, feeds each gate case's authorization header, tenant map and project list through the handler with a stub verifier and stub project/session stores, and records verifier calls, project and session lookups, and the reply. The handler stops at the session lookup (sentinel) because the rest of the path is not in this slice. `cargo test -p factory-mcp` replays the file.
+
+Open dependencies (not ported, no behavior stubbed):
+- JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
+- WorkOS caller resolution (`caller.js`): owned by the auth slice.
+- Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
+- `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
+- `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
+- Tool annotations table (18 names): owned by the tool-definition slice.
+
+## factory-gitlab (slice 12): direct webhook ingress (partial)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`, `handleGitLabWebhook` (192-197) and `processGitLabWebhook` (155-191, no-controller branch). Crate: `rust/factory-gitlab`.
+
+Ported: `webhook::handle_gitlab_webhook`. Authentication and header/body parsing delegate to `mastra-contracts::gitlab_webhook_request::parse_gitlab_webhook` (already ported and replayed there). Supported event gating: Issue, Note, Merge Request, Push hooks. Unsupported events return 202 `{ok, ignored}` without ingesting. Refusals return the pinned status and body. Ingest failures propagate. The ingester is optional (`Option<&mut I>`): with none configured, a supported delivery returns 202 `{ok}` with no ingestion, as in the original (`if (options.ingestFactoryEvent)`).
+
+Open dependencies (narrow ports, not implemented here):
+- `FactoryEventIngest` trait: stands in for `options.ingestFactoryEvent`, passed as `Option`. The original is async; this port is sync.
+- Controller branch (`dispatchGitLabWebhook`, `dispatch.js`): not ported. Callers with a controller must dispatch themselves. Dispatch needs the subscription store, GitLab member-access lookup, and the subscription-session trait (out of slice).
+
+Not yet ported in this crate: `webhook-dispatch.js` (`dispatchGitLabWebhook`, `classify`) and its `dispatch` replay. `subscriptions.js` is ported (below).
+
+Fixtures: `rust/factory-gitlab/tests/fixtures/webhook_handle.json` (18 cases, JSON only; `ingester` flags whether an ingest hook is configured). The 3 `no-ingester-*` cases were captured by `/tmp/gl-capture/capture-webhook-noingest.mjs`, which imports the same `dist/integrations/gitlab/webhook.js` build. Capture method: a throwaway Node script in `/tmp` (not committed) imported `dist/integrations/gitlab/webhook.js` and drove `handleGitLabWebhook` with a fake Hono-style context (`req.header(name)` lowercased lookup, `req.text()`), with a recording ingest stub. The `ingested` count per case is the count for that case alone. The original harness accumulated it across cases.
+
+## factory-gitlab (slice 12): merge-request subscriptions (`subscriptions.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/subscriptions.js`. Crate: `rust/factory-gitlab`, module `src/subscriptions.rs`.
+
+Ported: target keys, MR URLs, host normalization, and the subscribe, unsubscribe, list (by thread, by target, by webhook) and retire operations. All storage access goes through the narrow `SubscriptionStore` trait, which mirrors the `integrationStorage.subscriptions` calls the original makes (`listByTarget`, `listBySession`, `listByThread`, `create`, `updateStatus`, `delete`). Its error type is generic.
+
+Open dependency: `webhook-dispatch.js` needs the subscription-session trait, which is out of slice and not defined here.
+
+Fixture: `rust/factory-gitlab/tests/fixtures/subscriptions.json` (30 cases, JSON only), replayed by `tests/subscriptions_replay.rs`. It covers success and refusal paths for each op, and each case records the store calls in order. Capture method: `/tmp/gl-capture/capture-subscriptions.mjs` (throwaway, not committed) imports `/tmp/gl-dist/integrations/gitlab/subscriptions.js`, a copy of the `@mastra/factory` dist built for Node 26, and runs each op against a recording store stub. The stub filters rows as the original's storage does and fails a named method with `"<method> failed"` when a case asks for it.
+
+## factory-gitlab (slice 12): GitLab REST client (`api.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/api.js` (`GitLabApiClient`, direct and platform modes). Crate: `rust/factory-gitlab`, module `src/api/`.
+
+Ported: constructors (direct config validation, platform `connectionId` check), URL/base-URL validation, query and path encoding, the shared request core (status handling, JSON parsing, error extraction, token redaction, 15 s timeout as a request field), 204/null-as-undefined, and every endpoint method in `endpoints.rs`. Platform mode routes through `PlatformProxy` and calls `confirm_instance` before non-GET requests, as in the original.
+
+Deviations, recorded where the replay test reads them:
+- Malformed bodies (non-JSON, non-array list responses, `null` elements, non-object candidates) map to `MalformedResponse`. The original's V8 error text is not reproduced; the replay compares only the error kind for `SyntaxError`/`TypeError` outcomes.
+- The WHATWG URL parser is approximated by the `url` crate for the base-URL checks. Only the captured accept/reject cases are replayed.
+- The 15 s timeout is recorded as a field on `HttpRequest`. The actual I/O timeout behaviour is a residual of the transport implementation, not tested here.
+- A direct 2xx JSON `null` stays `Some(Value::Null)`; a platform `null` payload maps to `None` (`undefined`).
+- Platform errors: `ProxyError { status, detail, message }`. The adapter sets `detail` only for `MastraConnectError`, and the original prefers a non-empty `detail` over `message`. A thrown plain object has no status and its string form is the message.
+
+Open dependencies: `PlatformProxy` is the narrow port for the platform connection proxy (the original's `proxy` and `confirmInstance` hooks); the caller provides it.
+
+Fixtures: `rust/factory-gitlab/tests/fixtures/api_replay.json` (JSON only; 4 sections: `ctor` 16, `direct` 38, `directErrors` 17, `platform` 17). Replayed by `tests/api_replay.rs`. The `directErrors` section fixes its base URL and token to `https://g.example` / `tok-123`; the replay hard-codes those, since transport-throw cases record no request. Capture method: `/tmp/gl-capture/api/capture-api-replay.mjs` (throwaway, not committed) imports the same `dist/integrations/gitlab/api.js` build under Node 26 (`/tmp/gl-dist`) and drives each client method with a scripted `fetch` (direct) or a scripted proxy and `confirmInstance` hook (platform), recording every outbound request/proxy call and its order.
+
+## factory-gitlab (slice 12): webhook classification (`webhook-dispatch.js`, partial)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`, `gitlabWebhookHost` (19-30) and `classifyGitLabWebhook` (38-122). Crate: `rust/factory-gitlab`, module `src/webhook_classify.rs`.
+
+Ported: host resolution (`web_url` host with port, trailing dot stripped, declared `X-Gitlab-Instance` mismatch refuses) and classification of Merge Request Hook (approved, unapproved, merge, close, reopen, update with/without `oldrev`) and Note Hook on a MergeRequest (DiffNote vs plain comment) into a notification, or refusal. JS `getString`/`getNumber` semantics: empty strings and zero ids/iids count as absent. Numbers serialize as integers when integral.
+
+Not ported (open dependency): `dispatchGitLabWebhook` (lines 150-200+), `isTrustedGitLabSender` (134-149), `notificationTargetUrl` (123-127). They need `subscription-session.js` (`resolveSubscriptionSession`, `subscriptionRunContext`, out of this slice), the integration's `controller`, a `PlatformProxy`-style member-access lookup (`getProjectMemberAccessLevel`, `resolveActiveConnectionForHost`), and a 5-second race timeout. The narrow trait for those is not defined yet; dispatch stays unported.
+
+Fixtures: `rust/factory-gitlab/tests/fixtures/classify.json` (JSON only; `classify` 29 cases, `host` 5 cases), replayed by `tests/classify_replay.rs`. Capture method: `/tmp/gl-capture/capture-pure.mjs` (throwaway, not committed) imports `/tmp/gl-dist/integrations/gitlab/webhook-dispatch.js` under Node 26 and calls `gitlabWebhookHost` and `classifyGitLabWebhook` directly with each input, recording the output or `undefined` (serialized as `null`). Note: an earlier capture (`/tmp/gl-capture/capture-webhook.mjs`) wrapped each payload twice and yielded all-`null` classify results; those results were discarded and are not in the repo.
 
 ## Slice 13: factory-jira (Jira adapter), partial
 
@@ -280,3 +453,244 @@ Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
 - `src/routes/surface.rs` from `routes/surface.js` `disabledIntegrationStatusRoutes` (the `jira` branch): the `GET /web/jira/status` stub the SPA polls when Jira is absent or registered without a state signer. Replay `tests/replay_surface.rs` against `tests/fixtures/jira_status_stub.json` (5 captured branches over auth on/off, app database present/absent, and `configured` true/false). Fixture method: `/tmp/jira-capture/capture-surface.mjs` (throwaway, not committed) imports the installed `routes/surface.js` under Node and calls `assembleFactoryApiRoutes` with deep-stub `domains`, `audit`, `sourceControlStorage` and `auth`, then reads the `/web/jira/status` route's handler output; only the JSON is committed. A registered integration with a state signer gets the integration's own status (ported in `direct.rs`), not this stub.
 - Not in the package, so not ported: `routes/oauth.js` has no Jira references (verified: zero matches). No Jira webhook handler exists: the only "webhook" mentions in `integrations/jira/agent-tools.js` and `factory-contract` are comments. Jira poll normalization is in `src/intake.rs`.
 - Open: the Express/HTTP wiring of `mcp/routes.js` and `surface.js` (the host mounts the handlers). `attachJiraIssueReconciler` (`integrations/jira/issue-reconciler.js`, 101 lines) is not ported: its `JiraRules` construction is covered by `rules_ingest.rs`, but the sweep itself needs `createIssueReconciler` (`integrations/issue-reconciler.js`), `withIntakeDiscovery` (`integrations/intake-discovery.js`), and `workItemPhaseSemantics` / `toBoardSource` (`boards/semantics.js`, `boards/project-boards.js`), none of which are in this slice. `issueToIngress` is already in `issue_ingress.rs`.
+
+## factory-linear (slice 14): Linear GraphQL client
+
+Source: `@mastra/factory/dist/integrations/linear/graphql.js` (installed under `scarlett-VelvetIntegrate-lab/node_modules`).
+Fixtures: `rust/factory-linear/tests/fixtures/linear-replay.json`, captured by running the original JS in `/tmp` under Node 20 with a stubbed `fetch` that records each request (url, headers, query, variables) and returns scripted responses. The capture script is not committed (zero-JS repo).
+
+Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`, `tests/intake_replay.rs`):
+- `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
+- Source-set cursors, dedupe, and error model (`linear_replay.rs`).
+
+Replay-tested in `tests/lists_replay.rs` (fixtures captured by `/tmp/linear-capture/capture_lists.mjs` against the installed JS with a scripted `fetch`): `list_projects` (first page, `after`, HTTP 500), `list_all_projects` and `list_all_teams` (paging, `maxPages` stop, repeated and missing cursors reject as invalid), `list_teams` (first page, `after`), and `collect_issue_comments` (paging, `maxPages` stop, issue gone, repeated and missing first cursor, single page).
+Ported, covered only indirectly: `list_issue_comments` (exercised through `collect_issue_comments`).
+
+Intake (`src/intake.rs`, `tests/intake_replay.rs`, fixtures `intake_list_sources` and `list_issues_*`): `list_sources`, `list_intake_issues` (cursor resume, dedupe, labels, project and team routing), and `list_items`. Ported from `integration.js` `listIntakeIssues`/`listActiveIssues` and `intake.listItems`/`intake.listSources`.
+- Caller-owned: the JS returns an empty result before any request when there is no Linear connection, and fetches a fresh access token first. The crate takes an already-authorized `Client`; the host must reproduce the no-connection short-circuit and token refresh.
+
+Deviations from the JS:
+- Results are `serde_json::Value` mirroring the JS shapes. Fields the JS read as `undefined` come back as `null`.
+- Replay compares query text with whitespace collapsed; indentation is not part of the contract.
+- A missing `commentCreate`/`issueUpdate` payload maps to `DidNotAcceptComment`/`DidNotAcceptIssueUpdate`. The JS threw a `TypeError` there.
+- Fixture `list_issues_garbage_cursor`: the recording has zero requests, matching the JS, which rejects the malformed cursor before any request (re-captured via `/tmp/linear-capture/garbage_iso.out`).
+- Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
+
+OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/linear-oauth.json`):
+- Ported: `build_authorize_url`, `can_post_comments` (scope tokenized on commas/whitespace, grants `comments:create`/`write`/`admin`), `exchange_code`, `refresh`, and `fresh_access_token` (skew window, reauth on missing/expired/rejected connection, refresh-token rotation and clearing).
+- Capture: `/tmp/linear-oauth-capture/capture.mjs` run under Node v26 with `fetch`, `Date.now` and the connection store stubbed. Each scenario records the input (connection in epoch-ms form, `nowMs`, store row), every token request (url, content-type, form fields) and the result or error. The JS `Date` is built from `expiresAtMs` at the boundary, so the recorded input matches what the JS executed.
+- Replay checks each token request against the recording (URL, content type, form map) and fails on unused recorded requests.
+- Host dependency: `ConnectionStore` (load and atomic update of the connection row). It is the caller's persistence, not a port of the JS store.
+- Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
+- Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
+
+Not ported (open): the intake integration (`integration.js`, fixture `intake_list_sources`).
+
+## factory-slack: Slack channel and session integration (slice 15)
+
+Ported from `@mastra/factory/dist/integrations/slack/{js,event,association,channel-thread-announcements,links,tool-settings,connect-route}.js`: the JS-compatible string and object helpers (`js.rs`), Slack event verification and normalization (`event.rs`), thread and session association with the trait boundary (`association.rs`), announcement text and the link and tool-setting rules (`announce.rs`, `links.rs`, `tool_settings.rs`), and the OIDC connect route decisions (`connect.rs`).
+
+Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect}.jsonl`, one JSON object per case with `input` and `expected`. Captured from the installed JS by a throwaway harness in `/tmp/slack-capture/capture.mjs` (not committed) run under Node 20 (mise). The harness imports the `dist/integrations/slack` modules, substitutes in-memory stores and a stub `fetch` and clock (`Date.now()` pinned), feeds each case's steps through the handler, and writes the observable results: replies, store saves and defaults, and token fetches. `undefined` keys are omitted. `cargo test -p factory-slack` replays all four files (`events_replay`, `association_replay`, `announce_replay`, `connect_replay`); each case is checked for success and refusal paths.
+
+Connect fidelity (JS truthiness and coercion are mirrored, pinned by the 23 connect cases in `slack_connect.jsonl`):
+- Body identifiers (`platform`, `externalTeamId`, `externalUserId`) are checked by JS truthiness and passed to the store as the JSON value sent; `factoryProjectId` is checked against the directory for any non-null value, as in the JS.
+- The token-response `ok` uses JS truthiness (`1` passes).
+- The JWT payload decode follows Node's lenient base64 (both alphabets, trailing-sextet and padding-in-middle refusals as in the fixtures) and lossy UTF-8 (invalid bytes become U+FFFD).
+- `exp` is read only as a JSON number, as in the JS; an overflowing literal such as `1e400` is `Infinity` and is accepted (crate enables serde_json `arbitrary_precision`).
+
+Residual deviations:
+- The projects listing is reduced to ids only, because the route reads only ids.
+
+Oracle note: the connect fixtures were captured with the same harness (`/tmp/slack-capture/capture.mjs`, Node 20 via mise); the JWT decode is verified against the captured inputs, not proven byte-for-byte for every input.
+
+Open dependencies (narrow traits defined in the crate; implementations are other slices' work):
+- `RequestAuth`, `TenantStateSigner`, `AccountLinkStore`, `ProjectDirectory`, `TokenEndpoint`: the caller supplies the verified tenant, the signed-state verifier, the persistence layer, the project directory and the HTTP client.
+- `SessionStore`, `ThreadStore`, `RunBindings` (association): the session and thread persistence and the run binding table.
+
+Not ported (no behavior is stubbed here):
+- `slack.js` dispatch and the message handlers: depend on the Chat SDK, the sessions and runs slices, and the event fan-out.
+- `resolveFactoryForLink`: needs the account-link and project traits wired in by the caller; the lookup order is not reimplemented here.
+- `createChannelResourceIdResolver`: owned by the source-control slice.
+- The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
+- The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
+- The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
+
+## factory-reconcile: integration reconciliation (slice 16)
+
+Ported so far from `@mastra/factory/dist/integrations/`: `reconciliation-config.js` (`optionalPositiveInteger`), `startup-summary.js` (`describeIntegrations`), and `kept-cards.js` (`createKeptCards`, the per-board and per-scope caches).
+
+Oracle: `factory-reconcile/tests/fixtures/config_capture.jsonl`, captured from the installed JS under Node 20.20.2 (`mise exec node@20`) by a throwaway script outside the repo. The script imports the two dist modules, calls `optionalPositiveInteger` on each input string (JS `undefined`/`null` for absent), and calls `describeIntegrations` on fake integrations whose `hasActiveConnections` resolves true/false or rejects, or is absent. `null` output means `undefined`. Only the JSONL fixture is committed. `cargo test -p factory-reconcile` replays it.
+
+### kept-cards cache (`kept-cards.js`)
+
+`KeptCards<S: KeptStorage>` in `src/kept_cards.rs`. The `KeptStorage` trait (`list_projects`, `list_shared_cards(scope)`) is the narrow storage dependency; `Scope` (`org_id`, `factory_project_id`) and `Project` (`org_id`, `id`) are the only storage shapes the cache reads. Each read is shared while in flight and cached once settled, so concurrent callers receive the same `Arc` (identity is the cache-hit signal). Failures are not cached: a rejected read is evicted and the next call retries.
+
+Caching is gated: nothing is kept until the caller invokes `trust_announcements()`, which asserts every replica's board changes reach `changed(scope)`. `changed` drops that board's cards, bumps its change counter and the project-change counter, and forces the project list to be re-read. A read that finishes after a change it raced with is returned but not kept (generation check). A settled project list prunes cached boards for projects no longer listed. `KeptCards` has no timed re-read, matching the JS.
+
+Oracle: `factory-reconcile/tests/fixtures/kept_cards_capture.json`, captured from the installed JS under Node 20.20.2 by a throwaway script outside the repo. Ten scenarios drive the real `createKeptCards` against a fake storage whose reads are gated, so promise settlement order is controlled. Each step is `await` (settles a named call), `identical` (same cached array), `pending`, `reads` (storage call counts) or `release`. Outputs are compared exactly. `cargo test -p factory-reconcile` replays it.
+
+Divergences from the JS (behavior-equivalent, representation-only):
+- JS keys the cache by a NUL-joined string of scope fields; Rust keys by the `Scope` struct.
+- JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
+
+Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
+
+Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_replay.rs`, fixture `tests/fixtures/linear-intake-ops.json`, 17 scenarios captured from the installed `integration.js` by `/tmp/linear-capture/capture_intake_ops.mjs` with a scripted `fetch`): `get_intake_issue` (`getIssue`), `create_intake_comment` (`createComment`), and `update_intake_issue` (`updateIssue`, matching the target state by `StateMatch::Type` or case-insensitive `StateMatch::Name`, skipping the write when the issue is already in that state).
+- Ported refusals: each of the three ops takes the connection type and refuses a non-OAuth connection (`NotOAuthConnection`, the JS `getLinearAccessToken` error) before any request, as the JS ops do internally. Missing issues, unmatched states, and a missing team resolve to `null`.
+- Ordering: comments sort by `createdAt` using a stable sort over the ISO strings, which matches JS `Date` order for the ISO timestamps Linear returns.
+- Caller-owned: the JS fetches a fresh access token first; the host supplies the authorized `Client` (see the OAuth section).
+
+Integration notes (checked against the installed JS, not guessed):
+- Webhooks: `integrations/linear` has no Linear webhook handler. `issue-reconciler.js` only polls, so there is no webhook normalization to port for slice 5. Provider webhooks stay out of this crate.
+- Subscription sessions: `subscription-session.js` is consumed by the GitHub, GitLab and Slack integrations, not by Linear. Linear has no subscription-session dependency; the pure session logic (`hasResolvedOrg`, `seedSessionOrg`, `prepareSessionRunContext` outcomes `session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`, and the `subscriptionRunContext` fallback) belongs to the slice that owns those integrations and is not ported here.
+
+Not ported: `intake` routes that depend on the host's persistence (connection row load and update), and the single-flight refresh noted above.
+
+## factory-feed: live-board pubsub, project feed SSE route, board and dispatch wakes (slice 17, partial)
+
+Ported in `rust/factory-feed`: topic names, the `Event` envelope, a `Broker` trait (publish and subscribe) with an in-memory fake (`MemoryBroker`), the feed route's access gate (tenant, organization, project existence), SSE framing (text frames and a 25 s keepalive `PING`), `announce_move`, board-change publish and subscribe with origin filtering, and dispatch-wake publish and subscribe with origin filtering.
+
+Oracle: `rust/factory-feed/tests/fixtures/{feed_route,board_changes,dispatch_wake,publish_side}.jsonl`, 15 + 7 + 4 + 2 records. Captured from the installed `@mastra/factory` `dist` (`feed-events.js`, `board-changes.js`, `dispatch-wake.js`, `routes/feed-events.js`) with the installed `@mastra/core` `EventEmitterPubSub` and the Hono `streamSSE` route, under Node v20.20.2 via mise. The throwaway harness is `/tmp/feed-capture/capture.mjs` (not committed). It replaces `setInterval` to record the keepalive delay (25000 ms) without waiting, and uses 15 ms ticks. Re-running it reproduces the four fixture files byte for byte. Each replay compares exact values: `cargo test -p factory-feed` runs `feed_route_fixtures_replay_exactly` (feed route), `publish_envelopes_replay_exactly`, `publish_failures_return_errors_for_the_caller_to_log`, `board_change_fixtures_replay_exactly` and `dispatch_wake_fixtures_replay_exactly` (publish side). Success and refusal paths are both covered: no tenant is 401, tenant without org and empty org are rejected, unknown project is 404, and a project of another org is 404 (the lookup is scoped by org, as `feed-events.js` does).
+
+Not ported or not verified:
+- The production pubsub backend. The original takes a `PubSub` object; the port defines only the trait and the in-memory fake, so delivery durability and topology across replicas are not verified.
+- `Last-Event-ID` resume. The original has none (no reference in `feed-events.js` or `routes/feed-events.js`); the stream is live-only, and the port matches that.
+- HTTP transport. Only SSE text framing is compared; chunking, headers on the wire and connection handling are not replayed.
+- Real auth and project storage. Tenant and project lookups are the `TenantContext` and `ProjectLookup` traits; their real implementations are in other slices and are not ported here.
+
+## factory-turn (slice 4): turn resolution logic and turn core, partial
+
+Crate `rust/factory-turn`. Ports the non-streaming parts of one agent turn in `@mastra/factory`. The turn core sends provider requests only through the `Provider` trait; no HTTP adapter is ported.
+
+Ported and replayed:
+
+- `model-packs.js`: stored model selection parse, pack resolution, legacy pack set, default-model rewrite. Replay: `tests/replay_model_packs.rs` against `fixtures/model_packs.json`.
+- `session/routed-model-defaults.js`: routed defaults, session model route. Replay: `tests/replay_routed_model_defaults.rs` against `fixtures/routed_model_defaults.json` (17 read cases, 5 route cases, and `memoizedReads`). The per-request memo (`RequestContext`'s `OnceCell`) is replayed: two reads on one context make one set of dependency calls, and only the performing call carries the read-failure warning. Read-failure and stamp-failure warnings are returned as `{message, error}` and match the original's warning text and order. Captured by `/tmp/s4cap/routed.mjs` under Node 20 (not committed). Divergence: the Rust read is synchronous, so the concurrent-caller capture is replayed as sequential calls.
+- `session/credential-policy.js` (`resolveFactoryModelPolicy`, `routedPersonalDefaults`, tenant resolution, effective scope, tenant org id): replay `tests/replay_credential_policy.rs` against `fixtures/credential_policy.json` (34 captured cases, including refusals and the dependency reads each case makes).
+- `session/reply-credential-processor.js` (`runCredential`, `processOutputStep`): reply credential stamping. Replay: `tests/replay_reply_credential.rs` against `fixtures/reply_credential.json`.
+- `session/memory-settings-hydration.js` and the org-seeding half of `session/org-seed.js`: replay `tests/replay_memory_settings.rs` against `fixtures/memory_settings.json`.
+- `session/default-model-hydration.js`: replay `tests/replay_default_model.rs`. `fixtures/default_model_hydration.json` (15 cases) is captured with a provider that returns no model. `fixtures/default_model_provider.json` (3 cases: provider model applied, provider returns nothing, provider throws) is captured with a fake `routes/tenant-credentials.js`.
+- `default-thinking-level.js`: a one-line re-export of `DEFAULT_THINKING_LEVEL` from `@mastra/factory-contract`. It is `"medium"` in the installed package and is the constant in `model_packs.rs`. No separate module.
+- `session/factory-session.js` turn core, partial:
+  - `src/turn_loop.rs`: `run_turn`, `TurnFailure` (`MissingApiKey`, `ApiCall`, `Other`), `outcome_json`. Tool calls are dispatched in order. Tool-loop continuation stops at `MAX_STEPS = 5`.
+  - `src/turn_wire.rs`: request body (`/v1/messages`, version and beta headers, max_tokens) and step parsing.
+  - `src/turn_messages.rs`: message upsert keyed by role and tool-call id, wire and outcome shapes.
+  - `src/turn_tools.rs`: tool set, wire definitions, unknown-tool message.
+  - `src/provider.rs`: `Provider` trait. No HTTP adapter.
+  - `src/message_store.rs`: `MessageStore` trait (`save_messages`, storage-form JSON messages) and `mark_owner_change`, the owner-change signal write from `markOwnerChange` (`routes/source-control-sessions.js`). Message shape follows `signalToDBMessage` in `@mastra/core` `dist/signals-CqR_iWkg.js`. Replay: `tests/replay_owner_change.rs` against `fixtures/owner_change_persist.json` (2 transfer cases, with and without threads, compared as the exact `saveMessages` call sequence). Captured by driving the installed route with Hono `app.request` and stub controller, source-control, work-item, and user dependencies, plus a recording memory store. Ids and timestamps are masked as `<uuid>` and `<time>` in the capture and supplied as the same markers in the replay, so those values are not checked. Refusal cases (404 unknown session, 404 not-Factory-scoped session, 409 not linked, 503 work items unavailable) are captured in the same file but not replayed. Their checks sit in the unported route handler.
+  - Not ported in this crate: the thread selection `listFactorySessionThreads` (the replay passes the selected threads as input), the id generator (`crypto.randomUUID`) and clock (`new Date()`), which are injected, the `createSignal` contents-to-parts conversion beyond plain text, and the Postgres adapter behind `MessageStore`.
+  - Request builder: `turn_wire.rs` builds the `/v1/messages` body, version and beta headers, `max_tokens`, and tool schema order. `tests/replay_turn_loop.rs` compares each captured wire request (path, headers, body) exactly. The HTTP adapter is not ported.
+  - Replay: `tests/replay_turn_loop.rs` against `fixtures/turn_loop.json` (8 captured cases: text success, tool-loop success, provider 401, missing key, tool throws, unknown tool with one and several calls, step limit). Captured by `/tmp/s4cap/turn/turn.mjs` against a stub provider that records each request body and replays a fixed script.
+
+Capture method: throwaway `.mjs` scripts in `/tmp/s4cap` import the installed `dist/` modules from the lab `node_modules` on Node 20 (`/home/lewis/.local/share/mise/installs/node/20.20.2/bin/node`) and write JSON fixtures into `rust/factory-turn/tests/fixtures`. For the provider-success capture, `/tmp/s4cap/prov/register.mjs` registers a Node module load hook that replaces `routes/tenant-credentials.js` with a fake module, so the original `default-model-hydration.js` runs unmodified against it. Warnings are not suppressed for that capture; the fail-soft warning is printed to stderr. Undefined values are written as `null`. Scripts are not committed. Captured outputs were checked as non-null, and `null` is recorded only where the original itself returns nothing.
+
+Dependencies are narrow traits in `src/ports.rs` and `src/provider.rs`. `rust/mastra-models` does not exist, so provider and default-model lookups are traits (`ProviderDefaults`, `TenantPriming`, `DefaultModelSession`), not a path dependency. Fake implementations are used in replay tests.
+
+`rust/mastra-agent` and `rust/mastra-memory` are not used. `mastra-agent` tool permissions cover only session grants, which this turn core does not consult. `mastra-memory` has no turn logic that this slice reaches.
+
+Divergences from the JS, all disclosed in code:
+
+- Source org `None` clears the stored org. The JS path is not captured for that case.
+- A failed session write is fail-closed and pushed into the warnings list. The JS swallows the error.
+- The provider-error warning text lacks the JS console prefix.
+- In `turn_loop.json`, the step-limit case reuses a tool-use id, so the capture stays at three messages. Upsert by role and tool-call id therefore replaces, and the step-5 tool executions are observed, not the step-5 stop. The `max_tokens` constant is taken from the captured model default.
+
+Not ported (slice 4 remainder):
+
+- Provider HTTP adapter and Core `Agent`/`Mastra` LLM code. These belong to `rust/mastra-models`, which does not exist yet.
+- Message persistence. `turn_messages` shapes messages in memory; no storage trait is defined and no persistence behavior was captured.
+- Prompt assembly beyond instructions and the prompt string passed to the request.
+- Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
+- Streaming (slice 5) and memory-embedder (slice 6).
+
+### issue reconciler (`issue-reconciler.js`)
+
+Ported: `createIssueReconciler`'s sweep (`IssueReconciler::run`), the per-card decision (missing-marker recheck window, resolve, fetch, closed/open metadata, the `{...stored, ...changes}` write patch with the marker cleared), and the card helpers (`card.rs`, `time.rs`). Storage, intake, policy and clock are traits; the JS `options.cards` (kept) and `options.projects` (storage) paths map to `CardSource::kept()`.
+
+Oracle: `factory-reconcile/tests/fixtures/issue_reconciler_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `createIssueReconciler` with fake storage, intake, policy and clock over 36 scenarios (kept and storage modes, listing and per-card errors, resolve null/absent/throw, issue null/throw, closed handlers, targets including `throw`). Each run records its summary, its error, and the ordered calls made to storage, intake and policy. `undefined` is encoded as `{"$undefined": true}`. `tests/issue_reconciler_replay.rs` replays every input and compares all three exactly.
+
+### intake discovery (`intake-discovery.js`)
+
+Ported: `withIntakeDiscovery` as `IntakeDiscovery::run` in `src/intake_discovery.rs`. It runs the base sweep, then for each project lists the intake selection, and for an enabled integration pages every source (up to `INTAKE_DISCOVERY_MAX_PAGES` = 5, or `with_max_pages`), ingesting each non-empty page as `factory-rule-dispatcher`. A repeated cursor, or a failure, is recorded per project or per source and the sweep moves on. A base sweep failure or project-list failure is returned. An empty `nextCursor` ends the source, as the JS falsy check does.
+
+Dependencies are traits: `Sweep` (the base reconcile, implemented by the worker later), `ProjectList`, `IntakeConfig` (`ensure_ready`, `get_config`), `IssueSources` (`open`) with `IssueListPage` per source, and `IntakeIngest`.
+
+Oracle: `factory-reconcile/tests/fixtures/intake_discovery_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `withIntakeDiscovery` with fake sweep, projects, intake, sources and ingest over 20 scenarios (success, multi-page, page limits 0/2/default 5, repeated cursor, empty cursor, disabled, missing selection, missing `sourceIds`, per-project and per-source failures, thrown non-Error values, whole-sweep failures, multi-org order). Each run records summary, error and the call log. `tests/intake_discovery_replay.rs` replays every input and compares all three exactly.
+
+Divergences (representation-only): JS maps thrown values to messages at the boundary (`error instanceof Error ? message : String(error)`); Rust trait methods return `String` errors, and the fixture's `{raw}` marks a thrown non-Error value.
+
+### issue reconcile worker (`issue-reconcile-worker.js`)
+
+Ported in `src/issue_reconcile_worker.rs`: the interval and lease rules (`DEFAULT_ISSUE_RECONCILE_INTERVAL_MS` 300000, `MIN_LEASE_TTL_MS` 30000, TTL = max(30000, 3 × interval), the positive-finite interval check and its message), the lease key `<id>:issue-reconcile`, the worker name `<id>-issue-reconcile`, the timer state machine (`LoopState`: start schedules now, a finished sweep schedules one interval later or immediately when `request_run` arrived mid-sweep, stop cancels the pending timer and returns whether a sweep is in flight), and one lease-gated tick (`tick`: acquire, renew every max(1000, floor(TTL / 3)) while the sweep runs, release afterwards; acquire errors count as not acquired; sweep and renewal errors are reported in the outcome and do not stop the loop).
+
+Oracle: none captured. This unit is tested with a virtual clock and fake lease provider and reconcile in `tests/issue_reconcile_worker.rs` (17 tests). The JS is timer-based with real `setTimeout`/`setInterval`, so no byte-level replay was attempted; expected schedules were derived from reading `dist/integrations/issue-reconcile-worker.js`.
+
+Divergences and gaps:
+- The owner id is injected (`owner` argument). The JS generates `randomUUID()`.
+- The JS unwraps the lease provider from pubsub (`getLeaseProvider`, `isLeaseProvider`, `lease`); here the caller supplies a `LeaseProvider`. No pubsub wiring is ported.
+- The JS logs debug, warn and completion lines. None are emitted; `tick` returns a `TickOutcome` instead.
+- `stop()` is synchronous: it returns whether a sweep is in flight, and the caller awaits the `run` future. The JS `stop()` also clears the timer at once. Here a `stop()` called outside `run` takes effect at the next wake-up, because `run` only observes its stop future. Callers must pair `stop()` with resolving the stop future. Not fixed.
+- No `init()` step: the JS throws `IssueReconcileWorker: call init() before start()`; that check is not ported.
+
+### linked repositories changed (`linked-repositories-changed.js`)
+
+Ported in `src/linked_repositories_changed.rs`: `LinkedRepositoryChanges::{start, announce_local, stop}` over the `LinkPubsub` trait (`publish`, `subscribe_latest`, `unsubscribe`) and the `LinkedRepositorySet` trait (`linked_repositories_changed`, `set_linked_repository_changes_shared`). The topic `factory.linked-repositories` and event type `factory.linked-repositories.changed` are the JS constants. `remote_change` is the pure filter: events whose `runId` equals this replica's origin are dropped, and a payload without a string `integrationId` (absent, null, non-object, or non-string) is dropped.
+
+Tests: `tests/linked_repositories_changed.rs` (8 tests) use a fake broker and a fake set, with no clock involved.
+
+Divergences and gaps:
+- The origin is injected (`new(origin, ...)`). The JS generates `randomUUID()`.
+- The JS announces through an event listener and logs publish failures with `console.warn`. Here the caller wires the listener to `announce_local`, which returns the publish error to the caller. No logging.
+- `withAck` is not modelled. The handler returns nothing and cannot fail.
+- `announce_local` awaits the publish. The JS does not await it, so a slow broker is held by the caller here. The caller must spawn it if it must not block the write.
+- Subscribe failure logs a warning in the JS, and the message reads the database on each poll. Here it returns `Start::PublishOnly { error }`. The poll behavior belongs to the GitHub event poll and is not ported in this crate.
+- A second `stop` after the first does nothing. The JS would call unsubscribe again. Accepted because the subscription is consumed once.
+- No fixture capture: the behavior is pubsub-level, so it is tested with fakes and was checked by reading the JS.
+
+Not ported: none of the seven slice-16 files remains unported. The open gaps are listed under the issue reconcile worker and linked repositories changed subsections above.
+
+## factory-decisions: decision applicability, retry, consent, automation runs (slice 9)
+
+Ported: decision applicability (`decisionRetryable`, `decisionOvertaken`, `overtakenDecisionIds`, `skillDecisionRole`, `workStageCarries`) in `src/applicability.rs`; decision actions (`retryFactoryDecision`, `resolveFactoryProposal`) in `src/decision.rs`; consent resolution in `src/consent.rs`; automation-run body and handler (`replayMatchesRequest`, `boardSeatsRole`, the decision-query schema) in `src/automation_run.rs` and `src/query.rs`.
+
+Oracle fixtures in `factory-decisions/tests/fixtures/`, captured under Node 20 by throwaway scripts in `/tmp` (outside the repo; no JS committed):
+- `decisions_original.json`: `capture_frozen.mjs` imports the real `rules/decision-applicability.js`, `boards/legacy-plan-role.js`, and `work-items/decision-actions.js`, with `Date` frozen at 2026-12-07T12:00:00Z. Cases cover success and refusal paths (retry refused for non-retryable code, not failed, overtaken; resolve results).
+- `automation_handler.json`: `probe3.mjs` imports the real `routes/automation-runs.js` (`buildAutomationRunRoutes`) and drives its handler with fake deps. Rows include `committed` (202) and refusal outcomes with audit trails.
+- `automation_original.json`: `replayMatchesRequest` and `boardSeatsRole` are re-captured by `/tmp/decisions-capture/export_automation_capture.mjs` under Node 20.20.2. That script copies the shipped `dist` to `/tmp/decisions-capture/dist-export` and appends one export line to `routes/automation-runs.js` (the helpers are not exported upstream). Every `facts` value is derived from real boards: the shipped `workBoard`, plus two custom boards built with the shipped `defineBoard` (one with a working phase, one without). `replayMatchesRequest` inputs are the 24 cases in `/tmp/decisions-capture/replay_inputs.json`, including non-string stored `arguments` (number, zero, false, empty string, object, array) and stored null, against absent and string requests; the expected results are the JS's own `(prior.arguments ?? undefined) === (request.arguments ?? undefined)` outcome. `decisionQuery` comes from `cap_decision_query.mjs`, which runs the real `decisionQuerySchema.safeParse`. Every capture asserts non-null outputs before writing.
+- The handler test (`tests/automation_replay.rs`) resolves seats from the recorded `boardSeatsRole` cases, because `automation_handler.json` was captured against the real `work` board.
+
+Not ported:
+- Postgres-backed decision and automation-run stores.
+- Board definitions and `createBoardRegistry`; the board is a fixture input.
+- HTTP routing, auth scope resolution, and request parsing beyond the handler's body contract.
+- Pubsub and any event emission.
+
+Tests: `tests/decision_replay.rs`, `tests/consent_replay.rs`, `tests/automation_replay.rs` (11 tests). Shared board builder in `tests/common/`.
+
+## factory-live-sessions: live-session registry, org seed, session sandbox (partial)
+
+Crate [`factory-live-sessions`](factory-live-sessions/) ports three pure pieces of `@mastra/factory` dist, with `mastra-workspace` and `mastra-contracts` by path dependency for the naming and marker logic:
+- `org_seed`: the request-context org id read, the resolved-org check and the seed plan (`session/org-seed.js`).
+- `live_sessions`: the `LiveSessions` registry of materialized sessions: parked-suspension state, running flag, thread and project lookups, and the event rules that decide when run listeners are notified (`session/live-sessions.js`).
+- `session_sandbox` and `session_setup`: the memoized session sandbox (`SessionSandboxes`, keyed by session with its workdir resolution and failed-setup memo) and the repository and environment setup gates with their shell command strings (`sandbox/session-sandbox.js`).
+- `session_attach`: the thread attach decisions of `AgentController.createSession`: the fresh-session branch (bind the scoped most-recent thread, create one, or stay unbound), the resume-only guard, the existing-session branch (keep, switch or create the thread) and the resource-mismatch refusals. Pure over thread rows; the caller reads threads from storage and performs the bind and create.
+- `session_teardown`: the `deleteSession` teardown ordering over the live-session registry: the teardown runs while the session is still tracked, then the session is untracked and the deleted notification fires, even when teardown fails (`delete_session`). Lookup by id is `LiveSessions::session`. The re-entrant-delete guard does not apply in Rust.
+
+Oracle for `session_attach`: `factory-live-sessions/parity/session_attach.json` (seed rows plus 18 `createSession` scenarios with exact per-step results). Captured from the real `@mastra/core` `AgentController` over an in-memory store under Node 20 by a throwaway script in `/tmp/attach-capture/capture.mjs` (not committed); every expected value is non-null. Replayed by `tests/session_attach_parity.rs`, which compares each call's bound thread or refusal exactly.
+
+Oracle for `session_teardown`: `factory-live-sessions/parity/session_teardown.json` (8 scenarios over create, get and delete, including an id reused after delete). Captured from the real `@mastra/core` `AgentController` with a fake thread lock, by the same throwaway-script method (`/tmp/teardown-capture/capture.mjs`, not committed). Thread ids are normalized to `<thread>`. The replay (`tests/session_teardown_parity.rs`) compares each result and the teardown log (`lock.release`, then `deleted-listener`) exactly; create-side `lock.acquire` entries are removed from the expected logs because thread acquire is not ported here.
+
+Public API: the modules above, all re-exported from `lib.rs`. Host code plugs in through three traits: `LiveSession` (the materialized session view), `SessionOrgStore` (org state read and write) and `SandboxHandle` (run a command, get its output, with `SandboxError` for sandbox-gone). `SessionSandboxes::get_or_construct` takes a sandbox factory and `resolve_session_workdir` takes a `SandboxHandle`; the caller owns the provider.
+
+Oracle: `factory-live-sessions/parity/` holds three JSON fixtures (`org_seed.json`, `live_sessions.json`, `session_sandbox.json`) with the scenarios of the JS module. All three were re-captured from the installed `@mastra/factory` dist under Node 20 by throwaway scripts in `/tmp` (not committed): `org_seed` and `live_sessions` call `session/org-seed.js` and `session/live-sessions.js` directly, with the registry's `Date.now` faked to the step clock; `session_sandbox` drives `sandbox/session-sandbox.js` with fake sandboxes. The re-capture reproduced `org_seed` and the 13 `session_sandbox` scenarios exactly. `live_sessions` now records the full registry snapshot per step, superseding the earlier projection. `session_sandbox.json` keeps a top-level `failedSetup: []` that the capture script does not emit; the replay never reads it. `tests/parity.rs` replays each scenario and compares the full output exactly: sandbox commands, hook commands, layout and error text for the sandbox scenarios; each step's snapshot, notify flag and parked state for the registry; every seed write for the org seed. `cargo test -p factory-live-sessions` runs them.
+
+Divergences from the JS (representation only): `LiveSessions` is generic over the session type and reads the view through `LiveSession`, not a class; the parity snapshot is assembled in the test from the registry's public getters.
+
+Not ported, and still running in the original:
+- `AgentController` `getSession` and `deleteSession` teardown: ported over the registry as `session_teardown::delete_session` and `LiveSessions::session`. The live-state get and set, and the sandbox provider start and destroy through `LocalSandbox`, are still in the original.
+- The async session-retirement coordinator and its locks, and the session unloader (`session-unloader.js`), including `countRunningSessionSandboxes`.
+- FGA check and thread lock around create.
+- The failed-setup memo as read by host start; the Rust memo stores it per session but no `rust/app` route reads it yet.
+- Route wiring in `rust/app` (`routes/source-control-sessions.js` sandbox start, recreate, conversation-open and delete teardown). No route is wired to this crate in this change.
+
+Status: `cargo fmt --check`, `cargo clippy -q --all-targets -- -D warnings` and `cargo test` pass in the crate. Nothing is pushed.

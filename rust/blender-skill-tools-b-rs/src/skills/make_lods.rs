@@ -31,7 +31,11 @@ pub struct Options {
 
 impl Options {
     fn ratios(&self) -> Vec<f64> {
-        if self.ratios.is_empty() { DEFAULT_RATIOS.to_vec() } else { self.ratios.clone() }
+        if self.ratios.is_empty() {
+            DEFAULT_RATIOS.to_vec()
+        } else {
+            self.ratios.clone()
+        }
     }
 }
 
@@ -68,11 +72,18 @@ fn def_cleanup(b: &mut Block) {
         );
         d.expr(name("bmesh").attr("ops").method(
             "delete",
-            vec![pos(name("_bm")), kw("geom", name("_loose")), kw("context", s("VERTS"))],
+            vec![
+                pos(name("_bm")),
+                kw("geom", name("_loose")),
+                kw("context", s("VERTS")),
+            ],
         ));
         d.expr(name("_bm").method("to_mesh", vec![pos(name("ob").attr("data"))]));
         d.expr(name("_bm").method("free", vec![]));
-        d.ret(name("_n0").bin("-", call("len", vec![pos(name("ob").attr("data").attr("vertices"))])));
+        d.ret(name("_n0").bin(
+            "-",
+            call("len", vec![pos(name("ob").attr("data").attr("vertices"))]),
+        ));
     });
 }
 
@@ -91,24 +102,52 @@ pub fn program(o: &Options) -> Block {
     helpers::select_objects(&mut b, "_srcs", &o.objects, &["MESH"]);
     b.set("_out", dict(vec![]));
     b.for_(name("_src"), name("_srcs"), |f| {
-        f.set("_base", name("_src").attr("name").method("split", vec![pos(s("_LOD"))]).at(crate::py::int(0)));
+        f.set(
+            "_base",
+            name("_src")
+                .attr("name")
+                .method("split", vec![pos(s("_LOD"))])
+                .at(crate::py::int(0)),
+        );
         f.set("_rec", dict(vec![]));
         if o.cleanup {
-            f.assign(name("_rec").at(s("cleanup_removed_verts")), call("_cleanup", vec![pos(name("_src"))]));
+            f.assign(
+                name("_rec").at(s("cleanup_removed_verts")),
+                call("_cleanup", vec![pos(name("_src"))]),
+            );
         }
         if o.rename {
-            f.if_(name("_src").attr("name").method("endswith", vec![pos(s("_LOD0"))]).not(), |t| {
-                t.assign(name("_src").attr("name"), name("_base").add(s("_LOD0")));
-            });
+            f.if_(
+                name("_src")
+                    .attr("name")
+                    .method("endswith", vec![pos(s("_LOD0"))])
+                    .not(),
+                |t| {
+                    t.assign(name("_src").attr("name"), name("_base").add(s("_LOD0")));
+                },
+            );
         }
         let collections = name("bpy").attr("data").attr("collections");
-        let scene_children = name("bpy").attr("context").attr("scene").attr("collection").attr("children");
+        let scene_children = name("bpy")
+            .attr("context")
+            .attr("scene")
+            .attr("collection")
+            .attr("children");
         let link_targets = match &o.collection {
             Some(col) => {
-                f.set("_col", collections.clone().method("get", vec![pos(s(col))]).or(collections.method("new", vec![pos(s(col))])));
-                f.if_(name("_col").attr("name").is_in(scene_children.clone()).not(), |t| {
-                    t.expr(scene_children.method("link", vec![pos(name("_col"))]));
-                });
+                f.set(
+                    "_col",
+                    collections
+                        .clone()
+                        .method("get", vec![pos(s(col))])
+                        .or(collections.method("new", vec![pos(s(col))])),
+                );
+                f.if_(
+                    name("_col").attr("name").in_(scene_children.clone()).not(),
+                    |t| {
+                        t.expr(scene_children.method("link", vec![pos(name("_col"))]));
+                    },
+                );
                 list(vec![name("_col")])
             }
             None => name("_src").attr("users_collection"),
@@ -122,31 +161,58 @@ pub fn program(o: &Options) -> Block {
             let lname = format!("_LOD{i}");
             let objects = name("bpy").attr("data").attr("objects");
             f.set("_lname", name("_base").add(s(&lname)));
-            f.set("_old", objects.clone().method("get", vec![pos(name("_lname"))]));
+            f.set(
+                "_old",
+                objects.clone().method("get", vec![pos(name("_lname"))]),
+            );
             f.if_(name("_old"), |t| {
                 t.expr(objects.method("remove", vec![pos(name("_old"))]));
             });
             f.set("_lod", name("_src").method("copy", vec![]));
-            f.assign(name("_lod").attr("data"), name("_src").attr("data").method("copy", vec![]));
+            f.assign(
+                name("_lod").attr("data"),
+                name("_src").attr("data").method("copy", vec![]),
+            );
             f.assign(name("_lod").attr("name"), name("_lname"));
             f.assign(name("_lod").attr("data").attr("name"), name("_lname"));
             f.for_(name("_c"), link_targets.clone(), |t| {
-                t.expr(name("_c").attr("objects").method("link", vec![pos(name("_lod"))]));
+                t.expr(
+                    name("_c")
+                        .attr("objects")
+                        .method("link", vec![pos(name("_lod"))]),
+                );
             });
-            f.set("_dg", name("bpy").attr("context").method("evaluated_depsgraph_get", vec![]));
+            f.set(
+                "_dg",
+                name("bpy")
+                    .attr("context")
+                    .method("evaluated_depsgraph_get", vec![]),
+            );
             f.set(
                 "_me",
                 name("bpy").attr("data").attr("meshes").method(
                     "new_from_object",
-                    vec![pos(name("_src").method("evaluated_get", vec![pos(name("_dg"))]))],
+                    vec![pos(
+                        name("_src").method("evaluated_get", vec![pos(name("_dg"))])
+                    )],
                 ),
             );
             f.set("_old_me", name("_lod").attr("data"));
             f.assign(name("_lod").attr("data"), name("_me"));
-            f.expr(name("bpy").attr("data").attr("meshes").method("remove", vec![pos(name("_old_me"))]));
+            f.expr(
+                name("bpy")
+                    .attr("data")
+                    .attr("meshes")
+                    .method("remove", vec![pos(name("_old_me"))]),
+            );
             f.assign(name("_me").attr("name"), name("_lname"));
             f.expr(name("_lod").attr("modifiers").method("clear", vec![]));
-            f.set("_d", name("_lod").attr("modifiers").method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]));
+            f.set(
+                "_d",
+                name("_lod")
+                    .attr("modifiers")
+                    .method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]),
+            );
             f.assign(name("_d").attr("decimate_type"), s("COLLAPSE"));
             f.assign(name("_d").attr("ratio"), float(*ratio));
             f.assign(name("_d").attr("use_symmetry"), boolean(o.symmetry));
@@ -206,13 +272,19 @@ mod tests {
     fn empty_ratios_fall_back_to_halving_chain() {
         let plain = Options::default();
         assert_eq!(plain.ratios(), vec![0.5, 0.25, 0.125]);
-        let custom = Options { ratios: vec![0.3], ..Options::default() };
+        let custom = Options {
+            ratios: vec![0.3],
+            ..Options::default()
+        };
         assert_eq!(custom.ratios(), vec![0.3]);
     }
 
     #[test]
     fn cleanup_and_rename_are_baked_only_when_requested() {
-        let plain = render(&program(&Options { objects: vec!["SM_Crate".into()], ..Options::default() }));
+        let plain = render(&program(&Options {
+            objects: vec!["SM_Crate".into()],
+            ..Options::default()
+        }));
         assert!(!plain.contains("remove_doubles"));
         assert!(!plain.contains("def _cleanup"));
         assert!(!plain.contains("_LOD0'"));
@@ -231,8 +303,13 @@ mod tests {
 
     #[test]
     fn collection_is_created_and_linked_when_given() {
-        let src = render(&program(&Options { collection: Some("LODs".into()), ..Options::default() }));
-        assert!(src.contains("_col = (bpy.data.collections.get('LODs') or bpy.data.collections.new('LODs'))"));
+        let src = render(&program(&Options {
+            collection: Some("LODs".into()),
+            ..Options::default()
+        }));
+        assert!(src.contains(
+            "_col = (bpy.data.collections.get('LODs') or bpy.data.collections.new('LODs'))"
+        ));
         assert!(src.contains("not (_col.name in bpy.context.scene.collection.children)"));
         assert!(!src.contains("users_collection"));
     }

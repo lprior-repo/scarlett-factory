@@ -8,7 +8,10 @@ use anyhow::{Result, bail};
 use serde_json::Value;
 
 use crate::blender;
-use crate::py::{Arg, Block, Expr, Stmt, boolean, call, comp, dict, float, int, kw, lambda, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Arg, Block, Expr, Stmt, boolean, call, comp, dict, float, int, kw, lambda, list, name, none,
+    pos, s, ternary, tuple,
+};
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -32,10 +35,10 @@ fn check(o: &Options) -> Result<()> {
         bail!("clip is required");
     }
     for (label, v) in [("focal", o.focal), ("sensor", o.sensor)] {
-        if let Some(v) = v {
-            if !(v > 0.0) {
-                bail!("{label} must be positive, got {v}");
-            }
+        if let Some(v) = v
+            && (v.is_nan() || v <= 0.0)
+        {
+            bail!("{label} must be positive, got {v}");
         }
     }
     Ok(())
@@ -43,7 +46,9 @@ fn check(o: &Options) -> Result<()> {
 
 /// `bpy.context.temp_override(**ctx)`.
 fn override_ctx() -> Expr {
-    name("bpy").attr("context").method("temp_override", vec![crate::py::dstar(name("ctx"))])
+    name("bpy")
+        .attr("context")
+        .method("temp_override", vec![crate::py::dstar(name("ctx"))])
 }
 
 /// `bpy.ops.clip.<op>(<args>)` as a statement.
@@ -72,15 +77,19 @@ fn solve_into_ok_err() -> (Expr, Expr) {
 /// `_clip_area()`: the window and its largest area, to borrow as a Clip Editor.
 fn def_clip_area(b: &mut Block) {
     b.def("_clip_area", &[], |d| {
-        let windows = name("bpy").attr("context").attr("window_manager").attr("windows");
+        let windows = name("bpy")
+            .attr("context")
+            .attr("window_manager")
+            .attr("windows");
         d.set(
             "win",
-            name("bpy")
-                .attr("context")
-                .attr("window")
-                .or(ternary(windows.clone(), windows.at(int(0)), none())),
+            name("bpy").attr("context").attr("window").or(ternary(
+                windows.clone(),
+                windows.at(int(0)),
+                none(),
+            )),
         );
-        d.if_(name("win").is_none(), |g| {
+        d.if_(name("win").identical_none(), |g| {
             g.raise(runtime_error(
                 "motion tracking needs a window: run in a live session (blender-mcp/UI), not -b",
             ));
@@ -93,7 +102,10 @@ fn def_clip_area(b: &mut Block) {
                     pos(name("win").attr("screen").attr("areas")),
                     kw(
                         "key",
-                        lambda(&["a"], name("a").attr("width").mul(name("a").attr("height"))),
+                        lambda(
+                            &["a"],
+                            name("a").attr("width").mul(name("a").attr("height")),
+                        ),
                     ),
                 ],
             ),
@@ -106,13 +118,25 @@ fn def_clip_area(b: &mut Block) {
 fn def_solve(b: &mut Block) {
     b.def("_solve", &["ctx", "clip"], |d| {
         d.with_(override_ctx(), None, |g| {
-            g.expr(name("bpy").attr("ops").attr("clip").method("solve_camera", vec![]));
+            g.expr(
+                name("bpy")
+                    .attr("ops")
+                    .attr("clip")
+                    .method("solve_camera", vec![]),
+            );
         });
         d.set(
             "rec",
-            name("clip").attr("tracking").attr("objects").attr("active").attr("reconstruction"),
+            name("clip")
+                .attr("tracking")
+                .attr("objects")
+                .attr("active")
+                .attr("reconstruction"),
         );
-        d.ret(tuple(vec![name("rec").attr("is_valid"), name("rec").attr("average_error")]));
+        d.ret(tuple(vec![
+            name("rec").attr("is_valid"),
+            name("rec").attr("average_error"),
+        ]));
     });
 }
 
@@ -132,7 +156,9 @@ pub fn program(o: &Options) -> Block {
         name("bpy").attr("data").attr("movieclips").method(
             "load",
             vec![
-                pos(name("bpy").attr("path").method("abspath", vec![pos(s(&o.clip))])),
+                pos(name("bpy")
+                    .attr("path")
+                    .method("abspath", vec![pos(s(&o.clip))])),
                 kw("check_existing", boolean(true)),
             ],
         ),
@@ -142,7 +168,10 @@ pub fn program(o: &Options) -> Block {
     b.set("tr", name("mc").attr("tracking"));
     // Sensor first: focal is stored in pixels, so a later sensor change rescales the mm value.
     if let Some(sensor) = o.sensor {
-        b.assign(name("tr").attr("camera").attr("sensor_width"), float(sensor));
+        b.assign(
+            name("tr").attr("camera").attr("sensor_width"),
+            float(sensor),
+        );
     }
     if let Some(focal) = o.focal {
         b.assign(name("tr").attr("camera").attr("focal_length"), float(focal));
@@ -154,15 +183,27 @@ pub fn program(o: &Options) -> Block {
     b.assign(name("st").attr("use_default_brute"), boolean(true));
     b.assign(name("st").attr("use_default_normalization"), boolean(true));
     b.assign(name("st").attr("default_correlation_min"), float(0.75));
-    b.assign(name("st").attr("use_keyframe_selection"), boolean(!o.tripod));
+    b.assign(
+        name("st").attr("use_keyframe_selection"),
+        boolean(!o.tripod),
+    );
     b.assign(name("st").attr("use_tripod_solver"), boolean(o.tripod));
-    b.assign(name("st").attr("refine_intrinsics_focal_length"), boolean(o.focal.is_none()));
+    b.assign(
+        name("st").attr("refine_intrinsics_focal_length"),
+        boolean(o.focal.is_none()),
+    );
     b.set("first", name("mc").attr("frame_start"));
     b.set(
         "last",
-        name("mc").attr("frame_start").add(name("mc").attr("frame_duration")).sub(int(1)),
+        name("mc")
+            .attr("frame_start")
+            .add(name("mc").attr("frame_duration"))
+            .sub(int(1)),
     );
-    b.assign(tuple(vec![name("win"), name("area")]), call("_clip_area", vec![]));
+    b.assign(
+        tuple(vec![name("win"), name("area")]),
+        call("_clip_area", vec![]),
+    );
     b.set("old", name("area").attr("ui_type"));
     b.assign(name("area").attr("ui_type"), s("CLIP_EDITOR"));
     b.try_finally(
@@ -362,39 +403,43 @@ mod tests {
     }
 
     #[test]
-    fn live_program_solves_and_never_exits_the_session() {
-        let src = live_source(&base()).unwrap();
+    fn live_program_solves_and_never_exits_the_session() -> anyhow::Result<()> {
+        let src = live_source(&base())?;
         assert!(src.contains("bpy.ops.clip.solve_camera()"));
         assert!(src.contains("bpy.ops.clip.setup_tracking_scene()"));
         assert!(!src.contains("sys.exit"));
         assert!(src.contains("'C:/shots/sh010.mp4'"));
+        Ok(())
     }
 
     #[test]
-    fn focal_unset_lets_the_solver_refine_intrinsics() {
+    fn focal_unset_lets_the_solver_refine_intrinsics() -> anyhow::Result<()> {
         let mut o = base();
         o.focal = None;
         o.sensor = None;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(src.contains("refine_intrinsics_focal_length = True"));
         assert!(!src.contains("tr.camera.focal_length = "));
+        Ok(())
     }
 
     #[test]
-    fn tripod_switches_to_rotation_only_solve() {
+    fn tripod_switches_to_rotation_only_solve() -> anyhow::Result<()> {
         let mut o = base();
         o.tripod = true;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(src.contains("use_tripod_solver = True"));
         assert!(src.contains("use_keyframe_selection = False"));
+        Ok(())
     }
 
     #[test]
-    fn setup_scene_flag_controls_the_scene_setup_call() {
+    fn setup_scene_flag_controls_the_scene_setup_call() -> anyhow::Result<()> {
         let mut o = base();
         o.setup_scene = false;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(!src.contains("setup_tracking_scene"));
+        Ok(())
     }
 
     #[test]

@@ -46,7 +46,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
-      setsid npm --prefix "$APP" run dev >"$LAB/app.log" 2>&1 &
+      setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$LAB/app.log" 2>&1 &
     server=$!
     deadline=$((SECONDS + 120))
     until curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; do

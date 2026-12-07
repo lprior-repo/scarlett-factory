@@ -82,8 +82,14 @@ pub fn execute(program: Block, blend: Option<&Path>) -> Result<Value> {
     if let Some(blend) = blend {
         cmd.arg(blend);
     }
-    cmd.arg("--python-exit-code").arg("1").arg("-P").arg(&script).arg("--");
-    let output = cmd.output().with_context(|| format!("launching {}", exe.display()));
+    cmd.arg("--python-exit-code")
+        .arg("1")
+        .arg("-P")
+        .arg(&script)
+        .arg("--");
+    let output = cmd
+        .output()
+        .with_context(|| format!("launching {}", exe.display()));
     let _ = fs::remove_file(&script);
     let output = output?;
 
@@ -92,7 +98,10 @@ pub fn execute(program: Block, blend: Option<&Path>) -> Result<Value> {
         Some(json) => {
             let value: Value = serde_json::from_str(json).context("parsing Blender JSON result")?;
             if value.get("ok") == Some(&Value::Bool(false)) {
-                let err = value.get("error").and_then(Value::as_str).unwrap_or("unknown error");
+                let err = value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error");
                 bail!("{err}");
             }
             Ok(value)

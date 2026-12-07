@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the isolated PostgreSQL lab after bootstrapping and loading project-storage-fixtures.sql.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 4)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR DIOXUS_PUBLIC_DIR\n' "${0##*/}" >&2
@@ -49,7 +51,7 @@ printf '{"name":"native-ui-loader","method":"GET","path":"/%s"}\n' "$loader" >> 
 
 printf 'Native HTTP recording: %s\n' "$recording"
 "$recorder" app record "$recording" --name spa-intake --http --inputs "$inputs" --no-traps \
-    --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 grep -Fq 'fixture-shared' "$cases/intake-registered-integration-settings.body"
 grep -Fq 'Everything else goes to Work' "$cases/intake-project-rules.body"

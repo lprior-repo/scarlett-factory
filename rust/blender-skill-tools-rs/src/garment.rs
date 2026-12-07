@@ -61,7 +61,10 @@ pub struct GarmentArgs {
 impl GarmentArgs {
     /// Reject requests that cannot run before Blender is launched.
     pub fn validate(&self) -> Result<()> {
-        if self.check.is_none() && self.group.is_none() && (self.zmin.is_none() || self.zmax.is_none()) {
+        if self.check.is_none()
+            && self.group.is_none()
+            && (self.zmin.is_none() || self.zmax.is_none())
+        {
             bail!("give --group or both --zmin and --zmax");
         }
         if self.max_influences == 0 {
@@ -111,16 +114,24 @@ pub fn classify(samples: &[Sample], tol: f64) -> Penetration {
             _ => {}
         }
     }
-    Penetration { covered_verts: covered, poke_verts: poke, poke_max_m: round_to(worst, 5) }
+    Penetration {
+        covered_verts: covered,
+        poke_verts: poke,
+        poke_max_m: round_to(worst, 5),
+    }
 }
 
 /// Parse the `samples` array Blender emits: `[[d_outer|null, d_inner|null], ...]`.
 pub fn parse_samples(v: &Value) -> Result<Vec<Sample>> {
-    let Some(rows) = v.as_array() else { bail!("samples must be an array") };
+    let Some(rows) = v.as_array() else {
+        bail!("samples must be an array")
+    };
     rows.iter()
         .map(|row| {
             let pair = row.as_array().filter(|a| a.len() == 2);
-            let Some(pair) = pair else { bail!("sample must be a [outer, inner] pair") };
+            let Some(pair) = pair else {
+                bail!("sample must be a [outer, inner] pair")
+            };
             Ok((pair[0].as_f64(), pair[1].as_f64()))
         })
         .collect()
@@ -137,7 +148,14 @@ pub fn assemble(facts: &Value, args: &GarmentArgs) -> Result<Value> {
     res.insert("region_verts".into(), facts["region_verts"].clone());
     res.insert("offset_m".into(), json!(args.offset));
     res.insert("thickness_m".into(), json!(args.thickness));
-    for key in ["vertex_groups", "draped_frames", "morphs", "armature", "hidden_group", "hidden_verts"] {
+    for key in [
+        "vertex_groups",
+        "draped_frames",
+        "morphs",
+        "armature",
+        "hidden_group",
+        "hidden_verts",
+    ] {
         if let Some(v) = facts.get(key).filter(|v| !v.is_null()) {
             res.insert(key.into(), v.clone());
         }
@@ -168,11 +186,20 @@ pub fn assemble_check(facts: &Value) -> Result<Value> {
 }
 
 /// Run the garment program in Blender and judge its facts.
-pub fn run(exe: &std::path::Path, blend: Option<&std::path::Path>, user_prefs: bool, args: &GarmentArgs) -> Result<Value> {
+pub fn run(
+    exe: &std::path::Path,
+    blend: Option<&std::path::Path>,
+    user_prefs: bool,
+    args: &GarmentArgs,
+) -> Result<Value> {
     args.validate()?;
     let program = bpy::program(&args.program_args(), BODY);
     let facts = run_program(exe, blend, user_prefs, &program)?;
-    if args.check.is_some() { assemble_check(&facts) } else { assemble(&facts, args) }
+    if args.check.is_some() {
+        assemble_check(&facts)
+    } else {
+        assemble(&facts, args)
+    }
 }
 
 /// Blender-side program body. Reads `A` (the arguments) and emits the measured facts as JSON.
@@ -371,9 +398,20 @@ mod tests {
 
     #[test]
     fn inner_hit_first_is_poke_with_max_depth() {
-        let s = [(Some(0.02), Some(0.004)), (Some(0.01), Some(0.02)), (None, None)];
+        let s = [
+            (Some(0.02), Some(0.004)),
+            (Some(0.01), Some(0.02)),
+            (None, None),
+        ];
         let p = classify(&s, POKE_TOL);
-        assert_eq!(p, Penetration { covered_verts: 2, poke_verts: 1, poke_max_m: 0.004 });
+        assert_eq!(
+            p,
+            Penetration {
+                covered_verts: 2,
+                poke_verts: 1,
+                poke_max_m: 0.004
+            }
+        );
     }
 
     #[test]

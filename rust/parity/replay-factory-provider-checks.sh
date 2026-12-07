@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run pinned Factory and a native candidate against one disposable provider oracle.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 5)); then
     printf 'usage: %s ORIGINAL_LAB OUTPUT_DIRECTORY RUST_ANYTHING PROVIDER_FIXTURE NATIVE_FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -57,7 +59,7 @@ start_fixture() {
     ready http://127.0.0.1:43932/health "$provider" "$recording/fixture-$name.log"
 }
 start_fixture record
-setsid npm --prefix "$lab" run dev >"$recording/original-start.log" 2>&1 &
+setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/original-start.log" 2>&1 &
 server=$!
 base=http://127.0.0.1:$PORT
 ready "$base/health" "$server" "$recording/original-start.log"
@@ -71,7 +73,7 @@ printf -v hook 'bash %q' "$hooks"
     --inputs "$inputs" --port "$PORT" --ready 'GET /health' --ready-timeout 32 \
     --normalize timestamps --normalize 'latency="latencyMs":[[:space:]]*[0-9]+' \
     --db-reset "$hook reset" --db-dump "$hook dump" --json \
-    -- npm --prefix "$lab" run dev >"$recording/record.json"
+    -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/record.json"
 count=$(jq -s length "$inputs")
 jq -e --argjson count "$count" '.cases == $count and (.recorded | length) == $count' "$recording/record.json"
 start_fixture original

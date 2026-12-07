@@ -12,7 +12,9 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers::{self, first_or_none};
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary,
+};
 
 /// Mirror axis for `symmetrize=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,11 +79,15 @@ pub struct Op {
 }
 
 fn parse_float(v: &str, op: &str) -> Result<f64> {
-    v.trim().parse().map_err(|_| anyhow::anyhow!("{op}: expected a number, got {v:?}"))
+    v.trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{op}: expected a number, got {v:?}"))
 }
 
 fn parse_int(v: &str, op: &str) -> Result<i64> {
-    v.trim().parse().map_err(|_| anyhow::anyhow!("{op}: expected an integer, got {v:?}"))
+    v.trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{op}: expected an integer, got {v:?}"))
 }
 
 impl Op {
@@ -106,7 +112,10 @@ impl Op {
             "apply" => Kind::Apply,
             _ => bail!("unknown op {raw}"),
         };
-        Ok(Op { raw: raw.to_owned(), kind })
+        Ok(Op {
+            raw: raw.to_owned(),
+            kind,
+        })
     }
 }
 
@@ -144,12 +153,20 @@ fn def_apply(b: &mut Block) {
                 name("m").attr("name"),
                 name("m"),
                 name("ob").attr("modifiers"),
-                Some(name("keep_multires").and(name("m").attr("type").eq(s("MULTIRES"))).not()),
+                Some(
+                    name("keep_multires")
+                        .and(name("m").attr("type").eq(s("MULTIRES")))
+                        .not(),
+                ),
             ),
         );
         d.for_(name("_n"), name("_names"), |f| {
             f.with_(ctx("ob"), None, |w| {
-                w.expr(op("object", "modifier_apply", vec![kw("modifier", name("_n"))]));
+                w.expr(op(
+                    "object",
+                    "modifier_apply",
+                    vec![kw("modifier", name("_n"))],
+                ));
             });
         });
     });
@@ -160,8 +177,14 @@ fn emit_op(g: &mut Block, kind: &Kind) {
     match *kind {
         Kind::Remesh(size) => {
             g.expr(call("_apply", vec![pos(name("_ob")), pos(boolean(false))]));
-            g.assign(name("_ob").attr("data").attr("remesh_voxel_size"), float(size));
-            g.assign(name("_ob").attr("data").attr("use_remesh_preserve_volume"), boolean(true));
+            g.assign(
+                name("_ob").attr("data").attr("remesh_voxel_size"),
+                float(size),
+            );
+            g.assign(
+                name("_ob").attr("data").attr("use_remesh_preserve_volume"),
+                boolean(true),
+            );
             g.with_(ctx("_ob"), None, |w| {
                 w.expr(op("object", "voxel_remesh", vec![]));
             });
@@ -171,7 +194,11 @@ fn emit_op(g: &mut Block, kind: &Kind) {
             helpers::select_only(g, "_sel");
             g.expr(op("object", "mode_set", vec![kw("mode", s("EDIT"))]));
             g.expr(op("mesh", "select_all", vec![kw("action", s("SELECT"))]));
-            g.expr(op("mesh", "symmetrize", vec![kw("direction", s(axis.blender()))]));
+            g.expr(op(
+                "mesh",
+                "symmetrize",
+                vec![kw("direction", s(axis.blender()))],
+            ));
             g.expr(op("object", "mode_set", vec![kw("mode", s("OBJECT"))]));
         }
         Kind::Multires(levels) => {
@@ -183,15 +210,17 @@ fn emit_op(g: &mut Block, kind: &Kind) {
             );
             g.set(
                 "_m",
-                first_or_none(existing)
-                    .or(new_modifier("Multires", "MULTIRES")),
+                first_or_none(existing).or(new_modifier("Multires", "MULTIRES")),
             );
             g.for_(name("_"), call("range", vec![pos(int(levels))]), |f| {
                 f.with_(ctx("_ob"), None, |w| {
                     w.expr(op(
                         "object",
                         "multires_subdivide",
-                        vec![kw("modifier", name("_m").attr("name")), kw("mode", s("CATMULL_CLARK"))],
+                        vec![
+                            kw("modifier", name("_m").attr("name")),
+                            kw("mode", s("CATMULL_CLARK")),
+                        ],
                     ));
                 });
             });
@@ -208,13 +237,13 @@ fn emit_op(g: &mut Block, kind: &Kind) {
         Kind::Detail { strength, scale } => {
             g.set(
                 "_tex",
-                name("bpy")
-                    .attr("data")
-                    .attr("textures")
-                    .method(
-                        "new",
-                        vec![pos(name("_ob").attr("name").add(s("_detail"))), pos(s("CLOUDS"))],
-                    ),
+                name("bpy").attr("data").attr("textures").method(
+                    "new",
+                    vec![
+                        pos(name("_ob").attr("name").add(s("_detail"))),
+                        pos(s("CLOUDS")),
+                    ],
+                ),
             );
             g.assign(name("_tex").attr("noise_scale"), float(scale));
             g.assign(name("_tex").attr("noise_depth"), int(4));
@@ -250,7 +279,12 @@ pub fn program(o: &Options) -> Block {
         for op in &o.ops {
             emit_op(g, &op.kind);
         }
-        g.expr(name("bpy").attr("context").attr("view_layer").method("update", vec![]));
+        g.expr(
+            name("bpy")
+                .attr("context")
+                .attr("view_layer")
+                .method("update", vec![]),
+        );
         g.set(
             "_mr",
             first_or_none(comp(
@@ -264,22 +298,36 @@ pub fn program(o: &Options) -> Block {
             name("_report").at(name("_ob").attr("name")),
             dict(vec![
                 (s("ops"), list(labels.clone())),
-                (s("base_faces"), call("len", vec![pos(name("_ob").attr("data").attr("polygons"))])),
-                (s("evaluated_tris"), call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(true))])),
+                (
+                    s("base_faces"),
+                    call("len", vec![pos(name("_ob").attr("data").attr("polygons"))]),
+                ),
+                (
+                    s("evaluated_tris"),
+                    call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(true))]),
+                ),
                 (
                     s("multires_levels"),
                     ternary(name("_mr"), name("_mr").attr("total_levels"), int(0)),
                 ),
                 (
                     s("stack"),
-                    comp(name("m").attr("name"), name("m"), name("_ob").attr("modifiers"), None),
+                    comp(
+                        name("m").attr("name"),
+                        name("m"),
+                        name("_ob").attr("modifiers"),
+                        None,
+                    ),
                 ),
             ]),
         );
     });
     b.set(
         "_out",
-        dict(vec![(s("ok"), boolean(true)), (s("objects"), name("_report"))]),
+        dict(vec![
+            (s("ok"), boolean(true)),
+            (s("objects"), name("_report")),
+        ]),
     );
     if let Some(path) = &o.save {
         helpers::save_blend(&mut b, path);
@@ -298,18 +346,22 @@ mod tests {
     use super::*;
     use crate::py::render;
 
-    fn opts(ops: &[&str]) -> Options {
-        Options {
+    fn opts(ops: &[&str]) -> Result<Options> {
+        Ok(Options {
             objects: vec!["Blob".into()],
-            ops: ops.iter().map(|o| Op::parse(o).unwrap()).collect(),
+            ops: ops.iter().map(|o| Op::parse(o)).collect::<Result<_>>()?,
             save: None,
-        }
+        })
     }
 
     #[test]
-    fn symmetrize_defaults_to_positive_x() {
-        assert_eq!(Op::parse("symmetrize").unwrap().kind, Kind::Symmetrize(Axis::PosX));
-        assert_eq!(Op::parse("symmetrize=-Z").unwrap().kind, Kind::Symmetrize(Axis::NegZ));
+    fn symmetrize_defaults_to_positive_x() -> anyhow::Result<()> {
+        assert_eq!(Op::parse("symmetrize")?.kind, Kind::Symmetrize(Axis::PosX));
+        assert_eq!(
+            Op::parse("symmetrize=-Z")?.kind,
+            Kind::Symmetrize(Axis::NegZ)
+        );
+        Ok(())
     }
 
     #[test]
@@ -321,24 +373,30 @@ mod tests {
     }
 
     #[test]
-    fn detail_splits_strength_and_scale() {
+    fn detail_splits_strength_and_scale() -> anyhow::Result<()> {
         assert_eq!(
-            Op::parse("detail=0.01,0.05").unwrap().kind,
-            Kind::Detail { strength: 0.01, scale: 0.05 }
+            Op::parse("detail=0.01,0.05")?.kind,
+            Kind::Detail {
+                strength: 0.01,
+                scale: 0.05
+            }
         );
+        Ok(())
     }
 
     #[test]
-    fn multires_emits_catmull_clark_subdivide_per_level() {
-        let src = render(&program(&opts(&["multires=3"])));
+    fn multires_emits_catmull_clark_subdivide_per_level() -> anyhow::Result<()> {
+        let src = render(&program(&opts(&["multires=3"])?));
         assert!(src.contains("range(3)"));
         assert!(src.contains("mode='CATMULL_CLARK'"));
+        Ok(())
     }
 
     #[test]
-    fn apply_op_skips_multires_modifiers() {
-        let src = render(&program(&opts(&["apply"])));
+    fn apply_op_skips_multires_modifiers() -> anyhow::Result<()> {
+        let src = render(&program(&opts(&["apply"])?));
         assert!(src.contains("_apply(_ob, True)"));
         assert!(src.contains("'MULTIRES'"));
+        Ok(())
     }
 }

@@ -10,9 +10,21 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers::{self, first_or_none};
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary,
+    tuple,
+};
 
-const SHAPES: [&str; 8] = ["CONVEX_HULL", "MESH", "BOX", "SPHERE", "CAPSULE", "CYLINDER", "CONE", "COMPOUND"];
+const SHAPES: [&str; 8] = [
+    "CONVEX_HULL",
+    "MESH",
+    "BOX",
+    "SPHERE",
+    "CAPSULE",
+    "CYLINDER",
+    "CONE",
+    "COMPOUND",
+];
 const DYN_BLEND: &str = "geometry_nodes_dynamics_assets.blend";
 /// Cloth settings written by a preset, in Blender's order.
 const CLOTH_KEYS: [&str; 8] = [
@@ -167,7 +179,12 @@ fn def_volume(b: &mut Block) {
         d.expr(name("_bm").method("transform", vec![pos(name("ob").attr("matrix_world"))]));
         d.set(
             "_v",
-            call("abs", vec![pos(name("_bm").method("calc_volume", vec![kw("signed", boolean(false))]))]),
+            call(
+                "abs",
+                vec![pos(
+                    name("_bm").method("calc_volume", vec![kw("signed", boolean(false))])
+                )],
+            ),
         );
         d.expr(name("_bm").method("free", vec![]));
         d.ret(name("_v"));
@@ -184,7 +201,11 @@ fn def_asset_group(b: &mut Block) {
                 name("g"),
                 name("g"),
                 name("bpy").attr("data").attr("node_groups"),
-                Some(name("g").attr("name").method("startswith", vec![pos(name("name_prefix"))])),
+                Some(
+                    name("g")
+                        .attr("name")
+                        .method("startswith", vec![pos(name("name_prefix"))]),
+                ),
             )),
         );
         d.if_(name("_ng"), |t| {
@@ -203,10 +224,10 @@ fn def_asset_group(b: &mut Block) {
             ),
         );
         d.with_(
-            name("bpy").attr("data").attr("libraries").method(
-                "load",
-                vec![pos(name("_path")), kw("link", boolean(false))],
-            ),
+            name("bpy")
+                .attr("data")
+                .attr("libraries")
+                .method("load", vec![pos(name("_path")), kw("link", boolean(false))]),
             Some(tuple(vec![name("_src"), name("_dst")])),
             |w| {
                 w.assign(
@@ -224,11 +245,9 @@ fn def_asset_group(b: &mut Block) {
         d.if_(name("_dst").attr("node_groups").not(), |t| {
             t.raise(call(
                 "RuntimeError",
-                vec![pos(
-                    s("asset '")
-                        .add(name("name_prefix"))
-                        .add(s(&format!("' not found in {DYN_BLEND} (needs Blender 5.2+)"))),
-                )],
+                vec![pos(s("asset '").add(name("name_prefix")).add(s(&format!(
+                    "' not found in {DYN_BLEND} (needs Blender 5.2+)"
+                ))))],
             ));
         });
         d.ret(name("_dst").attr("node_groups").at(int(0)));
@@ -246,9 +265,16 @@ fn def_set_inputs(b: &mut Block) {
                 vec![pos(comp(
                     tuple(vec![name("i").attr("name"), name("i").attr("identifier")]),
                     name("i"),
-                    name("mod").attr("node_group").attr("interface").attr("items_tree"),
+                    name("mod")
+                        .attr("node_group")
+                        .attr("interface")
+                        .attr("items_tree"),
                     Some(
-                        call("getattr", vec![pos(name("i")), pos(s("in_out")), pos(s(""))]).eq(s("INPUT")),
+                        call(
+                            "getattr",
+                            vec![pos(name("i")), pos(s("in_out")), pos(s(""))],
+                        )
+                        .eq(s("INPUT")),
                     ),
                 ))],
             ),
@@ -272,7 +298,10 @@ fn def_set_inputs(b: &mut Block) {
                         .and(name("v").method("startswith", vec![pos(s("@"))])),
                     |t| {
                         t.assign(name("_it").attr("type"), s("ATTRIBUTE"));
-                        t.assign(name("_it").attr("attribute_name"), name("v").slice(Some(int(1)), None));
+                        t.assign(
+                            name("_it").attr("attribute_name"),
+                            name("v").slice(Some(int(1)), None),
+                        );
                     },
                     |e| {
                         e.assign(name("_it").attr("value"), name("v"));
@@ -285,9 +314,18 @@ fn def_set_inputs(b: &mut Block) {
 
 /// Rigid-body settings for the objects of one kind (`ACTIVE` or `PASSIVE`), bound to `var`.
 fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
-    helpers::select_objects(b, var, if kind == "ACTIVE" { &o.active } else { &o.passive }, &["MESH"]);
+    helpers::select_objects(
+        b,
+        var,
+        if kind == "ACTIVE" {
+            &o.active
+        } else {
+            &o.passive
+        },
+        &["MESH"],
+    );
     b.for_(name("_ob"), name(var), |f| {
-        f.if_(name("_ob").attr("rigid_body").is_none(), |t| {
+        f.if_(name("_ob").attr("rigid_body").identical_none(), |t| {
             t.with_(call("_ctx", vec![pos(name("_ob"))]), None, |w| {
                 w.expr(
                     name("bpy")
@@ -331,31 +369,50 @@ fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
             dict(vec![
                 (s("type"), s(kind)),
                 (s("shape"), name("_rb").attr("collision_shape")),
-                (s("mass"), call("round", vec![pos(name("_rb").attr("mass")), pos(int(3))])),
+                (
+                    s("mass"),
+                    call("round", vec![pos(name("_rb").attr("mass")), pos(int(3))]),
+                ),
             ]),
         );
     });
 }
 
 fn rigid_section(b: &mut Block, o: &Options) {
-    b.if_(name("_sc").attr("rigidbody_world").is_none(), |t| {
+    b.if_(name("_sc").attr("rigidbody_world").identical_none(), |t| {
         t.with_(
-            name("bpy").attr("context").method("temp_override", vec![kw("scene", name("_sc"))]),
+            name("bpy")
+                .attr("context")
+                .method("temp_override", vec![kw("scene", name("_sc"))]),
             None,
             |w| {
-                w.expr(name("bpy").attr("ops").attr("rigidbody").method("world_add", vec![]));
+                w.expr(
+                    name("bpy")
+                        .attr("ops")
+                        .attr("rigidbody")
+                        .method("world_add", vec![]),
+                );
             },
         );
     });
     b.set("_rbw", name("_sc").attr("rigidbody_world"));
-    b.if_(name("_rbw").attr("collection").is_none(), |t| {
+    b.if_(name("_rbw").attr("collection").identical_none(), |t| {
         t.assign(
             name("_rbw").attr("collection"),
-            name("bpy").attr("data").attr("collections").method("new", vec![pos(s("RigidBodyWorld"))]),
+            name("bpy")
+                .attr("data")
+                .attr("collections")
+                .method("new", vec![pos(s("RigidBodyWorld"))]),
         );
     });
-    b.assign(name("_rbw").attr("point_cache").attr("frame_start"), name("_sc").attr("frame_start"));
-    b.assign(name("_rbw").attr("point_cache").attr("frame_end"), name("_sc").attr("frame_end"));
+    b.assign(
+        name("_rbw").attr("point_cache").attr("frame_start"),
+        name("_sc").attr("frame_start"),
+    );
+    b.assign(
+        name("_rbw").attr("point_cache").attr("frame_end"),
+        name("_sc").attr("frame_end"),
+    );
     b.assign(name("_rbw").attr("substeps_per_frame"), int(10));
     b.assign(name("_rbw").attr("solver_iterations"), int(10));
     b.set("_rec", dict(vec![]));
@@ -374,19 +431,41 @@ fn cloth_section(b: &mut Block, o: &Options, obj: &str) {
             name("_cl").attr("modifiers"),
             Some(name("m").attr("type").eq(s("CLOTH"))),
         ))
-        .or(name("_cl").attr("modifiers").method("new", vec![pos(s("Cloth")), pos(s("CLOTH"))])),
+        .or(name("_cl")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Cloth")), pos(s("CLOTH"))])),
     );
     for (key, value) in CLOTH_KEYS.iter().zip(o.preset.values()) {
         b.assign(name("_m").attr("settings").attr(key), value.expr());
     }
-    b.assign(name("_m").attr("collision_settings").attr("use_collision"), boolean(true));
-    b.assign(name("_m").attr("collision_settings").attr("use_self_collision"), boolean(true));
-    b.assign(name("_m").attr("collision_settings").attr("distance_min"), float(0.005));
+    b.assign(
+        name("_m").attr("collision_settings").attr("use_collision"),
+        boolean(true),
+    );
+    b.assign(
+        name("_m")
+            .attr("collision_settings")
+            .attr("use_self_collision"),
+        boolean(true),
+    );
+    b.assign(
+        name("_m").attr("collision_settings").attr("distance_min"),
+        float(0.005),
+    );
     if let Some(pin) = &o.pin {
-        b.assign(name("_m").attr("settings").attr("vertex_group_mass"), s(pin));
+        b.assign(
+            name("_m").attr("settings").attr("vertex_group_mass"),
+            s(pin),
+        );
     }
-    b.assign(name("_m").attr("point_cache").attr("frame_start"), name("_sc").attr("frame_start"));
-    b.assign(name("_m").attr("point_cache").attr("frame_end"), name("_sc").attr("frame_end"));
+    b.assign(
+        name("_m").attr("point_cache").attr("frame_start"),
+        name("_sc").attr("frame_start"),
+    );
+    b.assign(
+        name("_m").attr("point_cache").attr("frame_end"),
+        name("_sc").attr("frame_end"),
+    );
     b.assign(
         name("_out").at(s("cloth")),
         dict(vec![
@@ -426,7 +505,9 @@ fn gn_section(b: &mut Block, o: &Options, obj: &str) {
                     .and(name("m").attr("node_group").eq(name("_ng"))),
             ),
         ))
-        .or(name("_go").attr("modifiers").method("new", vec![pos(s("Cloth Dynamics")), pos(s("NODES"))])),
+        .or(name("_go")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Cloth Dynamics")), pos(s("NODES"))])),
     );
     b.assign(name("_mod").attr("node_group"), name("_ng"));
     let mut vals: Vec<(Expr, Expr)> = o.set.iter().map(|(k, v)| (s(k), literal(v))).collect();
@@ -441,20 +522,40 @@ fn gn_section(b: &mut Block, o: &Options, obj: &str) {
                 .attr("data")
                 .attr("collections")
                 .method("get", vec![pos(s("Effectors"))])
-                .or(name("bpy").attr("data").attr("collections").method("new", vec![pos(s("Effectors"))])),
+                .or(name("bpy")
+                    .attr("data")
+                    .attr("collections")
+                    .method("new", vec![pos(s("Effectors"))])),
         );
-        b.if_(name("_col").attr("name").is_in(name("_sc").attr("collection").attr("children")).not(), |t| {
-            t.expr(name("_sc").attr("collection").attr("children").method("link", vec![pos(name("_col"))]));
-        });
+        b.if_(
+            name("_col")
+                .attr("name")
+                .in_(name("_sc").attr("collection").attr("children"))
+                .not(),
+            |t| {
+                t.expr(
+                    name("_sc")
+                        .attr("collection")
+                        .attr("children")
+                        .method("link", vec![pos(name("_col"))]),
+                );
+            },
+        );
         b.assign(name("_vals").at(s("Effectors Collection")), name("_col"));
     }
-    b.expr(call("_set_inputs", vec![pos(name("_mod")), pos(name("_vals"))]));
+    b.expr(call(
+        "_set_inputs",
+        vec![pos(name("_mod")), pos(name("_vals"))],
+    ));
     b.assign(
         name("_out").at(s("gn_cloth")),
         dict(vec![
             (s("object"), name("_go").attr("name")),
             (s("group"), name("_ng").attr("name")),
-            (s("inputs"), dict_of_str(name("_vals").method("items", vec![]))),
+            (
+                s("inputs"),
+                dict_of_str(name("_vals").method("items", vec![])),
+            ),
         ]),
     );
 }
@@ -472,7 +573,10 @@ fn colliders_section(b: &mut Block, o: &Options) {
             let has_collider = call(
                 "any",
                 vec![pos(comp(
-                    name("m").attr("type").eq(s("NODES")).and(name("m").attr("node_group").eq(name("_cg"))),
+                    name("m")
+                        .attr("type")
+                        .eq(s("NODES"))
+                        .and(name("m").attr("node_group").eq(name("_cg"))),
                     name("m"),
                     name("_c").attr("modifiers"),
                     None,
@@ -480,14 +584,33 @@ fn colliders_section(b: &mut Block, o: &Options) {
             );
             f.if_(has_collider.not(), |t| {
                 t.assign(
-                    name("_c").attr("modifiers").method("new", vec![pos(s("Collider")), pos(s("NODES"))]).attr("node_group"),
+                    name("_c")
+                        .attr("modifiers")
+                        .method("new", vec![pos(s("Collider")), pos(s("NODES"))])
+                        .attr("node_group"),
                     name("_cg"),
                 );
             });
-            f.set("_colx", name("bpy").attr("data").attr("collections").at(s("Effectors")));
-            f.if_(name("_c").attr("name").is_in(name("_colx").attr("objects")).not(), |t| {
-                t.expr(name("_colx").attr("objects").method("link", vec![pos(name("_c"))]));
-            });
+            f.set(
+                "_colx",
+                name("bpy")
+                    .attr("data")
+                    .attr("collections")
+                    .at(s("Effectors")),
+            );
+            f.if_(
+                name("_c")
+                    .attr("name")
+                    .in_(name("_colx").attr("objects"))
+                    .not(),
+                |t| {
+                    t.expr(
+                        name("_colx")
+                            .attr("objects")
+                            .method("link", vec![pos(name("_c"))]),
+                    );
+                },
+            );
         }
         if classic {
             let has_collision = call(
@@ -500,11 +623,18 @@ fn colliders_section(b: &mut Block, o: &Options) {
                 ))],
             );
             f.if_(has_collision.not(), |t| {
-                t.expr(name("_c").attr("modifiers").method("new", vec![pos(s("Collision")), pos(s("COLLISION"))]));
+                t.expr(
+                    name("_c")
+                        .attr("modifiers")
+                        .method("new", vec![pos(s("Collision")), pos(s("COLLISION"))]),
+                );
             });
         }
     });
-    b.assign(name("_out").at(s("colliders")), list(o.colliders.iter().map(|c| s(c)).collect()));
+    b.assign(
+        name("_out").at(s("colliders")),
+        list(o.colliders.iter().map(|c| s(c)).collect()),
+    );
 }
 
 fn bake_section(b: &mut Block, o: &Options) {
@@ -520,7 +650,14 @@ fn bake_section(b: &mut Block, o: &Options) {
     if let Some(g) = &o.gn_cloth {
         extra.push(s(g));
     }
-    b.set("_names", if extra.is_empty() { names } else { names.add(list(extra)) });
+    b.set(
+        "_names",
+        if extra.is_empty() {
+            names
+        } else {
+            names.add(list(extra))
+        },
+    );
 
     let keyed = o.rigid && o.to_keys;
     b.set("_keyed", if keyed { name("_act") } else { list(vec![]) });
@@ -530,7 +667,10 @@ fn bake_section(b: &mut Block, o: &Options) {
         name("_f"),
         call(
             "range",
-            vec![pos(name("_sc").attr("frame_start")), pos(name("_sc").attr("frame_end").add(int(1)))],
+            vec![
+                pos(name("_sc").attr("frame_start")),
+                pos(name("_sc").attr("frame_end").add(int(1))),
+            ],
         ),
         |f| {
             f.expr(name("_sc").method("frame_set", vec![pos(name("_f"))]));
@@ -557,20 +697,29 @@ fn bake_section(b: &mut Block, o: &Options) {
                 call("zip", vec![pos(name("_keyed")), pos(name("_mats"))]),
                 |f| {
                     f.with_(call("_ctx", vec![pos(name("_o"))]), None, |w| {
-                        w.expr(name("bpy").attr("ops").attr("rigidbody").method("object_remove", vec![]));
+                        w.expr(
+                            name("bpy")
+                                .attr("ops")
+                                .attr("rigidbody")
+                                .method("object_remove", vec![]),
+                        );
                     });
                     f.assign(name("_o").attr("rotation_mode"), s("QUATERNION"));
-                    f.for_(tuple(vec![name("_f"), name("_mx")]), name("_samples"), |g| {
-                        g.assign(name("_o").attr("matrix_world"), name("_mx"));
-                        g.expr(name("_o").method(
-                            "keyframe_insert",
-                            vec![pos(s("location")), kw("frame", name("_f"))],
-                        ));
-                        g.expr(name("_o").method(
-                            "keyframe_insert",
-                            vec![pos(s("rotation_quaternion")), kw("frame", name("_f"))],
-                        ));
-                    });
+                    f.for_(
+                        tuple(vec![name("_f"), name("_mx")]),
+                        name("_samples"),
+                        |g| {
+                            g.assign(name("_o").attr("matrix_world"), name("_mx"));
+                            g.expr(name("_o").method(
+                                "keyframe_insert",
+                                vec![pos(s("location")), kw("frame", name("_f"))],
+                            ));
+                            g.expr(name("_o").method(
+                                "keyframe_insert",
+                                vec![pos(s("rotation_quaternion")), kw("frame", name("_f"))],
+                            ));
+                        },
+                    );
                 },
             );
             t.assign(
@@ -586,7 +735,9 @@ fn bake_section(b: &mut Block, o: &Options) {
             "_ev",
             name("_ob").method(
                 "evaluated_get",
-                vec![pos(name("bpy").attr("context").method("evaluated_depsgraph_get", vec![]))],
+                vec![pos(name("bpy")
+                    .attr("context")
+                    .method("evaluated_depsgraph_get", vec![]))],
             ),
         );
         f.set(
@@ -594,7 +745,10 @@ fn bake_section(b: &mut Block, o: &Options) {
             ternary(
                 name("_ev").attr("type").eq(s("MESH")),
                 comp(
-                    name("_ev").attr("matrix_world").bin("@", name("_v").attr("co")).attr("z"),
+                    name("_ev")
+                        .attr("matrix_world")
+                        .bin("@", name("_v").attr("co"))
+                        .attr("z"),
                     name("_v"),
                     name("_ev").attr("data").attr("vertices"),
                     None,
@@ -616,12 +770,18 @@ fn bake_section(b: &mut Block, o: &Options) {
                 ),
                 (
                     s("min_z"),
-                    call("round", vec![pos(call("min", vec![pos(name("_zs"))])), pos(int(3))]),
+                    call(
+                        "round",
+                        vec![pos(call("min", vec![pos(name("_zs"))])), pos(int(3))],
+                    ),
                 ),
             ]),
         );
     });
-    b.assign(name("_out").at(s("final_frame")), name("_sc").attr("frame_end"));
+    b.assign(
+        name("_out").at(s("final_frame")),
+        name("_sc").attr("frame_end"),
+    );
     b.assign(name("_out").at(s("result")), name("_res"));
 }
 
@@ -683,9 +843,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn set_entries_need_a_value_separator() {
-        assert_eq!(parse_set("Bendiness=0.5").unwrap(), ("Bendiness".to_owned(), "0.5".to_owned()));
+    fn set_entries_need_a_value_separator() -> anyhow::Result<()> {
+        assert_eq!(
+            parse_set("Bendiness=0.5")?,
+            ("Bendiness".to_owned(), "0.5".to_owned())
+        );
         assert!(parse_set("Bendiness").is_err());
+        Ok(())
     }
 
     #[test]

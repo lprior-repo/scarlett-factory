@@ -26,7 +26,7 @@ metadata:
 3. `uv_pack.py --objects SM_X --method seams --seams-from-sharp 60 --margin-px 16`
 4. Gate: `qa-check` on `SM_X` (game) **and** `X_high` (render profile, no inverted parts).
 5. `bake_maps.py --low SM_X --high X_high --maps normal ao curvature id --pack-orm [--directx for Unreal]`
-6. `build_pbr_material.py --name M_X --textures //textures --objects SM_X`. Wear/grime: `smart_material.py --curvature-map //textures/T_X_CURV.png --ao-map //textures/T_X_AO.png --wear 0.4 --grime 0.4`, then self-bake (`bake_maps.py --low SM_X --maps basecolor roughness metallic`) (`blender-texturing`).
+6. `build_pbr_material.py --name M_X --textures //textures --objects SM_X`. Wear/grime: `blender-tools-b smart-material --curvature-map //textures/T_X_CURV.png --ao-map //textures/T_X_AO.png --wear 0.4 --grime 0.4`, then self-bake (`bake_maps.py --low SM_X --maps basecolor roughness metallic`) (`blender-texturing`).
 7. Gate: `look` in material shading (no seams/waviness), then steps 6–7 of recipe 1.
 
 ## 3. Game character (sculpt or AI mesh → animated export)

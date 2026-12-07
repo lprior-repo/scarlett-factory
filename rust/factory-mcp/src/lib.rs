@@ -1,0 +1,24 @@
+//! Pure decision logic of the Factory MCP endpoint (`@mastra/factory` `dist/mcp/*`).
+//!
+//! Ported: authorization-server resolution, the stable connector session id, the bearer
+//! token and tenant/organization/project admission order of the `/mcp` handler, the refusal
+//! replies, the protected-resource metadata, the route table, and the visible tool list.
+//!
+//! Not in this crate (see `rust/MAP.md`): JWT signature verification and JWKS fetching
+//! (`token.js`), WorkOS caller resolution (`caller.js`), the Streamable HTTP MCP server
+//! (`@mastra/mcp`), `search`/`fetch` tool bodies and the work-item/session/tool slices they
+//! depend on, `events.js`, and the connector-session creation path.
+
+mod config;
+mod gate;
+mod session;
+mod surface;
+
+pub use config::{PLATFORM_MCP_AUTHORIZATION_SERVER, js_trim, resolve_authorization_servers};
+pub use gate::{Refusal, Tenant, bearer_token, check_tenant, select_project};
+pub use session::connector_session_id;
+pub use surface::{
+    EXCLUDED_TOOLS, FACTORY_MCP_PATH, FACTORY_MCP_SERVER_VERSION, PROTECTED_RESOURCE_PREFIX,
+    ROUTES, Reply, START_SESSION_TOOL, factory_mcp_resource, protected_resource_metadata,
+    visible_tool_names,
+};

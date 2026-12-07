@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers;
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary,
+};
 
 /// Prefix of every modifier this tool owns; re-running replaces them.
 const PREFIX: &str = "HS_";
@@ -36,8 +38,11 @@ impl Preset {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Solver {
+    #[value(name = "EXACT")]
     Exact,
+    #[value(name = "MANIFOLD")]
     Manifold,
+    #[value(name = "FLOAT")]
     Float,
 }
 
@@ -53,8 +58,11 @@ impl Solver {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Operation {
+    #[value(name = "DIFFERENCE")]
     Difference,
+    #[value(name = "UNION")]
     Union,
+    #[value(name = "INTERSECT")]
     Intersect,
 }
 
@@ -87,11 +95,13 @@ pub struct Options {
 impl Options {
     /// `segments or <preset default>`: a `None` or `0` falls back to the preset default.
     fn bevel_segments(&self) -> i64 {
-        self.segments.filter(|&n| n != 0).unwrap_or(match self.preset {
-            Preset::Subd => 1,
-            Preset::Midpoly => 3,
-            Preset::Render => 4,
-        })
+        self.segments
+            .filter(|&n| n != 0)
+            .unwrap_or(match self.preset {
+                Preset::Subd => 1,
+                Preset::Midpoly => 3,
+                Preset::Render => 4,
+            })
     }
 
     /// `width or max(ob.dimensions) * 0.01 / max(max(ob.scale), 1e-6)`.
@@ -137,7 +147,11 @@ fn own_modifiers(elt: Expr) -> Expr {
         elt,
         name("m"),
         name("_ob").attr("modifiers"),
-        Some(name("m").attr("name").method("startswith", vec![pos(s(PREFIX))])),
+        Some(
+            name("m")
+                .attr("name")
+                .method("startswith", vec![pos(s(PREFIX))]),
+        ),
     )
 }
 
@@ -163,19 +177,40 @@ pub fn program(o: &Options) -> Block {
     });
     b.set("_report", dict(vec![]));
     b.for_(name("_ob"), name("_obs"), |f| {
-        f.if_(name("_ob").is_in(name("_cuts")).not(), |g| {
+        f.if_(name("_ob").in_(name("_cuts")).not(), |g| {
             // Remove our previous modifiers (names listed first: the list is built before removal).
             g.for_(name("_m"), own_modifiers(name("m")), |h| {
-                h.expr(name("_ob").attr("modifiers").method("remove", vec![pos(name("_m"))]));
+                h.expr(
+                    name("_ob")
+                        .attr("modifiers")
+                        .method("remove", vec![pos(name("_m"))]),
+                );
             });
             // _smooth_faces: harden normals / weighted normals need smooth shading.
-            g.set("_sharp", name("_ob").attr("data").attr("attributes").method("get", vec![pos(s("sharp_face"))]));
-            g.if_(name("_sharp").is_not_none(), |h| {
-                h.expr(name("_ob").attr("data").attr("attributes").method("remove", vec![pos(name("_sharp"))]));
+            g.set(
+                "_sharp",
+                name("_ob")
+                    .attr("data")
+                    .attr("attributes")
+                    .method("get", vec![pos(s("sharp_face"))]),
+            );
+            g.if_(name("_sharp").not_identical_none(), |h| {
+                h.expr(
+                    name("_ob")
+                        .attr("data")
+                        .attr("attributes")
+                        .method("remove", vec![pos(name("_sharp"))]),
+                );
             });
             g.set("_w", o.bevel_width());
             g.for_(name("_c"), name("_cuts"), |h| {
-                h.set("_bool", new_modifier(s(PREFIX).add(s("Bool_")).add(name("_c").attr("name")), "BOOLEAN"));
+                h.set(
+                    "_bool",
+                    new_modifier(
+                        s(PREFIX).add(s("Bool_")).add(name("_c").attr("name")),
+                        "BOOLEAN",
+                    ),
+                );
                 h.assign(name("_bool").attr("object"), name("_c"));
                 h.assign(name("_bool").attr("operation"), s(o.operation.blender()));
                 h.assign(name("_bool").attr("solver"), s(o.solver.blender()));
@@ -183,7 +218,10 @@ pub fn program(o: &Options) -> Block {
             g.set("_bev", new_modifier(s(&format!("{PREFIX}Bevel")), "BEVEL"));
             g.assign(name("_bev").attr("width"), name("_w"));
             g.assign(name("_bev").attr("limit_method"), s("ANGLE"));
-            g.assign(name("_bev").attr("angle_limit"), float(o.angle.to_radians()));
+            g.assign(
+                name("_bev").attr("angle_limit"),
+                float(o.angle.to_radians()),
+            );
             g.assign(name("_bev").attr("use_clamp_overlap"), boolean(true));
             g.assign(name("_bev").attr("miter_outer"), s("MITER_ARC"));
             if o.preset == Preset::Subd {
@@ -197,24 +235,39 @@ pub fn program(o: &Options) -> Block {
                         vec![kw("angle", float(o.angle.to_radians()))],
                     ));
                 });
-                g.assign(name("_ob").attr("modifiers").at(int(-1)).attr("name"), s(&format!("{PREFIX}SmoothByAngle")));
+                g.assign(
+                    name("_ob").attr("modifiers").at(int(-1)).attr("name"),
+                    s(&format!("{PREFIX}SmoothByAngle")),
+                );
             } else {
                 g.assign(name("_bev").attr("segments"), int(o.bevel_segments()));
                 g.assign(name("_bev").attr("profile"), float(0.5));
                 g.assign(name("_bev").attr("harden_normals"), boolean(true));
-                g.set("_wn", new_modifier(s(&format!("{PREFIX}WeightedNormal")), "WEIGHTED_NORMAL"));
+                g.set(
+                    "_wn",
+                    new_modifier(s(&format!("{PREFIX}WeightedNormal")), "WEIGHTED_NORMAL"),
+                );
                 g.assign(name("_wn").attr("mode"), s("FACE_AREA"));
                 g.assign(name("_wn").attr("weight"), int(50));
                 g.assign(name("_wn").attr("keep_sharp"), boolean(true));
             }
             if o.triangulate {
-                g.set("_t", new_modifier(s(&format!("{PREFIX}Triangulate")), "TRIANGULATE"));
+                g.set(
+                    "_t",
+                    new_modifier(s(&format!("{PREFIX}Triangulate")), "TRIANGULATE"),
+                );
                 g.assign(name("_t").attr("keep_custom_normals"), boolean(true));
                 g.assign(name("_t").attr("quad_method"), s("BEAUTY"));
                 g.assign(name("_t").attr("ngon_method"), s("BEAUTY"));
             }
-            g.set("_before", call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(false))]));
-            g.set("_after", call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(true))]));
+            g.set(
+                "_before",
+                call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(false))]),
+            );
+            g.set(
+                "_after",
+                call("_mesh_tris", vec![pos(name("_ob")), pos(boolean(true))]),
+            );
             g.set("_applied", list(vec![]));
             if o.apply {
                 // Names first: a modifier struct is freed once applied.
@@ -222,10 +275,10 @@ pub fn program(o: &Options) -> Block {
                     h.with_(temp_override_ob(), None, |k| {
                         k.set(
                             "_res",
-                            name("bpy").attr("ops").attr("object").method(
-                                "modifier_apply",
-                                vec![kw("modifier", name("_nm"))],
-                            ),
+                            name("bpy")
+                                .attr("ops")
+                                .attr("object")
+                                .method("modifier_apply", vec![kw("modifier", name("_nm"))]),
                         );
                     });
                     h.expr(name("_applied").method(
@@ -241,10 +294,21 @@ pub fn program(o: &Options) -> Block {
             g.assign(
                 name("_report").at(name("_ob").attr("name")),
                 dict(vec![
-                    (s("bevel_width"), call("round", vec![pos(name("_w")), pos(int(5))])),
+                    (
+                        s("bevel_width"),
+                        call("round", vec![pos(name("_w")), pos(int(5))]),
+                    ),
                     (s("tris_base"), name("_before")),
                     (s("tris_final"), name("_after")),
-                    (s("stack"), comp(name("m").attr("name"), name("m"), name("_ob").attr("modifiers"), None)),
+                    (
+                        s("stack"),
+                        comp(
+                            name("m").attr("name"),
+                            name("m"),
+                            name("_ob").attr("modifiers"),
+                            None,
+                        ),
+                    ),
                     (s("applied"), name("_applied")),
                 ]),
             );
@@ -304,7 +368,10 @@ mod tests {
         let plain = render(&program(&base(Preset::Midpoly)));
         assert!(plain.contains("WEIGHTED_NORMAL"));
         assert!(!plain.contains("modifier_apply"));
-        let applied = render(&program(&Options { apply: true, ..base(Preset::Midpoly) }));
+        let applied = render(&program(&Options {
+            apply: true,
+            ..base(Preset::Midpoly)
+        }));
         assert!(applied.contains("modifier_apply"));
     }
 }

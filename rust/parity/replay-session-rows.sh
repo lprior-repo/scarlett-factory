@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the disposable network namespace after warming the project schema and fixtures.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -113,7 +115,7 @@ verify_native_only_case() {
 }
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
-start_server original 4127 npm --prefix "$app" run dev
+start_server original 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 verify_snapshot original 8
 curl -fsS --max-time 10 "$base$attached" |
     jq -e 'any(.groups[].rows[]; (.cardSessionIds // []) | sort == ["scarlett-rows-card-exec", "scarlett-rows-card-plan"])'
@@ -121,7 +123,7 @@ stop_server
 
 "$recorder" app record "$recording" --name session-rows --http --no-traps \
     --inputs "$source_dir/session-rows-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$app" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 cases=$recording/rust/app-cases/http
 jq -e '.total == 0 and .matching == 0 and .groups == [] and .boards == [] and .owners == []' \
     "$cases/rows-empty-project.body" >/dev/null
@@ -161,7 +163,7 @@ stop_server
 
 unset GITLAB_ACCESS_TOKEN
 export SCARLETT_PARITY_SOURCE_CONTROL=github
-start_server original-github 4127 npm --prefix "$app" run dev
+start_server original-github 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 verify_snapshot original-github 7
 stop_server
 start_server native-github 4128 "$candidate"

@@ -349,6 +349,21 @@ pub(super) async fn load_work_board(
         .pop())
 }
 
+/// The stored Review row the registry hides while it is the untouched seed. Detail still returns it.
+pub(super) async fn hidden_review_board(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Option<StoredBoard>, RegistryError> {
+    let mut connection = pool.acquire().await?;
+    Ok(
+        load_boards(&mut connection, Scope { org, project }, Some(REVIEW))
+            .await?
+            .pop()
+            .filter(StoredBoard::untouched_review),
+    )
+}
+
 /// Insert an ordinary custom definition after registry preparation. Only the scoped board-key
 /// conflict is a duplicate; a later phase or version failure rolls the entire write back.
 pub(super) async fn create_custom_board(

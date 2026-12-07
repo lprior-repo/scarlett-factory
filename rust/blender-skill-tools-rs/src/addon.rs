@@ -150,7 +150,11 @@ def menu_func(self, context):
 pub fn validate_id(id: &str) -> Result<()> {
     let mut chars = id.chars();
     let starts_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase());
-    if !starts_ok || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+    if !starts_ok
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
         bail!("extension id {id:?} must start with a lowercase letter and use only a-z, 0-9, _");
     }
     Ok(())
@@ -160,9 +164,14 @@ pub fn validate_id(id: &str) -> Result<()> {
 /// letter or digit. Quotes, backslashes, control characters and newlines are rejected outright.
 pub fn validate_name(name: &str) -> Result<()> {
     let ok_char = |c: char| c.is_ascii_alphanumeric() || " _-.()".contains(c);
-    let starts_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    let starts_ok = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
     if name.len() > 64 || !starts_ok || !name.chars().all(ok_char) {
-        bail!("display name {name:?} must be 1-64 characters of a-z, A-Z, 0-9, space, _ - . ( ) and start with a letter or digit");
+        bail!(
+            "display name {name:?} must be 1-64 characters of a-z, A-Z, 0-9, space, _ - . ( ) and start with a letter or digit"
+        );
     }
     Ok(())
 }
@@ -195,7 +204,11 @@ pub fn render(args: &AddonArgs) -> Result<Vec<(&'static str, String)>> {
     let id = &args.id;
     let prefix = class_prefix(id);
     let name = escape_string_literal(&args.name);
-    let fill = |src: &str| src.replace("__ID__", id).replace("__PREFIX__", &prefix).replace("__NAME__", &name);
+    let fill = |src: &str| {
+        src.replace("__ID__", id)
+            .replace("__PREFIX__", &prefix)
+            .replace("__NAME__", &name)
+    };
     Ok(vec![
         ("blender_manifest.toml", fill(MANIFEST)),
         ("__init__.py", fill(INIT)),
@@ -222,7 +235,11 @@ mod tests {
     use super::*;
 
     fn args(id: &str) -> AddonArgs {
-        AddonArgs { id: id.into(), name: "My Tool".into(), dest: PathBuf::from("unused") }
+        AddonArgs {
+            id: id.into(),
+            name: "My Tool".into(),
+            dest: PathBuf::from("unused"),
+        }
     }
 
     #[test]
@@ -235,7 +252,13 @@ mod tests {
     #[test]
     fn manifest_and_classes_follow_the_id() {
         let files = render(&args("paint_bucket")).unwrap_or_default();
-        let get = |name: &str| files.iter().find(|(p, _)| *p == name).map(|(_, b)| b.clone()).unwrap_or_default();
+        let get = |name: &str| {
+            files
+                .iter()
+                .find(|(p, _)| *p == name)
+                .map(|(_, b)| b.clone())
+                .unwrap_or_default()
+        };
         assert!(get("blender_manifest.toml").contains("id = \"paint_bucket\""));
         assert!(get("operators.py").contains("class PAINTBUCKET_OT_offset_selected"));
         assert!(get("operators.py").contains("bl_idname = \"paint_bucket.offset_selected\""));
@@ -245,7 +268,17 @@ mod tests {
 
     #[test]
     fn rejects_names_that_could_break_generated_code() {
-        for bad in ["a\"b", "a\\b", "a\nb", "a\"\"\"b", "'x'", "x;import os", "", " lead", "tab\tx"] {
+        for bad in [
+            "a\"b",
+            "a\\b",
+            "a\nb",
+            "a\"\"\"b",
+            "'x'",
+            "x;import os",
+            "",
+            " lead",
+            "tab\tx",
+        ] {
             assert!(validate_name(bad).is_err(), "{bad:?}");
         }
     }
@@ -255,7 +288,12 @@ mod tests {
         let mut a = args("paint_bucket");
         a.name = "My Tool (v2).x".into();
         let files = render(&a).unwrap_or_default();
-        assert!(files.iter().any(|(p, b)| *p == "blender_manifest.toml" && b.contains("name = \"My Tool (v2).x\"")));
+        assert!(
+            files
+                .iter()
+                .any(|(p, b)| *p == "blender_manifest.toml"
+                    && b.contains("name = \"My Tool (v2).x\""))
+        );
     }
 
     #[test]

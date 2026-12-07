@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare shipped Factory skill mutations and their PostgreSQL effects in a private lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -68,7 +70,7 @@ mkdir "$root/recording"
 cd "$lab"
 "$recorder" app record "$root/recording" --name factory-skill-write-refusals --http --no-traps \
     --inputs "$source_dir/factory-skill-write-refusal-inputs.jsonl" \
-    --ready 'GET /health' --ready-timeout 30 -- npm run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusal-replay.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusal-replay.json"
     exit 1
@@ -79,7 +81,7 @@ jq -e --argjson count "$count" '.total == $count and .passed == .total and .fall
 start() {
     local mode=$1
     if [[ $mode == original ]]; then
-        setsid env PORT="$port" npm run dev > "$root/$mode.log" 2>&1 &
+        setsid env PORT="$port" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev > "$root/$mode.log" 2>&1 &
     else
         setsid env PORT="$port" "$native" > "$root/$mode.log" 2>&1 &
     fi

@@ -11,17 +11,31 @@ use serde_json::Value;
 use crate::blender;
 use crate::helpers;
 use crate::py::{
-    self, Block, Expr, boolean, call, comp, dict, float, int, kw, lambda, list, name, none,
-    pos, s, star, ternary, tuple,
+    self, Block, Expr, boolean, call, comp, dict, float, int, kw, lambda, list, name, none, pos, s,
+    star, ternary, tuple,
 };
 
 /// Interface socket type keyword (as in the spec) to `NodeSocket*` class suffix.
 const SOCKETS: &[(&str, &str)] = &[
-    ("GEOMETRY", "Geometry"), ("FLOAT", "Float"), ("INT", "Int"), ("BOOLEAN", "Bool"),
-    ("BOOL", "Bool"), ("VECTOR", "Vector"), ("COLOR", "Color"), ("RGBA", "Color"),
-    ("STRING", "String"), ("OBJECT", "Object"), ("COLLECTION", "Collection"),
-    ("MATERIAL", "Material"), ("IMAGE", "Image"), ("ROTATION", "Rotation"), ("MATRIX", "Matrix"),
-    ("MENU", "Menu"), ("SHADER", "Shader"), ("BUNDLE", "Bundle"), ("CLOSURE", "Closure"),
+    ("GEOMETRY", "Geometry"),
+    ("FLOAT", "Float"),
+    ("INT", "Int"),
+    ("BOOLEAN", "Bool"),
+    ("BOOL", "Bool"),
+    ("VECTOR", "Vector"),
+    ("COLOR", "Color"),
+    ("RGBA", "Color"),
+    ("STRING", "String"),
+    ("OBJECT", "Object"),
+    ("COLLECTION", "Collection"),
+    ("MATERIAL", "Material"),
+    ("IMAGE", "Image"),
+    ("ROTATION", "Rotation"),
+    ("MATRIX", "Matrix"),
+    ("MENU", "Menu"),
+    ("SHADER", "Shader"),
+    ("BUNDLE", "Bundle"),
+    ("CLOSURE", "Closure"),
 ];
 /// Spec `tree` kind to Blender node tree class.
 const TREES: &[(&str, &str)] = &[
@@ -75,7 +89,8 @@ pub fn parse_val(v: &str) -> Result<Expr> {
 
 /// Splits `Name=value` at the first `=`.
 fn split_set(kv: &str) -> Result<(&str, &str)> {
-    kv.split_once('=').ok_or_else(|| anyhow!("--set expects Name=value, got {kv:?}"))
+    kv.split_once('=')
+        .ok_or_else(|| anyhow!("--set expects Name=value, got {kv:?}"))
 }
 
 /// JSON to a Python literal (`None`, bool, int, float, str, list, dict).
@@ -97,9 +112,17 @@ pub fn json_expr(v: &Value) -> Expr {
 fn def_helpers(b: &mut Block) {
     b.set(
         "_SOCK",
-        dict(SOCKETS.iter().map(|(k, v)| (s(k), s(&format!("NodeSocket{v}")))).collect()),
+        dict(
+            SOCKETS
+                .iter()
+                .map(|(k, v)| (s(k), s(&format!("NodeSocket{v}"))))
+                .collect(),
+        ),
     );
-    b.set("_TREE", dict(TREES.iter().map(|(k, v)| (s(k), s(v))).collect()));
+    b.set(
+        "_TREE",
+        dict(TREES.iter().map(|(k, v)| (s(k), s(v))).collect()),
+    );
     def_sock(b);
     def_build(b);
     def_layout(b);
@@ -115,7 +138,11 @@ fn def_sock(b: &mut Block) {
         d.set("_n", name("nodes").at(name("_nm")));
         d.set(
             "_coll",
-            ternary(name("outputs"), name("_n").attr("outputs"), name("_n").attr("inputs")),
+            ternary(
+                name("outputs"),
+                name("_n").attr("outputs"),
+                name("_n").attr("inputs"),
+            ),
         );
         d.if_(name("key").method("isdigit", vec![]), |t| {
             t.ret(name("_coll").at(call("int", vec![pos(name("key"))])));
@@ -124,14 +151,22 @@ fn def_sock(b: &mut Block) {
             name("s"),
             name("s"),
             name("_coll"),
-            Some(name("s").attr("name").eq(name("key")).and(name("s").attr("enabled"))),
+            Some(
+                name("s")
+                    .attr("name")
+                    .eq(name("key"))
+                    .and(name("s").attr("enabled")),
+            ),
         );
         d.set(
             "_s",
-            call("next", vec![pos(call("iter", vec![pos(enabled_named)])), pos(none())])
-                .or(name("_coll").method("get", vec![pos(name("key"))])),
+            call(
+                "next",
+                vec![pos(call("iter", vec![pos(enabled_named)])), pos(none())],
+            )
+            .or(name("_coll").method("get", vec![pos(name("key"))])),
         );
-        d.if_(name("_s").is_none(), |t| {
+        d.if_(name("_s").identical_none(), |t| {
             let have = comp(
                 name("s").attr("name"),
                 name("s"),
@@ -174,15 +209,20 @@ fn def_build(b: &mut Block) {
     b.def("_build", &["spec"], |d| {
         d.set("_kind", spec_get("tree", s("geometry")));
         d.if_else(
-            name("_kind").eq(s("shader")).and(spec_get("material", none())),
+            name("_kind")
+                .eq(s("shader"))
+                .and(spec_get("material", none())),
             |t| {
                 t.set(
                     "_mat",
-                    name("bpy").attr("data").attr("materials").method("get", vec![pos(name("spec").at(s("material")))])
-                        .or(name("bpy").attr("data").attr("materials").method(
-                            "new",
-                            vec![pos(name("spec").at(s("material")))],
-                        )),
+                    name("bpy")
+                        .attr("data")
+                        .attr("materials")
+                        .method("get", vec![pos(name("spec").at(s("material")))])
+                        .or(name("bpy")
+                            .attr("data")
+                            .attr("materials")
+                            .method("new", vec![pos(name("spec").at(s("material")))])),
                 );
                 t.set("_nt", name("_mat").attr("node_tree"));
                 t.if_(spec_get("clear", boolean(true)), |c| {
@@ -192,14 +232,20 @@ fn def_build(b: &mut Block) {
             |e| {
                 e.set(
                     "_nt",
-                    name("bpy").attr("data").attr("node_groups").method("get", vec![pos(name("spec").at(s("name")))]),
+                    name("bpy")
+                        .attr("data")
+                        .attr("node_groups")
+                        .method("get", vec![pos(name("spec").at(s("name")))]),
                 );
-                e.if_(name("_nt").is_none(), |n| {
+                e.if_(name("_nt").identical_none(), |n| {
                     n.assign(
                         name("_nt"),
                         name("bpy").attr("data").attr("node_groups").method(
                             "new",
-                            vec![pos(name("spec").at(s("name"))), pos(name("_TREE").at(name("_kind")))],
+                            vec![
+                                pos(name("spec").at(s("name"))),
+                                pos(name("_TREE").at(name("_kind"))),
+                            ],
                         ),
                     );
                 });
@@ -222,7 +268,9 @@ fn def_build(b: &mut Block) {
                                         kw("in_out", name("io")),
                                         kw(
                                             "socket_type",
-                                            name("_SOCK").at(name("item").at(int(1)).method("upper", vec![])),
+                                            name("_SOCK").at(name("item")
+                                                .at(int(1))
+                                                .method("upper", vec![])),
                                         ),
                                     ],
                                 ),
@@ -230,10 +278,16 @@ fn def_build(b: &mut Block) {
                             g.if_(
                                 call("len", vec![pos(name("item"))])
                                     .gt(int(2))
-                                    .and(name("item").at(int(2)).is_not_none())
-                                    .and(call("hasattr", vec![pos(name("_sk")), pos(s("default_value"))])),
+                                    .and(name("item").at(int(2)).not_identical_none())
+                                    .and(call(
+                                        "hasattr",
+                                        vec![pos(name("_sk")), pos(s("default_value"))],
+                                    )),
                                 |h| {
-                                    h.assign(name("_sk").attr("default_value"), name("item").at(int(2)));
+                                    h.assign(
+                                        name("_sk").attr("default_value"),
+                                        name("item").at(int(2)),
+                                    );
                                 },
                             );
                             g.for_(
@@ -249,8 +303,11 @@ fn def_build(b: &mut Block) {
                                         "setattr",
                                         vec![
                                             pos(name("_sk")),
-                                            pos(dict(vec![(s("min"), s("min_value")), (s("max"), s("max_value"))])
-                                                .method("get", vec![pos(name("k")), pos(name("k"))])),
+                                            pos(dict(vec![
+                                                (s("min"), s("min_value")),
+                                                (s("max"), s("max_value")),
+                                            ])
+                                            .method("get", vec![pos(name("k")), pos(name("k"))])),
                                             pos(name("v")),
                                         ],
                                     ));
@@ -266,10 +323,22 @@ fn def_build(b: &mut Block) {
         );
         d.set("_nodes", dict(vec![]));
         d.if_(
-            name("_kind").ne(s("shader")).or(spec_get("material", none()).not()),
+            name("_kind")
+                .ne(s("shader"))
+                .or(spec_get("material", none()).not()),
             |t| {
-                t.assign(name("_nodes").at(s("in")), name("_nt").attr("nodes").method("new", vec![pos(s("NodeGroupInput"))]));
-                t.assign(name("_nodes").at(s("out")), name("_nt").attr("nodes").method("new", vec![pos(s("NodeGroupOutput"))]));
+                t.assign(
+                    name("_nodes").at(s("in")),
+                    name("_nt")
+                        .attr("nodes")
+                        .method("new", vec![pos(s("NodeGroupInput"))]),
+                );
+                t.assign(
+                    name("_nodes").at(s("out")),
+                    name("_nt")
+                        .attr("nodes")
+                        .method("new", vec![pos(s("NodeGroupOutput"))]),
+                );
             },
         );
         d.for_(
@@ -277,7 +346,12 @@ fn def_build(b: &mut Block) {
             spec_get("nodes", dict(vec![])).method("items", vec![]),
             |f| {
                 normalize_node(f);
-                f.set("_n", name("_nt").attr("nodes").method("new", vec![pos(name("val").at(int(0)))]));
+                f.set(
+                    "_n",
+                    name("_nt")
+                        .attr("nodes")
+                        .method("new", vec![pos(name("val").at(int(0)))]),
+                );
                 f.assign(name("_n").attr("name"), name("key"));
                 f.assign(name("_n").attr("label"), name("key"));
                 f.for_(
@@ -290,7 +364,9 @@ fn def_build(b: &mut Block) {
                     .method("items", vec![]),
                     |g| {
                         g.if_else(
-                            name("k").eq(s("data_type")).and(call("hasattr", vec![pos(name("_n")), pos(s("data_type"))])),
+                            name("k")
+                                .eq(s("data_type"))
+                                .and(call("hasattr", vec![pos(name("_n")), pos(s("data_type"))])),
                             |h| {
                                 h.assign(name("_n").attr("data_type"), name("v"));
                             },
@@ -302,7 +378,10 @@ fn def_build(b: &mut Block) {
                                         pos(name("k")),
                                         pos(ternary(
                                             name("k").eq(s("object")),
-                                            name("bpy").attr("data").attr("objects").method("get", vec![pos(name("v"))]),
+                                            name("bpy")
+                                                .attr("data")
+                                                .attr("objects")
+                                                .method("get", vec![pos(name("v"))]),
                                             name("v"),
                                         )),
                                     ],
@@ -320,7 +399,10 @@ fn def_build(b: &mut Block) {
                     )
                     .method("items", vec![]),
                     |g| {
-                        g.set("_coll", call("getattr", vec![pos(name("_n")), pos(name("coll_name"))]));
+                        g.set(
+                            "_coll",
+                            call("getattr", vec![pos(name("_n")), pos(name("coll_name"))]),
+                        );
                         g.expr(name("_coll").method("clear", vec![]));
                         g.for_(name("it"), name("items"), |h| {
                             h.expr(name("_coll").method("new", vec![star(name("it"))]));
@@ -367,7 +449,10 @@ fn def_build(b: &mut Block) {
                             ternary(
                                 call("isinstance", vec![pos(name("v")), pos(name("str"))])
                                     .and(name("_s").attr("type").eq(s("OBJECT"))),
-                                name("bpy").attr("data").attr("objects").method("get", vec![pos(name("v")), pos(name("v"))]),
+                                name("bpy")
+                                    .attr("data")
+                                    .attr("objects")
+                                    .method("get", vec![pos(name("v")), pos(name("v"))]),
                                 name("v"),
                             ),
                         );
@@ -379,8 +464,22 @@ fn def_build(b: &mut Block) {
             f.expr(name("_nt").attr("links").method(
                 "new",
                 vec![
-                    pos(call("_sock", vec![pos(name("_nodes")), pos(name("pr").at(int(0))), pos(boolean(true))])),
-                    pos(call("_sock", vec![pos(name("_nodes")), pos(name("pr").at(int(1))), pos(boolean(false))])),
+                    pos(call(
+                        "_sock",
+                        vec![
+                            pos(name("_nodes")),
+                            pos(name("pr").at(int(0))),
+                            pos(boolean(true)),
+                        ],
+                    )),
+                    pos(call(
+                        "_sock",
+                        vec![
+                            pos(name("_nodes")),
+                            pos(name("pr").at(int(1))),
+                            pos(boolean(false)),
+                        ],
+                    )),
                 ],
             ));
         });
@@ -396,28 +495,41 @@ fn spec_get_at(key: Expr) -> Expr {
 
 fn def_layout(b: &mut Block) {
     b.def("_layout", &["nt"], |d| {
-        d.set(
-            "_depth",
-            dict(vec![]),
-        );
+        d.set("_depth", dict(vec![]));
         d.for_(name("n"), name("nt").attr("nodes"), |f| {
             f.assign(name("_depth").at(name("n")), int(0));
         });
-        d.for_(name("_i"), call("range", vec![pos(call("len", vec![pos(name("nt").attr("nodes"))]))]), |f| {
-            f.set("_changed", boolean(false));
-            f.for_(name("l"), name("nt").attr("links"), |g| {
-                g.set("_d", name("_depth").at(name("l").attr("from_node")).add(int(1)));
-                g.if_(name("_d").gt(name("_depth").at(name("l").attr("to_node"))), |h| {
-                    h.assign(
-                        tuple(vec![name("_depth").at(name("l").attr("to_node")), name("_changed")]),
-                        tuple(vec![name("_d"), boolean(true)]),
+        d.for_(
+            name("_i"),
+            call(
+                "range",
+                vec![pos(call("len", vec![pos(name("nt").attr("nodes"))]))],
+            ),
+            |f| {
+                f.set("_changed", boolean(false));
+                f.for_(name("l"), name("nt").attr("links"), |g| {
+                    g.set(
+                        "_d",
+                        name("_depth").at(name("l").attr("from_node")).add(int(1)),
+                    );
+                    g.if_(
+                        name("_d").gt(name("_depth").at(name("l").attr("to_node"))),
+                        |h| {
+                            h.assign(
+                                tuple(vec![
+                                    name("_depth").at(name("l").attr("to_node")),
+                                    name("_changed"),
+                                ]),
+                                tuple(vec![name("_d"), boolean(true)]),
+                            );
+                        },
                     );
                 });
-            });
-            f.if_(name("_changed").not(), |g| {
-                g.brk();
-            });
-        });
+                f.if_(name("_changed").not(), |g| {
+                    g.brk();
+                });
+            },
+        );
         d.set("_rows", dict(vec![]));
         d.for_(
             tuple(vec![name("n"), name("d")]),
@@ -429,10 +541,16 @@ fn def_layout(b: &mut Block) {
                 ],
             ),
             |f| {
-                f.set("_r", name("_rows").method("get", vec![pos(name("d")), pos(int(0))]));
+                f.set(
+                    "_r",
+                    name("_rows").method("get", vec![pos(name("d")), pos(int(0))]),
+                );
                 f.assign(
                     name("n").attr("location"),
-                    tuple(vec![name("d").mul(int(260)), name("_r").neg().mul(int(220))]),
+                    tuple(vec![
+                        name("d").mul(int(260)),
+                        name("_r").neg().mul(int(220)),
+                    ]),
                 );
                 f.assign(name("_rows").at(name("d")), name("_r").add(int(1)));
             },
@@ -442,7 +560,10 @@ fn def_layout(b: &mut Block) {
 
 fn def_apply(b: &mut Block) {
     b.def("_apply", &["nt", "ob_name", "values"], |d| {
-        d.set("_ob", name("bpy").attr("data").attr("objects").at(name("ob_name")));
+        d.set(
+            "_ob",
+            name("bpy").attr("data").attr("objects").at(name("ob_name")),
+        );
         d.set(
             "_mod",
             call(
@@ -454,27 +575,42 @@ fn def_apply(b: &mut Block) {
                             name("m"),
                             name("m"),
                             name("_ob").attr("modifiers"),
-                            Some(name("m").attr("type").eq(s("NODES")).and(name("m").attr("node_group").eq(name("nt")))),
+                            Some(
+                                name("m")
+                                    .attr("type")
+                                    .eq(s("NODES"))
+                                    .and(name("m").attr("node_group").eq(name("nt"))),
+                            ),
                         ))],
                     )),
                     pos(none()),
                 ],
             )
-            .or(name("_ob").attr("modifiers").method("new", vec![pos(name("nt").attr("name")), pos(s("NODES"))])),
+            .or(name("_ob")
+                .attr("modifiers")
+                .method("new", vec![pos(name("nt").attr("name")), pos(s("NODES"))])),
         );
         d.assign(name("_mod").attr("node_group"), name("nt"));
-        d.set(
-            "_ids",
-            dict(vec![]),
+        d.set("_ids", dict(vec![]));
+        d.for_(
+            name("i"),
+            name("nt").attr("interface").attr("items_tree"),
+            |f| {
+                f.if_(
+                    call(
+                        "getattr",
+                        vec![pos(name("i")), pos(s("in_out")), pos(s(""))],
+                    )
+                    .eq(s("INPUT")),
+                    |g| {
+                        g.assign(
+                            name("_ids").at(name("i").attr("name")),
+                            name("i").attr("identifier"),
+                        );
+                    },
+                );
+            },
         );
-        d.for_(name("i"), name("nt").attr("interface").attr("items_tree"), |f| {
-            f.if_(
-                call("getattr", vec![pos(name("i")), pos(s("in_out")), pos(s(""))]).eq(s("INPUT")),
-                |g| {
-                    g.assign(name("_ids").at(name("i").attr("name")), name("i").attr("identifier"));
-                },
-            );
-        });
         d.for_(
             tuple(vec![name("k"), name("v")]),
             name("values").method("items", vec![]),
@@ -494,14 +630,20 @@ fn def_apply(b: &mut Block) {
                         .and(name("v").method("startswith", vec![pos(s("@"))])),
                     |g| {
                         g.assign(name("_item").attr("type"), s("ATTRIBUTE"));
-                        g.assign(name("_item").attr("attribute_name"), name("v").slice(Some(int(1)), None));
+                        g.assign(
+                            name("_item").attr("attribute_name"),
+                            name("v").slice(Some(int(1)), None),
+                        );
                     },
                     |g| {
                         g.assign(
                             name("_item").attr("value"),
                             ternary(
                                 call("isinstance", vec![pos(name("v")), pos(name("str"))]),
-                                name("bpy").attr("data").attr("objects").method("get", vec![pos(name("v")), pos(name("v"))]),
+                                name("bpy")
+                                    .attr("data")
+                                    .attr("objects")
+                                    .method("get", vec![pos(name("v")), pos(name("v"))]),
                                 name("v"),
                             ),
                         );
@@ -522,8 +664,12 @@ fn def_describe(b: &mut Block) {
             f.set(
                 "_kind",
                 ternary(
-                    name("t").method("startswith", vec![pos(s("GeometryNode"))])
-                        .or(name("t").method("startswith", vec![pos(tuple(vec![s("FunctionNode"), s("Node")]))])),
+                    name("t")
+                        .method("startswith", vec![pos(s("GeometryNode"))])
+                        .or(name("t").method(
+                            "startswith",
+                            vec![pos(tuple(vec![s("FunctionNode"), s("Node")]))],
+                        )),
                     s("GeometryNodeTree"),
                     ternary(
                         name("t").method("startswith", vec![pos(s("CompositorNode"))]),
@@ -534,114 +680,169 @@ fn def_describe(b: &mut Block) {
             );
             f.set(
                 "_ng",
-                name("bpy").attr("data").attr("node_groups").method("new", vec![pos(s("__describe__")), pos(name("_kind"))]),
+                name("bpy")
+                    .attr("data")
+                    .attr("node_groups")
+                    .method("new", vec![pos(s("__describe__")), pos(name("_kind"))]),
             );
             f.try_finally(
                 |t| {
                     t.try_exc(
                         "RuntimeError",
-                "e",
-                |t| {
-                    t.set("_n", name("_ng").attr("nodes").method("new", vec![pos(name("t"))]));
-                    t.def("_sock_info", &["sk"], |g| {
-                        g.set("_dv", call("getattr", vec![pos(name("sk")), pos(s("default_value")), pos(none())]));
-                        g.if_else(
-                            name("_dv")
-                                .is_not_none()
-                                .and(call("hasattr", vec![pos(name("_dv")), pos(s("__len__"))]))
-                                .and(call("isinstance", vec![pos(name("_dv")), pos(name("str"))]).not()),
-                            |h| {
-                                h.assign(
-                                    name("_dv"),
-                                    comp(
-                                        call("round", vec![pos(name("x")), pos(int(4))]),
-                                        name("x"),
-                                        name("_dv"),
-                                        None,
+                        "e",
+                        |t| {
+                            t.set(
+                                "_n",
+                                name("_ng")
+                                    .attr("nodes")
+                                    .method("new", vec![pos(name("t"))]),
+                            );
+                            t.def("_sock_info", &["sk"], |g| {
+                                g.set(
+                                    "_dv",
+                                    call(
+                                        "getattr",
+                                        vec![pos(name("sk")), pos(s("default_value")), pos(none())],
                                     ),
                                 );
-                            },
-                            |h| {
-                                h.if_(
-                                    call("isinstance", vec![pos(name("_dv")), pos(name("float"))]),
-                                    |k| {
-                                        k.assign(name("_dv"), call("round", vec![pos(name("_dv")), pos(int(4))]));
+                                g.if_else(
+                                    name("_dv")
+                                        .not_identical_none()
+                                        .and(call(
+                                            "hasattr",
+                                            vec![pos(name("_dv")), pos(s("__len__"))],
+                                        ))
+                                        .and(
+                                            call(
+                                                "isinstance",
+                                                vec![pos(name("_dv")), pos(name("str"))],
+                                            )
+                                            .not(),
+                                        ),
+                                    |h| {
+                                        h.assign(
+                                            name("_dv"),
+                                            comp(
+                                                call("round", vec![pos(name("x")), pos(int(4))]),
+                                                name("x"),
+                                                name("_dv"),
+                                                None,
+                                            ),
+                                        );
+                                    },
+                                    |h| {
+                                        h.if_(
+                                            call(
+                                                "isinstance",
+                                                vec![pos(name("_dv")), pos(name("float"))],
+                                            ),
+                                            |k| {
+                                                k.assign(
+                                                    name("_dv"),
+                                                    call(
+                                                        "round",
+                                                        vec![pos(name("_dv")), pos(int(4))],
+                                                    ),
+                                                );
+                                            },
+                                        );
                                     },
                                 );
-                            },
-                        );
-                        g.ret(ternary(
-                            name("_dv").is_not_none().and(
-                                call("isinstance", vec![pos(name("_dv")), pos(name("bpy").attr("types").attr("ID"))]).not(),
-                            ),
-                            list(vec![name("sk").attr("name"), name("sk").attr("type"), name("_dv")]),
-                            list(vec![name("sk").attr("name"), name("sk").attr("type")]),
-                        ));
-                    });
-                    t.set(
-                        "_props",
-                        dict(vec![]),
-                    );
-                    t.for_(name("p"), name("_n").attr("bl_rna").attr("properties"), |g| {
-                        g.if_(
-                            name("p")
-                                .attr("is_readonly")
-                                .not()
-                                .and(
-                                    name("p")
-                                        .attr("identifier")
-                                        .is_in(name("bpy").attr("types").attr("Node").attr("bl_rna").attr("properties"))
+                                g.ret(ternary(
+                                    name("_dv").not_identical_none().and(
+                                        call(
+                                            "isinstance",
+                                            vec![
+                                                pos(name("_dv")),
+                                                pos(name("bpy").attr("types").attr("ID")),
+                                            ],
+                                        )
                                         .not(),
-                                ),
-                            |h| {
-                                h.assign(
-                                    name("_props").at(name("p").attr("identifier")),
-                                    ternary(
-                                        name("p").attr("type").eq(s("ENUM")),
-                                        comp(
-                                            name("i").attr("identifier"),
-                                            name("i"),
-                                            name("p").attr("enum_items"),
-                                            None,
-                                        ),
-                                        name("p").attr("type"),
                                     ),
-                                );
-                            },
-                        );
-                    });
-                    t.assign(
-                        name("_out").at(name("t")),
-                        dict(vec![
-                            (
-                                s("inputs"),
-                                comp(
-                                    call("_sock_info", vec![pos(name("s"))]),
-                                    name("s"),
-                                    name("_n").attr("inputs"),
-                                    Some(name("s").attr("enabled")),
-                                ),
-                            ),
-                            (
-                                s("outputs"),
-                                comp(
-                                    call("_sock_info", vec![pos(name("s"))]),
-                                    name("s"),
-                                    name("_n").attr("outputs"),
-                                    Some(name("s").attr("enabled")),
-                                ),
-                            ),
-                            (s("props"), name("_props")),
-                        ]),
+                                    list(vec![
+                                        name("sk").attr("name"),
+                                        name("sk").attr("type"),
+                                        name("_dv"),
+                                    ]),
+                                    list(vec![name("sk").attr("name"), name("sk").attr("type")]),
+                                ));
+                            });
+                            t.set("_props", dict(vec![]));
+                            t.for_(
+                                name("p"),
+                                name("_n").attr("bl_rna").attr("properties"),
+                                |g| {
+                                    g.if_(
+                                        name("p").attr("is_readonly").not().and(
+                                            name("p")
+                                                .attr("identifier")
+                                                .in_(
+                                                    name("bpy")
+                                                        .attr("types")
+                                                        .attr("Node")
+                                                        .attr("bl_rna")
+                                                        .attr("properties"),
+                                                )
+                                                .not(),
+                                        ),
+                                        |h| {
+                                            h.assign(
+                                                name("_props").at(name("p").attr("identifier")),
+                                                ternary(
+                                                    name("p").attr("type").eq(s("ENUM")),
+                                                    comp(
+                                                        name("i").attr("identifier"),
+                                                        name("i"),
+                                                        name("p").attr("enum_items"),
+                                                        None,
+                                                    ),
+                                                    name("p").attr("type"),
+                                                ),
+                                            );
+                                        },
+                                    );
+                                },
+                            );
+                            t.assign(
+                                name("_out").at(name("t")),
+                                dict(vec![
+                                    (
+                                        s("inputs"),
+                                        comp(
+                                            call("_sock_info", vec![pos(name("s"))]),
+                                            name("s"),
+                                            name("_n").attr("inputs"),
+                                            Some(name("s").attr("enabled")),
+                                        ),
+                                    ),
+                                    (
+                                        s("outputs"),
+                                        comp(
+                                            call("_sock_info", vec![pos(name("s"))]),
+                                            name("s"),
+                                            name("_n").attr("outputs"),
+                                            Some(name("s").attr("enabled")),
+                                        ),
+                                    ),
+                                    (s("props"), name("_props")),
+                                ]),
+                            );
+                        },
+                        |h| {
+                            h.assign(
+                                name("_out").at(name("t")),
+                                dict(vec![(s("error"), call("str", vec![pos(name("e"))]))]),
+                            );
+                        },
                     );
-                },
-                |h| {
-                    h.assign(name("_out").at(name("t")), dict(vec![(s("error"), call("str", vec![pos(name("e"))]))]));
-                },
-            );
                 },
                 |g| {
-                    g.expr(name("bpy").attr("data").attr("node_groups").method("remove", vec![pos(name("_ng"))]));
+                    g.expr(
+                        name("bpy")
+                            .attr("data")
+                            .attr("node_groups")
+                            .method("remove", vec![pos(name("_ng"))]),
+                    );
                 },
             );
         });
@@ -657,14 +858,24 @@ fn describe_program(types: &[String]) -> Block {
         "_emit",
         vec![pos(dict(vec![
             (s("ok"), boolean(true)),
-            (s("nodes"), call("_describe", vec![pos(list(types.iter().map(|t| s(t)).collect()))])),
+            (
+                s("nodes"),
+                call(
+                    "_describe",
+                    vec![pos(list(types.iter().map(|t| s(t)).collect()))],
+                ),
+            ),
         ]))],
     ));
     b
 }
 
 /// Program that builds the spec's tree, optionally applies it as a modifier, and saves.
-fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: Option<&str>) -> Block {
+fn build_program(
+    spec: &Value,
+    apply: Option<(&str, Vec<(Expr, Expr)>)>,
+    save: Option<&str>,
+) -> Block {
     let mut b = Block::new();
     b.import("bpy");
     def_helpers(&mut b);
@@ -675,16 +886,37 @@ fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: O
         dict(vec![
             (s("ok"), boolean(true)),
             (s("tree"), name("_nt").attr("name")),
-            (s("nodes"), call("len", vec![pos(name("_nt").attr("nodes"))])),
-            (s("links"), call("len", vec![pos(name("_nt").attr("links"))])),
+            (
+                s("nodes"),
+                call("len", vec![pos(name("_nt").attr("nodes"))]),
+            ),
+            (
+                s("links"),
+                call("len", vec![pos(name("_nt").attr("links"))]),
+            ),
         ]),
     );
     if let Some((object, values)) = apply {
-        b.set("_mod", call("_apply", vec![pos(name("_nt")), pos(s(object)), pos(dict(values))]));
-        b.set("_ob", name("bpy").attr("data").attr("objects").at(s(object)));
+        b.set(
+            "_mod",
+            call(
+                "_apply",
+                vec![pos(name("_nt")), pos(s(object)), pos(dict(values))],
+            ),
+        );
+        b.set(
+            "_ob",
+            name("bpy").attr("data").attr("objects").at(s(object)),
+        );
         b.set(
             "_eo",
-            name("_ob").method("evaluated_get", vec![pos(name("bpy").attr("context").attr("evaluated_depsgraph_get").call0())]),
+            name("_ob").method(
+                "evaluated_get",
+                vec![pos(name("bpy")
+                    .attr("context")
+                    .attr("evaluated_depsgraph_get")
+                    .call0())],
+            ),
         );
         b.set("_me", name("_eo").method("to_mesh", vec![]));
         b.assign(
@@ -692,8 +924,14 @@ fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: O
             ternary(
                 name("_me"),
                 dict(vec![
-                    (s("verts"), call("len", vec![pos(name("_me").attr("vertices"))])),
-                    (s("faces"), call("len", vec![pos(name("_me").attr("polygons"))])),
+                    (
+                        s("verts"),
+                        call("len", vec![pos(name("_me").attr("vertices"))]),
+                    ),
+                    (
+                        s("faces"),
+                        call("len", vec![pos(name("_me").attr("polygons"))]),
+                    ),
                 ]),
                 none(),
             ),
@@ -705,7 +943,14 @@ fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: O
             comp(
                 name("w").attr("message"),
                 name("w"),
-                call("getattr", vec![pos(name("_mod")), pos(s("node_warnings")), pos(list(vec![]))]),
+                call(
+                    "getattr",
+                    vec![
+                        pos(name("_mod")),
+                        pos(s("node_warnings")),
+                        pos(list(vec![])),
+                    ],
+                ),
                 None,
             ),
         );
@@ -728,7 +973,8 @@ fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: O
 /// as Blender's `bpy.path.abspath` does for every user-supplied path.
 fn read_spec(raw: &Path, blend: Option<&Path>) -> Result<Value> {
     let path = helpers::abspath(&raw.to_string_lossy(), blend)?;
-    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
@@ -737,7 +983,10 @@ pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     if !o.describe.is_empty() {
         return blender::execute(describe_program(&o.describe), blend);
     }
-    let path = o.spec.as_ref().ok_or_else(|| anyhow!("--spec or --describe is required"))?;
+    let path = o
+        .spec
+        .as_ref()
+        .ok_or_else(|| anyhow!("--spec or --describe is required"))?;
     let spec = read_spec(path, blend)?;
     let apply = match &o.apply {
         Some(object) => {
@@ -759,12 +1008,16 @@ mod tests {
     use crate::py::render;
 
     #[test]
-    fn parse_val_follows_original_order() {
-        assert!(matches!(parse_val("3").unwrap(), Expr::Int(3)));
-        assert!(matches!(parse_val("2.5").unwrap(), Expr::Float(f) if f == 2.5));
-        assert!(matches!(parse_val("TRUE").unwrap(), Expr::Bool(true)));
-        assert!(matches!(parse_val("@mask").unwrap(), Expr::Str(ref t) if t == "@mask"));
-        assert_eq!(render(&Block(vec![py::Stmt::Expr(parse_val("1,2.5").unwrap())])).trim(), "(1.0, 2.5)");
+    fn parse_val_follows_original_order() -> anyhow::Result<()> {
+        assert!(matches!(parse_val("3")?, Expr::Int(3)));
+        assert!(matches!(parse_val("2.5")?, Expr::Float(f) if f == 2.5));
+        assert!(matches!(parse_val("TRUE")?, Expr::Bool(true)));
+        assert!(matches!(parse_val("@mask")?, Expr::Str(ref t) if t == "@mask"));
+        assert_eq!(
+            render(&Block(vec![py::Stmt::Expr(parse_val("1,2.5")?)])).trim(),
+            "(1.0, 2.5)"
+        );
+        Ok(())
     }
 
     #[test]
@@ -773,9 +1026,10 @@ mod tests {
     }
 
     #[test]
-    fn set_requires_equals() {
+    fn set_requires_equals() -> anyhow::Result<()> {
         assert!(split_set("Density").is_err());
-        assert_eq!(split_set("Mask=@paint").unwrap(), ("Mask", "@paint"));
+        assert_eq!(split_set("Mask=@paint")?, ("Mask", "@paint"));
+        Ok(())
     }
 
     #[test]

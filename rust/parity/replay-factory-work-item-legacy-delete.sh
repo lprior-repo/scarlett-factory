@@ -30,7 +30,7 @@ start_original() {
     MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run \
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
     FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
-    npm --prefix "$APP" run dev >"$log" 2>&1 &
+    MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
   server=$!
   while (( SECONDS < deadline )); do
     if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
@@ -69,7 +69,7 @@ while IFS= read -r case; do
       MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
-      npm --prefix "$APP" run dev
+      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev
   # Keep each request at the same legacy baseline; its response may contain dynamic fields.
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
   native_wrapper="$LAB/native-only-$case"

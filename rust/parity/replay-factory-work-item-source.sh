@@ -66,7 +66,7 @@ SQL
 }
 
 for mode in original native; do
-    if [[ $mode == original ]]; then start npm --prefix "$lab" run dev; else start "$root/native"; fi
+    if [[ $mode == original ]]; then start env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev; else start "$root/native"; fi
     post project 201 "$projects" '{"name":"Issue source parity"}'
     project=$(jq -er .project.id "$root/$mode.project.json")
     url="$projects/$project/work-items"

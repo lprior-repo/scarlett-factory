@@ -141,8 +141,7 @@ async fn user_session_or_original(
             .await
         }
         Method::DELETE => {
-            factory_session_mutations::delete(State(original), Extension(storage), path, request)
-                .await
+            factory_session_mutations::delete(Extension(storage), path, request).await
         }
         _ => original::proxy(State(original), request).await,
     }
@@ -1382,6 +1381,10 @@ pub fn router(
         .route(
             "/web/user-sessions/{session_id}/owner",
             any(factory_session_mutations::owner),
+        )
+        .route(
+            "/web/user-sessions/{session_id}/sandbox/recreate",
+            any(factory_session_mutations::sandbox_recreate),
         )
         .route(
             "/web/user-sessions/{session_id}/visibility",

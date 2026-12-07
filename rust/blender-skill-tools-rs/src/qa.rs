@@ -20,7 +20,9 @@ use crate::runner::run_program;
 pub const PROFILES: [&str; 4] = ["game", "render", "print", "roblox"];
 
 /// Check keys in `PROFILE_SEVERITY` column order.
-pub const KEYS: [&str; 13] = ["zf", "fl", "inv", "inc", "nm", "bd", "dg", "dup", "ng", "sc", "uv", "wt", "mt"];
+pub const KEYS: [&str; 13] = [
+    "zf", "fl", "inv", "inc", "nm", "bd", "dg", "dup", "ng", "sc", "uv", "wt", "mt",
+];
 
 /// Per profile, one char per `KEYS` entry: `e` error, `w` warning, `-` not checked.
 pub fn profile_row(profile: &str) -> Option<&'static str> {
@@ -96,12 +98,17 @@ pub struct Judge {
 
 impl Judge {
     pub fn new(profile: &str) -> Self {
-        Self { row: profile_row(profile).unwrap_or("-------------"), ..Self::default() }
+        Self {
+            row: profile_row(profile).unwrap_or("-------------"),
+            ..Self::default()
+        }
     }
 
     /// Route a keyed finding by the profile: errors, warnings, or dropped when the check is off.
     pub fn flag(&mut self, key: &str, msg: String) {
-        let Some(i) = KEYS.iter().position(|k| *k == key) else { return };
+        let Some(i) = KEYS.iter().position(|k| *k == key) else {
+            return;
+        };
         match self.row.as_bytes().get(i) {
             Some(b'e') => self.errors.push(msg),
             Some(b'w') => self.warnings.push(msg),
@@ -112,12 +119,19 @@ impl Judge {
 
 /// Judge one object's measured metrics in the order the checks are reported.
 pub fn judge_object(j: &mut Judge, name: &str, m: &Value, profile: &str, uv: bool) {
-    let s_raw: Vec<f64> = m["scale_raw"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+    let s_raw: Vec<f64> = m["scale_raw"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
     if s_raw.iter().any(|x| (x - 1.0).abs() > 1e-4) {
-        j.flag("sc", format!("{name}: unapplied scale {}", py_list_f64(&m["scale"])));
+        j.flag(
+            "sc",
+            format!("{name}: unapplied scale {}", py_list_f64(&m["scale"])),
+        );
     }
     if m["neg_scale"].as_bool() == Some(true) {
-        j.errors.push(format!("{name}: negative scale (flips normals on export)"));
+        j.errors
+            .push(format!("{name}: negative scale (flips normals on export)"));
     }
     for issue in m["material_issues"].as_array().into_iter().flatten() {
         let msg = issue["msg"].as_str().unwrap_or_default().to_string();
@@ -130,38 +144,92 @@ pub fn judge_object(j: &mut Judge, name: &str, m: &Value, profile: &str, uv: boo
     let count = |k: &str| m[k].as_u64().unwrap_or(0);
     if m.get("unweighted_verts").is_some() {
         if count("unweighted_verts") > 0 {
-            j.flag("wt", format!("{name}: {} verts with no deform weights", count("unweighted_verts")));
+            j.flag(
+                "wt",
+                format!(
+                    "{name}: {} verts with no deform weights",
+                    count("unweighted_verts")
+                ),
+            );
         }
         if count("verts_over_4_influences") > 0 {
-            j.flag("wt", format!("{name}: {} verts with >4 bone influences", count("verts_over_4_influences")));
+            j.flag(
+                "wt",
+                format!(
+                    "{name}: {} verts with >4 bone influences",
+                    count("verts_over_4_influences")
+                ),
+            );
         }
     }
     if uv {
         judge_uv(j, name, m, profile);
     }
     if count("inside_out_islands") > 0 {
-        j.flag("inv", format!("{name}: {} closed parts with normals pointing inward", count("inside_out_islands")));
+        j.flag(
+            "inv",
+            format!(
+                "{name}: {} closed parts with normals pointing inward",
+                count("inside_out_islands")
+            ),
+        );
     }
     if count("inconsistent_normals_edges") > 0 {
-        j.flag("inc", format!("{name}: {} edges with inconsistent face winding", count("inconsistent_normals_edges")));
+        j.flag(
+            "inc",
+            format!(
+                "{name}: {} edges with inconsistent face winding",
+                count("inconsistent_normals_edges")
+            ),
+        );
     }
     if count("nonmanifold_edges") > 0 || count("wire_edges") > 0 {
-        j.flag("nm", format!("{name}: non-manifold edges={} wire={}", count("nonmanifold_edges"), count("wire_edges")));
+        j.flag(
+            "nm",
+            format!(
+                "{name}: non-manifold edges={} wire={}",
+                count("nonmanifold_edges"),
+                count("wire_edges")
+            ),
+        );
     }
     if count("boundary_edges") > 0 {
-        j.flag("bd", format!("{name}: {} open boundary edges (not watertight)", count("boundary_edges")));
+        j.flag(
+            "bd",
+            format!(
+                "{name}: {} open boundary edges (not watertight)",
+                count("boundary_edges")
+            ),
+        );
     }
     if count("degenerate_faces") > 0 || count("zero_length_edges") > 0 {
-        j.flag("dg", format!("{name}: degenerate faces={} zero-len edges={}", count("degenerate_faces"), count("zero_length_edges")));
+        j.flag(
+            "dg",
+            format!(
+                "{name}: degenerate faces={} zero-len edges={}",
+                count("degenerate_faces"),
+                count("zero_length_edges")
+            ),
+        );
     }
     if count("duplicate_verts") > 0 || count("loose_verts") > 0 {
-        j.flag("dup", format!("{name}: duplicate verts={} loose verts={}", count("duplicate_verts"), count("loose_verts")));
+        j.flag(
+            "dup",
+            format!(
+                "{name}: duplicate verts={} loose verts={}",
+                count("duplicate_verts"),
+                count("loose_verts")
+            ),
+        );
     }
     if count("ngons") > 0 {
         j.flag("ng", format!("{name}: {} n-gons", count("ngons")));
     }
     if let Some(lim) = tri_limit(profile).filter(|&l| count("tris") > l) {
-        j.errors.push(format!("{name}: {} tris > {profile} limit {lim}", count("tris")));
+        j.errors.push(format!(
+            "{name}: {} tris > {profile} limit {lim}",
+            count("tris")
+        ));
     }
 }
 
@@ -189,7 +257,12 @@ fn judge_uv(j: &mut Judge, name: &str, m: &Value, profile: &str) {
 
 /// Python-style list of floats (`[1.0, 2.0]`) for report text.
 pub fn py_list_f64(v: &Value) -> String {
-    let items: Vec<String> = v.as_array().into_iter().flatten().map(|x| py_float(x.as_f64().unwrap_or(0.0))).collect();
+    let items: Vec<String> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| py_float(x.as_f64().unwrap_or(0.0)))
+        .collect();
     format!("[{}]", items.join(", "))
 }
 
@@ -218,7 +291,10 @@ pub fn describe_pairs(labels: &[String]) -> Vec<(String, u64)> {
     for l in labels {
         *counts.entry(l.as_str()).or_default() += 1;
     }
-    let mut out: Vec<(String, u64)> = counts.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    let mut out: Vec<(String, u64)> = counts
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out.truncate(20);
     out
@@ -246,10 +322,19 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
         ));
     } else {
         for z in &zf {
-            j.flag("zf", format!("z-fighting: {} ({} overlapping coplanar tri pairs)", z.0, z.1));
+            j.flag(
+                "zf",
+                format!(
+                    "z-fighting: {} ({} overlapping coplanar tri pairs)",
+                    z.0, z.1
+                ),
+            );
         }
         for c in &contact {
-            j.warnings.push(format!("hidden back-to-back faces: {} ({} pairs) - delete to save tris", c.0, c.1));
+            j.warnings.push(format!(
+                "hidden back-to-back faces: {} ({} pairs) - delete to save tris",
+                c.0, c.1
+            ));
         }
         for f in &floating {
             j.flag(
@@ -263,7 +348,11 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
             );
         }
         if !enclosed.is_empty() {
-            let names: Vec<String> = enclosed.iter().take(5).map(|e| e["object"].as_str().unwrap_or_default().to_string()).collect();
+            let names: Vec<String> = enclosed
+                .iter()
+                .take(5)
+                .map(|e| e["object"].as_str().unwrap_or_default().to_string())
+                .collect();
             j.warnings.push(format!(
                 "{} parts fully enclosed, not touching (eyes/internals?): {}",
                 enclosed.len(),
@@ -273,10 +362,18 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
     }
     let ground = facts["min_z"].as_f64().map(|z| round_to(z, 4));
     if let Some(g) = ground.filter(|g| g.abs() > args.tol.max(1e-3)) {
-        j.warnings.push(format!("asset lowest point z={g:?} (not resting on ground plane z=0)"));
+        j.warnings.push(format!(
+            "asset lowest point z={g:?} (not resting on ground plane z=0)"
+        ));
     }
-    let zf_out: Vec<Value> = zf.iter().map(|(w, n)| json!({"where": w, "tri_pairs": n})).collect();
-    let contact_out: Vec<Value> = contact.iter().map(|(w, n)| json!({"where": w, "tri_pairs": n})).collect();
+    let zf_out: Vec<Value> = zf
+        .iter()
+        .map(|(w, n)| json!({"where": w, "tri_pairs": n}))
+        .collect();
+    let contact_out: Vec<Value> = contact
+        .iter()
+        .map(|(w, n)| json!({"where": w, "tri_pairs": n}))
+        .collect();
     let pass = j.errors.is_empty();
     // Judge-only intermediates stay out of the report, matching the original schema.
     let report_objects: Map<String, Value> = objects
@@ -306,11 +403,20 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
 }
 
 fn string_list(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .collect()
 }
 
 pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &QaArgs) -> Result<Value> {
-    let facts = run_program(exe, blend, user_prefs, &bpy::program(&args.program_args(), BODY))?;
+    let facts = run_program(
+        exe,
+        blend,
+        user_prefs,
+        &bpy::program(&args.program_args(), BODY),
+    )?;
     Ok(assemble(&facts, args))
 }
 
@@ -651,7 +757,15 @@ mod tests {
     use super::*;
 
     fn args(profile: &str) -> QaArgs {
-        QaArgs { objects: vec![], profile: profile.into(), eps: 0.001, tol: 0.002, no_modifiers: false, max_tris: 300000, uv: true }
+        QaArgs {
+            objects: vec![],
+            profile: profile.into(),
+            eps: 0.001,
+            tol: 0.002,
+            no_modifiers: false,
+            max_tris: 300000,
+            uv: true,
+        }
     }
 
     #[test]
@@ -665,12 +779,15 @@ mod tests {
         });
         let out = assemble(&facts, &args("game"));
         assert_eq!(out["pass"], false);
-        assert_eq!(out["errors"][0], "floating/detached part in Chair (4 verts at [1.0, 2.0, 3.0])");
+        assert_eq!(
+            out["errors"][0],
+            "floating/detached part in Chair (4 verts at [1.0, 2.0, 3.0])"
+        );
         assert_eq!(out["warnings"][0], "Chair: 2 n-gons");
     }
 
     #[test]
-    fn enclosed_warning_lists_names_with_python_repr_quoting() {
+    fn enclosed_warning_lists_names_with_python_repr_quoting() -> Result<()> {
         let facts = json!({
             "objects": {"O'Brien": {"tris": 10, "scale_raw": [1.0, 1.0, 1.0], "scale": [1.0, 1.0, 1.0],
                                 "neg_scale": false, "material_issues": [], "uv_maps": 1, "uv_zero_area_faces": 0,
@@ -679,14 +796,26 @@ mod tests {
             "floating": [], "enclosed": [{"object": "O'Brien"}]
         });
         let out = assemble(&facts, &args("game"));
-        let warning = out["warnings"].as_array().unwrap().iter().find_map(|w| w.as_str().filter(|s| s.contains("enclosed"))).unwrap();
-        assert_eq!(warning, "1 parts fully enclosed, not touching (eyes/internals?): [\"O'Brien\"]");
+        let warning = out["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|w| w.as_str().filter(|s| s.contains("enclosed")))
+            .ok_or_else(|| anyhow::anyhow!("no enclosed warning"))?;
+        assert_eq!(
+            warning,
+            "1 parts fully enclosed, not touching (eyes/internals?): [\"O'Brien\"]"
+        );
+        Ok(())
     }
 
     #[test]
     fn py_list_f64_uses_python_float_repr() {
         let v = json!([1.0, 1e-5, 0.0001, 1e16, -2.5e-7, 123456.5]);
-        assert_eq!(py_list_f64(&v), "[1.0, 1e-05, 0.0001, 1e+16, -2.5e-07, 123456.5]");
+        assert_eq!(
+            py_list_f64(&v),
+            "[1.0, 1e-05, 0.0001, 1e+16, -2.5e-07, 123456.5]"
+        );
     }
 
     #[test]
@@ -708,15 +837,26 @@ mod tests {
             "floating": [], "enclosed": []
         });
         let out = assemble(&facts, &args("roblox"));
-        let errs: Vec<&str> = out["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let errs: Vec<&str> = out["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         assert!(errs.contains(&"Big: 25000 tris > roblox limit 20000"));
         assert!(errs.contains(&"Big: 3.5% UVs outside 0-1"));
-        assert!(out["warnings"].as_array().is_some_and(|w| w.iter().any(|x| x.as_str().is_some_and(|s| s.contains("checks skipped")))));
+        assert!(out["warnings"].as_array().is_some_and(|w| {
+            w.iter()
+                .any(|x| x.as_str().is_some_and(|s| s.contains("checks skipped")))
+        }));
     }
 
     #[test]
     fn describe_pairs_counts_and_orders_most_frequent_first() {
-        let labels: Vec<String> = ["A", "B<->C", "B<->C", "B<->C", "A"].iter().map(|s| s.to_string()).collect();
+        let labels: Vec<String> = ["A", "B<->C", "B<->C", "B<->C", "A"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let v = describe_pairs(&labels);
         assert_eq!(v, vec![("B<->C".to_string(), 3), ("A".to_string(), 2)]);
     }
@@ -726,7 +866,11 @@ mod tests {
         let facts = json!({"objects": {}, "min_z": 0.05, "tri_count": 0, "geometry_skipped": false,
                            "zf_labels": [], "contact_labels": [], "floating": [], "enclosed": []});
         let out = assemble(&facts, &args("game"));
-        assert!(out["warnings"][0].as_str().is_some_and(|s| s.starts_with("asset lowest point z=0.05")));
+        assert!(
+            out["warnings"][0]
+                .as_str()
+                .is_some_and(|s| s.starts_with("asset lowest point z=0.05"))
+        );
     }
 
     #[test]
