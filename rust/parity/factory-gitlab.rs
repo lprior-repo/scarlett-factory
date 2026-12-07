@@ -276,6 +276,36 @@ fn auth_failure(message: &str) -> StatusResponse {
     }
 }
 
+/// One percent-decoded route segment; the raw segment stays when the decoded bytes are not UTF-8.
+fn path_segment(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escape = match bytes[index..] {
+            [b'%', high, low, ..] => hex_digit(high).zip(hex_digit(low)),
+            _ => None,
+        };
+        match escape {
+            Some((high, low)) => {
+                decoded.push((high << 4) | low);
+                index += 3;
+            }
+            None => {
+                decoded.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    char::from(byte)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
+}
+
 fn respond(response: StatusResponse, headers: &HeaderMap) -> Response {
     let mut json = String::new();
     write_js_value(&response.body, &mut json);

@@ -1,7 +1,7 @@
 //! Native direct GitLab issue read with local intake-routing checks.
 
 use axum::Extension;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use mastra_contracts::gitlab_api_issue_normalization::normalize_issue;
@@ -13,13 +13,12 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::{
-    Original, ProjectReads, factory_intake_config, factory_js_text, original,
-    plain_loopback_request,
+    Original, ProjectReads, factory_intake_config, factory_js_text, factory_request_gate, original,
 };
 use super::result::{StatusResponse, fetch_failure};
 use super::{
-    LoopbackGitLab, auth_failure, error, issue_result, local_project_id, owns_project, respond,
-    store_failure,
+    LoopbackGitLab, auth_failure, error, issue_result, local_project_id, owns_project,
+    path_segment, respond, store_failure,
 };
 
 const LOCAL: &str = "local";
@@ -28,19 +27,19 @@ const GITLAB: &str = "gitlab";
 pub(in crate::units) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
         return original::proxy(State(original), request).await;
     };
-    let Ok(Path(issue_id)) = path else {
-        return original::proxy(State(original), request).await;
+    let Some(raw_issue_id) = request.uri().path().strip_prefix("/web/gitlab/issues/") else {
+        return factory_request_gate::not_found(&request);
     };
+    let issue_id = path_segment(raw_issue_id);
     let Some(factory_project_id) = local_project_id(&request) else {
         return respond(
             error(StatusCode::BAD_REQUEST, "invalid_factory_project_id"),
