@@ -26,9 +26,6 @@ use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
 use skills::pbr_materials;
 
-use skills::batch_process;
-use skills::scene_audit;
-use skills::sim_setup;
 use skills::lightning;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 use skills::retopo_uv;
@@ -1166,7 +1163,10 @@ fn main() -> ExitCode {
                 out: a.out,
                 render: a.render,
                 scene: a.scene,
-
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
         Cmd::Lightning(a) => print_result(lightning::run(
             &lightning::Options {
                 flashes: a.flashes,
@@ -1270,9 +1270,11 @@ mod cli_tests {
             Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"])
                 .is_ok()
         );
+    }
 
     fn parse(args: &[&str]) -> Result<Cmd, clap::Error> {
-        Cli::try_parse_from(std::iter::once("blender-tools-b").chain(args.iter().copied())).map(|c| c.cmd)
+        Cli::try_parse_from(std::iter::once("blender-tools-b").chain(args.iter().copied()))
+            .map(|c| c.cmd)
     }
 
     #[test]
@@ -1298,26 +1300,41 @@ mod cli_tests {
 
     #[test]
     fn geometry_nodes_describe_takes_zero_or_more_values() {
-        assert!(matches!(parse(&["geometry-nodes", "--describe"]), Ok(Cmd::GeometryNodes(a)) if a.describe.is_empty()));
+        assert!(
+            matches!(parse(&["geometry-nodes", "--describe"]), Ok(Cmd::GeometryNodes(a)) if a.describe.is_empty())
+        );
     }
 
     #[test]
     fn render_batch_cameras_zero_or_more_and_device_names_are_upper_case() {
-        assert!(matches!(parse(&["render-batch", "--cameras", "--device", "GPU"]), Ok(Cmd::RenderBatch(a)) if a.cameras.is_empty()));
+        assert!(
+            matches!(parse(&["render-batch", "--cameras", "--device", "GPU"]), Ok(Cmd::RenderBatch(a)) if a.cameras.is_empty())
+        );
         assert!(parse(&["render-batch", "--device", "gpu"]).is_err());
         assert!(parse(&["render-batch", "--device", "CPU"]).is_ok());
     }
 
     #[test]
     fn apply_stack_solver_and_operation_use_blender_enum_names() {
-        assert!(parse(&["apply-stack", "--solver", "MANIFOLD", "--operation", "UNION"]).is_ok());
+        assert!(
+            parse(&[
+                "apply-stack",
+                "--solver",
+                "MANIFOLD",
+                "--operation",
+                "UNION"
+            ])
+            .is_ok()
+        );
         assert!(parse(&["apply-stack", "--solver", "manifold"]).is_err());
         assert!(parse(&["apply-stack", "--operation", "difference"]).is_err());
     }
 
     #[test]
     fn scene_audit_fix_accepts_only_its_choices() {
-        assert!(matches!(parse(&["scene-audit", "--fix", "purge", "paths"]), Ok(Cmd::SceneAudit(a)) if a.fix.len() == 2));
+        assert!(
+            matches!(parse(&["scene-audit", "--fix", "purge", "paths"]), Ok(Cmd::SceneAudit(a)) if a.fix.len() == 2)
+        );
         assert!(parse(&["scene-audit", "--fix", "bogus"]).is_err());
     }
 
@@ -1332,6 +1349,9 @@ mod cli_tests {
     fn batch_process_op_choices_match_original() {
         assert!(parse(&["batch-process", "--in", "a.blend", "--op", "script"]).is_ok());
         assert!(parse(&["batch-process", "--in", "a.blend", "--op", "run"]).is_err());
-        assert!(parse(&["batch-process", "--op", "report"]).is_err(), "--in is required");
+        assert!(
+            parse(&["batch-process", "--op", "report"]).is_err(),
+            "--in is required"
+        );
     }
 }

@@ -269,10 +269,9 @@ pub fn program(o: &Options) -> Block {
                 Some(name("_s").attr("material").eq(none())),
             ))],
         );
-        f.expr(
-            name("_rows").method(
-                "append",
-                vec![pos(dict(vec![
+        f.expr(name("_rows").method(
+            "append",
+            vec![pos(dict(vec![
                     (s("name"), name("ob").attr("name")),
                     (s("type"), name("ob").attr("type")),
                     (
@@ -316,8 +315,7 @@ pub fn program(o: &Options) -> Block {
                             .is_in(scene.clone().attr("collection").attr("objects")),
                     ),
                 ]))],
-            ),
-        );
+        ));
     });
 
     b.set("_imgs", list(vec![]));

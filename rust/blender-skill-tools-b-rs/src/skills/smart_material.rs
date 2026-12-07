@@ -1052,10 +1052,9 @@ fn def_apply_mat(b: &mut Block) {
                                     .is_in(name("src"))
                                     .and(name("src").at(s("node")).is_in(name("nt").attr("nodes"))),
                                 |t| {
-                                    t.expr(
-                                        name("nt").attr("links").method(
-                                            "new",
-                                            vec![
+                                    t.expr(name("nt").attr("links").method(
+                                        "new",
+                                        vec![
                                                 pos(name("nt")
                                                     .attr("nodes")
                                                     .at(name("src").at(s("node")))
@@ -1063,8 +1062,7 @@ fn def_apply_mat(b: &mut Block) {
                                                     .at(name("src").at(s("out")))),
                                                 pos(name("gn").attr("inputs").at(name("k"))),
                                             ],
-                                        ),
-                                    );
+                                    ));
                                 },
                                 |t| {
                                     t.assign(
@@ -1221,10 +1219,9 @@ fn def_remove_mat(b: &mut Block) {
                                 .is_in(name("src"))
                                 .and(name("src").at(s("node")).is_in(name("nt").attr("nodes"))),
                             |t| {
-                                t.expr(
-                                    name("nt").attr("links").method(
-                                        "new",
-                                        vec![
+                                t.expr(name("nt").attr("links").method(
+                                    "new",
+                                    vec![
                                             pos(name("nt")
                                                 .attr("nodes")
                                                 .at(name("src").at(s("node")))
@@ -1232,8 +1229,7 @@ fn def_remove_mat(b: &mut Block) {
                                                 .at(name("src").at(s("out")))),
                                             pos(name("sk")),
                                         ],
-                                    ),
-                                );
+                                ));
                             },
                             |t| {
                                 t.if_(s("value").is_in(name("src")), |v| {

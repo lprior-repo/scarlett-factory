@@ -10,8 +10,7 @@ use serde_json::Value;
 use crate::blender;
 use crate::helpers;
 use crate::py::{
-    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary,
-    tuple,
+    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary, tuple,
 };
 
 /// Prefix of every object, light, curve and material this tool owns; re-running replaces them.

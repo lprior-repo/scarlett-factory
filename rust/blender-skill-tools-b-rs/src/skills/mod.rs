@@ -3,10 +3,10 @@
 pub mod batch_process;
 pub mod decal;
 pub mod export_asset;
-pub mod lightning;
 pub mod geometry_nodes;
 pub mod hair_grooming;
 pub mod hardsurface_stack;
+pub mod lightning;
 pub mod make_lods;
 pub mod mesh_stats;
 pub mod pbr_materials;

@@ -751,10 +751,9 @@ fn def_common(b: &mut Block) {
                 "foreach_get",
                 vec![pos(s("vertex_index")), pos(name("loop_v"))],
             ));
-            d.expr(
-                name("uv").attr("uv").method(
-                    "foreach_set",
-                    vec![
+            d.expr(name("uv").attr("uv").method(
+                "foreach_set",
+                vec![
                         pos(s("vector")),
                         pos(name("np")
                             .method(
@@ -764,8 +763,7 @@ fn def_common(b: &mut Block) {
                             .at(name("loop_v"))
                             .method("ravel", vec![])),
                     ],
-                ),
-            );
+            ));
             d.set(
                 "ob",
                 name("bpy")

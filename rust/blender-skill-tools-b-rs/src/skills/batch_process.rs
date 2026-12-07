@@ -424,10 +424,9 @@ pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Bloc
                         call("os.path.join", vec![pos(out_dir), pos(name("_name"))]),
                     );
                     t.set("_res", export_call(o.to, name("_dst")));
-                    t.expr(
-                        name("_rec").method(
-                            "update",
-                            vec![
+                    t.expr(name("_rec").method(
+                        "update",
+                        vec![
                                 kw("out", name("_dst")),
                                 kw(
                                     "ok",
@@ -436,8 +435,7 @@ pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Bloc
                                         .and(call("os.path.exists", vec![pos(name("_dst"))])),
                                 ),
                             ],
-                        ),
-                    );
+                    ));
                 }
                 t.expr(name("_rec").method("setdefault", vec![pos(s("ok")), pos(boolean(true))]));
             },
