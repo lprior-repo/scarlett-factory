@@ -70,3 +70,8 @@
 {"name":"post-tool-execute-valid-unknown-server","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":{}}"}
 {"name":"post-tool-execute-empty-unknown-server","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"post-poll-empty-json-body","method":"POST","path":"/api/mcp/no-such-server/events/evt/poll","headers":{"Content-Type":"application/json"},"body":""}
+{"name":"post-emit-array-body","method":"POST","path":"/api/mcp/no-such-server/events/evt/emit","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"post-emit-null-body","method":"POST","path":"/api/mcp/no-such-server/events/evt/emit","headers":{"Content-Type":"application/json"},"body":"null"}
+{"name":"post-find-string-body","method":"POST","path":"/api/mcp/no-such-server/tasks/find","headers":{"Content-Type":"application/json"},"body":"\"x\""}
+{"name":"post-input-array-body","method":"POST","path":"/api/mcp/no-such-server/tasks/t1/input","headers":{"Content-Type":"application/json"},"body":"[1]"}
+{"name":"post-resources-read-number-body","method":"POST","path":"/api/mcp/no-such-server/resources/read","headers":{"Content-Type":"application/json"},"body":"1"}

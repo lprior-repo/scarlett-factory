@@ -15,7 +15,7 @@
 //! lists request-context-authorized tools, serves HTTP transport, and executes live tools.
 
 use axum::{
-    body::{Body, to_bytes},
+    body::to_bytes,
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     response::Response,
@@ -384,9 +384,14 @@ async fn post_server_not_found(original_state: Original, request: Request) -> Re
         }
     };
     if schema != PostSchema::None && !body.is_object() {
-        // A top-level non-object body has no shipped-error shape captured yet; keep it on the original.
-        let request = Request::from_parts(parts, Body::from(bytes));
-        return original::proxy(State(original_state), request).await;
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid request body",
+                "issues": [invalid_input("object", "root", Some(&body))],
+            }),
+            &parts.headers,
+        );
     }
     let issues = schema_issues(schema, &body);
     if !issues.is_empty() {
