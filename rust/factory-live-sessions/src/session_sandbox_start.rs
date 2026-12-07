@@ -19,6 +19,7 @@ use crate::session_conversation::{
 pub const ORG_SEED_WARNING: &str = "[Factory org seed] Unable to record the session organization.";
 
 const NO_SANDBOX: &str = "This session has no sandbox to start.";
+const START_FAILED: &str = "[Factory Sessions] Failed to start session sandbox";
 
 /// A host failure, carrying the message the route returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,8 @@ where
     /// The memory resource the session's thread lives under. Asked only when the session is
     /// opened, so the thread lookup happens on that path alone.
     fn memory_resource_id(&self, session: &StartSession) -> Result<String, HostError>;
+    /// Log the route's failure with the session id, as the route's `console.error` does.
+    fn log_error(&self, message: &str, session_id: &str, error: &str);
 }
 
 /// One live session: its org state, its project state, and its workspace sandbox.
@@ -89,7 +92,10 @@ where
     match resolve_and_start(controller, session) {
         Ok(true) => StartOutcome::Started,
         Ok(false) => StartOutcome::NoSandbox,
-        Err(error) => StartOutcome::Failed(error.0),
+        Err(error) => {
+            controller.log_error(START_FAILED, &session.session_id, &error.0);
+            StartOutcome::Failed(error.0)
+        }
     }
 }
 

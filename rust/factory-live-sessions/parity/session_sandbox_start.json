@@ -20,6 +20,7 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 200,
         "body": {
@@ -45,6 +46,7 @@
         "getSession:sess-1"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 409,
         "body": {
@@ -70,6 +72,7 @@
         "getSession:sess-1"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 409,
         "body": {
@@ -100,6 +103,13 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "provider down"
+        }
+      ],
       "response": {
         "status": 500,
         "body": {
@@ -130,6 +140,13 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "plain failure"
+        }
+      ],
       "response": {
         "status": 500,
         "body": {
@@ -155,6 +172,13 @@
         "getSession:sess-1"
       ],
       "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "store down"
+        }
+      ],
       "response": {
         "status": 500,
         "body": {
@@ -188,6 +212,7 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 200,
         "body": {
@@ -218,6 +243,7 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 200,
         "body": {
@@ -250,6 +276,7 @@
         "sandbox.start"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 200,
         "body": {
@@ -282,6 +309,7 @@
         "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}"
       ],
       "warnings": [],
+      "errors": [],
       "response": {
         "status": 409,
         "body": {
@@ -318,6 +346,7 @@
       "warnings": [
         "[Factory org seed] Unable to record the session organization.|state store down"
       ],
+      "errors": [],
       "response": {
         "status": 200,
         "body": {
@@ -351,6 +380,13 @@
         "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}"
       ],
       "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "state store down"
+        }
+      ],
       "response": {
         "status": 500,
         "body": {
@@ -378,6 +414,13 @@
         "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}"
       ],
       "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "thread store down"
+        }
+      ],
       "response": {
         "status": 500,
         "body": {

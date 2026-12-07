@@ -45,6 +45,7 @@ struct FakeController {
     live: FakeSetup,
     log: Log,
     warnings: Log,
+    errors: Log,
 }
 
 struct FakeLive {
@@ -57,6 +58,7 @@ struct Observed {
     status: u16,
     body: Value,
     warnings: Vec<String>,
+    errors: Vec<String>,
     calls: Vec<String>,
 }
 
@@ -103,6 +105,7 @@ fn controller_for(
     setup: &Value,
     log: Log,
     warnings: Log,
+    errors: Log,
 ) -> Result<FakeController, Box<dyn Error>> {
     let exists = setup
         .get("exists")
@@ -120,6 +123,7 @@ fn controller_for(
         live,
         log,
         warnings,
+        errors,
     })
 }
 
@@ -136,15 +140,23 @@ fn start_session(value: &Value) -> Result<StartSession, Box<dyn Error>> {
 fn run(scenario: &Value) -> Result<Observed, Box<dyn Error>> {
     let log: Log = Rc::new(RefCell::new(Vec::new()));
     let warnings: Log = Rc::new(RefCell::new(Vec::new()));
-    let controller = controller_for(&scenario["setup"], log.clone(), warnings.clone())?;
+    let errors: Log = Rc::new(RefCell::new(Vec::new()));
+    let controller = controller_for(
+        &scenario["setup"],
+        log.clone(),
+        warnings.clone(),
+        errors.clone(),
+    )?;
     let session = start_session(&scenario["session"])?;
     let (status, body) = start_sandbox(&controller, &session).response();
     let warnings = warnings.borrow().clone();
+    let errors = errors.borrow().clone();
     let calls = log.borrow().clone();
     Ok(Observed {
         status,
         body,
         warnings,
+        errors,
         calls,
     })
 }
@@ -157,6 +169,24 @@ fn expected_strings(value: &Value, key: &str) -> Result<Vec<String>, Box<dyn Err
     array
         .iter()
         .map(|item| Ok(item.as_str().ok_or("non-string entry")?.to_owned()))
+        .collect()
+}
+
+fn expected_errors(scenario: &Value) -> Result<Vec<String>, Box<dyn Error>> {
+    let array = scenario
+        .get("errors")
+        .and_then(Value::as_array)
+        .ok_or("missing array errors")?;
+    array
+        .iter()
+        .map(|item| -> Result<String, Box<dyn Error>> {
+            Ok(format!(
+                "{}|{}|{}",
+                text(item, "message")?,
+                text(item, "sessionId")?,
+                text(item, "error")?
+            ))
+        })
         .collect()
 }
 
@@ -181,6 +211,13 @@ fn mismatches(
         failures.push(format!(
             "{name}: warnings {warnings:?} != {:?}",
             observed.warnings
+        ));
+    }
+    let errors = expected_errors(scenario)?;
+    if errors != observed.errors {
+        failures.push(format!(
+            "{name}: errors {errors:?} != {:?}",
+            observed.errors
         ));
     }
     let calls = expected_strings(scenario, "calls")?;
@@ -254,6 +291,12 @@ impl StartController for FakeController {
             .borrow_mut()
             .push(format!("queryThreadById:{}", session.session_id));
         Ok(session.user_id.clone())
+    }
+
+    fn log_error(&self, message: &str, session_id: &str, error: &str) {
+        self.errors
+            .borrow_mut()
+            .push(format!("{message}|{session_id}|{error}"));
     }
 }
 
