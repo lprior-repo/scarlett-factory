@@ -158,7 +158,7 @@ struct DayFlags {
     last_weekday: bool,
 }
 
-fn handle_nicknames(input: &str) -> Result<String, String> {
+pub(super) fn handle_nicknames(input: &str) -> Result<String, String> {
     let trimmed = input.trim().to_ascii_lowercase();
     let replacement = match trimmed.as_str() {
         "@yearly" | "@annually" => "0 0 1 1 *",

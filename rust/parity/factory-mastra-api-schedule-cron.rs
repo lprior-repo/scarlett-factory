@@ -51,7 +51,10 @@ fn next_wall(pattern: &Pattern, start: NaiveDateTime) -> Option<NaiveDateTime> {
     let start_date = start.date();
     let start_seconds = start.time().num_seconds_from_midnight();
     let mut date = start_date;
-    while date.year() <= 9999 {
+    // Croner stops searching wildcard-year patterns once the wall year reaches 3000 (its
+    // `recurse` guard); explicit year fields are bounded by croner's 10000-year table.
+    let last_year = if pattern.years.is_none() { 2999 } else { 9999 };
+    while date.year() <= last_year {
         if year_matches(pattern, date)
             && has(pattern.months, date.month())
             && day_matches(pattern, date)
@@ -207,6 +210,22 @@ fn resolve_existing_local(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz
 #[cfg(test)]
 mod tests {
     use super::next_fire_at;
+
+    #[test]
+    fn expands_croner_nicknames_before_parsing() {
+        assert_eq!(
+            next_fire_at("@yearly", Some("UTC"), 1772971200000),
+            Ok(Some(1798761600000))
+        );
+    }
+
+    #[test]
+    fn wildcard_year_search_stops_at_croner_year_3000_bound() {
+        assert_eq!(
+            next_fire_at("0 0 0 1 1 *", Some("UTC"), 32472144000000),
+            Ok(None)
+        );
+    }
 
     #[test]
     fn matches_croner_next_run_for_common_expressions_and_timezones() {

@@ -137,6 +137,7 @@ INSERT INTO "mastra_schedules" (
   "owner_type", "owner_id", "run_at", "end_at"
 ) VALUES
   ('cron-next-last-day', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 12 L * * 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
+  ('cron-next-yearly-nickname', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '@yearly', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
   ('cron-next-nearest-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 30 9 15W * * 2030', 'America/New_York', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
   ('cron-next-last-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 0 LW * * 2030', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
   ('cron-next-nth-weekday', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '0 0 9 * * 5#2 2030', 'Europe/Paris', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),

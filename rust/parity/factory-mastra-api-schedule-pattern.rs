@@ -55,6 +55,13 @@ const DAY_NAMES: [(&str, &str); 8] = [
 
 impl Pattern {
     pub(super) fn parse(expression: &str) -> Result<Self, String> {
+        let expanded;
+        let expression = if expression.contains('@') {
+            expanded = super::schedule_cron_errors::handle_nicknames(expression)?;
+            expanded.as_str()
+        } else {
+            expression
+        };
         let mut fields: Vec<String> = expression.split_whitespace().map(str::to_owned).collect();
         match fields.len() {
             5 => {
