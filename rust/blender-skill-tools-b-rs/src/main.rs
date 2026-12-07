@@ -6,15 +6,19 @@
 mod blender;
 mod helpers;
 mod py;
+mod pyrepr;
 mod skills;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Result;
 use clap::{Parser, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use skills::export_asset::{self, Preset, Request};
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -27,6 +31,10 @@ struct Cli {
 enum Cmd {
     /// Export objects/collections with an engine preset, then verify the files.
     ExportAsset(ExportAssetArgs),
+    /// Budget report: tris/verts, materials, textures and VRAM against a platform budget.
+    MeshStats(MeshStatsArgs),
+    /// LOD chain `<name>_LOD1..N` via Decimate, optionally after a merge-by-distance cleanup.
+    MakeLods(MakeLodsArgs),
 }
 
 #[derive(clap::Args)]
@@ -60,6 +68,61 @@ struct ExportAssetArgs {
     set: Vec<String>,
 }
 
+#[derive(clap::Args)]
+struct MakeLodsArgs {
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Decimate ratios per LOD level (default: 0.5 0.25 0.125).
+    #[arg(long, num_args = 0..)]
+    ratios: Vec<f64>,
+    /// Decimate symmetry.
+    #[arg(long)]
+    symmetry: bool,
+    /// Merge by distance, dissolve degenerate, delete loose before decimating.
+    #[arg(long)]
+    cleanup: bool,
+    /// Rename the source to `<base>_LOD0`.
+    #[arg(long)]
+    rename: bool,
+    /// Link LODs into this collection.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Save the .blend to this path after the run.
+    #[arg(long)]
+    save: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct MeshStatsArgs {
+    /// Open .blend to inspect (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Platform budget.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(mesh_stats::BUDGET_NAMES))]
+    budget: Option<String>,
+}
+
+/// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
+fn print_result(result: Result<Value>) -> ExitCode {
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.cmd {
@@ -74,16 +137,24 @@ fn main() -> ExitCode {
                 draco: a.draco,
                 set: a.set,
             };
-            match export_asset::run(&req, a.blend.as_deref()) {
-                Ok(value) => {
-                    println!("{value}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
-                    ExitCode::from(1)
-                }
-            }
+            print_result(export_asset::run(&req, a.blend.as_deref()))
         }
+        Cmd::MakeLods(a) => {
+            let opts = LodOptions {
+                objects: a.objects,
+                ratios: a.ratios,
+                symmetry: a.symmetry,
+                cleanup: a.cleanup,
+                rename: a.rename,
+                collection: a.collection,
+                save: a.save,
+            };
+            print_result(make_lods::run(&opts, a.blend.as_deref()))
+        }
+        Cmd::MeshStats(a) => print_result(mesh_stats::run(
+            &a.objects,
+            a.budget.as_deref(),
+            a.blend.as_deref(),
+        )),
     }
 }

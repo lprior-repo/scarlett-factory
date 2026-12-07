@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::blender;
+use crate::pyrepr::list_repr;
 use crate::py::{self, Arg, Block, Expr, boolean, call, kw, name, none, pos, s, ternary, tuple};
 
 const MESH_LIKE: &[&str] = &["MESH", "ARMATURE", "EMPTY"];
@@ -389,12 +390,6 @@ fn tuple_repr(values: &[f64]) -> String {
         .map(|v| format!("{:?}", (v * 1000.0).round() / 1000.0))
         .collect();
     format!("({})", parts.join(", "))
-}
-
-/// Python list-of-str repr.
-fn list_repr(items: &[String]) -> String {
-    let parts: Vec<String> = items.iter().map(|i| format!("'{i}'")).collect();
-    format!("[{}]", parts.join(", "))
 }
 
 /// Warnings, in the order the Python script emits them. May set `export_anim_single_armature`.
