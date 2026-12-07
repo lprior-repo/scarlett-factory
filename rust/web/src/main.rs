@@ -84,6 +84,34 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
+    #[route("/factories/:project_id/activity")]
+    Activity { project_id: String },
+    #[route("/factories/:project_id/metrics")]
+    Metrics { project_id: String },
+    #[route("/factories/:project_id/audit")]
+    Audit { project_id: String },
+    #[route("/factories/:project_id/work/rules?:into")]
+    WorkRules {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/moves?:into")]
+    WorkMoves {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/rules?:into")]
+    BoardRules {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/moves?:into")]
+    BoardMoves {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
     #[route("/factories/:project_id/overview")]
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
@@ -330,6 +358,62 @@ fn Knowledge(project_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+/// The shipped client lands these pages on the factory home.
+#[component]
+fn Activity(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+#[component]
+fn Metrics(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+#[component]
+fn Audit(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+/// Legacy `rules` and `moves` pages open the board's configuration, at `?into=` when given.
+fn config_route(project_id: String, board_id: &str, into: Option<String>) -> Route {
+    match (board_id == "work", into) {
+        (true, None) => Route::WorkConfig { project_id },
+        (true, Some(phase_key)) => Route::WorkConfigPhase {
+            project_id,
+            phase_key,
+        },
+        (false, None) => Route::BoardConfig {
+            project_id,
+            board_id: board_id.into(),
+        },
+        (false, Some(phase_key)) => Route::BoardConfigPhase {
+            project_id,
+            board_id: board_id.into(),
+            phase_key,
+        },
+    }
+}
+
+#[component]
+fn WorkRules(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+fn WorkMoves(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+fn BoardRules(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
+#[component]
+fn BoardMoves(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
 #[component]
 fn WorkConfig(project_id: String) -> Element {
     rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: None } }
@@ -534,6 +618,27 @@ mod tests {
             route("/threads/abc"),
             Route::ChannelThread { thread_id } if thread_id == "abc"
         ));
+        for page in ["activity", "metrics", "audit"] {
+            assert!(
+                !matches!(
+                    route(&format!("/factories/f1/{page}")),
+                    Route::NotFound { .. }
+                ),
+                "{page}"
+            );
+        }
+        assert!(matches!(
+            route("/factories/f1/boards/ops/moves?into=build"),
+            Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
+        ));
+        assert_eq!(
+            super::config_route("f1".into(), "work", Some("build".into())),
+            route("/factories/f1/work/config/build")
+        );
+        assert_eq!(
+            super::config_route("f1".into(), "ops", None),
+            route("/factories/f1/boards/ops/config")
+        );
         assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
     }
 }

@@ -93,7 +93,10 @@ enum Target {
         session_id: String,
         thread_id: Option<String>,
     },
-    WorkItem { work_item_id: String, board: String },
+    WorkItem {
+        work_item_id: String,
+        board: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
