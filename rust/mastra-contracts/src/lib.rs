@@ -17,6 +17,7 @@ pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_errors;
 pub mod factory_dispatch_maintenance;
 pub mod factory_dispatch_policy;
+pub mod factory_dispatch_settle;
 pub mod factory_dispatch_wake;
 pub mod factory_phase_outcomes;
 pub mod gateway_catalog;

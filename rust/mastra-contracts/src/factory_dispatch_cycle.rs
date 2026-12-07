@@ -128,6 +128,18 @@ impl Cycle {
     }
 }
 
+impl SlotsInUse {
+    /// Gives back the slot a settled decision held. Never goes below zero.
+    pub fn release(&mut self, slot: Slot) {
+        let count = match slot {
+            Slot::Run => &mut self.run,
+            Slot::Interactive => &mut self.interactive,
+            Slot::Bookkeeping => &mut self.bookkeeping,
+        };
+        *count = count.saturating_sub(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
