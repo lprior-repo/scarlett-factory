@@ -272,14 +272,21 @@ pub(super) async fn get(
         Err(_) => return Ok(Read::Delegate),
     }
     let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
-    tx.commit().await?;
+    let Some(cards) = project_cards(&mut tx, LOCAL, project_id).await? else {
+        return Ok(Read::Delegate);
+    };
+    let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
     if sessions.len() > MAX_SESSIONS as usize || sessions.iter().any(|session| !session.supported())
     {
         return Ok(Read::Delegate);
     }
+    let Some(entries) = session_entries(&sessions, &cards, &awaiting) else {
+        return Ok(Read::Delegate);
+    };
+    tx.commit().await?;
     let now = Utc::now().timestamp_millis();
     Ok(Read::Native(serde_json::to_string(&project_view(
-        &sessions, &view, now,
+        &entries, &view, now,
     ))?))
 }
 
@@ -445,6 +452,9 @@ impl Session {
             status: IDLE,
             pinned,
             updated_at: iso(self.updated_at),
+            card: None,
+            item_id: None,
+            thread_id: None,
         }
     }
 }
@@ -490,6 +500,24 @@ struct Row<'a> {
     status: &'static str,
     pinned: bool,
     updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card: Option<CardWire<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CardWire<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_item_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external_source: Option<&'a Value>,
 }
 
 #[derive(Serialize)]
@@ -537,7 +565,8 @@ impl GroupKey<'_> {
 }
 
 impl Query<'_> {
-    fn matches(&self, session: &Session, cutoff: Option<i64>) -> bool {
+    fn matches(&self, entry: &Entry<'_>, cutoff: Option<i64>) -> bool {
+        let session = entry.session;
         let owner = match self.owner {
             OwnerFilter::All => true,
             OwnerFilter::Mine => session.user_id == LOCAL,
@@ -545,7 +574,7 @@ impl Query<'_> {
         };
         owner
             && self.source.is_none_or(|source| session.source() == source)
-            && self.status.is_none_or(|status| status == IDLE)
+            && self.status.is_none_or(|status| status == entry.status)
             && cutoff.is_none_or(|min| session.updated_at.timestamp_millis() >= min)
     }
 
@@ -566,33 +595,152 @@ impl Query<'_> {
     }
 }
 
-fn project_view<'a>(sessions: &'a [Session], query: &Query<'_>, now: i64) -> Snapshot<'a> {
+#[derive(Clone, Copy)]
+struct CardLink<'a> {
+    value: &'a Value,
+    id: &'a str,
+    thread_id: &'a str,
+}
+
+// One visible session with its status and, when a card holds it, the card it renders under.
+struct Entry<'a> {
+    session: &'a Session,
+    status: &'static str,
+    card: Option<CardLink<'a>>,
+}
+
+impl<'a> Entry<'a> {
+    fn wire(&self, pinned: bool) -> Row<'a> {
+        let session: &'a Session = self.session;
+        let mut row = session.wire(pinned);
+        row.status = self.status;
+        if let Some(link) = self.card {
+            let card = link.value;
+            if let Some(updated) = card.get("updatedAt").and_then(Value::as_str) {
+                row.updated_at = updated.to_owned();
+            }
+            row.card = Some(CardWire {
+                id: link.id,
+                title: card.pointer("/workItem/title").and_then(Value::as_str),
+                work_item_url: card.pointer("/workItem/url").and_then(Value::as_str),
+                external_source: card.get("externalSource"),
+            });
+            row.item_id = Some(link.id);
+            row.thread_id = Some(link.thread_id);
+        }
+        row
+    }
+}
+
+// Work's terminal stages: `done` and `canceled` in factory-boards.rs `WORK_CODE_PHASES`.
+const WORK_TERMINAL: [&str; 2] = ["done", "canceled"];
+
+fn settled(card: &Value) -> bool {
+    card.get("stages")
+        .and_then(Value::as_array)
+        .is_some_and(|stages| {
+            stages
+                .iter()
+                .any(|stage| stage.as_str().is_some_and(|key| WORK_TERMINAL.contains(&key)))
+        })
+}
+
+// Pull requests and their related-card fallback are not ported yet, so any card carrying one delegates.
+fn has_change_request(card: &Value) -> bool {
+    card.get("source")
+        .and_then(Value::as_str)
+        .is_some_and(|source| matches!(source, "github-pr" | "gitlab-pr"))
+        || card
+            .pointer("/workItem/sources")
+            .and_then(Value::as_array)
+            .is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    source.get("sourceType").and_then(Value::as_str) == Some("pull-request")
+                })
+            })
+}
+
+/// Oracle `indexSession` for a quiescent controller: a card-backed session takes its card's
+/// status (waiting for a person, else done once the card has a terminal stage) and time.
+/// Multi-session cards need the opened thread and delegate.
+fn session_entries<'a>(
+    sessions: &'a [Session],
+    cards: &'a [Value],
+    awaiting: &HashSet<String>,
+) -> Option<Vec<Entry<'a>>> {
+    for card in cards {
+        if has_change_request(card) || card.get("sessions")?.as_object()?.len() > 1 {
+            return None;
+        }
+    }
+    let placements = card_session_index(cards)?;
+    let by_id: HashMap<&str, &Value> = cards
+        .iter()
+        .map(|card| Some((card.get("id")?.as_str()?, card)))
+        .collect::<Option<_>>()?;
+    let mut entries = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let placed = (session.source() == "board:work")
+            .then(|| placements.get(session.session_id.as_str()).copied())
+            .flatten();
+        let Some((id, thread_id)) = placed else {
+            entries.push(Entry {
+                session,
+                status: IDLE,
+                card: None,
+            });
+            continue;
+        };
+        let value = *by_id.get(id)?;
+        let status = if awaiting.contains(id) {
+            "waiting"
+        } else if settled(value) {
+            "done"
+        } else {
+            IDLE
+        };
+        entries.push(Entry {
+            session,
+            status,
+            card: Some(CardLink {
+                value,
+                id,
+                thread_id,
+            }),
+        });
+    }
+    Some(entries)
+}
+
+fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Snapshot<'a> {
     use std::cmp::Reverse;
 
     let mut any_factory = false;
     let mut owners = BTreeSet::new();
     let cutoff = query.updated_hours.map(|hours| now - hours * HOUR_MS);
     let mut matching = Vec::new();
-    for session in sessions {
+    for entry in entries {
+        let session = entry.session;
         any_factory |= session.source() == "board:work";
         owners.insert((session.user_id.as_str(), session.factory_owner()));
-        if query.matches(session, cutoff) {
-            matching.push((session, query.pinned.contains(session.session_id.as_str())));
+        if query.matches(entry, cutoff) {
+            matching.push((entry, query.pinned.contains(session.session_id.as_str())));
         }
     }
     let matching_count = matching.len();
-    matching.sort_unstable_by_key(|&(session, pinned)| {
+    matching.sort_unstable_by_key(|&(entry, pinned)| {
         (
             Reverse(pinned),
-            Reverse(query.sort_time(session)),
-            Reverse(&session.session_id),
+            Reverse(query.sort_time(entry.session)),
+            Reverse(&entry.session.session_id),
         )
     });
 
     // Remember the first matching row of each group, not a key sort.
     let mut by_key = HashMap::new();
     let mut groups = Vec::<Group<'a>>::new();
-    for (session, pinned) in matching {
+    for (entry, pinned) in matching {
+        let session = entry.session;
         let (index, limit) = *by_key
             .entry(query.group_key(session))
             .or_insert_with_key(|key| {
@@ -613,13 +761,13 @@ fn project_view<'a>(sessions: &'a [Session], query: &Query<'_>, now: i64) -> Sna
             group.open_index = Some(group.total);
         }
         if open || group.total < limit {
-            group.rows.push(session.wire(pinned));
+            group.rows.push(entry.wire(pinned));
         }
         group.total += 1;
     }
 
     Snapshot {
-        total: sessions.len(),
+        total: entries.len(),
         matching: matching_count,
         groups,
         boards: if any_factory { &[WORK] } else { &[] },
