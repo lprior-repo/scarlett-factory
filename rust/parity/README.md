@@ -77,7 +77,7 @@ bash rust/parity/run-worker-service.sh /path/to/node \
   rust/parity-harness-rs/target/debug/worker-service-parity
 ```
 
-This checks immediate execution and idle SIGTERM with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
+The removed TypeScript workers are staged from git history (`049d691^`; set `PARITY_ORACLE_REV` to use another commit). This checks immediate execution and idle SIGTERM with both the original TypeScript and the Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
 
 Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. This does not exercise real systemd units, the full two- or five-minute cadence, or live providers.
 

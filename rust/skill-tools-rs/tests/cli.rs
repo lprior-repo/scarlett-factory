@@ -387,3 +387,176 @@ fn rust_clean_refuses_age_cutoffs_below_one_day_and_missing_roots() {
     ]);
     assert_eq!(missing.status.code(), Some(2));
 }
+
+struct Holder(std::process::Child);
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn age(path: &Path, days: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+    fs::File::open(path)
+        .and_then(|file| file.set_modified(when))
+        .unwrap_or_else(|error| panic!("age {path:?}: {error}"));
+}
+
+fn stale_dir(cache: &Path, name: &str) -> std::path::PathBuf {
+    let dir = cache.join(name);
+    write(&dir.join("data"), "payload");
+    age(&dir.join("data"), 10);
+    age(&dir, 10);
+    dir
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ready() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+#[test]
+fn rust_clean_removes_only_stale_unprotected_unused_cache_entries() {
+    let dir = TempDir::new().unwrap_or_else(|error| panic!("{error}"));
+    let home = dir.path().join("home");
+    let cache = home.join(".cache");
+    let root = dir.path().join("proj");
+    fs::create_dir_all(&root).unwrap_or_else(|error| panic!("{error}"));
+    let reaper = home.join(".local/bin/target-reaper");
+    write(&reaper, "#!/bin/sh\nexit 0\n");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&reaper, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    let stale = stale_dir(&cache, "stale-old");
+    let protected_name = stale_dir(&cache, "Models");
+    let protected_prefix = stale_dir(&cache, "athletic-worktrees");
+    let fresh = cache.join("fresh-new");
+    write(&fresh.join("data"), "payload");
+    let nested_fresh = stale_dir(&cache, "nested-fresh");
+    write(&nested_fresh.join("recent"), "touched today");
+    let cwd_held = stale_dir(&cache, "held-by-cwd");
+    let fd_held = stale_dir(&cache, "held-by-fd");
+    let outside = stale_dir(dir.path(), "outside-target");
+    std::os::unix::fs::symlink(&outside, cache.join("linked"))
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    let cwd_child = Holder(
+        Command::new("sleep")
+            .arg("60")
+            .current_dir(&cwd_held)
+            .spawn()
+            .unwrap_or_else(|error| panic!("{error}")),
+    );
+    let fd_child = Holder(
+        Command::new("sh")
+            .args(["-c", "exec 3<\"$1\"; exec sleep 60", "sh"])
+            .arg(fd_held.join("data"))
+            .spawn()
+            .unwrap_or_else(|error| panic!("{error}")),
+    );
+    wait_until("the cwd holder", || {
+        fs::read_link(format!("/proc/{}/cwd", cwd_child.0.id()))
+            .is_ok_and(|cwd| cwd.ends_with("held-by-cwd"))
+    });
+    wait_until("the fd holder", || {
+        fs::read_link(format!("/proc/{}/fd/3", fd_child.0.id()))
+            .is_ok_and(|file| file.ends_with("held-by-fd/data"))
+    });
+
+    let clean = |extra: &[&str]| {
+        let mut args = vec![
+            "rust-clean",
+            "--skip-protected-report",
+            "--root",
+            text(&root),
+            "--reaper",
+            text(&reaper),
+        ];
+        args.extend_from_slice(extra);
+        Command::new(env!("CARGO_BIN_EXE_skill-tools"))
+            .args(args)
+            .env("HOME", &home)
+            .output()
+            .unwrap_or_else(|error| panic!("spawn: {error}"))
+    };
+
+    let dry = clean(&["--dry-run"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert!(stale.exists(), "a dry run removes nothing");
+
+    let live = clean(&[]);
+    assert_eq!(
+        live.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&live.stderr)
+    );
+    let report = stdout(&live);
+    assert!(
+        report.contains("[REMOVED]") && report.contains("stale-old"),
+        "{report}"
+    );
+    assert!(
+        !stale.exists(),
+        "a stale, unprotected, unused entry is removed"
+    );
+    for survivor in [
+        &protected_name,
+        &protected_prefix,
+        &fresh,
+        &nested_fresh,
+        &cwd_held,
+        &fd_held,
+        &outside,
+    ] {
+        assert!(survivor.exists(), "{survivor:?} must survive: {report}");
+    }
+    assert!(
+        cache.join("linked").exists() && outside.join("data").exists(),
+        "symlinked targets are never followed"
+    );
+    assert!(
+        report.contains("in use by a process")
+            && report.contains("held-by-cwd")
+            && report.contains("held-by-fd"),
+        "{report}"
+    );
+
+    drop(cwd_child);
+    drop(fd_child);
+    let released = clean(&[]);
+    assert_eq!(
+        released.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&released.stderr)
+    );
+    assert!(
+        !cwd_held.exists() && !fd_held.exists(),
+        "entries are removed once no process holds them"
+    );
+    for survivor in [
+        &protected_name,
+        &protected_prefix,
+        &fresh,
+        &nested_fresh,
+        &outside,
+    ] {
+        assert!(survivor.exists(), "{survivor:?} must still survive");
+    }
+}
