@@ -31,6 +31,30 @@ base=http://127.0.0.1:4127
 projects=$base/web/factory/projects
 project_prefix=a1000000-0000-4000-8000-00000000000
 
+# Projects 11 and 12 start with no board rows and no definition marker, so the first read seeds
+# Work. Every run restores them: the recording and each replay would otherwise see a seeded Work.
+reset_unseeded_projects() {
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DELETE FROM factory_board_phases WHERE org_id = 'local'
+  AND factory_project_id IN ('a1000000-0000-4000-8000-000000000011', 'a1000000-0000-4000-8000-000000000012');
+DELETE FROM factory_boards WHERE org_id = 'local'
+  AND factory_project_id IN ('a1000000-0000-4000-8000-000000000011', 'a1000000-0000-4000-8000-000000000012');
+DELETE FROM factory_board_definition_versions WHERE org_id = 'local'
+  AND factory_project_id IN ('a1000000-0000-4000-8000-000000000011', 'a1000000-0000-4000-8000-000000000012');
+DELETE FROM factory_projects WHERE id IN ('a1000000-0000-4000-8000-000000000011', 'a1000000-0000-4000-8000-000000000012');
+INSERT INTO factory_projects
+SELECT (jsonb_populate_record(NULL::factory_projects,
+    to_jsonb(p) || jsonb_build_object('id', ids.id, 'name', ids.name))).*
+FROM factory_projects p
+CROSS JOIN (VALUES ('a1000000-0000-4000-8000-000000000011', 'Unseeded Work'),
+                   ('a1000000-0000-4000-8000-000000000012', 'Unseeded list')) AS ids(id, name)
+WHERE p.id = 'a1000000-0000-4000-8000-000000000004';
+COMMIT;
+SQL
+}
+reset_unseeded_projects
+
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
@@ -85,11 +109,13 @@ SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
     --inputs "$source_dir/board-reads-inputs.jsonl" --ready 'GET /health' \
     --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+reset_unseeded_projects
 "$recorder" app replay "$recording"
 report=$recording/replay.json
+reset_unseeded_projects
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {
     cat -- "$report"
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 16 and .total == 16 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.passed == 18 and .total == 18 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"

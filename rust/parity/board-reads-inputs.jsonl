@@ -14,3 +14,5 @@
 {"name":"board-detail-custom-uppercase-project-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000003/boards/parity-custom"}
 {"name":"board-detail-custom-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/boards/parity-custom"}
 {"name":"board-detail-retired-review","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards/review"}
+{"name":"board-detail-work-unseeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000011/boards/work"}
+{"name":"boards-list-unseeded-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/boards"}
