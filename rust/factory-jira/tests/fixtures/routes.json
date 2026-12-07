@@ -1,0 +1,4868 @@
+{
+  "cases": [
+    {
+      "name": "direct_status_missing_config_no_jira",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": null,
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": false,
+          "configured": false,
+          "mode": "direct",
+          "site": null,
+          "reason": "missing_config",
+          "diagnostics": {
+            "jiraConfigured": false,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_auth_disabled",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": false,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": false,
+          "configured": true,
+          "mode": "direct",
+          "site": null,
+          "reason": "missing_config",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": false,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_missing_intake",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": null,
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": false,
+          "configured": true,
+          "mode": "direct",
+          "site": null,
+          "reason": "missing_config",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_unauthorized",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "reason": "auth_required"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_org_required",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": null,
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "direct",
+          "organizationRequired": true,
+          "site": "acme.atlassian.net",
+          "reason": "organization_required",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_ready",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "direct",
+          "site": "acme.atlassian.net",
+          "reason": "ready",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_base_url_port",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "http://127.0.0.1:8080/x",
+          "sources": []
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "direct",
+          "site": "127.0.0.1:8080",
+          "reason": "ready",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_bad_base_url_throws",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "not a url",
+          "sources": []
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "thrown": true,
+        "message": "Invalid URL"
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_status_ensure_user_throws",
+      "mode": "direct",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": true,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser"
+      ],
+      "result": {
+        "thrown": true,
+        "message": "session store down"
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_projects_unauthorized",
+      "mode": "direct",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_projects_org_required",
+      "mode": "direct",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": null,
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 403,
+        "body": {
+          "error": "organization_required",
+          "message": "Jira intake requires an organization. Personal accounts cannot use Jira intake."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_projects_ok",
+      "mode": "direct",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [
+            {
+              "id": "jira-connection:c1:10001",
+              "name": "Engineering",
+              "metadata": {
+                "key": "ENG"
+              }
+            },
+            {
+              "id": "jira-connection:c1:10002",
+              "name": "Ops",
+              "metadata": {
+                "key": 7
+              }
+            },
+            {
+              "id": "jira-connection:c1:10003",
+              "name": "Bare"
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "projects": [
+            {
+              "id": "jira-connection:c1:10001",
+              "name": "Engineering",
+              "key": "ENG"
+            },
+            {
+              "id": "jira-connection:c1:10002",
+              "name": "Ops",
+              "key": null
+            },
+            {
+              "id": "jira-connection:c1:10003",
+              "name": "Bare",
+              "key": null
+            }
+          ]
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_projects_auth_failed",
+      "mode": "direct",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sourcesError": {
+            "kind": "auth",
+            "message": "Jira API request failed (401)"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 409,
+        "body": {
+          "error": "jira_auth_failed",
+          "message": "Jira rejected the configured credentials. Check JIRA_EMAIL and JIRA_API_TOKEN."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_projects_generic_failure",
+      "mode": "direct",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sourcesError": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_issue_invalid_identifier",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "x"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_issue_identifier"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_invalid_project",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "nope",
+          "issueRef": "x"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_factory_project_id"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_missing_ref",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_issue_ref"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_empty_ref",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": ""
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_issue_ref"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_ref_too_long_utf16",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_issue_ref"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_ref_at_limit_utf16",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_unauthorized",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_intake_disabled",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": false,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "jira_intake_disabled",
+          "message": "Jira intake is turned off in Settings."
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_ensure_ready_throws",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": true,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady"
+      ],
+      "result": {
+        "thrown": true,
+        "message": "intake storage offline"
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_no_scope",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": []
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_ok_takes",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_ok_source_ids_absent",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_ok_case_insensitive",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issue": {
+            "id": "10100",
+            "identifier": "eng-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "eng-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_excluded_by_sibling_label",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": [
+                "feature"
+              ],
+              "createdAt": "1970-01-01T00:00:05.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_ok_work_item_uses_issue_id",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": {
+          "match": "10100"
+        },
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue",
+        "workItems.getByProjectSource:10100"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_work_item_wrong_id_404",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": {
+          "match": "ref-1"
+        },
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue",
+        "workItems.getByProjectSource:10100"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "direct_issue_identifier_mismatch",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-2",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "direct_issue_null_issue",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issue": null
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_issue_missing_source_id",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {}
+    },
+    {
+      "name": "direct_issue_source_not_in_scope",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:99999",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:99999": false
+      }
+    },
+    {
+      "name": "direct_issue_auth_failed",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issueError": {
+            "kind": "auth",
+            "message": "Jira API request failed (401)"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 409,
+        "body": {
+          "error": "jira_auth_failed",
+          "message": "Jira rejected the configured credentials. Check JIRA_EMAIL and JIRA_API_TOKEN."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_issue_generic_failure",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "issueError": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "direct_issue_work_item_error",
+      "mode": "direct",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": {
+          "match": null,
+          "error": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.getIssue",
+        "workItems.getByProjectSource:10100"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "platform_status_missing_intake",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": null,
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": false,
+          "configured": true,
+          "mode": "platform",
+          "site": null,
+          "reason": "missing_config",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_no_jira",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": null,
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": false,
+          "configured": false,
+          "mode": "platform",
+          "site": null,
+          "reason": "missing_config",
+          "diagnostics": {
+            "jiraConfigured": false,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_unauthorized",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "reason": "auth_required"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_org_required",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": null,
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": false,
+          "mode": "platform",
+          "organizationRequired": true,
+          "site": null,
+          "sites": [],
+          "connections": [],
+          "reason": "organization_required",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_multiple_sites",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": "a.example",
+              "id": "conn-a.example"
+            },
+            {
+              "status": "revoked",
+              "accountLabel": "gone"
+            },
+            {
+              "status": "active",
+              "accountLabel": "b.example",
+              "id": "conn-b.example"
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "platform",
+          "site": null,
+          "sites": [
+            "a.example",
+            "b.example"
+          ],
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": "a.example",
+              "id": "conn-a.example"
+            },
+            {
+              "status": "revoked",
+              "accountLabel": "gone"
+            },
+            {
+              "status": "active",
+              "accountLabel": "b.example",
+              "id": "conn-b.example"
+            }
+          ],
+          "reason": "ready",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_single_site",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": "a.example",
+              "id": "conn-a.example"
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "platform",
+          "site": "a.example",
+          "sites": [
+            "a.example"
+          ],
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": "a.example",
+              "id": "conn-a.example"
+            }
+          ],
+          "reason": "ready",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_not_connected",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connections": [
+            {
+              "status": "revoked",
+              "accountLabel": "x"
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": false,
+          "mode": "platform",
+          "site": null,
+          "sites": [],
+          "connections": [
+            {
+              "status": "revoked",
+              "accountLabel": "x"
+            }
+          ],
+          "reason": "not_connected",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_active_without_label",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": ""
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": true,
+          "mode": "platform",
+          "site": null,
+          "sites": [],
+          "connections": [
+            {
+              "status": "active",
+              "accountLabel": ""
+            }
+          ],
+          "reason": "ready",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": true
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_app_db_unset",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": false,
+        "jira": {
+          "baseUrl": "x",
+          "connections": []
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "enabled": true,
+          "configured": false,
+          "mode": "platform",
+          "site": null,
+          "sites": [],
+          "connections": [],
+          "reason": "not_connected",
+          "diagnostics": {
+            "jiraConfigured": true,
+            "factoryAuthEnabled": true,
+            "appDbConfigured": false
+          }
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_auth_failed",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connectionsError": {
+            "kind": "auth",
+            "message": "Jira API request failed (401)"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 409,
+        "body": {
+          "error": "jira_auth_failed",
+          "message": "Jira rejected the connected account. Reconnect it in Mastra Platform."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_status_generic_failure",
+      "mode": "platform",
+      "route": "status",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "connectionsError": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listConnections"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_projects_unauthorized",
+      "mode": "platform",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_projects_ok",
+      "mode": "platform",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "sources": [
+            {
+              "id": "jira-connection:c1:10001",
+              "name": "Engineering",
+              "metadata": {
+                "key": "ENG",
+                "connectionId": "c1",
+                "site": "acme.atlassian.net"
+              }
+            },
+            {
+              "id": "jira-connection:c1:10002",
+              "name": "Bare",
+              "metadata": {
+                "key": 3
+              }
+            }
+          ]
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "projects": [
+            {
+              "id": "jira-connection:c1:10001",
+              "name": "Engineering",
+              "key": "ENG",
+              "connectionId": "c1",
+              "site": "acme.atlassian.net"
+            },
+            {
+              "id": "jira-connection:c1:10002",
+              "name": "Bare",
+              "key": null,
+              "connectionId": null,
+              "site": null
+            }
+          ]
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_projects_auth_failed",
+      "mode": "platform",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "sourcesError": {
+            "kind": "auth",
+            "message": "Jira API request failed (401)"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 409,
+        "body": {
+          "error": "jira_auth_failed",
+          "message": "Jira rejected the connected account. Reconnect it in Mastra Platform."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_projects_generic_failure",
+      "mode": "platform",
+      "route": "projects",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "sourcesError": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "jira.listSources"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_issue_invalid_identifier",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "eng"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "x"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 400,
+        "body": {
+          "error": "invalid_issue_identifier"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_unauthorized",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": null
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant"
+      ],
+      "result": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_intake_disabled",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": false,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "jira_intake_disabled",
+          "message": "Jira intake is turned off in Settings."
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_no_dispatch",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": null,
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_dispatch_without_source",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": null,
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_source_not_in_scope",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": []
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "platform_issue_dispatch_fn_absent",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatchFnAbsent": true,
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_dispatch_throws",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatchThrows": true,
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch"
+      ],
+      "result": {
+        "thrown": true,
+        "message": "dispatch store offline"
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_ok_takes",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_ok_work_item_uses_issue_ref",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": {
+          "match": "ref-1"
+        },
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue",
+        "workItems.getByProjectSource:ref-1"
+      ],
+      "result": {
+        "status": 200,
+        "body": {
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "description": "Repro"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "platform_issue_work_item_issue_id_404",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            },
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "1a2b3c4d-0000-4000-8000-000000000002",
+              "labels": [
+                "bug"
+              ],
+              "createdAt": "1970-01-01T00:00:00.000Z"
+            }
+          ]
+        },
+        "workItems": {
+          "match": "10100"
+        },
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue",
+        "workItems.getByProjectSource:ref-1"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": false
+      }
+    },
+    {
+      "name": "platform_issue_null_issue",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": null
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_issue_identifier_mismatch",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-9",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 404,
+        "body": {
+          "error": "issue_not_found"
+        }
+      },
+      "takesTruth": {
+        "jira-connection:c1:10001": true
+      }
+    },
+    {
+      "name": "platform_issue_auth_failed",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issueError": {
+            "kind": "auth",
+            "message": "Jira API request failed (401)"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 409,
+        "body": {
+          "error": "jira_auth_failed",
+          "message": "Jira rejected the connected account. Reconnect it in Mastra Platform."
+        }
+      },
+      "takesTruth": null
+    },
+    {
+      "name": "platform_issue_generic_failure",
+      "mode": "platform",
+      "route": "issue",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "x",
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issueError": {
+            "kind": "other",
+            "message": "socket hang up"
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {
+          "identifier": "ENG-1"
+        },
+        "query": {
+          "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+          "issueRef": "ref-1"
+        }
+      },
+      "calls": [
+        "auth.ensureUser",
+        "auth.tenant",
+        "intake.ensureReady",
+        "intake.getConfig",
+        "intake.listBindings",
+        "jira.resolveIntakeDispatch",
+        "jira.getIssue"
+      ],
+      "result": {
+        "status": 502,
+        "body": {
+          "error": "jira_fetch_failed",
+          "message": "socket hang up"
+        }
+      },
+      "takesTruth": null
+    }
+  ],
+  "tables": [
+    {
+      "name": "direct_enabled",
+      "mode": "direct",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status",
+        "GET /web/jira/projects",
+        "GET /web/jira/issues/:identifier"
+      ]
+    },
+    {
+      "name": "direct_missing_intake",
+      "mode": "direct",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": null,
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status"
+      ]
+    },
+    {
+      "name": "direct_missing_jira",
+      "mode": "direct",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": null,
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status"
+      ]
+    },
+    {
+      "name": "direct_auth_disabled",
+      "mode": "direct",
+      "spec": {
+        "auth": {
+          "enabled": false,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "sources": [],
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status"
+      ]
+    },
+    {
+      "name": "platform_enabled",
+      "mode": "platform",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": {
+          "ensureReadyThrows": false,
+          "enabled": true,
+          "sourceIds": [
+            "jira-connection:c1:10001"
+          ],
+          "bindings": [
+            {
+              "sourceId": "jira-connection:c1:10001",
+              "factoryProjectId": "9b1f0c2e-1d3a-4c5b-8e7f-0a1b2c3d4e5f",
+              "labels": null,
+              "createdAt": "1970-01-01T00:00:01.000Z"
+            }
+          ]
+        },
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status",
+        "GET /web/jira/projects",
+        "GET /web/jira/issues/:identifier"
+      ]
+    },
+    {
+      "name": "platform_missing_intake",
+      "mode": "platform",
+      "spec": {
+        "auth": {
+          "enabled": true,
+          "ensureUserThrows": false,
+          "tenant": {
+            "orgId": "org-1",
+            "userId": "user-1"
+          }
+        },
+        "appDbConfigured": true,
+        "jira": {
+          "baseUrl": "https://acme.atlassian.net",
+          "connections": [],
+          "sources": [],
+          "dispatch": {
+            "connection": {
+              "id": "c1"
+            },
+            "sourceId": "jira-connection:c1:10001",
+            "issueId": "10100"
+          },
+          "issue": {
+            "id": "10100",
+            "identifier": "ENG-1",
+            "title": "Fix login",
+            "url": "https://acme.atlassian.net/browse/ENG-1",
+            "description": "Repro",
+            "sourceId": "jira-connection:c1:10001",
+            "labels": [
+              "bug"
+            ]
+          }
+        },
+        "intake": null,
+        "workItems": null,
+        "params": {},
+        "query": {}
+      },
+      "paths": [
+        "GET /web/jira/status"
+      ]
+    }
+  ]
+}
