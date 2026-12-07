@@ -352,7 +352,7 @@ Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect}.js
 Deviations from the JS (recorded, not hidden):
 - Connect: a non-string truthy body field is rejected with 400; the JS accepted it and coerced it.
 - Connect: the JWT payload decode is a lenient base64url parse; it accepts the inputs the fixtures cover, but it is not a byte-for-byte copy of the JS `Buffer` path.
-- Connect: the token-response `ok` check uses truthiness, as the JS does, on a parsed `bool`.
+- Connect: the token-response `ok` is read only when it is a JSON bool; any other value counts as false, while the JS tests truthiness (for example `1` passes in the JS).
 - Connect: the projects listing is reduced to ids only, because the route reads only ids.
 
 Open dependencies (narrow traits defined in the crate; implementations are other slices' work):
