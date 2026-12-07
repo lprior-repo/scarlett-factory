@@ -327,9 +327,7 @@ fn scenario_runs(scenario: &Value) -> Result<&Vec<Value>, String> {
         .ok_or_else(|| "fixture runs is not an array".to_owned())
 }
 
-async fn replay(scenario: &Value) -> Result<(), String> {
-    let name = str_at(scenario, "name")?;
-    let input = scenario.get("input").ok_or("fixture has no input")?;
+fn build_harness(name: &str, input: &Value) -> Result<(Arc<Harness>, bool), String> {
     let kept = match str_at(input, "mode")? {
         "kept" => true,
         "storage" => false,
@@ -341,6 +339,35 @@ async fn replay(scenario: &Value) -> Result<(), String> {
         now_ms: AtomicI64::new(0),
         log: Mutex::new(Vec::new()),
     });
+    Ok((harness, kept))
+}
+
+fn check_run(
+    name: &str,
+    index: usize,
+    summary_and_error: (Value, Value),
+    calls: Vec<Value>,
+    run: &Value,
+) -> Result<(), String> {
+    let (summary, error) = summary_and_error;
+    let actual = json!({"summary": summary, "error": error, "calls": calls});
+    let expected = json!({
+        "summary": run.get("summary").cloned().unwrap_or(Value::Null),
+        "error": run.get("error").cloned().unwrap_or(Value::Null),
+        "calls": run.get("calls").cloned().unwrap_or(Value::Null),
+    });
+    if actual != expected {
+        return Err(format!(
+            "{name}: run {index} diverged\n expected: {expected}\n actual:   {actual}"
+        ));
+    }
+    Ok(())
+}
+
+async fn replay(scenario: &Value) -> Result<(), String> {
+    let name = str_at(scenario, "name")?;
+    let input = scenario.get("input").ok_or("fixture has no input")?;
+    let (harness, _kept) = build_harness(name, input)?;
     let integration = str_at(input, "integrationId")?;
     if integration != INTEGRATION_ID {
         return Err(format!("{name}: unexpected integration {integration}"));
@@ -371,22 +398,12 @@ async fn replay(scenario: &Value) -> Result<(), String> {
         lock(&harness.log).clear();
 
         let targets = targets_of(input_run)?;
-        let (summary, error) = match reconciler.run(targets.as_deref()).await {
+        let outcome = match reconciler.run(targets.as_deref()).await {
             Ok(summary) => (summary_json(&summary), Value::Null),
             Err(error) => (Value::Null, json!(error)),
         };
         let calls = std::mem::take(&mut *lock(&harness.log));
-        let actual = json!({"summary": summary, "error": error, "calls": calls});
-        let expected = json!({
-            "summary": run.get("summary").cloned().unwrap_or(Value::Null),
-            "error": run.get("error").cloned().unwrap_or(Value::Null),
-            "calls": run.get("calls").cloned().unwrap_or(Value::Null),
-        });
-        if actual != expected {
-            return Err(format!(
-                "{name}: run {index} diverged\n expected: {expected}\n actual:   {actual}"
-            ));
-        }
+        check_run(name, index, outcome, calls, run)?;
     }
     Ok(())
 }

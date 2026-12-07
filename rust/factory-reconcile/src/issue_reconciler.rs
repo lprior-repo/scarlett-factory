@@ -217,60 +217,73 @@ where
         }
         let projects = self.cards.projects().await?;
         for project in projects.iter() {
-            let scope = Scope {
-                org_id: project.org_id.clone(),
-                factory_project_id: project.id.clone(),
-            };
-            let all = match self.cards.cards(&scope).await {
-                Ok(all) => all,
-                Err(error) => {
-                    summary.failed += 1;
-                    summary.errors.push(ReconcileError {
-                        project_id: project.id.clone(),
-                        work_item_id: None,
-                        error,
-                    });
-                    continue;
-                }
-            };
-            let mut items = Vec::new();
-            for card in all.iter() {
-                if !self.is_issue_card(project, card) {
-                    continue;
-                }
-                match targets {
-                    None => items.push(card),
-                    Some(targets) => {
-                        let mut hit = false;
-                        for target in targets {
-                            if self.policy.matches(card, target)? {
-                                hit = true;
-                                break;
-                            }
-                        }
-                        if hit {
-                            items.push(card);
-                        }
-                    }
-                }
+            self.sweep_project(project, targets, &mut summary).await?;
+        }
+        Ok(summary)
+    }
+
+    async fn sweep_project(
+        &self,
+        project: &Project,
+        targets: Option<&[Value]>,
+        summary: &mut ReconcileSummary,
+    ) -> Result<(), String> {
+        let scope = Scope {
+            org_id: project.org_id.clone(),
+            factory_project_id: project.id.clone(),
+        };
+        let all = match self.cards.cards(&scope).await {
+            Ok(all) => all,
+            Err(error) => {
+                summary.failed += 1;
+                summary.errors.push(ReconcileError {
+                    project_id: project.id.clone(),
+                    work_item_id: None,
+                    error,
+                });
+                return Ok(());
             }
-            if items.is_empty() {
+        };
+        let items = self.select_cards(project, &all, targets)?;
+        if items.is_empty() {
+            return Ok(());
+        }
+        summary.projects += 1;
+        for card in items {
+            summary.checked += 1;
+            if let Err(error) = self.reconcile_card(project, card, summary).await {
+                summary.failed += 1;
+                summary.errors.push(ReconcileError {
+                    project_id: project.id.clone(),
+                    work_item_id: Some(card.id.clone()),
+                    error,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The issue cards of `project` that some target matches; every issue card when `targets` is `None`.
+    fn select_cards<'a>(
+        &self,
+        project: &Project,
+        all: &'a [Card],
+        targets: Option<&[Value]>,
+    ) -> Result<Vec<&'a Card>, String> {
+        let mut items = Vec::new();
+        for card in all.iter().filter(|card| self.is_issue_card(project, card)) {
+            let Some(targets) = targets else {
+                items.push(card);
                 continue;
-            }
-            summary.projects += 1;
-            for card in items {
-                summary.checked += 1;
-                if let Err(error) = self.reconcile_card(project, card, &mut summary).await {
-                    summary.failed += 1;
-                    summary.errors.push(ReconcileError {
-                        project_id: project.id.clone(),
-                        work_item_id: Some(card.id.clone()),
-                        error,
-                    });
+            };
+            for target in targets {
+                if self.policy.matches(card, target)? {
+                    items.push(card);
+                    break;
                 }
             }
         }
-        Ok(summary)
+        Ok(items)
     }
 
     fn is_issue_card(&self, project: &Project, card: &Card) -> bool {
@@ -289,28 +302,59 @@ where
             .work_item_metadata
             .get(EXTERNAL_SOURCE_MISSING_KEY)
             .and_then(Value::as_str);
-        if let Some(missing_time) = missing_text.and_then(parse_iso_ms) {
-            let age = self.clock.now_ms() - missing_time;
-            if (0..MISSING_RECHECK_MS).contains(&age) {
-                summary.missing += 1;
-                return Ok(());
-            }
+        if self.missed_recently(missing_text) {
+            summary.missing += 1;
+            return Ok(());
         }
+        let Some(resolved) = self.resolve_dispatch(project, card).await? else {
+            return self.mark_missing(project, card, summary).await;
+        };
+        let request = self.issue_request(card, &resolved)?;
+        let Some(issue) = self.intake.get_issue(&request).await?.filter(is_truthy) else {
+            return self.mark_missing(project, card, summary).await;
+        };
+        let had_missing = missing_text.is_some();
+        let state = issue.get("stateType").and_then(Value::as_str);
+        if matches!(state, Some("completed" | "canceled"))
+            && !self.policy.is_terminal(card)?
+            && self.policy.handles_closed()
+        {
+            return self
+                .reconcile_closed(project, card, &issue, &resolved, had_missing, summary)
+                .await;
+        }
+        self.reconcile_open(project, card, &issue, &resolved, had_missing, summary)
+            .await
+    }
 
+    /// Whether the card was marked missing recently enough that it is not checked again yet.
+    fn missed_recently(&self, missing_text: Option<&str>) -> bool {
+        let Some(missing_time) = missing_text.and_then(parse_iso_ms) else {
+            return false;
+        };
+        (0..MISSING_RECHECK_MS).contains(&(self.clock.now_ms() - missing_time))
+    }
+
+    /// The intake dispatch the card's external source resolves to; `None` when it no longer resolves.
+    async fn resolve_dispatch(
+        &self,
+        project: &Project,
+        card: &Card,
+    ) -> Result<Option<Value>, String> {
         let external = match self.policy.external_source(card)? {
             Some(source) => source,
             None => card.external_source.clone().unwrap_or(Value::Null),
         };
-        let resolved = match self
+        let resolved = self
             .intake
             .resolve_intake_dispatch(&project.org_id, &external)
-            .await?
-            .filter(is_truthy)
-        {
-            Some(resolved) => resolved,
-            None => return self.mark_missing(project, card, summary).await,
-        };
+            .await?;
+        Ok(resolved.filter(is_truthy))
+    }
 
+    /// The intake request for the card's issue: its resolved dispatch, keyed by the card's issue id
+    /// when it has one, else the dispatch's own.
+    fn issue_request(&self, card: &Card, resolved: &Value) -> Result<Value, String> {
         let issue_id = self
             .policy
             .issue_id(card)?
@@ -325,36 +369,48 @@ where
                 request.remove("issueId");
             }
         }
-        let request = Value::Object(request);
-        let issue = match self.intake.get_issue(&request).await?.filter(is_truthy) {
-            Some(issue) => issue,
-            None => return self.mark_missing(project, card, summary).await,
-        };
+        Ok(Value::Object(request))
+    }
 
-        let had_missing = missing_text.is_some();
+    /// Writes the metadata of a card whose issue is completed or canceled.
+    async fn reconcile_closed(
+        &self,
+        project: &Project,
+        card: &Card,
+        issue: &Value,
+        resolved: &Value,
+        had_missing: bool,
+        summary: &mut ReconcileSummary,
+    ) -> Result<(), String> {
         let base = card_metadata(card);
-        let state = issue.get("stateType").and_then(Value::as_str);
-        if matches!(state, Some("completed" | "canceled"))
-            && !self.policy.is_terminal(card)?
-            && self.policy.handles_closed()
-        {
-            let closed = self
-                .policy
-                .on_closed(card, &issue, project, &resolved)
-                .await?;
-            if had_missing || !metadata_matches(&base, &closed) {
-                let Some(stored) = self.stored_metadata(project, card).await? else {
-                    return Ok(());
-                };
-                let patch = write_patch(stored, closed, had_missing);
-                self.write(project, card, patch).await?;
-                summary.updated += 1;
-            }
-            summary.closed += 1;
-            return Ok(());
+        let closed = self
+            .policy
+            .on_closed(card, issue, project, resolved)
+            .await?;
+        if had_missing || !metadata_matches(&base, &closed) {
+            let Some(stored) = self.stored_metadata(project, card).await? else {
+                return Ok(());
+            };
+            let patch = write_patch(stored, closed, had_missing);
+            self.write(project, card, patch).await?;
+            summary.updated += 1;
         }
+        summary.closed += 1;
+        Ok(())
+    }
 
-        let metadata = self.policy.metadata(card, &issue, &resolved).await?;
+    /// Writes the metadata of a card whose issue is open, when it differs from what the card holds.
+    async fn reconcile_open(
+        &self,
+        project: &Project,
+        card: &Card,
+        issue: &Value,
+        resolved: &Value,
+        had_missing: bool,
+        summary: &mut ReconcileSummary,
+    ) -> Result<(), String> {
+        let base = card_metadata(card);
+        let metadata = self.policy.metadata(card, issue, resolved).await?;
         if !had_missing && metadata_matches(&base, &metadata) {
             return Ok(());
         }
