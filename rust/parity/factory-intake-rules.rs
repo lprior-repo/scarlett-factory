@@ -317,9 +317,10 @@ pub(super) async fn list_intake_routes(
         }
     };
     // Registry migrations must not read a partial projection while the original splits cards.
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-        || split_migration_pending(pool, org_id, project_id).await?
-    {
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+        return Ok(IntakeRouteList::Delegate);
+    }
+    if split_migration_pending(pool, org_id, project_id).await? {
         return Ok(IntakeRouteList::Delegate);
     }
 

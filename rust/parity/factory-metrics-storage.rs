@@ -248,11 +248,44 @@ impl OverviewInputs {
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 
-const LEGACY_PENDING_SQL: &str = "SELECT EXISTS (\
-     SELECT 1 FROM work_items w \
-     WHERE w.org_id = $1 AND w.factory_project_id = $2 \
-     AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = w.id) \
-     AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = w.id))";
+const LATEST_LEGACY_SQL: &str = "SELECT id::text, floor(extract(epoch FROM updated_at) * 1000)::bigint \
+     FROM work_items ORDER BY updated_at DESC, id DESC LIMIT 1";
+const MARKER_TABLE_SQL: &str = "SELECT to_regclass('factory_work_item_split_state') IS NOT NULL";
+const FINISHED_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_split_state \
+     WHERE id = 'work_item_split' AND legacy_id = $1 \
+     AND floor(extract(epoch FROM legacy_updated_at) * 1000)::bigint = $2)";
+
+/// The original's `init` decides pending once for the whole legacy table (base.js:905-955): no
+/// legacy rows, or a marker that names the newest legacy row, means done. Project scope does not
+/// apply, so the arguments are kept only for the callers' signature.
+pub(super) async fn legacy_split_pending(
+    connection: &mut PgConnection,
+) -> Result<bool, sqlx::Error> {
+    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !legacy_exists {
+        return Ok(false);
+    }
+    let Some((latest_id, latest_ms)): Option<(String, i64)> = sqlx::query_as(LATEST_LEGACY_SQL)
+        .fetch_optional(&mut *connection)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let marker_exists: bool = sqlx::query_scalar(MARKER_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !marker_exists {
+        return Ok(true);
+    }
+    let finished: bool = sqlx::query_scalar(FINISHED_SQL)
+        .bind(latest_id)
+        .bind(latest_ms)
+        .fetch_one(&mut *connection)
+        .await?;
+    Ok(!finished)
+}
 
 /// Whether the vendor's `ensureReady` would copy a legacy row. Reads the frozen table only when
 /// an earlier release created it.
@@ -267,21 +300,10 @@ pub(super) async fn split_migration_pending(
 
 pub(super) async fn split_migration_pending_on(
     connection: &mut PgConnection,
-    org_id: &str,
-    project_id: &str,
+    _org_id: &str,
+    _project_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    // A transaction caller needs both probes in the same snapshot.
-    let legacy_exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !legacy_exists {
-        return Ok(false);
-    }
-    sqlx::query_scalar(LEGACY_PENDING_SQL)
-        .bind(org_id)
-        .bind(project_id)
-        .fetch_one(&mut *connection)
-        .await
+    legacy_split_pending(connection).await
 }
 
 const CARDS_SQL: &str = "SELECT b.id::text AS id, b.work_item_id, b.board, b.stages, \

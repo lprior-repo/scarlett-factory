@@ -228,6 +228,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     drop(connection);
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
+        let copied = units::backfill_legacy_cards(&pool).await?;
+        eprintln!("work item split backfill copied {copied} legacy card(s)");
+    }
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?
         .tap_io(|connection| {
