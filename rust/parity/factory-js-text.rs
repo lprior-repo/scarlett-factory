@@ -162,6 +162,348 @@ fn is_decimal_literal(body: &str) -> bool {
     mantissa_ok && exponent_ok
 }
 
+/// V8's `JSON.parse` rejection message for a body `Response.json()` parses, or `None` when V8 accepts it.
+///
+/// Decoded as undici does: a leading UTF-8 BOM is dropped and invalid UTF-8 becomes U+FFFD.
+/// Positions are UTF-16 code units, as V8 reports them.
+pub(super) fn json_parse_error(source: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source));
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut parser = JsonScan {
+        units: &units,
+        at: 0,
+    };
+    parser
+        .document()
+        .err()
+        .map(|failure| failure.render(&units, &text))
+}
+
+/// A rejection, as V8's `JsonParser` raises it.
+enum JsonFailure {
+    /// A specific V8 message at a position, reported even at end of input.
+    At { prefix: &'static str, at: usize },
+    /// `ReportUnexpectedToken`: the wording depends on the token found at `at`.
+    Unexpected { at: usize },
+}
+
+impl JsonFailure {
+    fn render(self, units: &[u16], text: &str) -> String {
+        match self {
+            Self::At { prefix, at } => positioned(prefix, at, units),
+            Self::Unexpected { at } => unexpected_token(at, units, text),
+        }
+    }
+}
+
+fn unexpected_token(at: usize, units: &[u16], text: &str) -> String {
+    let Some(&unit) = units.get(at) else {
+        return "Unexpected end of JSON input".to_owned();
+    };
+    match unit {
+        0x22 => positioned("Unexpected string in JSON", at, units),
+        0x2D | 0x30..=0x39 => positioned("Unexpected number in JSON", at, units),
+        _ if matches!(text, "[object Object]" | "NaN" | "Infinity" | "undefined") => {
+            format!("\"{text}\" is not valid JSON")
+        }
+        _ => {
+            let token = String::from_utf16_lossy(&units[at..=at]);
+            let len = units.len();
+            let excerpt = |range: std::ops::Range<usize>| String::from_utf16_lossy(&units[range]);
+            let context = if len < 21 {
+                format!("\"{}\"", excerpt(0..len))
+            } else if at < 10 {
+                format!("\"{}\"...", excerpt(0..at + 10))
+            } else if at < len - 10 {
+                format!("...\"{}\"...", excerpt(at - 10..at + 10))
+            } else {
+                format!("...\"{}\"", excerpt(at - 10..len))
+            };
+            format!("Unexpected token '{token}', {context} is not valid JSON")
+        }
+    }
+}
+
+fn positioned(prefix: &str, at: usize, units: &[u16]) -> String {
+    const LF: u16 = 0x0A;
+    const CR: u16 = 0x0D;
+    let mut line = 1;
+    let mut line_start = 0;
+    for (index, &unit) in units[..at].iter().enumerate() {
+        if unit == LF || (unit == CR && units.get(index + 1) != Some(&LF)) {
+            line += 1;
+            line_start = index + 1;
+        }
+    }
+    let column = at - line_start + 1;
+    format!("{prefix} at position {at} (line {line} column {column})")
+}
+
+/// Recognizes JSON as V8 does, stopping at the first malformed token. Nesting is explicit, not recursive.
+struct JsonScan<'a> {
+    units: &'a [u16],
+    at: usize,
+}
+
+type JsonStep = Result<(), JsonFailure>;
+
+const EXPECTED_PROPERTY_OR_BRACE: &str = "Expected property name or '}' in JSON";
+const EXPECTED_DOUBLE_QUOTED_PROPERTY: &str = "Expected double-quoted property name in JSON";
+const EXPECTED_COLON: &str = "Expected ':' after property name in JSON";
+const EXPECTED_COMMA_OR_BRACE: &str = "Expected ',' or '}' after property value in JSON";
+const EXPECTED_COMMA_OR_BRACKET: &str = "Expected ',' or ']' after array element in JSON";
+
+impl JsonScan<'_> {
+    /// The ASCII byte at `at`; non-ASCII units match no JSON syntax.
+    fn byte_at(&self, at: usize) -> Option<u8> {
+        self.units.get(at).and_then(|&unit| u8::try_from(unit).ok())
+    }
+
+    fn byte(&self) -> Option<u8> {
+        self.byte_at(self.at)
+    }
+
+    fn at_byte(&self, expected: u8) -> bool {
+        self.byte() == Some(expected)
+    }
+
+    fn at_digit(&self) -> bool {
+        matches!(self.byte(), Some(b'0'..=b'9'))
+    }
+
+    fn skip_whitespace(&mut self) {
+        while matches!(self.byte(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn document(&mut self) -> JsonStep {
+        // `true` marks an open object, `false` an open array.
+        let mut open: Vec<bool> = Vec::new();
+        'value: loop {
+            self.skip_whitespace();
+            match self.byte() {
+                Some(b'{') => {
+                    self.at += 1;
+                    self.skip_whitespace();
+                    if self.at_byte(b'}') {
+                        self.at += 1;
+                    } else {
+                        self.key(EXPECTED_PROPERTY_OR_BRACE)?;
+                        open.push(true);
+                        continue 'value;
+                    }
+                }
+                Some(b'[') => {
+                    self.at += 1;
+                    self.skip_whitespace();
+                    if self.at_byte(b']') {
+                        self.at += 1;
+                    } else {
+                        open.push(false);
+                        continue 'value;
+                    }
+                }
+                Some(b'"') => self.string()?,
+                Some(b'-' | b'0'..=b'9') => self.number()?,
+                Some(b't') => self.literal(b"true")?,
+                Some(b'f') => self.literal(b"false")?,
+                Some(b'n') => self.literal(b"null")?,
+                _ => return Err(JsonFailure::Unexpected { at: self.at }),
+            }
+            loop {
+                match open.last() {
+                    None => break 'value,
+                    Some(false) => {
+                        self.skip_whitespace();
+                        match self.byte() {
+                            Some(b',') => {
+                                self.at += 1;
+                                continue 'value;
+                            }
+                            Some(b']') => {
+                                self.at += 1;
+                                open.pop();
+                            }
+                            _ => {
+                                return Err(JsonFailure::At {
+                                    prefix: EXPECTED_COMMA_OR_BRACKET,
+                                    at: self.at,
+                                });
+                            }
+                        }
+                    }
+                    Some(true) => {
+                        self.skip_whitespace();
+                        match self.byte() {
+                            Some(b',') => {
+                                self.at += 1;
+                                self.skip_whitespace();
+                                self.key(EXPECTED_DOUBLE_QUOTED_PROPERTY)?;
+                                continue 'value;
+                            }
+                            Some(b'}') => {
+                                self.at += 1;
+                                open.pop();
+                            }
+                            _ => {
+                                return Err(JsonFailure::At {
+                                    prefix: EXPECTED_COMMA_OR_BRACE,
+                                    at: self.at,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.skip_whitespace();
+        if self.at < self.units.len() {
+            return Err(JsonFailure::At {
+                prefix: "Unexpected non-whitespace character after JSON",
+                at: self.at,
+            });
+        }
+        Ok(())
+    }
+
+    /// An object key and its colon; `expected` is the message when no key starts here.
+    fn key(&mut self, expected: &'static str) -> JsonStep {
+        if !self.at_byte(b'"') {
+            return Err(JsonFailure::At {
+                prefix: expected,
+                at: self.at,
+            });
+        }
+        self.string()?;
+        self.skip_whitespace();
+        if !self.at_byte(b':') {
+            return Err(JsonFailure::At {
+                prefix: EXPECTED_COLON,
+                at: self.at,
+            });
+        }
+        self.at += 1;
+        Ok(())
+    }
+
+    fn literal(&mut self, word: &[u8]) -> JsonStep {
+        for &expected in word {
+            if !self.at_byte(expected) {
+                return Err(JsonFailure::Unexpected { at: self.at });
+            }
+            self.at += 1;
+        }
+        Ok(())
+    }
+
+    fn string(&mut self) -> JsonStep {
+        self.at += 1;
+        loop {
+            let Some(&unit) = self.units.get(self.at) else {
+                return Err(JsonFailure::At {
+                    prefix: "Unterminated string in JSON",
+                    at: self.at,
+                });
+            };
+            match unit {
+                0x22 => {
+                    self.at += 1;
+                    return Ok(());
+                }
+                0x5C => {
+                    self.at += 1;
+                    self.escape()?;
+                }
+                0x00..=0x1F => {
+                    return Err(JsonFailure::At {
+                        prefix: "Bad control character in string literal in JSON",
+                        at: self.at,
+                    });
+                }
+                _ => self.at += 1,
+            }
+        }
+    }
+
+    fn escape(&mut self) -> JsonStep {
+        match self.byte() {
+            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => {
+                self.at += 1;
+                Ok(())
+            }
+            Some(b'u') => {
+                self.at += 1;
+                for _ in 0..4 {
+                    if !self.byte().is_some_and(|byte| byte.is_ascii_hexdigit()) {
+                        return Err(JsonFailure::At {
+                            prefix: "Bad Unicode escape in JSON",
+                            at: self.at,
+                        });
+                    }
+                    self.at += 1;
+                }
+                Ok(())
+            }
+            None if self.at == self.units.len() => Err(JsonFailure::Unexpected { at: self.at }),
+            _ => Err(JsonFailure::At {
+                prefix: "Bad escaped character in JSON",
+                at: self.at,
+            }),
+        }
+    }
+
+    fn number(&mut self) -> JsonStep {
+        if self.at_byte(b'-') {
+            self.at += 1;
+            if !self.at_digit() {
+                return Err(JsonFailure::At {
+                    prefix: "No number after minus sign in JSON",
+                    at: self.at,
+                });
+            }
+        }
+        if self.at_byte(b'0') {
+            self.at += 1;
+            if self.at_digit() {
+                return Err(JsonFailure::Unexpected { at: self.at });
+            }
+        } else {
+            self.digits();
+        }
+        if self.at_byte(b'.') {
+            self.at += 1;
+            if !self.at_digit() {
+                return Err(JsonFailure::At {
+                    prefix: "Unterminated fractional number in JSON",
+                    at: self.at,
+                });
+            }
+            self.digits();
+        }
+        if matches!(self.byte(), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.byte(), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            if !self.at_digit() {
+                return Err(JsonFailure::At {
+                    prefix: "Exponent part is missing a number in JSON",
+                    at: self.at,
+                });
+            }
+            self.digits();
+        }
+        Ok(())
+    }
+
+    fn digits(&mut self) {
+        while self.at_digit() {
+            self.at += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +538,131 @@ mod tests {
         assert_eq!(parse_expected_revision(Some("+.5e1")), Ok(5));
         assert!(parse_expected_revision(Some("inf")).is_err());
         assert!(parse_expected_revision(Some("NaN")).is_err());
+    }
+
+    /// Each message is what Node 24's `Response.json()` rejects with for the same bytes.
+    #[test]
+    fn json_parse_error_matches_v8_wording() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "{",
+                "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            ),
+            ("", "Unexpected end of JSON input"),
+            (
+                "[1",
+                "Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)",
+            ),
+            ("[1,", "Unexpected end of JSON input"),
+            ("[1,]", "Unexpected token ']', \"[1,]\" is not valid JSON"),
+            (
+                "{\"a\":1,}",
+                "Expected double-quoted property name in JSON at position 7 (line 1 column 8)",
+            ),
+            (
+                "{\"a\"",
+                "Expected ':' after property name in JSON at position 4 (line 1 column 5)",
+            ),
+            (
+                "{\"a\":1 \"b\"}",
+                "Expected ',' or '}' after property value in JSON at position 7 (line 1 column 8)",
+            ),
+            (
+                "{a:1}",
+                "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            ),
+            ("trx", "Unexpected token 'x', \"trx\" is not valid JSON"),
+            ("tru", "Unexpected end of JSON input"),
+            ("NaN", "\"NaN\" is not valid JSON"),
+            ("[object Object]", "\"[object Object]\" is not valid JSON"),
+            (
+                "-",
+                "No number after minus sign in JSON at position 1 (line 1 column 2)",
+            ),
+            (
+                "01",
+                "Unexpected number in JSON at position 1 (line 1 column 2)",
+            ),
+            (
+                "1.x",
+                "Unterminated fractional number in JSON at position 2 (line 1 column 3)",
+            ),
+            (
+                "1e+",
+                "Exponent part is missing a number in JSON at position 3 (line 1 column 4)",
+            ),
+            (
+                "1 2",
+                "Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)",
+            ),
+            (
+                "\"abc",
+                "Unterminated string in JSON at position 4 (line 1 column 5)",
+            ),
+            (
+                "\"a\u{1}b\"",
+                "Bad control character in string literal in JSON at position 2 (line 1 column 3)",
+            ),
+            (
+                "\"\\q\"",
+                "Bad escaped character in JSON at position 2 (line 1 column 3)",
+            ),
+            (
+                "\"\\u12G4\"",
+                "Bad Unicode escape in JSON at position 5 (line 1 column 6)",
+            ),
+            (
+                "\"\\u12",
+                "Bad Unicode escape in JSON at position 5 (line 1 column 6)",
+            ),
+            ("\"\\", "Unexpected end of JSON input"),
+            (
+                "{\"aaaaaaaaaaaaaaaaaaaaaaaaa\": x}",
+                "Unexpected token 'x', ...\"aaaaaaa\": x}\" is not valid JSON",
+            ),
+            (
+                "hello world this is long not json!!",
+                "Unexpected token 'h', \"hello worl\"... is not valid JSON",
+            ),
+            (
+                "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,x]",
+                "Unexpected token 'x', ...\",20,21,22,x]\" is not valid JSON",
+            ),
+            (
+                "{\"a\":\"b\"\n,\n}",
+                "Expected double-quoted property name in JSON at position 11 (line 3 column 1)",
+            ),
+            (
+                "\r\n\r\n{x",
+                "Expected property name or '}' in JSON at position 5 (line 3 column 2)",
+            ),
+            (
+                "\u{feff}{",
+                "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            ),
+        ];
+        for (source, message) in cases {
+            assert_eq!(
+                json_parse_error(source.as_bytes()).as_deref(),
+                Some(*message),
+                "source {source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_parse_error_accepts_valid_documents() {
+        for source in [
+            "{\"x\":[1,-0.5e+3,\"a\\n\\u00e9\"]}",
+            "\"x\\n\"",
+            " \t\r\n null ",
+            "\u{feff}[]",
+        ] {
+            assert_eq!(
+                json_parse_error(source.as_bytes()),
+                None,
+                "source {source:?}"
+            );
+        }
     }
 }

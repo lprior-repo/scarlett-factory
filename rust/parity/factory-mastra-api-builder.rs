@@ -53,30 +53,6 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     response
 }
 
-/// V8 `JSON.parse` wording for the malformed bodies the shipped app reports.
-fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
-    if body == b"{" {
-        return "Expected property name or '}' in JSON at position 1 (line 1 column 2)".to_owned();
-    }
-    if error.classify() == serde_json::error::Category::Eof {
-        return "Unexpected end of JSON input".to_owned();
-    }
-    if error.to_string().starts_with("trailing comma") {
-        let line = error.line();
-        let lines_before: usize = body
-            .split(|byte| *byte == b'\n')
-            .take(line - 1)
-            .map(|text| text.len() + 1)
-            .sum();
-        let position = lines_before + error.column() - 1;
-        return format!(
-            "Expected double-quoted property name in JSON at position {position} (line {line} column {})",
-            error.column()
-        );
-    }
-    "Invalid JSON".to_owned()
-}
-
 fn decode_segment(segment: &str) -> String {
     let query = format!("v={segment}");
     form_urlencoded::parse(query.as_bytes())
@@ -223,9 +199,8 @@ pub(crate) async fn handle(
     let request = Request::from_parts(parts, axum::body::Body::from(body_bytes.clone()));
     if is_json
         && !body_bytes.trim_ascii().is_empty()
-        && let Err(error) = serde_json::from_slice::<Value>(&body_bytes)
+        && let Some(message) = super::factory_js_text::json_parse_error(&body_bytes)
     {
-        let message = json_parse_message(&body_bytes, &error);
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),

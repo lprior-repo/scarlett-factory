@@ -447,7 +447,10 @@ async fn fetch_skills_sh(url: &str) -> Result<Value, UpstreamError> {
     let bytes = response
         .bytes()
         .await
-        .map_err(|_| UpstreamError::Failed("fetch failed".to_owned()))?;
+        .map_err(|_| UpstreamError::Failed("terminated".to_owned()))?;
+    if let Some(message) = factory_js_text::json_parse_error(&bytes) {
+        return Err(UpstreamError::Failed(message));
+    }
     serde_json::from_slice(&bytes).map_err(|error| UpstreamError::Failed(error.to_string()))
 }
 
