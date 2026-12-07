@@ -78,6 +78,13 @@ impl BoardStorage for TestStorage {
     ) -> Result<(), String> {
         Ok(())
     }
+    fn apply_board_migrations(
+        &self,
+        _scope: &Scope,
+        _migrations: &[factory_boards::BoardMigration],
+    ) -> Result<Vec<String>, String> {
+        Ok(vec![])
+    }
 }
 
 fn make_cache(storage: TestStorage) -> ProjectBoardCache {
@@ -87,12 +94,15 @@ fn make_cache(storage: TestStorage) -> ProjectBoardCache {
         code_skills: vec![],
         storage: Box::new(storage),
         project_skills: None,
+        projects: None,
         seeds: vec![],
         app_boards: HashMap::new(),
         recheck_ms: Some(1000),
         now: Box::new(|| 0),
         warn: Box::new(|_| {}),
         review_board_in_use: Box::new(|_| false),
+        release_review_cards: None,
+        occupied_phases: None,
     })
 }
 

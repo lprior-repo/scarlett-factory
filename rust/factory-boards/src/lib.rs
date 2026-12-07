@@ -19,8 +19,9 @@ pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
 pub use phase::{Outcome, Phase, PhaseKind};
 pub use project_board_cache::{
-    BoardDescription, BoardDetails, BoardSeed, BoardStorage, ProjectBoardCache,
-    ProjectBoardCacheOptions, ProjectSkills, Scope, StoredBoardRow, StoredPhaseRow,
+    BoardDescription, BoardDetails, BoardMigration, BoardSeed, BoardStorage, OccupiedPhases,
+    OccupiedPhasesFn, ProjectBoardCache, ProjectBoardCacheOptions, ProjectSkills, Projects,
+    ReleaseReviewCards, ReviewBoardInUse, Scope, StoredBoardRow, StoredPhaseRow,
 };
 pub use project_boards::{
     BoardRegistry, BoardSource, NEW_PROJECT_SEED_ACTOR, WorkItemLocation, is_untouched_review_seed,

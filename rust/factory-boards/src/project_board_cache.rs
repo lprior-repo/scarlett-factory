@@ -9,8 +9,10 @@
 //! This ports the pure decisions and caching logic. The I/O operations (storage,
 //! projects, skills) are injected through traits.
 //!
-//! Async loading deduplication, consistent snapshot retries, and preload are not
-//! ported: they require actual async and storage I/O, which other slices own.
+//! Consistent snapshot retries are ported (readVersion + snapshot loop up to
+//! SNAPSHOT_ATTEMPTS times). In-flight load deduplication and preload concurrency
+//! are not ported (require actual async); the synchronous Rust model handles them
+//! differently.
 
 use std::collections::{HashMap, HashSet};
 
@@ -87,6 +89,11 @@ pub trait BoardStorage {
         seed_key: &str,
         when: fn(&StoredBoardRow) -> bool,
     ) -> Result<(), String>;
+    fn apply_board_migrations(
+        &self,
+        scope: &Scope,
+        migrations: &[BoardMigration],
+    ) -> Result<Vec<String>, String>;
 }
 
 /// Project skills that can be referenced by boards.
@@ -95,8 +102,60 @@ pub trait ProjectSkills {
     fn revision(&self, scope: &Scope) -> Result<i32, String>;
 }
 
+/// Projects that can be listed for preloading.
+pub trait Projects {
+    fn list_all(&self) -> Result<Vec<Scope>, String>;
+}
+
+/// Board migration to apply.
+#[derive(Debug, Clone)]
+pub struct BoardMigration {
+    /// Which board this migration applies to, or `None` for all boards.
+    pub board_key: Option<String>,
+}
+
+/// Map of board keys to phases that have work items.
+pub type OccupiedPhases = HashMap<String, HashSet<String>>;
+
+/// Callback to release cards on the review board before migrating.
+pub type ReleaseReviewCards = Box<dyn Fn(&Scope)>;
+
+/// Callback to check if the project is currently using the review board.
+pub type ReviewBoardInUse = Box<dyn Fn(&Scope) -> bool>;
+
+/// Callback to get the phases with work items in each board.
+pub type OccupiedPhasesFn = Box<dyn Fn(&Scope) -> Option<OccupiedPhases>>;
+
+/// Storage operations for board migrations.
+pub trait BoardMigrationStorage {
+    fn apply_board_migrations(
+        &self,
+        scope: &Scope,
+        migrations: &[BoardMigration],
+    ) -> Result<Vec<String>, String>;
+}
+
 const DEFAULT_RECHECK_MS: u64 = 1000;
 const UNREAD_SKILLS_REVISION: i32 = -1;
+const SNAPSHOT_ATTEMPTS: usize = 3;
+
+/// The board migrations each project gets once, in order.
+fn board_migrations() -> Vec<BoardMigration> {
+    vec![
+        BoardMigration {
+            board_key: Some("work".to_string()),
+        },
+        BoardMigration {
+            board_key: Some("work".to_string()),
+        },
+        BoardMigration {
+            board_key: Some("work".to_string()),
+        },
+        BoardMigration {
+            board_key: Some("work".to_string()),
+        },
+    ]
+}
 
 #[derive(Clone)]
 struct CacheEntry {
@@ -114,12 +173,15 @@ pub struct ProjectBoardCache {
     code_skills: Vec<String>,
     storage: Box<dyn BoardStorage>,
     project_skills: Option<Box<dyn ProjectSkills>>,
+    projects: Option<Box<dyn Projects>>,
     seeds: Vec<BoardSeed>,
     app_boards: HashMap<String, BoardSeed>,
     recheck_ms: u64,
     now: Box<dyn Fn() -> u64>,
     warn: Box<dyn Fn(&str)>,
-    review_board_in_use: Box<dyn Fn(&Scope) -> bool>,
+    review_board_in_use: ReviewBoardInUse,
+    release_review_cards: Option<ReleaseReviewCards>,
+    occupied_phases: Option<OccupiedPhasesFn>,
 
     // State
     entries: HashMap<String, CacheEntry>,
@@ -135,12 +197,15 @@ impl ProjectBoardCache {
             code_skills: options.code_skills,
             storage: options.storage,
             project_skills: options.project_skills,
+            projects: options.projects,
             seeds: options.seeds,
             app_boards: options.app_boards,
             recheck_ms: options.recheck_ms.unwrap_or(DEFAULT_RECHECK_MS),
             now: options.now,
             warn: options.warn,
             review_board_in_use: options.review_board_in_use,
+            release_review_cards: options.release_review_cards,
+            occupied_phases: options.occupied_phases,
             entries: HashMap::new(),
             generations: HashMap::new(),
             warned: HashSet::new(),
@@ -205,6 +270,23 @@ impl ProjectBoardCache {
         }
     }
 
+    /// Load boards for all projects. Runs sequentially (sync Rust has no
+    /// concurrent task scheduling without async).
+    pub fn preload(&mut self) -> Result<Vec<String>, String> {
+        let projects = match &self.projects {
+            Some(p) => p.list_all()?,
+            None => return Ok(Vec::new()),
+        };
+
+        let mut loaded = Vec::new();
+        for scope in projects {
+            if self.load(&scope).is_ok() {
+                loaded.push(scope.key());
+            }
+        }
+        Ok(loaded)
+    }
+
     fn seed(&mut self, scope: &Scope) {
         let key = scope.key();
         if self.seeded.contains(&key) {
@@ -226,9 +308,33 @@ impl ProjectBoardCache {
     }
 
     fn do_seed(&self, scope: &Scope) -> Result<(), String> {
+        let seeded = self.storage.seeded_board_keys(scope)?;
         if !self.seeds.is_empty() || !self.app_boards.is_empty() {
             self.storage
                 .seed_boards(scope, &self.seeds, NEW_PROJECT_SEED_ACTOR)?;
+        }
+        self.migrate(scope, &seeded)
+    }
+
+    fn migrate(&self, scope: &Scope, seeded_before: &[String]) -> Result<(), String> {
+        let migrations = board_migrations();
+        // Filter migrations: only apply to boards that were already seeded
+        let to_apply: Vec<BoardMigration> = migrations
+            .iter()
+            .filter(|m| match &m.board_key {
+                None => true,
+                Some(key) => seeded_before.contains(key),
+            })
+            .cloned()
+            .collect();
+
+        if to_apply.is_empty() {
+            return Ok(());
+        }
+
+        let changed = self.storage.apply_board_migrations(scope, &to_apply)?;
+        if !changed.is_empty() {
+            (self.warn)(&format!("Migrated boards of project {}", scope.project_id));
         }
         Ok(())
     }
@@ -256,8 +362,8 @@ impl ProjectBoardCache {
             return Ok(updated);
         }
 
-        // Read fresh snapshot
-        let (version, boards) = self.storage.snapshot(scope)?;
+        // Read fresh snapshot with consistency retries
+        let (version, boards) = self.consistent_snapshot(scope)?;
         let project_skills = if let Some(ps) = &self.project_skills {
             ps.names(scope).ok()
         } else {
@@ -282,6 +388,23 @@ impl ProjectBoardCache {
             skills_revision,
             checked_at: (self.now)(),
         })
+    }
+
+    /// Reads a consistent snapshot: snapshot + readVersion until they match,
+    /// retrying up to SNAPSHOT_ATTEMPTS times.
+    fn consistent_snapshot(
+        &self,
+        scope: &Scope,
+    ) -> Result<(BoardVersion, Vec<StoredBoardRow>), String> {
+        let mut snapshot = self.storage.snapshot(scope)?;
+        for _ in 1..SNAPSHOT_ATTEMPTS {
+            let version = self.storage.read_version(scope)?;
+            if version == snapshot.0 {
+                break;
+            }
+            snapshot = self.storage.snapshot(scope)?;
+        }
+        Ok(snapshot)
     }
 
     fn compile(
@@ -449,10 +572,13 @@ pub struct ProjectBoardCacheOptions {
     pub code_skills: Vec<String>,
     pub storage: Box<dyn BoardStorage>,
     pub project_skills: Option<Box<dyn ProjectSkills>>,
+    pub projects: Option<Box<dyn Projects>>,
     pub seeds: Vec<BoardSeed>,
     pub app_boards: HashMap<String, BoardSeed>,
     pub recheck_ms: Option<u64>,
     pub now: Box<dyn Fn() -> u64>,
     pub warn: Box<dyn Fn(&str)>,
-    pub review_board_in_use: Box<dyn Fn(&Scope) -> bool>,
+    pub review_board_in_use: ReviewBoardInUse,
+    pub release_review_cards: Option<ReleaseReviewCards>,
+    pub occupied_phases: Option<OccupiedPhasesFn>,
 }

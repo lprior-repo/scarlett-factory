@@ -329,9 +329,12 @@ Project boards (`src/project_boards.rs`, `project-boards.js`):
 Project board cache (`src/project_board_cache.rs`, `ProjectBoardCache` class):
 - Per-project board cache with TTL rechecking and version-based invalidation.
 - Caching logic, invalidation, and compilation with stored boards.
-- Dependencies injected through traits: `BoardStorage`, `ProjectSkills`, `BoardRegistry`.
-- Clock function for TTL, warning collection.
-- Not ported: async loading deduplication, consistent snapshot retries, preload, migration, `ProjectBoardSource` interface, `ProjectBoardCache` constructor options not modeled (code registry value iteration, skill problems).
+- Consistent snapshot retry loop (up to SNAPSHOT_ATTEMPTS=3 retries when readVersion differs from snapshot version).
+- Board migration support (`BoardMigration` struct, `apply_board_migrations` in `BoardStorage`).
+- Preload method for loading all projects' boards (sequential in sync Rust).
+- Full constructor options: `code_registry`, `storage`, `code_skills`, `project_skills`, `projects`, `seeds`, `app_boards`, `recheck_ms`, `now`, `warn`, `review_board_in_use`, `release_review_cards`, `occupied_phases`.
+- Dependencies injected through traits: `BoardStorage`, `ProjectSkills`, `Projects`, `BoardRegistry`.
+- Not ported: in-flight load deduplication (requires Promise-based concurrency, not applicable in sync Rust).
 
 Fixtures:
 - `tests/fixtures/board_original.json`: 5 boards and 8 refusals.
@@ -341,7 +344,7 @@ Fixtures:
 
 Capture method: a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, `isUntouchedReviewSeed`, `occupiedPhasesOf`, `ownReviewBoard`, and `toBoardSource`. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations. The `ProjectBoardCache` scenarios are captured with recording fakes that log every call and its args.
 
-Replay: `tests/board_replay.rs` (3 tests), `tests/project_boards_replay.rs` (5 tests, 23 cases), `tests/project_board_cache.rs` (4 tests with recording fakes), `tests/project_board_cache_replay.rs` (1 test replaying 6 captured scenarios). Clippy `--all-targets -D warnings` clean.
+Replay: `tests/board_replay.rs` (3 tests), `tests/project_boards_replay.rs` (5 tests, 23 cases), `tests/project_board_cache.rs` (4 tests with recording fakes), `tests/project_board_cache_replay.rs` (1 test replaying 6 captured scenarios), `tests/snapshot_retry.rs` (1 test for consistent snapshot retry loop). Clippy `--all-targets -D warnings` clean.
 
 Not ported (refused, or silently not modelled, as stated):
 - `autoStartWhen` and `exitTool.autoApproveWhen` rule groups. The original accepts `start_when_ok` and `exit_obj_auto_ok` and rejects `start_when_bad_field` with a zod message. The port refuses all three with `... is not ported`; the replay checks only that refusal for them, not the accepted flow or the zod text. `Board::starts_automatically` returns the boolean `autoStart` flag only; the original's `startsAutomatically(stage, facts)` (`dist/boards/phase-automation.js`, which evaluates the `autoStartWhen` rule against card facts) is not ported, and neither is `autoApprovedExitTool` evaluation.
