@@ -54,7 +54,7 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
 }
 
 /// V8 `JSON.parse` wording for the malformed bodies the shipped app reports.
-fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
+pub(super) fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
     if body == b"{" {
         return "Expected property name or '}' in JSON at position 1 (line 1 column 2)".to_owned();
     }
@@ -71,6 +71,19 @@ fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
         let position = lines_before + error.column() - 1;
         return format!(
             "Expected double-quoted property name in JSON at position {position} (line {line} column {})",
+            error.column()
+        );
+    }
+    if error.to_string().starts_with("key must be a string") {
+        let line = error.line();
+        let lines_before: usize = body
+            .split(|byte| *byte == b'\n')
+            .take(line - 1)
+            .map(|text| text.len() + 1)
+            .sum();
+        let position = lines_before + error.column() - 1;
+        return format!(
+            "Expected property name or '}}' in JSON at position {position} (line {line} column {})",
             error.column()
         );
     }

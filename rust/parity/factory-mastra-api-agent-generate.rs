@@ -8,10 +8,12 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
+use super::factory_mastra_api_builder::json_parse_message;
 use super::{Original, local_mutation_request, native_json, native_raw_json, original};
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
+const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
@@ -64,17 +66,32 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         Ok(bytes) => bytes,
         Err(_) => return invalid_body(),
     };
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
-        return invalid_request(&headers, "messages", "Invalid input");
+    let input = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(input) => input,
+        Err(error) => {
+            let message = json_parse_message(&bytes, &error);
+            return invalid_request(&headers, "body", &message);
+        }
     };
     let Some(messages) = input.get("messages").and_then(Value::as_array) else {
         return invalid_request(&headers, "messages", "Invalid input");
     };
-    if messages.is_empty()
-        || messages.iter().any(|message| {
-            message.get("role").and_then(Value::as_str).is_none()
-                || message.get("content").and_then(Value::as_str).is_none()
-        })
+    if messages
+        .iter()
+        .any(|message| message.get("role").and_then(Value::as_str).is_none())
+    {
+        return invalid_request(&headers, "messages", "Invalid input");
+    }
+    if let Some(message) = messages.iter().find_map(integer_content_error) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":message}),
+            &headers,
+        );
+    }
+    if messages
+        .iter()
+        .any(|message| message.get("content").and_then(Value::as_str).is_none())
     {
         return invalid_request(&headers, "messages", "Invalid input");
     }
@@ -85,8 +102,18 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
-    let Some(model) = input.get("model").and_then(Value::as_str) else {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    let model = match input.get("model") {
+        None => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":NO_MODEL_ERROR}),
+                &headers,
+            );
+        }
+        Some(model) => match model.as_str() {
+            Some(model) => model,
+            None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        },
     };
     let Some((provider, model_id)) = model.split_once('/') else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
@@ -118,6 +145,9 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let is_stream = action == "stream";
     if is_stream {
         provider_body["stream"] = Value::Bool(true);
+    }
+    if is_stream && messages.is_empty() {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let Some(result) = post_responses(&provider_body).await else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
@@ -193,6 +223,13 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         )
     }
+}
+
+fn integer_content_error(message: &Value) -> Option<String> {
+    let content = message.get("content")?.as_i64()?;
+    Some(format!(
+        "Cannot use 'in' operator to search for 'format' in {content}"
+    ))
 }
 
 fn parse_path(path: &str) -> Option<(&str, &str)> {
@@ -352,8 +389,16 @@ fn generate_result(
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
         "usage":usage,"warnings":[],"request":request_data,"response":response_data
     });
+    let has_user = request["input"]
+        .as_array()
+        .is_some_and(|input| input.iter().any(|message| message["role"] == "user"));
+    let messages = if has_user {
+        json!([message_user, message_assistant])
+    } else {
+        json!([message_assistant])
+    };
     let body = json!({
-        "files":[],"finishReason":"stop","messages":[message_user,message_assistant],
+        "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
         "request":request_data,"response":response_data,"runId":STABLE_UUID,"sources":[],
         "steps":[step],"text":text,"toolCalls":[],"toolResults":[],"totalUsage":usage,
