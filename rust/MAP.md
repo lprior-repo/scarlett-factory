@@ -476,6 +476,20 @@ Capture method: throwaway `/tmp/gl-sess/capture.mjs` (not committed; the repo ca
 
 Verification: `cargo test --test session_subscriptions_replay` passes; `cargo clippy --all-targets -- -D warnings` is clean.
 
+## factory-gitlab (slice 12): discovery sweep (`discovery.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/discovery.js` with `routes.js` (`ingestListedEvents`, `routedGitLabSourceIds`). Crate: `rust/factory-gitlab`, modules `src/discovery.rs` (`attach_gitlab_discovery`, `Discovery::sweep`) and `src/routed_sources.rs` (`routed_source_ids`, intake ports `IntakeConfig`), replay `tests/discovery_replay.rs`, fixture `tests/fixtures/discovery.json` (16 cases, JSON only).
+
+Ported: the per-project sweep over linked repositories (merge requests, five pages, `includeDrafts: false`) and GitLab sources (issues, five pages), the settled-delivery memory that skips listed events every Factory settled last sweep, openings before head updates, and per-project failure recording. Ports are narrow traits (`DiscoveryStore`, `GitLabReads`, `ListedIngest`); a missing ingest attaches nothing (`None`).
+
+Not ported: the reconciler counters (`checked`, `updated`, `closed`, `missing`), which the reconciler merges in; the replay drops them from captured summaries before comparing.
+
+Number normalization: the replay compares JS numbers as integers. `mastra_contracts::gitlab_polling_events::js_number` returns whole values as `f64` (`iid: 7.0`), which serializes as `7.0` where `JSON.stringify` writes `7`; recorded as a finding for the contracts crate, not changed here.
+
+Capture method: throwaway `/tmp/gl-disc/capture.mjs` (not committed) imports the real `discovery.js` with `rules.js` stubbed; plan values `throw:<message>` make a port call throw. Writes `{name, plan, attached, runs: [{summary, calls, ingested}]}` per case.
+
+Verification: `cargo test --test discovery_replay` passes; fmt and clippy are clean for `factory-gitlab`.
+
 ## Slice 13: factory-jira (Jira adapter), partial
 
 Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
