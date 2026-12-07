@@ -34,13 +34,14 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-model-catalog)
 original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 record() {
-    local profile=$1
-    "${original_env[@]}" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
-        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json -- \
+    local profile=$1 cases_file=$2 expected=$3
+    shift 3
+    "${original_env[@]}" "$@" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
+        --port "$port" --inputs "$cases_file" --ready 'GET /health' --ready-timeout 32 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
-    jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
-    "${original_env[@]}" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
-    jq -e --argjson n "$count" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
+    jq -e --argjson n "$expected" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
+    "${original_env[@]}" "$@" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
+    jq -e --argjson n "$expected" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
 }
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
     "$candidate" >"$root/run-native"
@@ -57,7 +58,7 @@ replay_native() {
 }
 
 # Empty-state requests include valid scopes, malformed scopes, invalid session addresses and missing projects.
-record empty
+record empty "$inputs" "$count"
 empty=$root/empty/rust/app-cases/http
 for name in catalog-empty-scope catalog-case-sensitive-scope catalog-first-invalid-scope; do
     grep -Fxq 'status = 400' "$empty/$name.toml"
@@ -100,7 +101,7 @@ seed 'Zeta Oracle' '["beta","alpha","beta"]' user
 seed 'Alpha Oracle' '["omega","alpha"]' user
 seed 'Org Oracle' '["shared"]' org
 stop_original; trap - EXIT
-record populated
+record populated "$inputs" "$count"
 populated=$root/populated/rust/app-cases/http
 jq -e '.fallbackModelId == null and [.models[].id] == ["alpha-oracle/alpha","alpha-oracle/omega","zeta-oracle/alpha","zeta-oracle/beta"]
  and all(.models[]; .hasApiKey and .credentialHolder == "personal" and
@@ -114,7 +115,26 @@ for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-
 done
 replay_native populated
 
-# A 501 in native-only mode proves an out-of-scope request was not answered by the native catalog.
+# Every runtime-state and launch-state branch is recorded from the original before the native run.
+single_profile() {
+    local profile=$1 case_name=$2
+    shift 2
+    local inputs=$root/$profile-inputs.jsonl
+    jq -c --arg n "$case_name" 'select(.name == $n)' "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
+    mkdir -p "$root/$profile"
+    record "$profile" "$inputs" 1 "$@"
+    case_path=$root/$profile/rust/app-cases/http/$case_name
+}
+mkdir -p "$root/authless-data"
+single_profile authless catalog-defaulted-session-address "MASTRA_APP_DATA_DIR=$root/authless-data"
+authless_case=$case_path
+mkdir -p "$root/authfree-data" "$root/authjson-data"
+single_profile authfree catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authfree-data"
+authfree_case=$case_path
+printf '{}\n' >"$root/authjson-data/auth.json"
+single_profile authjson catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authjson-data"
+authjson_case=$case_path
+
 native_port=4153
 native_base=http://127.0.0.1:$native_port
 [[ -z $(ss -Hln "sport = :$native_port") ]] || { echo "Port $native_port is occupied." >&2; exit 2; }
@@ -146,33 +166,32 @@ start_native() {
 }
 
 response=$root/native-response.json
-request_models() {
-    local expected=$1 path=${2:-/web/config/models} status
+request_recorded() {
+    local case=$1 path=$2 expected status
+    expected=$(sed -n 's/^status = //p' "$case.toml")
     status=$(curl -q --noproxy '*' -sS --max-time 5 -o "$response" -w '%{http_code}' "$native_base$path")
     if [[ $status != "$expected" ]]; then
-        printf '%s: expected HTTP %s, got %s\n' "$path" "$expected" "$status" >&2
+        printf '%s: expected recorded HTTP %s, got %s\n' "$path" "$expected" "$status" >&2
         jq -c . "$response" >&2
         return 1
     fi
-    if [[ $expected == 501 ]]; then
-        jq -e '. == {error:"native_route_unavailable"}' "$response" >/dev/null
-    fi
+    jq -e --slurpfile expected "$case.body" '. == $expected[0]' "$response" >/dev/null
 }
-
 start_native auth-appears "MASTRA_APP_DATA_DIR=$root/data"
-request_models 200
-jq -se '.[0] == .[1]' "$response" "$populated/catalog-unscoped.body" >/dev/null
-request_models 501 '/web/config/models?resourceId=resource&threadId=thread'
+request_recorded "$authfree_case" /web/config/models
+request_recorded "$authless_case" '/web/config/models?resourceId=resource&threadId=thread'
 printf '{}\n' >"$root/data/auth.json"
-request_models 501
+request_recorded "$authjson_case" /web/config/models
 rm -- "$root/data/auth.json"
-request_models 501
+request_recorded "$authfree_case" /web/config/models
 stop_native
 
 for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-placeholder' \
     'MASTRA_DEPLOYMENT_ID=synthetic-placeholder'; do
-    start_native "${prefix%%=*}" "$prefix"
-    request_models 501
+    name=${prefix%%=*}
+    single_profile "launch-${name,,}" catalog-unscoped "$prefix"
+    start_native "$name" "$prefix"
+    request_recorded "$case_path" /web/config/models
     stop_native
 done
 
@@ -180,8 +199,9 @@ done
 for dotenv_file in .env .env.local .env.development; do
     (set -o noclobber; printf 'MASTRA_GATEWAY_VERSION=v2\n' >"$lab/$dotenv_file")
     fixture=$lab/$dotenv_file
+    single_profile "dotenv-${dotenv_file#.}" catalog-unscoped
     start_native "$dotenv_file"
-    request_models 501
+    request_recorded "$case_path" /web/config/models
     stop_native
     rm -- "$fixture"
     fixture=
