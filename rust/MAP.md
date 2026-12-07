@@ -390,4 +390,19 @@ Divergences and gaps:
 - `stop()` is synchronous: it returns whether a sweep is in flight, and the caller awaits the `run` future. The JS `stop()` also clears the timer at once. Here a `stop()` called outside `run` takes effect at the next wake-up, because `run` only observes its stop future. Callers must pair `stop()` with resolving the stop future. Not fixed.
 - No `init()` step: the JS throws `IssueReconcileWorker: call init() before start()`; that check is not ported.
 
-Not ported yet: `linked-repositories-changed.js` (linked-repository fanout, slice 16 remainder).
+### linked repositories changed (`linked-repositories-changed.js`)
+
+Ported in `src/linked_repositories_changed.rs`: `LinkedRepositoryChanges::{start, announce_local, stop}` over the `LinkPubsub` trait (`publish`, `subscribe_latest`, `unsubscribe`) and the `LinkedRepositorySet` trait (`linked_repositories_changed`, `set_linked_repository_changes_shared`). The topic `factory.linked-repositories` and event type `factory.linked-repositories.changed` are the JS constants. `remote_change` is the pure filter: events whose `runId` equals this replica's origin are dropped, and a payload without a string `integrationId` (absent, null, non-object, or non-string) is dropped.
+
+Tests: `tests/linked_repositories_changed.rs` (8 tests) use a fake broker and a fake set, with no clock involved.
+
+Divergences and gaps:
+- The origin is injected (`new(origin, ...)`). The JS generates `randomUUID()`.
+- The JS announces through an event listener and logs publish failures with `console.warn`. Here the caller wires the listener to `announce_local`, which returns the publish error to the caller. No logging.
+- `withAck` is not modelled. The handler returns nothing and cannot fail.
+- `announce_local` awaits the publish. The JS does not await it, so a slow broker is held by the caller here. The caller must spawn it if it must not block the write.
+- Subscribe failure logs a warning in the JS, and the message reads the database on each poll. Here it returns `Start::PublishOnly { error }`. The poll behavior belongs to the GitHub event poll and is not ported in this crate.
+- A second `stop` after the first does nothing. The JS would call unsubscribe again. Accepted because the subscription is consumed once.
+- No fixture capture: the behavior is pubsub-level, so it is tested with fakes and was checked by reading the JS.
+
+Not ported: none of the seven slice-16 files remains unported. The open gaps are listed under the issue reconcile worker and linked repositories changed subsections above.
