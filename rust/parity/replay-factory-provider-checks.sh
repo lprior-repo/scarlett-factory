@@ -81,7 +81,6 @@ start_fixture original
 jq -e --argjson count "$count" '.total == $count and .passed == .total' "$recording/original.json"
 start_fixture native
 
-export SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS=yes
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/native.json" || { cat "$recording/native.json"; exit 1; }
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.cases == 0' "$recording/native.json"
 
