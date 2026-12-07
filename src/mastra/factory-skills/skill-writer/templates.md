@@ -191,7 +191,7 @@ Read only the reference file matching the user's domain:
 
 ```sh
 SKILL_WRITER_RUNNER='agent-run --skill {active_skill_path} --prompt-file {prompt_file} --output-dir {output_dir}' \
-python scripts/run_eval.py . --evals evals/evals.json --trigger-regex 'selected skill: <skill-name>'
+skill-tools run-eval . --evals evals/evals.json --trigger-regex 'selected skill: <skill-name>'
 ```
 
 Replace `agent-run` and the trigger regex with the current host's real adapter. Do not invent a pass rate if the host runner cannot expose skill-selection evidence.

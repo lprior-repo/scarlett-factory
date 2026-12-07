@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run only with a warmed, disposable Factory database and unshared loopback.
 set -euo pipefail
-if (($# != 3)); then
-    printf 'usage: %s <lab-repo> <native-rust-anything-bin> <candidate-bin>\n' "$0" >&2
+if (($# != 4)); then
+    printf 'usage: %s <lab-repo> <native-rust-anything-bin> <candidate-bin> <factory-feed-checks-bin>\n' "$0" >&2
     exit 2
 fi
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
@@ -19,6 +19,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
+feed_checks=$(realpath -e -- "$4")
 root=$(mktemp -d "$lab/work-item-patch-replay.XXXXXX")
 printf 'Work-item PATCH replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
@@ -443,7 +444,7 @@ for mode in original native; do
     wait "$race_title"
     wait "$race_description"
     snapshot > "$root/$mode.race.json"
-    python3 "$source_dir/factory-feed-checks.py" "$port"
+    "$feed_checks" "$port"
     check_relations "$mode"
     check_assignments "$mode"
     check_source_metadata "$mode"

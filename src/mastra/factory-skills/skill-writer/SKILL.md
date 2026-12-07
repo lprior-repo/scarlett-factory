@@ -79,12 +79,12 @@ Capture these artifacts when possible:
 - `grading.json` with pass/fail evidence
 - `benchmark.json` and `benchmark.md` for aggregate comparisons
 
-Bundled helpers are available when local files can be executed:
+Native helpers are provided by the `skill-tools` binary (build it from `rust/skill-tools-rs`; `skill-tools --help` lists every subcommand):
 
-- `scripts/quick_validate.py` validates portable frontmatter and basic structure.
-- `scripts/run_eval.py` runs eval prompts through a caller-supplied host command template.
-- `scripts/aggregate_benchmark.py` aggregates `grading.json` artifacts.
-- `eval-viewer/generate_review.py` creates a local review UI for outputs and feedback.
+- `skill-tools validate` validates portable frontmatter and basic structure.
+- `skill-tools run-eval` runs eval prompts through a caller-supplied host command template.
+- `skill-tools aggregate-benchmark` aggregates `grading.json` artifacts.
+- `skill-tools generate-review` creates a local review UI for outputs and feedback.
 
 ### 5a. GEPA-Style Skill Optimization
 
@@ -122,7 +122,7 @@ After the behavior is stable, tune the `description` field:
 
 Package only after validation. Exclude eval workspaces, caches, generated reports, secrets, and local-only artifacts. Preserve the original name when updating an existing skill unless the user explicitly requests a rename.
 
-Use `scripts/package_skill.py` for local `.skill` archives when Python is available. It intentionally excludes eval workspaces and common local artifacts.
+Use `skill-tools package` for local `.skill` archives. It intentionally excludes eval workspaces and common local artifacts.
 
 ## Part II: Strengthen Existing Skills
 

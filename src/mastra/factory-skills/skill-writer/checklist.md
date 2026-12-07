@@ -8,7 +8,7 @@
 - Runner and improver commands are explicit adapters; no script defaults to a fixed vendor CLI
 - `SKILL.md` is concise enough to read in one pass; bulky material is in linked resources
 - Every referenced file, script, asset, and eval path exists
-- `scripts/quick_validate.py <skill_path>` passes when Python is available
+- `skill-tools validate <skill_path>` passes
 - Output format requirements are explicit when consistency matters
 - Side effects, destructive actions, credentials, and external calls have clear safety boundaries
 - Scripts are deterministic, scoped to the skill, and runnable in the stated environment

@@ -1,0 +1,18 @@
+//! Native replacements for the Factory skill helper scripts.
+//!
+//! Each module mirrors one retired Python script; `main.rs` exposes them as
+//! `skill-tools` subcommands.
+
+pub mod aggregate;
+pub mod improve;
+pub mod package;
+pub mod pyval;
+pub mod report;
+pub mod review;
+pub mod run_eval;
+pub mod run_loop;
+pub mod rust_clean;
+pub mod trust_scan;
+pub mod util;
+pub mod validate;
+pub mod verus_eval;

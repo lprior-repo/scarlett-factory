@@ -2,15 +2,16 @@
 set -euo pipefail
 
 usage() {
-  printf 'usage: %s <node-bin> <native-merge-bin> <native-feeder-bin>\n' "$0" >&2
+  printf 'usage: %s <node-bin> <native-merge-bin> <native-feeder-bin> <worker-service-parity-bin>\n' "$0" >&2
   exit 2
 }
-(( $# == 3 )) || usage
+(( $# == 4 )) || usage
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 node=$(realpath "$1")
 merge_bin=$(realpath "$2")
 feeder_bin=$(realpath "$3")
-for executable in "$node" "$merge_bin" "$feeder_bin"; do
+harness_bin=$(realpath "$4")
+for executable in "$node" "$merge_bin" "$feeder_bin" "$harness_bin"; do
   [[ -x $executable ]] || { printf 'Not executable: %s\n' "$executable" >&2; exit 2; }
 done
 command -v bwrap >/dev/null || { echo 'bwrap is required' >&2; exit 2; }
@@ -44,7 +45,7 @@ run_case() {
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
     --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home --dir /lab --dir /runtime \
     --ro-bind "$lab/source" /lab/source \
-    --ro-bind "$root/rust/parity/worker-service-parity.py" /lab/worker-service-parity.py \
+    --ro-bind "$harness_bin" /lab/worker-service-parity \
     --bind "$home" /lab/home --bind "$lab/work" /lab/work \
     "${runtime[@]}" --chdir /lab/home \
     --setenv PATH /usr/bin:/bin --setenv HOME /lab/home \
@@ -60,7 +61,7 @@ run_case() {
         ! command -v node >/dev/null 2>&1
         ! command -v nodejs >/dev/null 2>&1
       fi
-      exec /usr/bin/python3 /lab/worker-service-parity.py "$PARITY_MODE" "$PARITY_FLAVOR"
+      exec /lab/worker-service-parity "$PARITY_MODE" "$PARITY_FLAVOR"
     '
 }
 

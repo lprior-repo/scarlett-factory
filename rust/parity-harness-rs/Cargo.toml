@@ -1,0 +1,31 @@
+[package]
+name = "parity-harness"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+description = "Native replacements for the Python parity fixtures that drive the Scarlett feed and worker service checks."
+
+[[bin]]
+name = "factory-feed-checks"
+path = "src/bin/factory_feed_checks.rs"
+
+[[bin]]
+name = "worker-service-parity"
+path = "src/bin/worker_service_parity.rs"
+
+[dependencies]
+anyhow = "1"
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
