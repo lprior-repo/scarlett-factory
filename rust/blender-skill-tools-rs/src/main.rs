@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -53,6 +53,8 @@ enum Cmd {
     Retarget(RetargetArgs),
     /// Render multi-angle Workbench views (solid, random, wire, material) into one contact sheet.
     ReviewShots(ReviewArgs),
+    /// Validate a skeleton and its skinned meshes for export; optional safe fixes.
+    RigCheck(RigCheckArgs),
 }
 
 fn main() -> ExitCode {
@@ -96,6 +98,10 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::BindMesh(args) => {
             args.validate()?;
             emit(bind::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::RigCheck(args) => {
+            args.validate()?;
+            emit(rig_check::run(&exe, blend, cli.user_prefs, args)?)
         }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::ReviewShots(args) => {

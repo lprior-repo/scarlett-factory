@@ -13,6 +13,7 @@ pub mod pyrepr;
 pub mod qa;
 pub mod retarget;
 pub mod review;
+pub mod rig_check;
 pub mod runner;
 
 /// Round to `n` decimal places (for compact report numbers).
