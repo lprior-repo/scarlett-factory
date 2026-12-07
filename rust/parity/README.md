@@ -715,7 +715,7 @@ PORT=4127 npm run dev
 Once `/health` answers, run the scenario from a second shell **in that same namespace**, with the same disposable database settings:
 
 ```sh
-node rust/parity/work-item-lifecycle.mjs 4127
+cargo run --locked --manifest-path rust/browser-parity/Cargo.toml -- 4127
 ```
 
 To check the experimental front door, stop the original, reset again, and start `PORT=4127 rust/app/target/debug/dev` in its place. The scenario passed against both builds: it found the newly created project in the collection response and compared every field, read the seeded Work board, created an intake card, saw an initial SSE ping, canceled the card, and confirmed stale and illegal moves returned `409` and `422` without changing the saved stage or revision. This does not cover long-lived feed updates or make those routes native.

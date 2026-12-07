@@ -14,7 +14,7 @@ run_inner() {
     local deadline=$((SECONDS + 15))
     : >"$LAB/fake.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/fake.provider.jsonl" node "$ROOT/fake-provider/server.mjs" \
+      FAKE_PROVIDER_LOG="$LAB/fake.provider.jsonl" "$ROOT/fake-provider/target/release/fake-provider" \
       >"$LAB/fake.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do

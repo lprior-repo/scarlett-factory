@@ -42,8 +42,8 @@ if [[ ${1:-} == --inner ]]; then
       sleep .2
     done
     curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/native.log" >&2; return 1; }
-    node "$ROOT/ui-native-only-driver.cjs" 4127 "$LAB/requests.jsonl"
-    node "$ROOT/ui-native-only-report.cjs" "$LAB/requests.jsonl" "$LAB/ui-native-only-gaps.md" "$APP"
+    SCARLETT_PARITY_DISPOSABLE_DB=yes "$BP_BIN_DIR/ui-native-only-driver" 4127 "$LAB/requests.jsonl"
+    SCARLETT_PARITY_DISPOSABLE_DB=yes "$BP_BIN_DIR/ui-native-only-report" "$LAB/requests.jsonl" "$LAB/ui-native-only-gaps.md" "$APP"
     cat "$LAB/ui-native-only-gaps.md"
   }
   run_inner
@@ -59,6 +59,10 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 SOURCE_REV=$(git -C "$ROOT/../.." rev-parse --short HEAD)
 if ! git -C "$ROOT/../.." diff --quiet -- . ':(exclude)rust/parity/ui-native-only-gaps.md'; then SOURCE_REV="${SOURCE_REV}-dirty"; fi
 [[ -x $BINARY ]] || { echo "Rust binary is not executable: $BINARY" >&2; exit 2; }
+BP_MANIFEST="$ROOT/../browser-parity/Cargo.toml"
+cargo build --locked --release --manifest-path "$BP_MANIFEST" --bin ui-native-only-driver --bin ui-native-only-report >&2
+BP_BIN_DIR="$(cargo metadata --no-deps --format-version 1 --manifest-path "$BP_MANIFEST" | jq -er .target_directory)/release"
+[[ -x $BP_BIN_DIR/ui-native-only-driver && -x $BP_BIN_DIR/ui-native-only-report ]] || { echo "browser-parity bins missing in $BP_BIN_DIR" >&2; exit 2; }
 [[ -s $DIST/index.html ]] || { echo "UI distribution has no index.html: $DIST" >&2; exit 2; }
 for file in "$APP"/.env*; do
   [[ ! -e $file || ${file##*/} == .env.example ]] || { echo "Refusing runtime env file: $file" >&2; exit 2; }
@@ -75,5 +79,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
   --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
   --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR "$LAB/tmp" \
   --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv SCARLETT_SOURCE_REV "$SOURCE_REV" \
+  --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner
 cp "$LAB/ui-native-only-gaps.md" "$ROOT/ui-native-only-gaps.md"

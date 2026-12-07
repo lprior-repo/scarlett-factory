@@ -7,8 +7,10 @@
 use base64::Engine as _;
 use reqwest::{blocking::Client, Method};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::env;
 use std::net::TcpListener;
+use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -38,6 +40,12 @@ fn start_chromedriver() -> Res<ChromeDriver> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     Ok(ChromeDriver {
         child,
         url: format!("http://127.0.0.1:{port}"),
@@ -80,23 +88,26 @@ fn main() -> Res<()> {
     let client = Client::new();
 
     let caps = json!({
-        "alwaysMatch": [{
-            "browserName": "chrome",
-            "goog:chromeOptions": {
-                "binary": CHROMIUM,
-                "args": [
-                    "--headless=new",
-                    "--no-sandbox",
-                    "--disable-gpu",
-                    "--window-size=1280,720",
-                    "--disable-dev-shm-usage",
-                    "acceptInsecureCerts"
-                ]
+        "capabilities": {
+            "alwaysMatch": {
+                "browserName": "chrome",
+                "acceptInsecureCerts": true,
+                "goog:loggingPrefs": {"performance": "ALL"},
+                "goog:chromeOptions": {
+                    "binary": CHROMIUM,
+                    "args": [
+                        "--headless=new",
+                        "--no-sandbox",
+                        "--disable-gpu",
+                        "--window-size=1280,720",
+                        "--disable-dev-shm-usage"
+                    ]
+                }
             }
-        }]
+        }
     });
     let session = driver_call(&driver, &client, Method::POST, "/session", Some(caps))?;
-    let session_id = session["id"].as_str().expect("session id").to_string();
+    let session_id = session["sessionId"].as_str().expect("session id").to_string();
     println!("ChromeDriver session: {}", session_id);
 
     let base = format!("http://127.0.0.1:{}", port);
@@ -132,22 +143,35 @@ fn main() -> Res<()> {
         )?;
 
         if let Some(entries) = logs.as_array() {
+            let mut statuses: HashMap<String, (Option<u64>, bool)> = HashMap::new();
+            let mut requests: Vec<Value> = Vec::new();
             for entry in entries {
-                if let Some(message) = entry.get("message").and_then(|m| m.as_str()) {
-                    if let Ok(perf) = serde_json::from_str::<Value>(message) {
-                        if let Some(network) = perf.get("network") {
-                            if let Some(request_id) = network.get("requestId") {
-                                let row = json!({
-                                    "page": name,
-                                    "requestId": request_id,
-                                    "method": network.get("method"),
-                                    "url": network.get("url"),
-                                });
-                                writeln!(output_file, "{}", row.to_string())?;
-                            }
-                        }
+                let Some(message) = entry.get("message").and_then(|m| m.as_str()) else { continue };
+                let Ok(perf) = serde_json::from_str::<Value>(message) else { continue };
+                let cdp = &perf["message"];
+                let params = &cdp["params"];
+                let request_id = params["requestId"].as_str().unwrap_or_default().to_string();
+                match cdp["method"].as_str() {
+                    Some("Network.requestWillBeSent") => requests.push(json!({
+                        "requestId": request_id,
+                        "method": params["request"]["method"],
+                        "url": params["request"]["url"],
+                    })),
+                    Some("Network.responseReceived") => {
+                        statuses.entry(request_id).or_insert((None, false)).0 = params["response"]["status"].as_u64();
                     }
+                    Some("Network.loadingFailed") => {
+                        statuses.entry(request_id).or_insert((None, false)).1 = true;
+                    }
+                    _ => {}
                 }
+            }
+            for mut row in requests {
+                let (status, failed) = statuses.get(row["requestId"].as_str().unwrap_or_default()).copied().unwrap_or((None, false));
+                row["page"] = json!(name);
+                row["status"] = json!(status);
+                row["failed"] = json!(failed);
+                writeln!(output_file, "{}", row)?;
             }
         }
     }

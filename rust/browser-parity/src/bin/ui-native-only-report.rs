@@ -33,8 +33,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             page: row["page"].as_str().unwrap_or("unknown").to_string(),
             method: row["method"].as_str().unwrap_or("GET").to_string(),
             url: row["url"].as_str().unwrap_or("").to_string(),
-            status: None,
-            failed: false,
+            status: row["status"].as_u64().map(|s| s as u16),
+            failed: row["failed"].as_bool().unwrap_or(false),
         };
         requests.push(req);
     }
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut failed = Vec::new();
     for req in &requests {
         let path = url_path(&req.url);
-        let is_favicon = path == "/favicon.ico";
+        let is_favicon = path == "favicon.ico";
         let is_builds_404 = path.ends_with("/environment/builds") && req.status == Some(404);
         if req.failed || req.status.is_none() || (req.status >= Some(400) && !is_favicon && !is_builds_404) {
             failed.push(req);

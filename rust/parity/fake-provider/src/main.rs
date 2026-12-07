@@ -1,20 +1,32 @@
 // Fake model provider for isolated parity testing.
 // Listens on FAKE_PROVIDER_PORT (default 4131) and responds to model API calls
 // with deterministic synthetic responses derived from the request.
+//
+// Supports:
+// - OpenAI chat/completions (streaming + non-streaming)
+// - OpenAI responses API
+// - Anthropic Messages API
+// - Gemini generateContent
+// - JSON schema/structured output
+// - Tool calls
 
 use axum::{
-    extract::State,
-    http::{Method, StatusCode},
-    response::{IntoResponse, Response},
-    routing::{get, post, Router},
+    extract::{Request, State},
+    http::StatusCode,
+    response::Response,
+    routing::{get, Router},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
 use std::env;
 use std::net::SocketAddr;
-use std::sync::Arc;
+
+use tokio::fs::OpenOptions;
+use tokio::io::AsyncWriteExt;
 
 const CREATED_AT: i64 = 1_700_000_000;
+const MAX_BODY: usize = 4 * 1024 * 1024;
 
 #[derive(Clone)]
 struct ProviderState {
@@ -28,184 +40,445 @@ fn digest(value: &str) -> String {
     hex::encode(result).chars().take(20).collect()
 }
 
-fn extract_user_text(request: &Value) -> String {
-    if let Some(input) = request.get("input") {
-        if let Some(text) = input.as_str() {
-            return text.to_string();
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(canonical_json).collect();
+            format!("[{}]", items.join(","))
         }
-        if let Some(messages) = input.as_array() {
-            for msg in messages.iter().rev() {
-                if let Some(role) = msg.get("role").and_then(|r| r.as_str()) {
-                    if role == "user" {
-                        if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
-                            return content.to_string();
-                        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let items: Vec<String> = keys
+                .iter()
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap(),
+                        canonical_json(&map[k.as_str()])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", items.join(","))
+        }
+        other => serde_json::to_string(other).unwrap(),
+    }
+}
+
+// Deterministic structured output: a json_schema text format yields a JSON value
+// that satisfies the schema (one element per array, strings name their path).
+fn schema_value(schema: &Value, path: &str) -> Value {
+    if schema["type"] == "object" {
+        let mut value = serde_json::Map::new();
+        if let Some(properties) = schema["properties"].as_object() {
+            for (key, child) in properties {
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{}.{}", path, key)
+                };
+                value.insert(key.clone(), schema_value(child, &child_path));
+            }
+        }
+        Value::Object(value)
+    } else if schema["type"] == "array" {
+        let child_path = format!("{}[0]", path);
+        Value::Array(vec![schema_value(&schema["items"], &child_path)])
+    } else if schema["type"] == "number" || schema["type"] == "integer" {
+        Value::Number(serde_json::Number::from(1))
+    } else if schema["type"] == "boolean" {
+        Value::Bool(true)
+    } else {
+        Value::String(format!("oracle:{}", path))
+    }
+}
+
+// Raw model text per marker, so the oracle can exercise the structured-output text parser.
+const RAW_PROSE: &str = "Here are the items:\n{\"items\":[{\"input\":\"refund a duplicate charge\",\"groundTruth\":\"refunded\"}]}\nLet me know if you need more.";
+const RAW_FENCED: &str = "```json\n{\"items\":[{\"input\":\"fenced input\"}]}\n```";
+const RAW_TWO_OBJECTS: &str = "{\"items\":[]} then {\"items\":[{\"input\":\"second object\"}]}";
+const RAW_TRUNCATED: &str = "{\"items\":[{\"input\":\"cut off mid";
+const RAW_WRONG_TYPE: &str = "{\"items\":\"not an array\"}";
+const RAW_NESTED: &str = "{\"items\":[{\"input\":5}]}";
+const RAW_EXTRA_KEYS: &str = "{\"items\":[{\"input\":\"extra keys\",\"unexpected\":true}],\"note\":\"ignored\"}";
+
+const SCHEMA_PROMPT: &str = "Return JSON that conforms to the following schema: ";
+
+fn find_raw_output(text: &str) -> Option<&'static str> {
+    if text.contains("[raw-prose]") {
+        Some(RAW_PROSE)
+    } else if text.contains("[raw-fenced]") {
+        Some(RAW_FENCED)
+    } else if text.contains("[raw-two-objects]") {
+        Some(RAW_TWO_OBJECTS)
+    } else if text.contains("[raw-truncated]") {
+        Some(RAW_TRUNCATED)
+    } else if text.contains("[raw-wrong-type]") {
+        Some(RAW_WRONG_TYPE)
+    } else if text.contains("[raw-nested]") {
+        Some(RAW_NESTED)
+    } else if text.contains("[raw-extra-keys]") {
+        Some(RAW_EXTRA_KEYS)
+    } else {
+        None
+    }
+}
+
+// Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
+fn request_schema(request: &Value) -> Option<Value> {
+    if request["generationConfig"]["responseSchema"].is_object() {
+        return Some(request["generationConfig"]["responseSchema"].clone());
+    }
+    if request["text"]["format"]["type"] == "json_schema" {
+        return Some(request["text"]["format"]["schema"].clone());
+    }
+    if request["output_config"]["format"]["type"] == "json_schema" {
+        return Some(request["output_config"]["format"]["schema"].clone());
+    }
+    // Check tools for json tool
+    if let Some(tools) = request["tools"].as_array() {
+        for tool in tools {
+            if tool["name"] == "json" && tool["input_schema"].is_object() {
+                if request["tool_choice"]["name"] == "json" {
+                    return Some(tool["input_schema"].clone());
+                }
+            }
+        }
+    }
+    if request["response_format"]["type"] == "json_schema" {
+        return Some(request["response_format"]["json_schema"]["schema"].clone());
+    }
+    if request["response_format"]["type"] != "json_object" {
+        return None;
+    }
+    // Look for schema in messages
+    if let Some(messages) = request["messages"].as_array() {
+        for msg in messages {
+            if let Some(content) = msg["content"].as_str() {
+                if content.starts_with(SCHEMA_PROMPT) {
+                    if let Ok(schema) = serde_json::from_str(
+                        &content[SCHEMA_PROMPT.len()..],
+                    ) {
+                        return Some(schema);
                     }
                 }
             }
         }
     }
-    if let Some(messages) = request.get("messages").and_then(|m| m.as_array()) {
-        for msg in messages.iter().rev() {
-            if let Some(role) = msg.get("role").and_then(|r| r.as_str()) {
-                if role == "user" {
-                    if let Some(content) = msg.get("content").and_then(|c| c.as_str()) {
-                        return content.to_string();
-                    }
-                }
+    None
+}
+
+fn structured_text(request: &Value, text: &str) -> Option<String> {
+    if let Some(schema) = request_schema(request) {
+        if let Some(raw) = find_raw_output(text) {
+            return Some(raw.to_string());
+        }
+        if text.contains("[schema-invalid]") {
+            return None;
+        }
+        return Some(
+            serde_json::to_string(&schema_value(&schema, "")).ok()?,
+        );
+    }
+    None
+}
+
+fn gemini_prompt_text(request: &Value) -> String {
+    if let Some(contents) = request["contents"].as_array() {
+        let last_user = contents.iter().rev().find(|c| c["role"] == "user");
+        if let Some(user) = last_user {
+            if let Some(parts) = user["parts"].as_array() {
+                return parts
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("");
             }
         }
     }
     String::new()
 }
 
-async fn handle_request(
-    State(state): State<ProviderState>,
-    request: axum::extract::Request,
-) -> Response {
-    let method = request.method();
-    let path = request.uri().path().to_string();
-
-    let body = if let Ok(bytes) = request.body().bytes().await {
-        let text = String::from_utf8_lossy(&bytes).to_string();
-        if text.is_empty() {
-            Value::Null
-        } else {
-            match serde_json::from_str(&text) {
-                Ok(v) => v,
-                Err(_) => Value::String(text),
+fn response_text(request: &Value) -> String {
+    let input = &request["input"];
+    let messages = input.as_array();
+    let last_user = messages.and_then(|m| m.iter().rev().find(|m| m["role"] == "user"));
+    let content = last_user.and_then(|m| m["content"].as_str());
+    let text = match content {
+        Some(c) => c.to_string(),
+        None => {
+            if let Some(parts) = last_user.and_then(|m| m["content"].as_array()) {
+                parts
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("")
+            } else if input.is_string() {
+                input.as_str().unwrap().to_string()
+            } else {
+                String::new()
             }
         }
-    } else {
-        Value::Null
     };
 
-    if let Some(log_path) = &state.log_path {
-        let log_line = format!(
-            "{} {} {} {}\n",
-            method,
-            path,
-            body.to_string().chars().take(200).collect::<String>(),
-            CREATED_AT
-        );
-        if let Ok(mut file) = tokio::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(log_path)
-            .await
-        {
-            let _ = file.write_all(log_line.as_bytes()).await;
-        }
+    if !text.is_empty() {
+        return format!("oracle:{}", text);
     }
 
-    if path == "/v1/models" && method == &Method::GET {
-        handle_models()
-    } else if path == "/v1/chat/completions" && method == &Method::POST {
-        handle_chat(body, &state)
-    } else if path == "/v1/completions" && method == &Method::POST {
-        handle_completion(body, &state)
-    } else if path == "/responses" && method == &Method::POST {
-        handle_responses(body, &state)
-    } else if path == "/health" {
-        Response::builder()
-            .status(StatusCode::OK)
-            .body("ok".into())
-            .unwrap()
-    } else {
-        Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .header("content-type", "application/json")
-            .body(
-                serde_json::json!({"error": "not_found", "path": path})
-                    .to_string()
-                    .into(),
-            )
-            .unwrap()
+    let chat_messages = request["messages"].as_array();
+    let chat_user = chat_messages.and_then(|m| m.iter().rev().find(|m| m["role"] == "user"));
+    let chat_content = chat_user.and_then(|m| m["content"].as_str());
+    if let Some(c) = chat_content {
+        return format!("oracle:{}", c);
     }
+
+    let gemini_text = gemini_prompt_text(request);
+    if !gemini_text.is_empty() {
+        return format!("oracle:{}", gemini_text);
+    }
+
+    "oracle:".to_string()
 }
 
-fn handle_models() -> Response {
-    let body = serde_json::json!({
-        "object": "list",
-        "data": [
-            {"id": "fake-model", "object": "model", "created": CREATED_AT},
-            {"id": "fake-chat", "object": "model", "created": CREATED_AT}
-        ]
-    });
+fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
+    if !text.contains("[tool]") {
+        return None;
+    }
+    let tools = request["tools"].as_array()?;
+    let tool = tools.iter().find(|t| t["type"] == "function" || t["function"].is_object())?;
+    let fn_obj = if tool["function"].is_object() {
+        &tool["function"]
+    } else {
+        tool
+    };
+    let name = fn_obj["name"].as_str().unwrap_or("oracle_tool");
+    Some(json!({
+        "id": format!("call_{request_id}"),
+        "name": name,
+        "arguments": json!({"input": text}).to_string(),
+    }))
+}
+
+fn model_of(request: &Value) -> &str {
+    request["model"].as_str().unwrap_or("oracle-model")
+}
+
+fn response_object(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> Value {
+    let output = match call {
+        Some(call) => json!([{
+            "id": format!("fc_{request_id}"),
+            "type": "function_call",
+            "status": "completed",
+            "call_id": call["id"],
+            "name": call["name"],
+            "arguments": call["arguments"],
+        }]),
+        None => json!([{
+            "id": format!("msg_{request_id}"),
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": text, "annotations": []}],
+        }]),
+    };
+    json!({
+        "id": format!("resp_{request_id}"),
+        "object": "response",
+        "created_at": CREATED_AT,
+        "status": "completed",
+        "model": model_of(request),
+        "output": output,
+        "usage": {"input_tokens": 4, "output_tokens": 2, "total_tokens": 6},
+    })
+}
+
+fn chat_completion(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> Value {
+    let message = match call {
+        Some(call) => json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": call["id"],
+                "type": "function",
+                "function": {"name": call["name"], "arguments": call["arguments"]},
+            }],
+        }),
+        None => json!({"role": "assistant", "content": text}),
+    };
+    json!({
+        "id": format!("chatcmpl_{request_id}"),
+        "object": "chat.completion",
+        "created": CREATED_AT,
+        "model": model_of(request),
+        "choices": [{
+            "index": 0,
+            "message": message,
+            "finish_reason": if call.is_some() { "tool_calls" } else { "stop" },
+        }],
+        "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
+    })
+}
+
+// Anthropic Messages answer: a json_schema request is answered as one text block.
+fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
+    json!({
+        "id": format!("msg_{request_id}"),
+        "type": "message",
+        "role": "assistant",
+        "model": model_of(request),
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "usage": {"input_tokens": 4, "output_tokens": 2},
+    })
+}
+
+// Gemini generateContent answer: one candidate whose single text part carries the model text.
+fn gemini_object(text: &str) -> Value {
+    json!({
+        "candidates": [{
+            "content": {"role": "model", "parts": [{"text": text}]},
+            "finishReason": "STOP",
+            "index": 0,
+        }],
+        "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 2, "totalTokenCount": 6},
+    })
+}
+
+fn json_response(status: StatusCode, body: Value) -> Response {
     Response::builder()
-        .status(StatusCode::OK)
+        .status(status)
         .header("content-type", "application/json")
         .body(body.to_string().into())
         .unwrap()
 }
 
-fn handle_chat(body: Value, state: &ProviderState) -> Response {
-    let text = extract_user_text(&body);
-    let response_text = format!("oracle:{}", text);
-    let response = serde_json::json!({
-        "id": format!("chat-{}", digest(&text)),
-        "object": "chat.completion",
-        "created": CREATED_AT,
-        "model": "fake-chat",
-        "choices": [{
-            "index": 0,
-            "message": {"role": "assistant", "content": response_text},
-            "finish_reason": "stop"
-        }],
-        "usage": {
-            "prompt_tokens": text.len(),
-            "completion_tokens": response_text.len(),
-            "total_tokens": text.len() + response_text.len()
-        }
-    });
+fn sse_response(events: String) -> Response {
     Response::builder()
         .status(StatusCode::OK)
-        .header("content-type", "application/json")
-        .body(response.to_string().into())
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("connection", "keep-alive")
+        .body(events.into())
         .unwrap()
 }
 
-fn handle_completion(body: Value, state: &ProviderState) -> Response {
-    let text = extract_user_text(&body);
-    let response_text = format!("oracle:{}", text);
-    let response = serde_json::json!({
-        "id": format!("cmp-{}", digest(&text)),
-        "object": "text_completion",
-        "created": CREATED_AT,
-        "model": "fake-model",
-        "choices": [{
-            "text": response_text,
-            "index": 0,
-            "finish_reason": "stop"
-        }],
-        "usage": {
-            "prompt_tokens": text.len(),
-            "completion_tokens": response_text.len(),
-            "total_tokens": text.len() + response_text.len()
-        }
-    });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "application/json")
-        .body(response.to_string().into())
-        .unwrap()
+// One named server-sent event whose data is the JSON value.
+fn sse_event(events: &mut String, name: &str, data: &Value) {
+    events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
 
-fn handle_responses(body: Value, state: &ProviderState) -> Response {
-    let text = extract_user_text(&body);
-    let response_text = format!("oracle:{}", text);
-    let response = serde_json::json!({
-        "id": format!("resp-{}", digest(&text)),
-        "object": "response",
-        "created": CREATED_AT,
-        "model": "fake-model",
-        "output": [{"type": "text", "text": response_text}]
-    });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "application/json")
-        .body(response.to_string().into())
-        .unwrap()
+fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
+    let full = response_object(request, request_id, text, call);
+    let id = full["id"].clone();
+    let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
+    let mut events = String::new();
+    sse_event(&mut events, "response.created", &json!({"type": "response.created", "response": created}));
+    sse_event(&mut events, "response.in_progress", &json!({"type": "response.in_progress", "response": created}));
+    let item = full["output"][0].clone();
+    match call {
+        Some(call) => {
+            let mut in_progress = item.clone();
+            in_progress["status"] = json!("in_progress");
+            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
+            sse_event(&mut events, "response.function_call_arguments.delta", &json!({"type": "response.function_call_arguments.delta", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "delta": call["arguments"]}));
+            sse_event(&mut events, "response.function_call_arguments.done", &json!({"type": "response.function_call_arguments.done", "item_id": item["id"], "output_index": 0, "call_id": call["id"], "name": call["name"], "arguments": call["arguments"]}));
+        }
+        None => {
+            let part = json!({"type": "output_text", "text": text, "annotations": []});
+            let mut in_progress = item.clone();
+            in_progress["status"] = json!("in_progress");
+            in_progress["content"] = json!([]);
+            sse_event(&mut events, "response.output_item.added", &json!({"type": "response.output_item.added", "output_index": 0, "item": in_progress}));
+            sse_event(&mut events, "response.content_part.added", &json!({"type": "response.content_part.added", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}}));
+            sse_event(&mut events, "response.output_text.delta", &json!({"type": "response.output_text.delta", "item_id": item["id"], "output_index": 0, "delta": text}));
+            sse_event(&mut events, "response.output_text.done", &json!({"type": "response.output_text.done", "item_id": item["id"], "output_index": 0, "text": text}));
+            sse_event(&mut events, "response.content_part.done", &json!({"type": "response.content_part.done", "item_id": item["id"], "output_index": 0, "content_index": 0, "part": part}));
+        }
+    }
+    sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
+    sse_event(&mut events, "response.completed", &json!({"type": "response.completed", "response": full}));
+    events.push_str("data: [DONE]\n\n");
+    events
+}
+
+fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
+    let id = format!("chatcmpl_{request_id}");
+    let chunk = |delta: Value, finish: Value| {
+        json!({
+            "id": id,
+            "object": "chat.completion.chunk",
+            "created": CREATED_AT,
+            "model": model_of(request),
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        })
+    };
+    let mut events = String::new();
+    events.push_str(&format!("data: {}\n\n", chunk(json!({"role": "assistant"}), Value::Null)));
+    match call {
+        Some(call) => events.push_str(&format!(
+            "data: {}\n\n",
+            chunk(json!({"tool_calls": [{"index": 0, "id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"]}}]}), Value::Null)
+        )),
+        None => events.push_str(&format!("data: {}\n\n", chunk(json!({"content": text}), Value::Null))),
+    }
+    let finish = if call.is_some() { "tool_calls" } else { "stop" };
+    events.push_str(&format!("data: {}\n\n", chunk(json!({}), json!(finish))));
+    events.push_str("data: [DONE]\n\n");
+    events
+}
+
+async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+
+    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
+        }
+    };
+    let body: Value = if body_bytes.is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_slice(&body_bytes) {
+            Ok(value) => value,
+            Err(error) => return json_response(StatusCode::BAD_REQUEST, json!({"error": error.to_string()})),
+        }
+    };
+
+    let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
+    if let Some(log_path) = &state.log_path {
+        if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
+            let entry = json!({"method": method.to_string(), "path": path, "body": body});
+            let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+        }
+    }
+
+    let prompt = response_text(&body);
+    let text = structured_text(&body, &prompt).unwrap_or(prompt);
+
+    if path.ends_with(":generateContent") {
+        json_response(StatusCode::OK, gemini_object(&text))
+    } else if path.ends_with("/messages") {
+        json_response(StatusCode::OK, message_object(&body, &request_id, &text))
+    } else if path.ends_with("/responses") {
+        let call = tool_call(&body, &request_id, &text);
+        if body["stream"] == true {
+            sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
+        } else {
+            json_response(StatusCode::OK, response_object(&body, &request_id, &text, call.as_ref()))
+        }
+    } else if path.ends_with("/chat/completions") {
+        let call = tool_call(&body, &request_id, &text);
+        if body["stream"] == true {
+            sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
+        } else {
+            json_response(StatusCode::OK, chat_completion(&body, &request_id, &text, call.as_ref()))
+        }
+    } else {
+        json_response(StatusCode::NOT_FOUND, json!({"error": format!("unsupported fake-provider path: {path}")}))
+    }
 }
 
 #[tokio::main]
@@ -217,16 +490,15 @@ async fn main() {
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
     let state = ProviderState { log_path };
+    // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
+    // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
-        .route("/v1/models", get(handle_request))
-        .route("/v1/chat/completions", post(handle_request))
-        .route("/v1/completions", post(handle_request))
-        .route("/responses", post(handle_request))
+        .fallback(handle_request)
         .with_state(state);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    println!("fake-provider listening on {}", addr);
+    println!("fake-provider listening on {addr}");
     axum::serve(listener, app).await.unwrap();
 }

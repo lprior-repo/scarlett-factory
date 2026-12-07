@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires receipts from factory-gateway-catalog-oracle.mjs"]
+    #[ignore = "requires SCARLETT_GATEWAY_CATALOG_ORACLE set to rust/parity/factory-gateway-catalog-receipts.json"]
     fn matches_installed_gateway_catalog() -> Result<(), Box<dyn Error>> {
         let file = env::var_os("SCARLETT_GATEWAY_CATALOG_ORACLE")
             .ok_or_else(|| io::Error::other("missing gateway differential receipt path"))?;

@@ -19,7 +19,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
         pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null
         trap '\''pg_ctl -D "$TMPDIR/data" -m fast -w stop >/dev/null'\'' EXIT
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_session_policy
-        node "$1/factory-session-model-context-fixtures.mjs" "$2" >"$SCARLETT_SESSION_POLICY_RECEIPTS"
+        cp "$1/factory-session-model-context-receipts.jsonl" "$SCARLETT_SESSION_POLICY_RECEIPTS"
         count=$(jq -s length "$SCARLETT_SESSION_POLICY_RECEIPTS")
         [[ "$count" == "$(jq length "$1/factory-session-model-context-fixtures.json")" ]]
         "$3" replay_installed_postgres_policy --list | grep -q "replay_installed_postgres_policy: test$"
