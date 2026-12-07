@@ -168,7 +168,7 @@ impl Split {
         scope: Scope<'_>,
     ) -> Result<bool, sqlx::Error> {
         const OPEN_PLACEMENT: &str = "WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' \
-                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages) stage \
+                 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(stages::jsonb) stage \
                              WHERE stage NOT IN ('done', 'canceled') OR stage IS NULL)";
         let tables: &[&str] = match self {
             Self::Legacy => &["work_items"],
