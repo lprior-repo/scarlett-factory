@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -41,6 +41,8 @@ enum Cmd {
     AddonTemplate(AddonArgs),
     /// Validate modular kit pieces so they snap together.
     KitCheck(KitArgs),
+    /// Bake control-rig clips onto an export skeleton, list actions, or unmute constraints.
+    BakeAction(BakeArgs),
 }
 
 fn main() -> ExitCode {
@@ -75,6 +77,7 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::Garment(args) => emit(garment::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::AddonTemplate(args) => emit(addon::run(args)?),
         Cmd::KitCheck(args) => emit(kit::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::BakeAction(args) => emit(bake_action::run(&exe, blend, cli.user_prefs, args)?),
     }
 }
 
