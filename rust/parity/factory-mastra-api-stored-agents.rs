@@ -1387,6 +1387,14 @@ pub(super) async fn handle(
             .await;
         match exists {
             Ok(row) if !row.get::<bool, _>(0) => {
+                // The original lists versions for a code agent without a stored row
+                // (`agent-versions.js` accepts `getAgentById`); the list is empty.
+                if method == Method::GET
+                    && segments.len() == 2
+                    && super::factory_mastra_api_agents::agent_is_registered(id)
+                {
+                    return versions(&storage.pool, id, &[], method, request, &headers).await;
+                }
                 return native_json(
                     StatusCode::NOT_FOUND,
                     json!({"error":format!("Agent with id {id} not found")}),

@@ -23,6 +23,7 @@ use std::sync::OnceLock;
 
 use super::factory_request_gate;
 use super::{Original, local_mutation_request, native_json, original};
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
@@ -125,7 +126,7 @@ fn date_prompt(instructions: &mut String, today: &str) {
     }
 }
 
-#[allow(dead_code)] // Used by the schedule-run module.
+#[allow(dead_code)] // Used by the schedule-run and stored-agents modules.
 pub(super) fn agent_is_registered(agent_id: &str) -> bool {
     registry().is_some_and(|r| r.get("agents").and_then(|map| map.get(agent_id)).is_some())
 }
@@ -886,6 +887,18 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
     })
 }
 
+/// Original `c.req.json()` failure: the V8 SyntaxError text for the body, as the stored
+/// routes report it.
+fn malformed_json(bytes: &[u8], error: &serde_json::Error, headers: &HeaderMap) -> Response {
+    let text = String::from_utf8_lossy(bytes);
+    let message = json_parse_error(&text).unwrap_or_else(|| error.to_string());
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+        headers,
+    )
+}
+
 /// Zod's root-object failure for a JSON body that parsed to a non-object value.
 fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
     let received = match payload {
@@ -929,7 +942,7 @@ pub(super) async fn enhance_instructions(
     } else {
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(payload) => payload,
-            Err(_) => return original::proxy(State(original), request).await,
+            Err(error) => return malformed_json(&bytes, &error, request.headers()),
         }
     };
     let Some(object) = payload.as_object() else {
@@ -981,7 +994,7 @@ pub(super) async fn execute_tool(
     } else {
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(payload) => payload,
-            Err(_) => return original::proxy(State(original), request).await,
+            Err(error) => return malformed_json(&bytes, &error, request.headers()),
         }
     };
     let Some(object) = payload.as_object() else {

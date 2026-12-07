@@ -1,6 +1,7 @@
 {"name":"list-empty","method":"GET","path":"/api/stored/agents"}
 {"name":"unknown-agent","method":"GET","path":"/api/stored/agents/no-such-stored-agent"}
 {"name":"unknown-agent-versions","method":"GET","path":"/api/stored/agents/no-such-stored-agent/versions"}
+{"name":"code-agent-versions-no-row","method":"GET","path":"/api/stored/agents/code-agent/versions"}
 {"name":"malformed-create","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"foreign-origin","method":"GET","path":"/api/stored/agents","headers":{"Origin":"https://foreign.example"}}
 {"name":"create-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-agent\",\"name\":\"Oracle Agent\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":false}"}
