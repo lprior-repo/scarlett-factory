@@ -351,7 +351,7 @@ fn CardDetails(
             if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
             CardMetadataEditor {
                 project_id: project_id.clone(), work_item_id: card.read().id.clone(),
-                refresh: card_refresh, on_saved: move |_| on_refresh.call(())
+                refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {}
             }
             if !targets.read().is_empty() {
                 MoveForm { project_id, board_id, card, targets, status, on_refresh, submitting }
