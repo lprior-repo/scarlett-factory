@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner, rigify_build, rigify_build::RigifyBuildArgs, stress_poses, stress_poses::StressPosesArgs};
+use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner, rigify_build, rigify_build::RigifyBuildArgs, terrain, terrain::TerrainArgs, stress_poses, stress_poses::StressPosesArgs};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -59,6 +59,8 @@ enum Cmd {
     StressPoses(StressPosesArgs),
     /// Add/fit a Rigify metarig, generate the control rig and build an engine game skeleton.
     RigifyBuild(RigifyBuildArgs),
+    /// Game-ready terrain from noise or a heightmap, with erosion, terraces, a play area and engine exports.
+    Terrain(TerrainArgs),
 }
 
 fn main() -> ExitCode {
@@ -114,6 +116,10 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::RigifyBuild(args) => {
             args.validate()?;
             emit(rigify_build::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::Terrain(args) => {
+            args.validate()?;
+            emit(terrain::run(&exe, blend, cli.user_prefs, args)?)
         }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::ReviewShots(args) => {

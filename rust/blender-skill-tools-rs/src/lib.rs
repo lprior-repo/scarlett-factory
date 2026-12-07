@@ -15,6 +15,7 @@ pub mod retarget;
 pub mod review;
 pub mod rig_check;
 pub mod rigify_build;
+pub mod terrain;
 pub mod runner;
 pub mod stress_poses;
 

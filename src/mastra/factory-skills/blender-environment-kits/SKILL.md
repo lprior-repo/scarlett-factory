@@ -13,14 +13,14 @@ The execution model is in `blender-core`. Custom GN tools are in `blender-geomet
 
 ## One call each
 ```
-scripts/terrain.py -- --size 400 --res 513 --height 60 --type ridged --erosion 30 --flatten 0 0 40 --material
-scripts/terrain.py -- --heightmap //hm.png --size 1000 --res 1009 --height 120 --export-splat //T_Splat.png
+blender-tools --blend kit.blend terrain --size 400 --res 513 --height 60 --type ridged --erosion 30 --flatten 0 0 40 --material
+blender-tools --blend kit.blend terrain --heightmap //hm.png --size 1000 --res 1009 --height 120 --export-splat //T_Splat.png
 scripts/scatter.py -- --target Terrain --collection Trees --density 0.02 --min-distance 5 --max-slope 25 --height-max 45
 scripts/scatter.py -- --target Terrain --collection Rocks --density 0.05 --max-slope 70 --align 0.8 --name ENV_Rocks
 blender-tools --blend kit.blend kit-check --objects SM_Wall_4m SM_Floor_4m SM_Door_4m --grid 0.5 --fix
 ```
 
-## Terrain (terrain.py)
+## Terrain (terrain)
 - Grid of `--res`² verts over `--size` m. Use **2^n + 1** for Unity (513/1025/2049, `.raw` 16-bit LE) and UE Landscape's recommended sizes (505/1009/2017/4033, 16-bit PNG). Above 1025, tile it.
 - `--type fbm` (rolling), `ridged` (mountains), `hills` (hetero terrain). `--scale` = feature size m. `--erosion N` = thermal erosion steps (talus 33°): slopes relax and debris fills valleys. `--terrace` m = stepped flats. `--flatten X Y R` = a level play/build area blended back with a smoothstep.
 - Writes `ENV_Slope` (deg/90) and `ENV_Height` (0–1) point attributes. `--material` builds grass/rock/snow from them: rock above 35°, snow above 75% height on slopes below ~40°, with noise-broken edges.
