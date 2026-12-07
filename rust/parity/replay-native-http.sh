@@ -51,7 +51,7 @@ printf '{"name":"native-ui-loader","method":"GET","path":"/%s"}\n' "$loader" >> 
 
 printf 'Native HTTP recording: %s\n' "$recording"
 "$recorder" app record "$recording" --name spa-intake --http --inputs "$inputs" --no-traps \
-    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 grep -Fq 'fixture-shared' "$cases/intake-registered-integration-settings.body"
 grep -Fq 'Everything else goes to Work' "$cases/intake-project-rules.body"
