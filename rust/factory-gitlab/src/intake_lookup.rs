@@ -94,7 +94,11 @@ pub fn lookup_gitlab_intake(
     let Some(link) = find_link(ports, org_id, factory_project_id, &item)? else {
         return Ok(Some(json!({ "status": "not_linked" })));
     };
-    let kind = if item.merge_request { "merge_request" } else { "issue" };
+    let kind = if item.merge_request {
+        "merge_request"
+    } else {
+        "issue"
+    };
     let connection_id = ports.resolve_connection(&link.installation_id, &item.host)?;
     let work_item = ports
         .read_work_item(&connection_id, &link.project_id, kind, item.iid)
@@ -170,13 +174,14 @@ fn found(
 ) -> Result<Value, Failure> {
     let metadata = metadata(ports, connection_id, item, link, work_item)?;
     let source_key = source_key(item, link)?;
-    let source = if item.merge_request { "gitlab-pr" } else { "gitlab-issue" };
+    let source = if item.merge_request {
+        "gitlab-pr"
+    } else {
+        "gitlab-issue"
+    };
     let url = work_item.get("web_url").cloned();
-    let external_source = ports.external_source(
-        source,
-        &source_key,
-        url.as_ref().unwrap_or(&Value::Null),
-    );
+    let external_source =
+        ports.external_source(source, &source_key, url.as_ref().unwrap_or(&Value::Null));
     let mut input = Map::new();
     if let Some(title) = work_item.get("title") {
         input.insert("title".to_owned(), title.clone());
@@ -213,7 +218,10 @@ fn metadata(
             json!(format!("{}#{}", link.slug, identifier_number(item.iid))),
         );
         let closed = work_item.get("state").and_then(Value::as_str) == Some("closed");
-        metadata.insert("state".to_owned(), json!(if closed { "closed" } else { "open" }));
+        metadata.insert(
+            "state".to_owned(),
+            json!(if closed { "closed" } else { "open" }),
+        );
     }
     Ok(metadata)
 }
@@ -276,10 +284,17 @@ fn merge_request_metadata(
         .or_else(|| non_null(merge_request.get("work_in_progress")))
         .cloned()
         .unwrap_or(json!(false));
-    metadata.insert("gitlabMergeRequestIid".to_owned(), js_number_value(item.iid));
+    metadata.insert(
+        "gitlabMergeRequestIid".to_owned(),
+        js_number_value(item.iid),
+    );
     metadata.insert(
         "state".to_owned(),
-        json!(if matches!(state, Some("opened" | "locked")) { "open" } else { "closed" }),
+        json!(if matches!(state, Some("opened" | "locked")) {
+            "open"
+        } else {
+            "closed"
+        }),
     );
     metadata.insert("draft".to_owned(), draft);
     metadata.insert("merged".to_owned(), json!(state == Some("merged")));
@@ -289,7 +304,10 @@ fn merge_request_metadata(
     );
     metadata.insert(
         "headBranch".to_owned(),
-        merge_request.get("source_branch").cloned().unwrap_or(Value::Null),
+        merge_request
+            .get("source_branch")
+            .cloned()
+            .unwrap_or(Value::Null),
     );
     if let Some(target) = merge_request.get("target_branch") {
         metadata.insert("baseBranch".to_owned(), target.clone());
@@ -307,7 +325,10 @@ fn source_key(item: &ItemUrl, link: &Link) -> Result<String, Failure> {
             "projectId": js_number_value(js_number_of(&link.project_id)),
             "mergeRequestIid": js_number_value(item.iid),
         });
-        return Ok(format!("gitlab-pr:{}", URL_SAFE_NO_PAD.encode(payload.to_string())));
+        return Ok(format!(
+            "gitlab-pr:{}",
+            URL_SAFE_NO_PAD.encode(payload.to_string())
+        ));
     }
     let reference = json!({
         "host": item.host,
@@ -343,7 +364,8 @@ fn non_null(value: Option<&Value>) -> Option<&Value> {
 
 /// Walks object keys; `None` when any step is absent.
 fn path_get<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
-    path.iter().try_fold(value, |current, key| current.get(*key))
+    path.iter()
+        .try_fold(value, |current, key| current.get(*key))
 }
 
 /// JS truthiness for a JSON value.
@@ -401,7 +423,14 @@ fn string_to_number(text: &str) -> f64 {
     if trimmed.is_empty() {
         return 0.0;
     }
-    let radix_forms = [("0x", 16), ("0X", 16), ("0o", 8), ("0O", 8), ("0b", 2), ("0B", 2)];
+    let radix_forms = [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ];
     for (prefix, radix) in radix_forms {
         if let Some(digits) = trimmed.strip_prefix(prefix) {
             return radix_number(digits, radix);
@@ -422,7 +451,8 @@ fn radix_number(digits: &str, radix: u32) -> f64 {
     digits
         .chars()
         .try_fold(0.0_f64, |acc, c| {
-            c.to_digit(radix).map(|d| acc * f64::from(radix) + f64::from(d))
+            c.to_digit(radix)
+                .map(|d| acc * f64::from(radix) + f64::from(d))
         })
         .unwrap_or(f64::NAN)
 }

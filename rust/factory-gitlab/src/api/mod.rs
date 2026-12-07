@@ -211,78 +211,95 @@ impl<'a> GitLabApiClient<'a> {
             Backend::Platform {
                 connection_id,
                 proxy,
-            } => {
-                if method != "GET" {
-                    proxy
-                        .confirm_instance()
-                        .map_err(GitLabClientError::Confirm)?;
-                }
-                let request = ProxyRequest {
-                    method,
-                    path: api_path,
-                    body,
-                };
-                let data = proxy
-                    .proxy(connection_id, &request)
-                    .map_err(|error| {
-                        GitLabClientError::Api(match error.status {
-                            Some(status) => GitLabApiError::new(
-                                error.detail.unwrap_or(error.message),
-                                Some(status),
-                            ),
-                            None => GitLabApiError::new(error.message, None),
-                        })
-                    })?
-                    .filter(|value| !value.is_null());
-                if method == "GET" {
-                    proxy
-                        .confirm_instance()
-                        .map_err(GitLabClientError::Confirm)?;
-                }
-                Ok(data)
-            }
+            } => platform_request(*proxy, connection_id, method, api_path, body),
             Backend::Direct {
                 base_url,
                 access_token,
                 transport,
-            } => {
-                let mut headers = vec![
-                    ("accept", "application/json".to_owned()),
-                    ("private-token", access_token.clone()),
-                ];
-                let body_text = body.map(|value| {
-                    headers.push(("content-type", "application/json".to_owned()));
-                    value.to_string()
-                });
-                let request = HttpRequest {
-                    method,
-                    url: format!("{base_url}{api_path}"),
-                    headers,
-                    body: body_text,
-                    timeout: DIRECT_REQUEST_TIMEOUT,
-                };
-                let response = transport.send(&request).map_err(|message| {
-                    GitLabClientError::Api(GitLabApiError::new(
-                        redact(&message, access_token),
-                        None,
-                    ))
-                })?;
-                if !(200..300).contains(&response.status) {
-                    let message = extract_error(&response.body, response.status);
-                    return Err(GitLabClientError::Api(GitLabApiError::new(
-                        redact(&message, access_token),
-                        Some(response.status),
-                    )));
-                }
-                if response.status == 204 {
-                    return Ok(None);
-                }
-                serde_json::from_str::<Value>(&response.body)
-                    .map(Some)
-                    .map_err(|error| GitLabClientError::MalformedResponse(error.to_string()))
-            }
+            } => direct_request(*transport, base_url, access_token, method, api_path, body),
         }
     }
+}
+
+/// Platform transport: the proxy performs the call, with the instance checks
+/// around it (confirm before writes, after reads).
+fn platform_request(
+    proxy: &dyn PlatformProxy,
+    connection_id: &str,
+    method: &'static str,
+    api_path: String,
+    body: Option<Value>,
+) -> Result<Option<Value>, GitLabClientError> {
+    if method != "GET" {
+        proxy
+            .confirm_instance()
+            .map_err(GitLabClientError::Confirm)?;
+    }
+    let request = ProxyRequest {
+        method,
+        path: api_path,
+        body,
+    };
+    let data = proxy
+        .proxy(connection_id, &request)
+        .map_err(|error| {
+            GitLabClientError::Api(match error.status {
+                Some(status) => {
+                    GitLabApiError::new(error.detail.unwrap_or(error.message), Some(status))
+                }
+                None => GitLabApiError::new(error.message, None),
+            })
+        })?
+        .filter(|value| !value.is_null());
+    if method == "GET" {
+        proxy
+            .confirm_instance()
+            .map_err(GitLabClientError::Confirm)?;
+    }
+    Ok(data)
+}
+
+/// Direct transport: one HTTP call with the private token, mapping non-2xx
+/// responses to errors with the token redacted.
+fn direct_request(
+    transport: &dyn HttpTransport,
+    base_url: &str,
+    access_token: &str,
+    method: &'static str,
+    api_path: String,
+    body: Option<Value>,
+) -> Result<Option<Value>, GitLabClientError> {
+    let mut headers = vec![
+        ("accept", "application/json".to_owned()),
+        ("private-token", access_token.to_owned()),
+    ];
+    let body_text = body.map(|value| {
+        headers.push(("content-type", "application/json".to_owned()));
+        value.to_string()
+    });
+    let request = HttpRequest {
+        method,
+        url: format!("{base_url}{api_path}"),
+        headers,
+        body: body_text,
+        timeout: DIRECT_REQUEST_TIMEOUT,
+    };
+    let response = transport.send(&request).map_err(|message| {
+        GitLabClientError::Api(GitLabApiError::new(redact(&message, access_token), None))
+    })?;
+    if !(200..300).contains(&response.status) {
+        let message = extract_error(&response.body, response.status);
+        return Err(GitLabClientError::Api(GitLabApiError::new(
+            redact(&message, access_token),
+            Some(response.status),
+        )));
+    }
+    if response.status == 204 {
+        return Ok(None);
+    }
+    serde_json::from_str::<Value>(&response.body)
+        .map(Some)
+        .map_err(|error| GitLabClientError::MalformedResponse(error.to_string()))
 }
 
 /// `extractError`: the first non-empty string `message`, then `error`, else a

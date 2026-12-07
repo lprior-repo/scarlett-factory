@@ -340,61 +340,88 @@ fn outcome_json(result: Result<Outcome, DispatchError>) -> Value {
     }
 }
 
-fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
-    let input = &case["input"];
+/// The fakes one case runs against, sharing a single event log.
+struct Fakes {
+    log: Log,
+    store: Store,
+    members: Members,
+    controller: FakeController,
+    lookup: FakeLookup,
+    observer: Observer,
+}
+
+fn build_fakes(input: &Value) -> Result<Fakes, Box<dyn Error>> {
     let rows: Vec<Subscription> = serde_json::from_value(input["rows"].clone())?;
     let access: HashMap<String, i64> = match &input["access"] {
         Value::Null => HashMap::new(),
         value => serde_json::from_value(value.clone())?,
     };
+    let log: Log = Log::default();
+    Ok(Fakes {
+        store: Store {
+            rows,
+            list_throws: flag(input, "listThrows"),
+            retire_throws: flag(input, "retireThrows"),
+            log: Arc::clone(&log),
+        },
+        members: Members {
+            log: Arc::clone(&log),
+            access,
+            throws: flag(input, "accessThrows"),
+        },
+        controller: FakeController {
+            log: Arc::clone(&log),
+            threads: table_or_default(
+                &input["threads"],
+                json!({ "thr-1": { "resourceId": "proj-1" } }),
+            ),
+            sessions: table_or_default(
+                &input["sessions"],
+                json!({ "sess-1": { "factoryOrgId": "org_1" } }),
+            ),
+            signal_throws: flag(input, "signalThrows"),
+        },
+        lookup: FakeLookup {
+            log: Arc::clone(&log),
+            rows: table_or_default(&input["sessionRows"], json!({})),
+        },
+        observer: Observer {
+            log: Arc::clone(&log),
+        },
+        log,
+    })
+}
+
+fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
+    let input = &case["input"];
     let parsed = parsed_webhook(input)?;
     let source = input["sourceConnectionId"].as_str();
-
-    let log: Log = Log::default();
-    let store = Store {
-        rows,
-        list_throws: flag(input, "listThrows"),
-        retire_throws: flag(input, "retireThrows"),
-        log: Arc::clone(&log),
-    };
-    let members = Members {
-        log: Arc::clone(&log),
-        access,
-        throws: flag(input, "accessThrows"),
-    };
-    let controller = FakeController {
-        log: Arc::clone(&log),
-        threads: table_or_default(
-            &input["threads"],
-            json!({ "thr-1": { "resourceId": "proj-1" } }),
-        ),
-        sessions: table_or_default(
-            &input["sessions"],
-            json!({ "sess-1": { "factoryOrgId": "org_1" } }),
-        ),
-        signal_throws: flag(input, "signalThrows"),
-    };
-    let lookup = FakeLookup {
-        log: Arc::clone(&log),
-        rows: table_or_default(&input["sessionRows"], json!({})),
-    };
-    let observer = Observer {
-        log: Arc::clone(&log),
-    };
+    let fakes = build_fakes(input)?;
     let ports = Ports {
-        store: &store,
-        member_access: Arc::new(members),
-        sessions: &lookup,
+        store: &fakes.store,
+        member_access: Arc::new(fakes.members),
+        sessions: &fakes.lookup,
         primer: &Primer,
-        controller: &controller,
+        controller: &fakes.controller,
     };
     let ports = (!flag(input, "noGitlab")).then_some(&ports);
 
-    let actual = outcome_json(dispatch_gitlab_webhook(&parsed, ports, source, &observer));
+    let actual = outcome_json(dispatch_gitlab_webhook(
+        &parsed,
+        ports,
+        source,
+        &fakes.observer,
+    ));
     if actual != case["result"] {
         return Err(format!("result {actual} != {}", case["result"]).into());
     }
-    let actual_events = Value::Array(log.lock().unwrap_or_else(PoisonError::into_inner).clone());
+    let actual_events = Value::Array(
+        fakes
+            .log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+    );
     if actual_events != case["log"] {
         return Err(format!("events {actual_events} != {}", case["log"]).into());
     }

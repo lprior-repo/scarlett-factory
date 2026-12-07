@@ -178,22 +178,51 @@ fn str_field<'a>(input: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>>
 
 /// Dispatches one case to the port and returns its outcome and store calls.
 fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
-    let input = &case.input;
     let store = RecordingStore {
         rows: case.rows.clone(),
         fail: case.extra.as_ref().and_then(|e| e.fail.clone()),
         calls: RefCell::new(Vec::new()),
     };
-    let reply: Reply = match case.op.as_str() {
+    let reply = match run_write(case, &store)? {
+        Some(reply) => reply,
+        None => run_read(case, &store)?.ok_or_else(|| format!("unknown op {}", case.op))?,
+    };
+    Ok((reply, store.calls.into_inner()))
+}
+
+/// Operations that change the store. `Ok(None)` for any other op.
+fn run_write(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dyn Error>> {
+    let input = &case.input;
+    Ok(Some(match case.op.as_str() {
         "subscribe" => {
             let input: SubscribeInput = serde_json::from_value(input.clone())?;
-            json_of(subscribe_to_merge_request(&input, &store))
+            json_of(subscribe_to_merge_request(&input, store))
         }
         "unsubscribe" => {
             let session: SessionKey = serde_json::from_value(input.clone())?;
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;
-            unit(unsubscribe_from_merge_request(&session, &mr, &store))
+            unit(unsubscribe_from_merge_request(&session, &mr, store))
         }
+        "retireOne" => {
+            let input: RetireOneInput = serde_json::from_value(input.clone())?;
+            unit(retire_merge_request_subscription(
+                &input.id,
+                &input.status,
+                store,
+            ))
+        }
+        "retireAll" => {
+            let input: RetireAllInput = serde_json::from_value(input.clone())?;
+            unit(retire_merge_request_subscriptions(&input, store))
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// Operations that read the store or pure helpers. `Ok(None)` for any other op.
+fn run_read(case: &Case, store: &RecordingStore) -> Result<Option<Reply>, Box<dyn Error>> {
+    let input = &case.input;
+    Ok(Some(match case.op.as_str() {
         "listForThread" => {
             let org_id = str_field(input, "orgId")?.to_owned();
             let thread_id = str_field(input, "threadId")?.to_owned();
@@ -211,11 +240,11 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
                     thread_id,
                 }
             };
-            json_of(list_merge_request_subscriptions_for_thread(&scope, &store))
+            json_of(list_merge_request_subscriptions_for_thread(&scope, store))
         }
         "listSubscriptions" => {
             let scope: TargetScope = serde_json::from_value(input.clone())?;
-            json_of(list_merge_request_subscriptions(&scope, &store))
+            json_of(list_merge_request_subscriptions(&scope, store))
         }
         "listForWebhook" => {
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;
@@ -227,20 +256,8 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
             json_of(list_merge_request_subscriptions_for_webhook(
                 &mr,
                 include_terminal,
-                &store,
+                store,
             ))
-        }
-        "retireOne" => {
-            let input: RetireOneInput = serde_json::from_value(input.clone())?;
-            unit(retire_merge_request_subscription(
-                &input.id,
-                &input.status,
-                &store,
-            ))
-        }
-        "retireAll" => {
-            let input: RetireAllInput = serde_json::from_value(input.clone())?;
-            unit(retire_merge_request_subscriptions(&input, &store))
         }
         "targetKey" => {
             let mr: MergeRequestRef = serde_json::from_value(input.clone())?;
@@ -258,9 +275,8 @@ fn run(case: &Case) -> Result<(Reply, CallLog), Box<dyn Error>> {
             let input: HostInput = serde_json::from_value(input.clone())?;
             Ok(json!(normalize_subscription_host(&input.host)))
         }
-        other => return Err(format!("unknown op {other}").into()),
-    };
-    Ok((reply, store.calls.into_inner()))
+        _ => return Ok(None),
+    }))
 }
 
 #[test]

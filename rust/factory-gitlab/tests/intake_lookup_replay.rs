@@ -29,7 +29,9 @@ impl Fake<'_> {
     }
 
     fn record(&self, op: &str, args: Value) {
-        self.calls.borrow_mut().push(json!({ "op": op, "args": args }));
+        self.calls
+            .borrow_mut()
+            .push(json!({ "op": op, "args": args }));
     }
 
     fn fail_if(&self, flag: &str, message: &str) -> Result<(), Failure> {
@@ -54,7 +56,10 @@ impl GitLabIntakePorts for Fake<'_> {
             json!({ "orgId": org_id, "factoryProjectIds": [factory_project_id] }),
         );
         self.fail_if("listThrows", "db down")?;
-        Ok(self.case["connections"].as_array().cloned().unwrap_or_default())
+        Ok(self.case["connections"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn resolve_connection(&self, external_id: &Value, host: &str) -> Result<String, Failure> {
