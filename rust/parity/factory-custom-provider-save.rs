@@ -6,7 +6,7 @@ use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 
 use super::draft::{AuthScheme, Draft, Refusal, Resolved};
-use super::{DecryptError, EncryptError, ProviderRow, SecretKey, encrypt_secret};
+use super::{DecryptError, EncryptError, ProviderRow, SecretKey};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SecretError {
@@ -49,7 +49,7 @@ struct Encrypted {
 }
 
 fn encrypt(
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     draft: &Draft<'_>,
     settings: Resolved<'_>,
 ) -> Result<Encrypted, SaveError> {
@@ -57,11 +57,11 @@ fn encrypt(
     let api_key = draft
         .connection
         .api_key
-        .map(|s| encrypt_secret(key, s))
+        .map(|s| key.encrypt(s))
         .transpose()
         .map_err(encrypt_error)?;
     let headers = (!settings.headers.is_empty())
-        .then(|| encrypt_secret(key, &settings.headers))
+        .then(|| key.encrypt(&settings.headers))
         .transpose()
         .map_err(encrypt_error)?;
     Ok(Encrypted {
@@ -157,7 +157,7 @@ pub(super) async fn record_check(
 
 pub(super) async fn write(
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     draft: Draft<'_>,
     verified: Option<VerifiedSave>,
 ) -> Result<ProviderRow, SaveError> {
@@ -169,7 +169,7 @@ pub(super) async fn write(
 
 async fn insert(
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     draft: &Draft<'_>,
     last_check: Option<&Value>,
 ) -> Result<ProviderRow, SaveError> {
@@ -220,7 +220,7 @@ async fn lock_row(
 
 async fn update(
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     draft: &Draft<'_>,
     previous_id: &str,
     verified: Option<&VerifiedSave>,
