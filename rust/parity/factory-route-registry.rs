@@ -1,5 +1,7 @@
 //! Exact route-registration view captured from Scarlett's shipped Hono app.
 
+use std::sync::LazyLock;
+
 use crate::original::{self, Original};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -14,10 +16,26 @@ struct Route {
 include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
-    ROUTES.iter().any(|route| {
-        (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
-            && path_matches(route.path, path)
-    })
+    static GITLAB_CONFIGURED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var("GITLAB_ACCESS_TOKEN").is_ok_and(|token| !token.trim().is_empty())
+    });
+    registered_in(ROUTES, GITLAB_ROUTES, *GITLAB_CONFIGURED, method, path)
+}
+
+fn registered_in(
+    routes: &[Route],
+    gitlab_routes: &[Route],
+    gitlab_is_configured: bool,
+    method: &Method,
+    path: &str,
+) -> bool {
+    routes
+        .iter()
+        .chain(gitlab_routes.iter().filter(|_| gitlab_is_configured))
+        .any(|route| {
+            (route.method == "ALL" || route.method.eq_ignore_ascii_case(method.as_str()))
+                && path_matches(route.path, path)
+        })
 }
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     if matches!(&original, Original::Disabled)
@@ -206,4 +224,64 @@ fn add_default_cors(request_headers: &HeaderMap, response_headers: &mut HeaderMa
         axum::http::HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate"),
     );
     response_headers.insert(header::VARY, axum::http::HeaderValue::from_static("Origin"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Route, registered_in};
+    use axum::http::Method;
+
+    #[test]
+    fn gitlab_routes_follow_configured_state_without_changing_other_routes() {
+        let routes = [Route {
+            method: "GET",
+            path: "/web/github/status",
+        }];
+        let gitlab_routes = [
+            Route {
+                method: "GET",
+                path: "/web/gitlab/status",
+            },
+            Route {
+                method: "POST",
+                path: "/web/gitlab/webhook",
+            },
+        ];
+
+        assert!(!registered_in(
+            &routes,
+            &gitlab_routes,
+            false,
+            &Method::GET,
+            "/web/gitlab/status",
+        ));
+        assert!(registered_in(
+            &routes,
+            &gitlab_routes,
+            true,
+            &Method::GET,
+            "/web/gitlab/status",
+        ));
+        assert!(registered_in(
+            &routes,
+            &gitlab_routes,
+            true,
+            &Method::POST,
+            "/web/gitlab/webhook",
+        ));
+        assert!(registered_in(
+            &routes,
+            &gitlab_routes,
+            false,
+            &Method::GET,
+            "/web/github/status",
+        ));
+        assert!(!registered_in(
+            &routes,
+            &gitlab_routes,
+            true,
+            &Method::GET,
+            "/web/unknown",
+        ));
+    }
 }

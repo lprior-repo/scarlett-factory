@@ -54,3 +54,39 @@ INSERT INTO "mastra_schedules" (
   NULL, NULL, 1700000000000, 1700000000000, NULL,
   'agent', 'code-agent', NULL, NULL
 );
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-code-agent-options-run-fixture',
+  '{"type":"agent","agentId":"code-agent","prompt":"Reply with exactly: scheduled","providerOptions":{"openai":{"reasoningEffort":"low"}}}'::jsonb,
+  '0 0 1 JAN *', 'UTC', 'active', 1798761600000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  'agent', 'code-agent', NULL, NULL
+);
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-code-agent-thread-no-resource-run-fixture',
+  '{"type":"agent","agentId":"code-agent","threadId":"oracle-thread","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb,
+  '0 0 1 JAN *', 'UTC', 'active', 1798761600000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  'agent', 'code-agent', NULL, NULL
+);
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES (
+  'schedule-invalid-cron-fixture',
+  '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb,
+  'not a cron', 'UTC', 'paused', 4102444800000,
+  NULL, NULL, 1700000000000, 1700000000000, NULL,
+  NULL, NULL, NULL, NULL
+);

@@ -13,6 +13,8 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 Rust Anything's source analyzer calls Scarlett a library and does not enumerate the routes mounted by the vendored Factory package. Use the HTTP recorder for this server, and check the installed package's `dist/routes/contracts` and route implementations against the obligation ledger. Do not treat its incomplete inventory or the 128-case baseline as the app's contract.
 
+Bundled provider and model registries are the locked `@mastra/core` package's (`vendor/mastra-core-1.87.0-alpha.12.tgz`; `rust/parity/refresh-factory-provider-registries.sh`). Online, the original instead refreshes its registry from models.dev and rewrites its installed copy; that live refresh, and the catalogs it produces, are unported and unverified. Replays and oracles run the original offline, and `run-all-replays.sh` refuses a lab whose installed registry has drifted from the locked package.
+
 Characterize each service boundary, wire it into the native candidate, and replay the original cases. The full migration requires `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers. For Scarlett, run the release build with no Node, npm, or vendored JavaScript available: exercise boot and restart against a copy of existing Factory data, an intake-to-completion lifecycle with a real provider and sandbox, live browser updates, and both worker service loops. Cutover also requires native deployment entry points. No coverage waivers, family attestations, or live cutover were applied.
 
 See [isolated recording and replay](parity/README.md) for commands and observed results.

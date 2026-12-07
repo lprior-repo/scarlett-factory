@@ -1,7 +1,7 @@
 {"name":"board-delete-invalid-project-id","method":"DELETE","path":"/web/factory/projects/not-a-uuid/boards/custom-empty?expectedRevision=1"}
 {"name":"board-delete-unknown-project","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-0000000000ff/boards/custom-empty?expectedRevision=1"}
 {"name":"board-delete-work-code-board-refused","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/work?expectedRevision=1"}
-{"name":"board-delete-review-board-delegated","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/review?expectedRevision=1"}
+{"name":"board-delete-review-board-refused","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/review?expectedRevision=1"}
 {"name":"board-delete-key-too-long-not-found","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?expectedRevision=1"}
 {"name":"board-delete-missing-expected-revision","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/custom-empty"}
 {"name":"board-delete-fractional-expected-revision","method":"DELETE","path":"/web/factory/projects/a5100000-0000-4000-8000-000000000001/boards/custom-empty?expectedRevision=1.5"}
