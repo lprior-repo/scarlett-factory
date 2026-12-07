@@ -591,10 +591,10 @@ async fn versions(
             headers,
         );
     }
-    let Some(version_selector) = tail.get(1).copied() else {
+    let Some(raw_selector) = tail.get(1).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", headers);
     };
-    let version_id = if version_selector == "@latest" {
+    let version_id = if raw_selector == "@latest" {
         match sqlx::query_scalar::<_, String>("SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1")
             .bind(id).fetch_optional(pool).await {
             Ok(Some(version_id)) => version_id,
@@ -602,9 +602,41 @@ async fn versions(
             Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
         }
     } else {
-        version_selector.to_owned()
+        hono_param(raw_selector)
     };
-    let version=match sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1 AND v.\"agentId\"=$2").bind(&version_id).bind(id).fetch_optional(pool).await {Ok(Some(row))=>parsed_version(row.get::<Value,_>("version")),Ok(None)=>return response(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found for agent {id}"),headers),Err(_)=>return response(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)};
+    let version = match sqlx::query(
+        "SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1",
+    )
+    .bind(&version_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(row)) => {
+            let version: Value = row.get("version");
+            if version.get("agentId").and_then(Value::as_str) != Some(id) {
+                return response(
+                    StatusCode::NOT_FOUND,
+                    format!("Version with id {version_id} not found for agent {id}"),
+                    headers,
+                );
+            }
+            parsed_version(version)
+        }
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Version with id {version_id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
     if tail.len() == 2 && method == Method::GET {
         return native_json(StatusCode::OK, version, headers);
     }

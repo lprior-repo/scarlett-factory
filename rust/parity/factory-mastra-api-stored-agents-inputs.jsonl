@@ -8,6 +8,7 @@
 {"name":"versions-initial","method":"GET","path":"/api/stored/agents/oracle-agent/versions"}
 {"name":"patch-agent","method":"PATCH","path":"/api/stored/agents/oracle-agent","headers":{"Content-Type":"application/json"},"body":"{\"description\":\"changed\",\"changeMessage\":\"oracle update\"}"}
 {"name":"create-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"manual version\"}"}
+{"name":"activate-version-percent-encoded-latest","method":"POST","path":"/api/stored/agents/oracle-agent/versions/%40latest/activate"}
 {"name":"activate-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions/@latest/activate"}
 {"name":"read-active","method":"GET","path":"/api/stored/agents/oracle-agent"}
 {"name":"create-dependent-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"dependent-agent\",\"name\":\"Dependent Agent\",\"instructions\":\"Delegate\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"agents\":{\"oracle-agent\":{\"description\":\"sub\"}},\"autoPublish\":true}"}
