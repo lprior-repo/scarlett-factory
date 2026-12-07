@@ -27,6 +27,8 @@ public_dir=$(realpath -e -- "$4")
 for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq realpath git cp setsid node npm rustc; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
+# Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
+bash "$repo/rust/parity/refresh-factory-provider-registries.sh" --check-lab "$lab_source"
 
 node_path=$(realpath -e -- "$(command -v node)")
 node_version=$("$node_path" -p 'process.versions.node')
