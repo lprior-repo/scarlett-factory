@@ -342,3 +342,22 @@ Open dependencies (not ported, no behavior stubbed):
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
 - Tool annotations table (18 names): owned by the tool-definition slice.
+
+## factory-board-workflow (board run state, move path)
+
+Source: `@mastra/factory/dist/board-engine/workflow-engine.js` (`requestMove`, `#ask`, `#resume`, `#start`, `#stateAfterMove`) and `board-workflow.js`.
+
+Ported: a card's move path. A move is answered by the transition service, then the card's run state is derived by the reducers in `mastra-contracts::factory_board_run` (`after_move`, `description`). A card with no run gets one started with an empty payload before the transition; a transition error leaves that payload; a state error after an answered move is swallowed, as the original's `??=` does. `describe` returns the card's public run state.
+
+Fixture: `tests/fixtures/board_engine_journal.json`. Capture: the original JS run under node 20 (mise) from a throwaway script in /tmp; the transition service is faked to return the same results the original's fake gave, and the boards/work-item state is replayed from each captured step. Replayed scenarios: those whose ops are only `requestMove*`/`describe*` (5 of 9): human move into a working phase, refused move, transition throws, move into resting, repeated transition id.
+
+Dependency traits (narrow, owned elsewhere): `WorkItems`, `Transitions` (returns the raw result object), `Boards`, `RunStore` (payload only), `AutoStart` (`startsInAutoPhase`; body not ported, asked only where the reducer can read it).
+
+Not ported:
+- `runEnded`, `runPaused`, `cardDeleted`, and their phase-outcome application (`rules/phase-outcome-move.js`); the 4 scenarios with these ops are not replayed. No fixture covers an outcome-positive run end.
+- Run lifecycle: Mastra run status (`suspended`/ended), resume/restart, busy deadline and retry loop, run-taken errors, delete on ended.
+- Interrupts, `markRunInterrupted`, run control, in-flight stop, per-card queues and the run-fence scope (engine is synchronous, single caller).
+- `requestPlacement`, `submitMove` / movable checks, and the transition-service body (faked in tests).
+- startsInAutoPhase body, board registry, Mastra workflow adapter and registration, discoverPullRequests, real sleep/clock.
+- Input ids (UUID bookkeeping), workItemId mismatch guard (run id derives from the same card, so dead here).
+- Phase runner step: already ported in `mastra-agent::phase_runner`, not repeated here.
