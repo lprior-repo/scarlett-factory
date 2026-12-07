@@ -16,6 +16,7 @@ mod intake_test_result;
 mod knowledge;
 mod models;
 mod overview;
+mod rule_decisions;
 mod sessions;
 mod settings;
 
@@ -84,6 +85,11 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
+    #[route("/factories/:project_id/rules?:group")]
+    RuleDecisions {
+        project_id: String,
+        group: Option<String>,
+    },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
     #[route("/factories/:project_id/metrics")]
@@ -383,6 +389,13 @@ fn Knowledge(project_id: String) -> Element {
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading Factory features…" } },
     };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
+    let child =
+        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 

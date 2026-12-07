@@ -98,6 +98,17 @@ pub(super) async fn post<T: DeserializeOwned>(
     .await
 }
 
+/// POST with no body, as the decision actions expect.
+pub(super) async fn post_bare<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+    decode(
+        Request::post(url)
+            .header("accept", "application/json")
+            .send()
+            .await?,
+    )
+    .await
+}
+
 pub(super) async fn put<T: DeserializeOwned>(
     url: &str,
     data: &impl Serialize,
