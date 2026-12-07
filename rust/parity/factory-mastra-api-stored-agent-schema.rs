@@ -758,7 +758,47 @@ fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
             Some(retries),
         ));
     }
+    let tool_choice_invalid = map
+        .get("toolChoice")
+        .is_some_and(|choice| !tool_choice_valid(choice));
+    let model_settings_invalid = map
+        .get("modelSettings")
+        .is_some_and(|settings| !model_settings_valid(settings));
+    if tool_choice_invalid || model_settings_invalid {
+        issues.push(aborted_issue(field, "Invalid input"));
+    }
     issues
+}
+
+/// `toolChoiceSchema`: `auto`, `none`, `required`, or `{ type: 'tool', toolName }`.
+fn tool_choice_valid(value: &Value) -> bool {
+    one_of(value, &["auto", "none", "required"])
+        || value.as_object().is_some_and(|map| {
+            map.get("type").and_then(Value::as_str) == Some("tool")
+                && map.get("toolName").is_some_and(Value::is_string)
+        })
+}
+
+/// `modelSettings`: optional numeric settings and an optional string array.
+fn model_settings_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        [
+            "temperature",
+            "maxTokens",
+            "topP",
+            "topK",
+            "frequencyPenalty",
+            "presencePenalty",
+            "seed",
+            "maxRetries",
+        ]
+        .into_iter()
+        .all(|key| optional(map, key, Value::is_number))
+            && optional(map, "stopSequences", |v| {
+                v.as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string))
+            })
+    })
 }
 
 /// `defaultOptions: conditionalFieldSchema(defaultOptionsSchema).optional()`.
@@ -998,8 +1038,7 @@ fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
 
 /// zod issues for the snapshot config fields of an export or change-request body, in
 /// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
-/// `inputProcessors`, `outputProcessors`, and the `toolChoice` /
-/// `modelSettings` members of `defaultOptions`.
+/// `inputProcessors` and `outputProcessors`.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);

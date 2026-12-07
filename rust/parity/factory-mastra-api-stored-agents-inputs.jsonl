@@ -139,3 +139,10 @@
 {"name":"ws-type-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"other\"}}"}
 {"name":"ws-provider-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"provider\",\"provider\":\"p\",\"config\":{}}}"}
 {"name":"ws-provider-noconfig","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"provider\",\"provider\":\"p\"}}"}
+{"name":"do-tc-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"toolChoice\":\"bogus\"}}"}
+{"name":"do-tc-tool-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"toolChoice\":{\"type\":\"tool\",\"toolName\":\"t\"}}}"}
+{"name":"do-tc-tool-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"toolChoice\":{\"type\":\"tool\"}}}"}
+{"name":"do-ms-temp-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"modelSettings\":{\"temperature\":\"x\"}}}"}
+{"name":"do-ms-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"modelSettings\":{\"temperature\":0.5,\"stopSequences\":[\"a\"]}}}"}
+{"name":"do-ms-stop-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"modelSettings\":{\"stopSequences\":[1]}}}"}
+{"name":"do-ms-notobj","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"modelSettings\":5}}"}
