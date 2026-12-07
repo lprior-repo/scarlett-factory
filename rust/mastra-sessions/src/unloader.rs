@@ -5,8 +5,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-pub const DEFAULT_IDLE_SESSION_UNLOAD_MS: u64 = 18 * 60 * 1000;
-pub const DEFAULT_IDLE_SESSION_SWEEP_INTERVAL_MS: u64 = 60 * 1000;
+pub const DEFAULT_IDLE_SESSION_UNLOAD_MS: f64 = 18e5;
+pub const DEFAULT_IDLE_SESSION_SWEEP_INTERVAL_MS: f64 = 6e4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Tracked {
@@ -34,11 +34,12 @@ pub enum ReleaseOutcome {
     },
 }
 
-/// Validated timing: `idle_ms` may be zero (release-only sweeping); the sweep interval must be positive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Validated timing, kept as the fractional milliseconds the JS options carry.
+/// `idle_ms` may be zero (release-only sweeping); the sweep interval must be positive.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnloadTiming {
-    pub idle_ms: u64,
-    pub sweep_interval_ms: u64,
+    pub idle_ms: f64,
+    pub sweep_interval_ms: f64,
 }
 
 impl Default for UnloadTiming {
@@ -55,19 +56,47 @@ impl UnloadTiming {
     pub fn new(idle_ms: f64, sweep_interval_ms: f64) -> Result<Self, String> {
         if !idle_ms.is_finite() || idle_ms < 0.0 {
             return Err(format!(
-                "idleSessionUnload.idleMs must be a non-negative number of milliseconds, got {idle_ms}"
+                "idleSessionUnload.idleMs must be a non-negative number of milliseconds, got {}",
+                js_number(idle_ms)
             ));
         }
         if !sweep_interval_ms.is_finite() || sweep_interval_ms <= 0.0 {
             return Err(format!(
-                "idleSessionUnload.sweepIntervalMs must be a positive number of milliseconds, got {sweep_interval_ms}"
+                "idleSessionUnload.sweepIntervalMs must be a positive number of milliseconds, got {}",
+                js_number(sweep_interval_ms)
             ));
         }
         Ok(Self {
-            idle_ms: idle_ms as u64,
-            sweep_interval_ms: sweep_interval_ms as u64,
+            idle_ms,
+            sweep_interval_ms,
         })
     }
+}
+
+/// Formats a number as JavaScript's `String(n)` does for the values a
+/// validation message can carry: `Infinity`, `NaN`, no sign on zero, and
+/// exponent form (`1e+21`, `1e-7`) outside the range JS prints in decimal.
+fn js_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_owned();
+    }
+    if n.is_infinite() {
+        return if n > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
+    }
+    if n == 0.0 {
+        return "0".to_owned();
+    }
+    let magnitude = n.abs();
+    if !(1e-6..1e21).contains(&magnitude) {
+        let exp = format!("{n:e}");
+        return match exp.split_once('e') {
+            Some((mantissa, exponent)) if !exponent.starts_with('-') => {
+                format!("{mantissa}e+{exponent}")
+            }
+            _ => exp,
+        };
+    }
+    format!("{n}")
 }
 
 #[derive(Debug, Default)]
@@ -174,7 +203,7 @@ impl UnloadLedger {
     pub fn plan_sweep(
         &mut self,
         now_ms: u64,
-        idle_ms: u64,
+        idle_ms: f64,
         in_use: impl Fn(&str) -> bool,
     ) -> Vec<Due> {
         let mut due = Vec::new();
@@ -193,7 +222,7 @@ impl UnloadLedger {
                 continue;
             }
             let idle_for = now_ms.saturating_sub(t.last_active_ms);
-            if t.unload_when_idle || (idle_ms > 0 && idle_for >= idle_ms) {
+            if t.unload_when_idle || (idle_ms > 0.0 && idle_for as f64 >= idle_ms) {
                 due.push(Due {
                     session_id: id,
                     idle_since_ms: t.last_active_ms,
