@@ -31,6 +31,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -131,6 +132,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -239,6 +241,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -350,6 +353,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -451,6 +455,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -549,6 +554,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -654,6 +660,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -745,6 +752,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -830,6 +838,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -901,6 +910,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -974,6 +984,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1055,6 +1066,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1112,6 +1124,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1166,6 +1179,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1220,6 +1234,7 @@
         "invalidateThrows": true,
         "unloadThrows": true,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1303,6 +1318,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": true,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1372,6 +1388,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1427,6 +1444,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {
           "wi-1": {
             "sessions": {
@@ -1561,6 +1579,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1712,6 +1731,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1782,6 +1802,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1862,6 +1883,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -1946,6 +1968,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2038,6 +2061,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2131,6 +2155,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2224,6 +2249,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2326,6 +2352,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2396,6 +2423,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2466,6 +2494,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2551,6 +2580,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2619,6 +2649,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2684,6 +2715,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2772,6 +2804,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": true
       },
@@ -2866,6 +2899,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -2955,6 +2989,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -3034,6 +3069,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": true,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -3179,6 +3215,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -3303,6 +3340,179 @@
       ]
     },
     {
+      "name": "retire_project_fan_out_slow_first_failure_fast_second_wins",
+      "op": "project",
+      "fanout": true,
+      "input": {
+        "orgId": "org-1",
+        "withWorkItems": true
+      },
+      "projectRepositoryId": "p1",
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held1",
+              "status": "running"
+            },
+            "workdir": "/w/a"
+          },
+          {
+            "id": "r2",
+            "sandbox": {
+              "name": "held2",
+              "status": "running"
+            },
+            "workdir": "/w/b"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "clearRefsFailures": {
+          "s-1": {
+            "delayMs": 30,
+            "message": "slow refs"
+          },
+          "s-2": {
+            "delayMs": 0,
+            "message": "fast refs"
+          }
+        },
+        "workItems": {},
+        "reattachOnPersist": false
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/a"
+        },
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-2",
+          "sandboxWorkdir": "/w/b"
+        }
+      ],
+      "result": {
+        "error": "fast refs"
+      },
+      "memoAfter": {
+        "r1": false,
+        "r2": false
+      },
+      "statusAfter": {
+        "held1": "destroyed",
+        "held2": "destroyed"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/a"
+        },
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-2",
+          "sandboxWorkdir": "/w/b"
+        }
+      ],
+      "events": [
+        {
+          "e": "listByProjectRepository",
+          "projectRepositoryId": "p1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "projectRepoGet",
+          "orgId": "org-1",
+          "id": "p1"
+        },
+        {
+          "e": "projectRepoGet",
+          "orgId": "org-1",
+          "id": "p1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held1",
+          "m": "_destroy"
+        },
+        {
+          "e": "sandbox",
+          "name": "held2",
+          "m": "_destroy"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-2"
+        }
+      ],
+      "eventsSorted": [
+        "{\"e\":\"clearRefs\",\"orgId\":\"org-1\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"clearRefs\",\"orgId\":\"org-1\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"listByProjectRepository\",\"projectRepositoryId\":\"p1\"}",
+        "{\"e\":\"projectRepoGet\",\"orgId\":\"org-1\",\"id\":\"p1\"}",
+        "{\"e\":\"projectRepoGet\",\"orgId\":\"org-1\",\"id\":\"p1\"}",
+        "{\"e\":\"sandbox\",\"name\":\"held1\",\"m\":\"_destroy\"}",
+        "{\"e\":\"sandbox\",\"name\":\"held2\",\"m\":\"_destroy\"}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-2\"}"
+      ]
+    },
+    {
       "name": "reset_without_memo_not_here",
       "op": "reset",
       "fanout": false,
@@ -3321,6 +3531,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },
@@ -3384,6 +3595,7 @@
         "invalidateThrows": false,
         "unloadThrows": false,
         "clearRefsThrow": false,
+        "clearRefsFailures": {},
         "workItems": {},
         "reattachOnPersist": false
       },

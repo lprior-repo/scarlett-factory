@@ -9,13 +9,19 @@
 //! presence, handle statuses, rows and events all equal the capture. Fan-out scenarios
 //! compare the events as a multiset, since the JS fans out under `Promise.all`.
 //!
+//! A scenario's `clearRefsFailures` make that session's clear-references call stall for
+//! `delayMs` polls and then fail, so the replay covers a slow failure racing a fast one.
+//!
 //! The failed-setup memo is not in the fixture's observable state, so the fake drops it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 
 use factory_live_sessions::session_retirement::{
     EnvTeardown, Fault, HeldEntry, HeldSandbox, Retirement, RetirementHost, Row, Settle,
@@ -112,6 +118,35 @@ fn settle_fault(behave: Behave) -> Result<(), Fault> {
     })
 }
 
+/// Pends for `remaining` polls, standing in for a slow store call.
+struct Yield {
+    remaining: u64,
+}
+
+impl Future for Yield {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+        if self.remaining == 0 {
+            return Poll::Ready(());
+        }
+        self.remaining -= 1;
+        Poll::Pending
+    }
+}
+
+/// Drives a retirement future to completion on the calling thread. The fake host's futures
+/// resolve without external wakeups, so a polling loop is enough.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+    }
+}
+
 /// A held sandbox. Its status lives in a shared cell so the replay reads it after eviction,
 /// as the capture reads the handle it kept.
 struct FakeSandbox {
@@ -162,7 +197,7 @@ impl HeldSandbox for FakeSandbox {
         self.status() == "pending"
     }
 
-    fn run_teardown(&mut self, dir: &str, command: &str) -> Result<(), Fault> {
+    async fn run_teardown(&mut self, dir: &str, command: &str) -> Result<(), Fault> {
         let mode = self.exec.as_deref().ok_or_else(|| plain(REQUIRE_EXEC))?;
         let exit_code = if mode == "fail" { 2 } else { 0 };
         self.log.borrow_mut().push(json!({
@@ -178,20 +213,20 @@ impl HeldSandbox for FakeSandbox {
         Err(plain("Teardown command failed (exit 2): teardown exploded"))
     }
 
-    fn release_stop(&mut self) -> Result<(), Fault> {
+    async fn release_stop(&mut self) -> Result<(), Fault> {
         self.emit("_stop");
         self.set_status("stopped");
         settle_fault(self.stop)
     }
 
-    fn release_destroy(&mut self) -> Result<(), Fault> {
+    async fn release_destroy(&mut self) -> Result<(), Fault> {
         match self.lifecycle_destroy(self.destroy)? {
             Settle::Done => Ok(()),
             Settle::TimedOut => Err(plain("unexpected hang on release")),
         }
     }
 
-    fn destroy_plain(&mut self) -> Result<(), Fault> {
+    async fn destroy_plain(&mut self) -> Result<(), Fault> {
         self.emit("destroy");
         settle_fault(self.destroy)?;
         self.set_status("destroyed");
@@ -202,14 +237,15 @@ impl HeldSandbox for FakeSandbox {
         true
     }
 
-    fn destroy_lifecycle(&mut self, _timeout_ms: u64) -> Result<Settle, Fault> {
+    async fn destroy_lifecycle(&mut self, _timeout_ms: u64) -> Result<Settle, Fault> {
         self.lifecycle_destroy(self.destroy)
     }
 
-    fn reset(&mut self, timeout_ms: u64) -> Option<Result<(), Fault>> {
-        if !self.has_reset {
-            return None;
-        }
+    fn has_reset(&self) -> bool {
+        self.has_reset
+    }
+
+    async fn reset(&mut self, timeout_ms: u64) -> Result<(), Fault> {
         self.emit(&format!("_reset timeoutMs={timeout_ms}"));
         let outcome = settle_fault(self.reset_behavior);
         if outcome.is_ok() {
@@ -218,7 +254,7 @@ impl HeldSandbox for FakeSandbox {
                 self.nulled.set(true);
             }
         }
-        Some(outcome)
+        outcome
     }
 
     fn mark_destroyed(&mut self) {
@@ -231,10 +267,16 @@ struct Identity {
     destroy: Behave,
 }
 
+/// A slow-then-failing clear-references call for one session.
+struct RefsFailure {
+    delay: u64,
+    message: String,
+}
+
 /// The fake source-control, work-item and provider stores, plus the held memo.
 struct FakeHost {
     log: Log,
-    rows: Vec<Row>,
+    rows: RefCell<Vec<Row>>,
     env: BTreeMap<String, Vec<EnvTeardown>>,
     project_commands: BTreeMap<String, Option<String>>,
     project_lookup_throws: bool,
@@ -242,8 +284,9 @@ struct FakeHost {
     invalidate_throws: bool,
     unload_throws: bool,
     clear_refs_throws: bool,
+    clear_refs_failures: BTreeMap<String, RefsFailure>,
     identity: Option<Identity>,
-    held: BTreeMap<String, HeldEntry<FakeSandbox>>,
+    held: RefCell<BTreeMap<String, HeldEntry<FakeSandbox>>>,
     reattach_on_persist: bool,
     /// Set by a reset whose sandbox nulls the stored workdir, as the capture does.
     nulled: Rc<Cell<bool>>,
@@ -274,10 +317,11 @@ impl FakeHost {
 impl RetirementHost for FakeHost {
     type Held = FakeSandbox;
 
-    fn session_by_id(&mut self, session_id: &str) -> Result<Option<Row>, String> {
+    async fn session_by_id(&self, session_id: &str) -> Result<Option<Row>, String> {
         self.record(json!({ "e": "get", "sessionId": session_id }));
         Ok(self
             .rows
+            .borrow()
             .iter()
             .find(|row| row.session_id == session_id)
             .cloned()
@@ -289,21 +333,22 @@ impl RetirementHost for FakeHost {
             }))
     }
 
-    fn sessions_by_project(&mut self, project_repository_id: &str) -> Result<Vec<Row>, String> {
+    async fn sessions_by_project(&self, project_repository_id: &str) -> Result<Vec<Row>, String> {
         self.record(json!({
             "e": "listByProjectRepository",
             "projectRepositoryId": project_repository_id,
         }));
         Ok(self
             .rows
+            .borrow()
             .iter()
             .filter(|row| row.project_repository_id.as_deref() == Some(project_repository_id))
             .cloned()
             .collect())
     }
 
-    fn project_teardown(
-        &mut self,
+    async fn project_teardown(
+        &self,
         org_id: &str,
         project_repository_id: &str,
     ) -> Result<Option<String>, String> {
@@ -318,8 +363,8 @@ impl RetirementHost for FakeHost {
             .flatten())
     }
 
-    fn work_item_session_ids(
-        &mut self,
+    async fn work_item_session_ids(
+        &self,
         org_id: &str,
         work_item_id: &str,
     ) -> Result<Option<Vec<String>>, String> {
@@ -327,22 +372,29 @@ impl RetirementHost for FakeHost {
         Ok(self.work_items.get(work_item_id).cloned().flatten())
     }
 
-    fn clear_session_references(&mut self, org_id: &str, session_id: &str) -> Result<(), String> {
+    async fn clear_session_references(&self, org_id: &str, session_id: &str) -> Result<(), String> {
         self.record(json!({ "e": "clearRefs", "orgId": org_id, "sessionId": session_id }));
+        if let Some(failure) = self.clear_refs_failures.get(session_id) {
+            Yield {
+                remaining: failure.delay,
+            }
+            .await;
+            return Err(failure.message.clone());
+        }
         if self.clear_refs_throws {
             return Err("refs locked".to_owned());
         }
         Ok(())
     }
 
-    fn delete_session(&mut self, row_id: &str) -> Result<(), String> {
+    async fn delete_session(&self, row_id: &str) -> Result<(), String> {
         self.record(json!({ "e": "deleteSession", "id": row_id }));
-        self.rows.retain(|row| row.id != row_id);
+        self.rows.borrow_mut().retain(|row| row.id != row_id);
         Ok(())
     }
 
-    fn set_sandbox(
-        &mut self,
+    async fn set_sandbox(
+        &self,
         row_id: &str,
         sandbox_id: Option<&str>,
         workdir: &str,
@@ -353,19 +405,25 @@ impl RetirementHost for FakeHost {
             "sandboxId": sandbox_id,
             "sandboxWorkdir": workdir,
         }));
-        if let Some(row) = self.rows.iter_mut().find(|row| row.id == row_id) {
+        if let Some(row) = self
+            .rows
+            .borrow_mut()
+            .iter_mut()
+            .find(|row| row.id == row_id)
+        {
             row.sandbox_id = sandbox_id.map(str::to_owned);
             row.sandbox_workdir = Some(workdir.to_owned());
             self.nulled.set(false);
         }
         if self.reattach_on_persist {
             self.held
+                .borrow_mut()
                 .insert(row_id.to_owned(), fresh_entry(&self.log, &self.nulled));
         }
         Ok(())
     }
 
-    fn invalidate(&mut self, session_id: &str) -> Result<(), String> {
+    async fn invalidate(&self, session_id: &str) -> Result<(), String> {
         self.record(json!({ "e": "invalidate", "sessionId": session_id }));
         if self.invalidate_throws {
             return Err("cache down".to_owned());
@@ -373,7 +431,7 @@ impl RetirementHost for FakeHost {
         Ok(())
     }
 
-    fn unload(&mut self, session_id: &str) -> Result<(), String> {
+    async fn unload(&self, session_id: &str) -> Result<(), String> {
         self.record(json!({ "e": "unload", "sessionId": session_id }));
         if self.unload_throws {
             return Err("unload down".to_owned());
@@ -381,42 +439,42 @@ impl RetirementHost for FakeHost {
         Ok(())
     }
 
-    fn env_teardowns(&mut self, session_id: &str) -> Vec<EnvTeardown> {
+    fn env_teardowns(&self, session_id: &str) -> Vec<EnvTeardown> {
         self.env.get(session_id).cloned().unwrap_or_default()
     }
 
     /// The failed-setup memo is not observable in the fixture, so the fake keeps none.
-    fn clear_failed_setup(&mut self, _row_id: &str) {}
+    fn clear_failed_setup(&self, _row_id: &str) {}
 
-    fn held_mut(&mut self, row_id: &str) -> Option<&mut HeldEntry<FakeSandbox>> {
-        self.held.get_mut(row_id)
+    fn take_held(&self, row_id: &str) -> Option<HeldEntry<FakeSandbox>> {
+        self.held.borrow_mut().remove(row_id)
     }
 
-    fn take_held(&mut self, row_id: &str) -> Option<HeldEntry<FakeSandbox>> {
-        self.held.remove(row_id)
+    fn put_held(&self, row_id: &str, entry: HeldEntry<FakeSandbox>) {
+        self.held.borrow_mut().insert(row_id.to_owned(), entry);
     }
 
-    fn evict_held(&mut self, row_id: &str) {
-        self.held.remove(row_id);
+    fn evict_held(&self, row_id: &str) {
+        self.held.borrow_mut().remove(row_id);
     }
 
     fn has_provider(&self) -> bool {
         self.identity.is_some()
     }
 
-    fn identity_stop(&mut self, row: &Row) -> Result<(), Fault> {
+    async fn identity_stop(&self, row: &Row) -> Result<(), Fault> {
         self.identity_call(row, "stop")
     }
 
-    fn identity_destroy(&mut self, row: &Row) -> Result<(), Fault> {
+    async fn identity_destroy(&self, row: &Row) -> Result<(), Fault> {
         self.identity_call(row, "destroy")
     }
 
-    fn warn(&mut self, message: &str, details: Value) {
+    fn warn(&self, message: &str, details: Value) {
         self.record(json!({ "e": "warn", "message": message, "details": details }));
     }
 
-    fn count(&mut self, name: &str, labels: Option<Value>) {
+    fn count(&self, name: &str, labels: Option<Value>) {
         self.record(json!({ "e": "metric", "name": name, "labels": labels }));
     }
 }
@@ -529,6 +587,24 @@ fn build_maps(setup: &Value) -> Result<MapsTuple, Box<dyn Error>> {
     Ok((env, commands, work_items))
 }
 
+fn build_refs_failures(setup: &Value) -> Result<BTreeMap<String, RefsFailure>, Box<dyn Error>> {
+    let mut failures = BTreeMap::new();
+    for (session_id, failure) in object(setup, "clearRefsFailures")? {
+        let delay = failure
+            .get("delayMs")
+            .and_then(Value::as_u64)
+            .ok_or("delayMs must be a number")?;
+        failures.insert(
+            session_id.clone(),
+            RefsFailure {
+                delay,
+                message: text(failure, "message")?.to_owned(),
+            },
+        );
+    }
+    Ok(failures)
+}
+
 fn object<'a>(value: &'a Value, key: &str) -> Result<&'a Map<String, Value>, Box<dyn Error>> {
     value
         .get(key)
@@ -555,7 +631,7 @@ fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
         .collect::<Result<Vec<_>, _>>()?;
     let host = FakeHost {
         log,
-        rows,
+        rows: RefCell::new(rows),
         env,
         project_commands,
         project_lookup_throws: flag(setup, "projectReposThrow"),
@@ -563,8 +639,9 @@ fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
         invalidate_throws: flag(setup, "invalidateThrows"),
         unload_throws: flag(setup, "unloadThrows"),
         clear_refs_throws: flag(setup, "clearRefsThrow"),
+        clear_refs_failures: build_refs_failures(setup)?,
         identity,
-        held,
+        held: RefCell::new(held),
         reattach_on_persist: flag(setup, "reattachOnPersist"),
         nulled,
     };
@@ -573,59 +650,58 @@ fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
 
 /// Runs the scenario's operation. A coordinator error is returned as `{"error": message}`,
 /// as the capture records it.
-fn dispatch(host: &mut FakeHost, s: &Value) -> Result<Value, Box<dyn Error>> {
+fn dispatch(host: &FakeHost, s: &Value) -> Result<Value, Box<dyn Error>> {
     let input = s.get("input").ok_or("missing input")?;
     let org = text(input, "orgId")?;
     let retirement = Retirement::new(DESTROY_TIMEOUT_MS);
     let outcome: Result<Value, String> = match text(s, "op")? {
-        "retire" => retirement
-            .retire_session(
-                host,
-                org,
-                text(input, "sessionId")?,
-                flag(input, "deleteSession"),
-                flag(input, "withWorkItems"),
-            )
+        "retire" => block_on(retirement.retire_session(
+            host,
+            org,
+            text(input, "sessionId")?,
+            flag(input, "deleteSession"),
+            flag(input, "withWorkItems"),
+        ))
+        .map(|()| Value::Null),
+        "stop" => block_on(retirement.stop_session_sandbox(host, org, text(input, "sessionId")?))
             .map(|()| Value::Null),
-        "stop" => retirement
-            .stop_session_sandbox(host, org, text(input, "sessionId")?)
-            .map(|()| Value::Null),
-        "recreate" => retirement
-            .recreate_session_sandbox(host, org, text(input, "sessionId")?)
+        "recreate" => {
+            block_on(retirement.recreate_session_sandbox(host, org, text(input, "sessionId")?))
+                .map(|outcome| json!(outcome))
+        }
+        "reset" => block_on(retirement.reset_session_sandbox(host, org, text(input, "sessionId")?))
             .map(|outcome| json!(outcome)),
-        "reset" => retirement
-            .reset_session_sandbox(host, org, text(input, "sessionId")?)
-            .map(|outcome| json!(outcome)),
-        "workItems" => retirement
-            .retire_work_item_sessions(host, org, text(s, "workItemId")?)
-            .map(|()| Value::Null),
-        "project" => retirement
-            .retire_project_repository_sessions(
-                host,
-                org,
-                text(s, "projectRepositoryId")?,
-                flag(input, "withWorkItems"),
-            )
-            .map(|()| Value::Null),
+        "workItems" => {
+            block_on(retirement.retire_work_item_sessions(host, org, text(s, "workItemId")?))
+                .map(|()| Value::Null)
+        }
+        "project" => block_on(retirement.retire_project_repository_sessions(
+            host,
+            org,
+            text(s, "projectRepositoryId")?,
+            flag(input, "withWorkItems"),
+        ))
+        .map(|()| Value::Null),
         other => return Err(format!("unknown op {other}").into()),
     };
     Ok(outcome.unwrap_or_else(|error| json!({ "error": error })))
 }
 
 fn observe(s: &Value) -> Result<Value, Box<dyn Error>> {
-    let (mut host, handles) = build(s)?;
-    let outcome = dispatch(&mut host, s)?;
+    let (host, handles) = build(s)?;
+    let outcome = dispatch(&host, s)?;
     let setup = s.get("setup").ok_or("missing setup")?;
+    let held = host.held.borrow();
     let mut memo_after = Map::new();
     for memo in array(setup, "memo")? {
         let id = text(memo, "id")?;
-        memo_after.insert(id.to_owned(), json!(host.held.contains_key(id)));
+        memo_after.insert(id.to_owned(), json!(held.contains_key(id)));
     }
     let status_after: Map<String, Value> = handles
         .iter()
         .map(|(name, status)| (name.clone(), json!(status.borrow().clone())))
         .collect();
-    let rows_after: Vec<Value> = host.rows.iter().map(row_json).collect();
+    let rows_after: Vec<Value> = host.rows.borrow().iter().map(row_json).collect();
     let events = host.log.borrow().clone();
     Ok(json!({
         "result": outcome,
