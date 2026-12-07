@@ -16,14 +16,14 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderValue, Method, StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
 
 use super::factory_mastra_api_builder::{json_parse_message, plain_not_found};
-use super::{Original, factory_health, local_auth_host, native_json, original};
+use super::{factory_health, local_auth_host, native_json};
 
 fn a2a_agent_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/.well-known/")?
@@ -351,9 +351,9 @@ fn schema_issues(schema: PostSchema, body: &Value) -> Vec<Value> {
 
 /// Answers the POST routes the way the original does: the body is read and validated before the
 /// server lookup, so a valid body gets the unknown-server 404 and a bad body gets 400 issues.
-async fn post_server_not_found(original_state: Original, request: Request) -> Response {
+async fn post_server_not_found(request: Request) -> Response {
     let Some((schema, not_found)) = post_route(request.uri().path()) else {
-        return original::proxy(State(original_state), request).await;
+        return plain_not_found(request.headers());
     };
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, POST_BODY_LIMIT).await {
@@ -408,7 +408,7 @@ async fn post_server_not_found(original_state: Original, request: Request) -> Re
     )
 }
 
-pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
@@ -425,10 +425,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             return response;
         }
         if request.method() == Method::POST {
-            return post_server_not_found(original_state, request).await;
-        }
-        if post_route(request.uri().path()).is_some() {
-            return plain_not_found(request.headers());
+            return post_server_not_found(request).await;
         }
         return plain_not_found(request.headers());
     }
@@ -494,5 +491,5 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     if let Some(response) = transport_not_found(path, request.headers()) {
         return response;
     }
-    original::proxy(State(original_state), request).await
+    plain_not_found(request.headers())
 }

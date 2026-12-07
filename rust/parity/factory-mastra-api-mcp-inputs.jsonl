@@ -80,3 +80,14 @@
 {"name":"put-server-detail-local","method":"PUT","path":"/api/mcp/v0/servers/no-such-server"}
 {"name":"get-unknown-subpath-local","method":"GET","path":"/api/mcp/no-such-server/unknown"}
 {"name":"get-unknown-registry-local","method":"GET","path":"/api/mcp/v0/unknown/deeper"}
+{"name":"get-unknown-subpath-accept-html","method":"GET","path":"/api/mcp/no-such-server/unknown","headers":{"Accept":"text/html"}}
+{"name":"get-unknown-subpath-accept-json","method":"GET","path":"/api/mcp/no-such-server/unknown","headers":{"Accept":"application/json"}}
+{"name":"get-unknown-registry-trailing-html","method":"GET","path":"/api/mcp/v0/servers/","headers":{"Accept":"text/html"}}
+{"name":"post-unknown-subpath-bad-json","method":"POST","path":"/api/mcp/no-such-server/unknown","headers":{"Content-Type":"application/json"},"body":"not json"}
+{"name":"post-unknown-subpath-empty","method":"POST","path":"/api/mcp/no-such-server/unknown"}
+{"name":"post-poll-bad-json","method":"POST","path":"/api/mcp/no-such-server/events/evt/poll","headers":{"Content-Type":"application/json"},"body":"{\"x\":"}
+{"name":"post-cancel-bad-json","method":"POST","path":"/api/mcp/no-such-server/tasks/t1/cancel","headers":{"Content-Type":"application/json"},"body":"not json"}
+{"name":"post-execute-bad-json","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"{\"data\":"}
+{"name":"post-resources-read-bad-json","method":"POST","path":"/api/mcp/no-such-server/resources/read","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"get-v0-deeper-servers","method":"GET","path":"/api/mcp/v0/servers/no-such-server/tools"}
+{"name":"get-v0-deeper-servers-two","method":"GET","path":"/api/mcp/v0/servers/a/b/c"}
