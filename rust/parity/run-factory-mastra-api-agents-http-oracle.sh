@@ -100,9 +100,9 @@ else
   cmp -s "$APP/node_modules/@mastra/core/dist/provider-registry.json" "$ROOT/factory-mastra-provider-registry.json" \
     || { printf 'Lab provider registry differs from the vendored registry: %s\n' "$APP" >&2; exit 2; }
   # Common binaries are probed with `which` on PATH. Each probed tool the host has is linked into probe-bin, which
-  # precedes the host PATH, so both sides resolve every probed name exactly as the host does. npm prepends the app's
+  # precedes the host PATH, so both sides resolve every probed name exactly as the host does. npm is left out: its shim derives its lib dir from $0, so a link here breaks it; the host PATH resolves it identically. npm prepends the app's
   # node_modules/.bin and node's directory for its children; NATIVE_PATH is that same effective PATH for native.
-  for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo which; do
+  for name in python python3 node pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo which; do
     real=$(type -P "$name") || continue
     ln -s "$real" "$LAB/probe-bin/$name"
   done
