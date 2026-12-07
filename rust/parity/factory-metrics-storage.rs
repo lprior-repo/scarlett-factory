@@ -41,22 +41,10 @@ const WORK_PHASES: &[(&str, &str)] = &[
 #[derive(Debug)]
 pub(super) enum MetricsStorageError {
     Sql(sqlx::Error),
-    /// The vendor's `ensureReady` would copy legacy `work_items` rows before listing.
-    SplitMigrationPending,
-    LegacyReviewPlacement {
-        id: String,
-    },
-    MissingWorkItem {
-        id: String,
-    },
-    MalformedRow {
-        id: String,
-        field: &'static str,
-    },
-    UnparsableTimestamp {
-        id: String,
-        field: &'static str,
-    },
+    LegacyReviewPlacement { id: String },
+    MissingWorkItem { id: String },
+    MalformedRow { id: String, field: &'static str },
+    UnparsableTimestamp { id: String, field: &'static str },
     UnsupportedBoard,
     Metrics(MetricsError),
 }
@@ -65,7 +53,6 @@ impl std::fmt::Display for MetricsStorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sql(error) => write!(f, "{error}"),
-            Self::SplitMigrationPending => f.write_str("split card migration pending"),
             Self::LegacyReviewPlacement { id } => write!(f, "legacy review placement for {id}"),
             Self::MissingWorkItem { id } => write!(f, "no work item for card {id}"),
             Self::MalformedRow { id, field } => write!(f, "malformed card {id} field {field}"),
@@ -146,9 +133,6 @@ pub(super) async fn load_overview_inputs(
     org_id: &str,
     project_id: &str,
 ) -> Result<OverviewInputs, MetricsStorageError> {
-    if split_migration_pending(pool, org_id, project_id).await? {
-        return Err(MetricsStorageError::SplitMigrationPending);
-    }
     let sources = load_sources(pool, org_id, project_id).await?;
     require_seeded_work(pool, org_id, project_id).await?;
     let rows = sqlx::query(CARDS_SQL)
