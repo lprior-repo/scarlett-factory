@@ -3,13 +3,13 @@
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
-use axum::response::Response;
+use axum::extract::{Path, Request};
+use axum::http::{Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{Original, ProjectReads, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -203,6 +203,15 @@ fn not_found(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
+fn method_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+        "404 Not Found",
+    )
+        .into_response()
+}
+
 fn error_response(headers: &axum::http::HeaderMap, message: &str, status: StatusCode) -> Response {
     native_json(status, json!({"error": message}), headers)
 }
@@ -287,16 +296,12 @@ async fn read_json(
 }
 
 async fn delete_preflight(
-    original: Original,
     storage: ProjectReads,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::DELETE {
-        return super::original::proxy(State(original), request).await;
-    }
     let Ok(Path(session_id)) = path else {
-        return super::original::proxy(State(original), request).await;
+        return not_found(request.headers());
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
@@ -314,25 +319,23 @@ async fn delete_preflight(
 }
 
 pub(super) async fn delete(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    delete_preflight(original, storage, path, request).await
+    delete_preflight(storage, path, request).await
 }
 
 pub(super) async fn owner(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     if request.method() != Method::POST {
-        return super::original::proxy(State(original), request).await;
+        return method_not_found();
     }
     let Ok(Path(session_id)) = path else {
-        return super::original::proxy(State(original), request).await;
+        return not_found(request.headers());
     };
     let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {
@@ -652,16 +655,15 @@ async fn mutate_visibility(
 }
 
 pub(super) async fn visibility(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     if request.method() != Method::PUT {
-        return super::original::proxy(State(original), request).await;
+        return method_not_found();
     }
     let Ok(Path(session_id)) = path else {
-        return super::original::proxy(State(original), request).await;
+        return not_found(request.headers());
     };
     let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {

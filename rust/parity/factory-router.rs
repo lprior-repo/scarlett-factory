@@ -141,8 +141,7 @@ async fn user_session_or_original(
             .await
         }
         Method::DELETE => {
-            factory_session_mutations::delete(State(original), Extension(storage), path, request)
-                .await
+            factory_session_mutations::delete(Extension(storage), path, request).await
         }
         _ => original::proxy(State(original), request).await,
     }

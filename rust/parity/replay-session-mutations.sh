@@ -49,6 +49,12 @@ make_inputs() {
   add visibility-foreign-org PUT "$base/parity-title-other-org/visibility" '{"visibility":"private"}'
   add visibility-missing PUT "$base/parity-title-missing/visibility" '{"visibility":"private"}'
   add visibility-denied-run-bound PUT "$base/parity-title-main/visibility" '{"visibility":"private"}'
+  add owner-wrong-method-get GET "$base/parity-title-main/owner" ''
+  add owner-wrong-method-delete DELETE "$base/parity-title-main/owner" ''
+  add owner-malformed-path POST "$base/%FF/owner" '{"expectedOwnerId":"peer-user"}'
+  add visibility-wrong-method-get GET "$base/parity-title-main/visibility" ''
+  add visibility-malformed-path PUT "$base/%FF/visibility" '{"visibility":"private"}'
+  add delete-malformed-path DELETE "$base/%FF" ''
 }
 make_transfer_inputs() {
   local out=$1 base=/web/user-sessions
