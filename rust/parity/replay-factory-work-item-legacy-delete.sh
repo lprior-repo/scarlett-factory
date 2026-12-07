@@ -53,7 +53,7 @@ while IFS= read -r case; do
   input="$LAB/$case.jsonl"
   recording="$LAB/$case-recording"
   native_log="$LAB/$case-native.log"
-  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
+  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
   if [[ $case == legacy-parent-relation-pair ]]; then
     jq -c 'select(.name == "legacy-parent-cycle-is-rejected" or .name == "legacy-parent-link-to-boardless-pr")' \
       "$ROOT/work-item-legacy-delete-input.jsonl" | sort > "$input"
@@ -71,7 +71,7 @@ while IFS= read -r case; do
       FACTORY_STATE_SECRET=legacy-delete-parity-only PORT=4127 HOST=127.0.0.1 \
       npm --prefix "$APP" run dev
   # Keep each request at the same legacy baseline; its response may contain dynamic fields.
-  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-work-item-legacy-delete-fixtures.sql"
+  psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-work-item-legacy-delete-fixtures.sh"; factory_work_item_legacy_delete_fixtures_sql)
   native_wrapper="$LAB/native-only-$case"
   printf '#!/bin/bash\nexport PATH=/nonexistent DATABASE_URL=%q SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run\nexec %q "$@" >>%q 2>&1\n' \
     "$DATABASE_URL" "$BINARY" "$native_log" > "$native_wrapper"
