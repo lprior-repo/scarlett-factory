@@ -777,6 +777,154 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     )
 }
 
+/// Original `AGENT_SNAPSHOT_CONFIG_FIELDS`: the snapshot fields an export keeps.
+const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
+    "name",
+    "description",
+    "instructions",
+    "model",
+    "modelList",
+    "tools",
+    "defaultOptions",
+    "workflows",
+    "agents",
+    "integrationTools",
+    "toolProviders",
+    "inputProcessors",
+    "outputProcessors",
+    "memory",
+    "scorers",
+    "requestContextSchema",
+    "mcpClients",
+    "skills",
+    "workspace",
+    "browser",
+    "durable",
+];
+
+/// zod's name for the type of a received value in `Invalid input: expected ..., received ...`.
+fn received(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// Original `sortForStableJson`: recursively sorts object keys.
+fn sort_for_stable_json(value: Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(sort_for_stable_json).collect()),
+        Value::Object(map) => {
+            let mut entries = map.into_iter().collect::<Vec<_>>();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, entry)| (key, sort_for_stable_json(entry)))
+                    .collect(),
+            )
+        }
+        other => other,
+    }
+}
+
+/// JavaScript `encodeURIComponent`.
+fn encode_uri_component(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
+}
+
+/// Original `POST /stored/agents/:id/export`: validates the partial snapshot body,
+/// then returns the sorted export of the stored draft merged with that body.
+async fn export(
+    pool: &PgPool,
+    id: &str,
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let body = match read_body(request).await {
+        Ok(Value::Object(body)) => body,
+        Ok(other) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+                headers,
+            );
+        }
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let issues = ["name", "description"]
+        .iter()
+        .filter_map(|field| {
+            let value = body.get(*field)?;
+            (!value.is_string()).then(|| json!({"field":field,"message":format!("Invalid input: expected string, received {}", received(value))}))
+        })
+        .collect::<Vec<_>>();
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    let stored = match get_resolved(pool, id, "draft").await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Agent with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let config = sort_for_stable_json(Value::Object(
+        SNAPSHOT_CONFIG_FIELDS
+            .iter()
+            .filter_map(|field| {
+                body.get(*field)
+                    .or_else(|| stored.get(*field))
+                    .map(|value| ((*field).to_owned(), value.clone()))
+            })
+            .collect(),
+    ));
+    let content = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&config).unwrap_or_default()
+    );
+    native_json(
+        StatusCode::OK,
+        json!({
+            "agentId": id,
+            "fileName": format!("agents/{}.json", encode_uri_component(id)),
+            "content": content,
+            "config": config,
+        }),
+        headers,
+    )
+}
+
 // Source: stored-agents.js:771-826 referencesTarget: static object or array of `{ value, rules? }` variants.
 fn references_target(sub_agents: &Value, target_id: &str) -> bool {
     match sub_agents {
@@ -933,6 +1081,13 @@ pub(super) async fn handle(
         && method == Method::GET
     {
         return dependents(&storage.pool, &hono_param(segments[0]), &headers).await;
+    }
+    if segments.len() == 2
+        && segments[1] == "export"
+        && method == Method::POST
+        && !segments[0].is_empty()
+    {
+        return export(&storage.pool, &hono_param(segments[0]), request, &headers).await;
     }
     if segments.len() == 2
         && segments[1] == "favorite"

@@ -11,6 +11,11 @@
 {"name":"activate-version-percent-encoded-latest","method":"POST","path":"/api/stored/agents/oracle-agent/versions/%40latest/activate"}
 {"name":"activate-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions/@latest/activate"}
 {"name":"read-active","method":"GET","path":"/api/stored/agents/oracle-agent"}
+{"name":"export-unknown-agent","method":"POST","path":"/api/stored/agents/no-such-stored-agent/export","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"export-oracle-agent-empty","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"export-oracle-agent-override","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Override text\",\"name\":\"Overridden\",\"unknownField\":1}"}
+{"name":"export-invalid-body","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"name\":5}"}
+{"name":"export-malformed-json","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"create-dependent-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"dependent-agent\",\"name\":\"Dependent Agent\",\"instructions\":\"Delegate\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"agents\":{\"oracle-agent\":{\"description\":\"sub\"}},\"autoPublish\":true}"}
 {"name":"dependents-of-oracle-agent","method":"GET","path":"/api/stored/agents/oracle-agent/dependents"}
 {"name":"dependents-of-dependent-agent","method":"GET","path":"/api/stored/agents/dependent-agent/dependents"}
