@@ -96,6 +96,16 @@ pub async fn get(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Er
     if !schema_ready(pool).await? {
         return Ok(None);
     }
+    read_subscriptions(pool, org_id).await
+}
+
+/// `get` once `ensure_intake_ready` has initialized this database: the schema is ready by
+/// construction, so the legacy-table gate in `schema_ready` does not apply.
+pub async fn get_initialized(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
+    read_subscriptions(pool, org_id).await
+}
+
+async fn read_subscriptions(pool: &PgPool, org_id: &str) -> Result<Option<String>, sqlx::Error> {
     let rows = sqlx::query(BINDINGS_SQL)
         .bind(org_id)
         .fetch_all(pool)

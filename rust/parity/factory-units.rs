@@ -115,6 +115,8 @@ mod factory_intake_dry_sample;
 mod factory_intake_history;
 #[path = "factory-intake-history-routes.rs"]
 mod factory_intake_history_routes;
+#[path = "factory-intake-init.rs"]
+mod factory_intake_init;
 #[path = "factory-intake-mutation-route.rs"]
 mod factory_intake_mutation_route;
 #[path = "factory-intake-order-compare.rs"]
@@ -149,6 +151,8 @@ mod factory_intake_route_reorder;
 mod factory_intake_rules;
 #[path = "factory-intake-sample.rs"]
 mod factory_intake_sample;
+#[path = "factory-intake-sources.rs"]
+mod factory_intake_sources;
 #[path = "factory-intake-test.rs"]
 mod factory_intake_test;
 #[path = "factory-intake-test-history.rs"]
