@@ -20,7 +20,6 @@ use factory_board_workflow::transition::{
 use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/transition_service.json");
-const SCENARIOS: usize = 24;
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -333,7 +332,7 @@ fn first_scenarios_match_js() -> Result<(), String> {
         .get("scenarios")
         .and_then(Value::as_array)
         .ok_or("scenarios")?;
-    for scenario in scenarios.iter().take(SCENARIOS) {
+    for scenario in scenarios.iter() {
         replay_scenario(scenario, boards)?;
     }
     Ok(())
