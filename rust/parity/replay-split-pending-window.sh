@@ -48,7 +48,7 @@ sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 reset_database() {
     psql "${DATABASE_URL%/*}/postgres" -Xq -v ON_ERROR_STOP=1 \
         -c "DROP DATABASE IF EXISTS scarlett_rust_parity WITH (FORCE)" \
-        -c "CREATE DATABASE scarlett_rust_parity TEMPLATE ${PARITY_TEMPLATE_DB:?set PARITY_TEMPLATE_DB to the schema template}"
+        -c "CREATE DATABASE scarlett_rust_parity TEMPLATE scarlett_rust_parity_template"
 }
 
 # Before boot: split rows only, no marker. Card 201 has a work row. Card 203 is a board row with
