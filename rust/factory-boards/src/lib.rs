@@ -11,12 +11,17 @@ mod exit_tool;
 pub mod flow;
 mod notices;
 pub mod phase;
+pub mod project_board_cache;
 pub mod project_boards;
 pub mod stored_board;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
 pub use phase::{Outcome, Phase, PhaseKind};
+pub use project_board_cache::{
+    BoardDescription, BoardDetails, BoardSeed, BoardStorage, ProjectBoardCache,
+    ProjectBoardCacheOptions, ProjectSkills, Scope, StoredBoardRow, StoredPhaseRow,
+};
 pub use project_boards::{
     BoardRegistry, BoardSource, NEW_PROJECT_SEED_ACTOR, WorkItemLocation, is_untouched_review_seed,
     occupied_phases_of, own_review_board, to_board_source,

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use crate::board::Board;
 use crate::stored_board::StoredBoard;
 
 /// A work item's board and stages, as `boardForWorkItem` derives from the stored item.
@@ -112,6 +113,8 @@ pub fn own_review_board(
 /// A board registry: the original's `BoardRegistry` with `has` and iteration.
 pub trait BoardRegistry {
     fn has(&self, id: &str) -> bool;
+    fn get_board(&self, id: &str) -> Option<Board>;
+    fn boards(&self) -> Vec<(String, Board)>;
     fn clone_box(&self) -> Box<dyn BoardRegistry>;
 }
 
@@ -152,6 +155,14 @@ struct EmptyBoardRegistry {}
 impl BoardRegistry for EmptyBoardRegistry {
     fn has(&self, _id: &str) -> bool {
         false
+    }
+
+    fn get_board(&self, _id: &str) -> Option<Board> {
+        None
+    }
+
+    fn boards(&self) -> Vec<(String, Board)> {
+        Vec::new()
     }
 
     fn clone_box(&self) -> Box<dyn BoardRegistry> {
