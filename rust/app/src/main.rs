@@ -242,10 +242,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
             }
         });
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
-        let (pool, window) = (pool.clone(), split_window.clone());
-        tokio::spawn(async move { units::run_split_backfill(&pool, &window).await });
-    }
     original::report_fallbacks();
     let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
@@ -299,6 +295,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let route_again_wake = units::RouteAgainWake::default();
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
+    let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
+        .then(|| {
+            let (pool, window, stop) = (pool.clone(), split_window.clone(), stop.subscribe());
+            tokio::spawn(async move { units::run_split_backfill(&pool, &window, stop).await })
+        });
     // A signal stops HTTP intake and prevents the worker from taking another claim.
     let signal = async {
         shutdown_signal().await;
@@ -386,6 +387,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("route-again", route_again),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
     );
+    // factory.js:1885 aborts the backfill and :1891 awaits it; here `stop` (set above) ends it, with no timeout as in the original.
+    if let Some(backfill) = backfill {
+        drop(backfill.await);
+    }
     if let original::Original::Comparison(process) = original {
         process.stop();
     }
