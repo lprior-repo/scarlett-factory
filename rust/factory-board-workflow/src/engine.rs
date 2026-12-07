@@ -1,9 +1,16 @@
 //! Run state for a card, driven by move requests answered by the transition service.
 
-use mastra_contracts::factory_board_run::{InvokeSkill, RunState, board_run_id, description};
+use mastra_contracts::factory_board_run::{
+    CardRunState, InvokeSkill, PauseInput, PhaseOutcome, RunAgain, RunEndInput, RunState, WorkKind,
+    after_run_end, after_run_pause, board_run_id, description,
+};
+use mastra_contracts::factory_phase_outcomes::pending_phase_outcome;
 use serde_json::{Map, Value};
 
-use crate::ports::{AutoStart, Boards, MoveRequest, RunStore, Transitions, WorkItems};
+use crate::ports::{
+    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore, Transitions,
+    WorkItems,
+};
 use crate::states::{MoveFacts, state_after_move};
 
 /// Sends a card's move through the transition service and records its run state.
@@ -13,6 +20,7 @@ pub struct Engine<'a> {
     pub transitions: &'a dyn Transitions,
     pub store: &'a dyn RunStore,
     pub auto_start: &'a dyn AutoStart,
+    pub outcomes: &'a dyn PhaseOutcomes,
 }
 
 impl Engine<'_> {
@@ -28,9 +36,7 @@ impl Engine<'_> {
         {
             return self.transitions.transition(request);
         }
-        if self.store.get(&run_id)?.is_none() {
-            self.store.put(&run_id, Value::Object(Map::new()))?;
-        }
+        self.ensure_run(&run_id)?;
         let result = self.transitions.transition(request)?;
         // A state error after an answered move is swallowed: the move stands.
         if let Ok(Some(next)) = self.move_state(request, &run_id, &result) {
@@ -101,6 +107,116 @@ impl Engine<'_> {
         )
     }
 
+    /// Tells the card's run that a session run of it ended. Returns whether a phase
+    /// outcome moved the card. A card that is gone gets no run and no write.
+    pub fn run_ended(&self, end: &RunEnd) -> Result<bool, String> {
+        let Some(item) = self.work_items.get(&end.org_id, &end.work_item_id)? else {
+            return Ok(false);
+        };
+        let run_id = board_run_id(&end.work_item_id);
+        self.ensure_run(&run_id)?;
+        let previous = self.load(&run_id)?;
+        let Some(next) = self.state_after_run_end(end, &item, &previous)? else {
+            return Ok(false);
+        };
+        let outcome_pending =
+            next.state == Some(CardRunState::Running) && next.last_outcome.is_some();
+        self.store.put(&run_id, to_payload(&next)?)?;
+        if !outcome_pending {
+            return Ok(false);
+        }
+        self.outcomes.apply(end)
+    }
+
+    /// Tells the card's run that its session stopped for a person's answer.
+    pub fn run_paused(&self, pause: &RunPause) -> Result<(), String> {
+        let Some(item) = self.work_items.get(&pause.org_id, &pause.work_item_id)? else {
+            return Ok(());
+        };
+        let Some(phase) = single_stage(&item) else {
+            return Ok(());
+        };
+        let run_id = board_run_id(&pause.work_item_id);
+        self.ensure_run(&run_id)?;
+        let previous = self.load(&run_id)?;
+        let board_id = board_id_of(&item);
+        let Some(board) = self
+            .boards
+            .board(&pause.org_id, &pause.factory_project_id, board_id)?
+        else {
+            return Ok(());
+        };
+        let Some(kind) = board.phase_kind(phase) else {
+            return Ok(());
+        };
+        let input = PauseInput {
+            phase,
+            board: board_id,
+            current_phase: phase,
+            current_board: board_id,
+            kind,
+            role_matches: board.role_for_phase(phase) == Some(pause.role.as_str()),
+        };
+        if let Some(next) = after_run_pause(&previous, input) {
+            self.store.put(&run_id, to_payload(&next)?)?;
+        }
+        Ok(())
+    }
+
+    /// Ends the run of a card that was deleted.
+    pub fn card_deleted(&self, work_item_id: &str) -> Result<(), String> {
+        self.store.delete(&board_run_id(work_item_id))
+    }
+
+    fn ensure_run(&self, run_id: &str) -> Result<(), String> {
+        if self.store.get(run_id)?.is_none() {
+            self.store.put(run_id, Value::Object(Map::new()))?;
+        }
+        Ok(())
+    }
+
+    fn state_after_run_end(
+        &self,
+        end: &RunEnd,
+        item: &Value,
+        previous: &RunState,
+    ) -> Result<Option<RunState>, String> {
+        let Some(phase) = single_stage(item) else {
+            return Ok(None);
+        };
+        let board_id = board_id_of(item);
+        let Some(board) = self
+            .boards
+            .board(&end.org_id, &end.factory_project_id, board_id)?
+        else {
+            return Ok(None);
+        };
+        if board.phase_kind(phase) != Some(WorkKind::Working) {
+            return Ok(None);
+        }
+        let pending = pending_phase_outcome(board.phases(), item).map(|pending| PhaseOutcome {
+            outcome: pending.outcome.to_owned(),
+        });
+        let runs_again = match end.runs_again {
+            None => RunAgain::Unknown,
+            Some(true) => RunAgain::Yes,
+            Some(false) => RunAgain::No,
+        };
+        Ok(after_run_end(
+            previous,
+            RunEndInput {
+                phase,
+                board: board.id(),
+                kind: WorkKind::Working,
+                role_matches: board.role_for_phase(phase) == Some(end.role.as_str()),
+                run_end_id: end.run_end.as_deref().filter(|id| !id.is_empty()),
+                runs_again,
+                pending_outcome: pending,
+                can_probe: board.can_probe(phase),
+            },
+        ))
+    }
+
     /// The card's run state as the card reports it, or `None` without a run.
     pub fn describe(&self, work_item_id: &str) -> Result<Option<Value>, String> {
         let state = self.load(&board_run_id(work_item_id))?;
@@ -115,6 +231,18 @@ impl Engine<'_> {
             None => Ok(RunState::default()),
         }
     }
+}
+
+/// The card's only stage, when it sits in exactly one.
+fn single_stage(item: &Value) -> Option<&str> {
+    match item.get("stages")?.as_array()?.as_slice() {
+        [stage] => stage.as_str(),
+        _ => None,
+    }
+}
+
+fn board_id_of(item: &Value) -> &str {
+    item.get("board").and_then(Value::as_str).unwrap_or("work")
 }
 
 fn to_payload(state: &RunState) -> Result<Value, String> {

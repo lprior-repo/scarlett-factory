@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use factory_board_workflow::{
-    AutoStart, Board, Boards, Engine, MoveRequest, RunStore, Transitions, WorkItems,
+    AutoStart, Board, Boards, Engine, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore,
+    Transitions, WorkItems,
 };
 use mastra_contracts::factory_board_run::Actor;
 use serde_json::{Map, Value};
@@ -45,6 +46,18 @@ impl RunStore for Store {
         self.0.borrow_mut().insert(run_id.to_owned(), payload);
         Ok(())
     }
+    fn delete(&self, run_id: &str) -> Result<(), String> {
+        self.0.borrow_mut().remove(run_id);
+        Ok(())
+    }
+}
+
+/// No captured scenario applies a phase outcome, so any call here is a failure.
+struct NoOutcomes;
+impl PhaseOutcomes for NoOutcomes {
+    fn apply(&self, _: &RunEnd) -> Result<bool, String> {
+        Err("phase outcome was not expected in captured scenarios".to_owned())
+    }
 }
 
 /// The captured scenarios never reach the auto-start check (no autonomous
@@ -76,6 +89,40 @@ fn actor_of(call: &Value) -> Result<Actor, String> {
         Some("other") => Ok(Actor::Other),
         other => Err(format!("unknown actor {other:?}")),
     }
+}
+
+fn run_end_of(call: &Value) -> Result<RunEnd, String> {
+    let arg = call.pointer("/args/0").ok_or("runEnded args")?;
+    let text = |key: &str| {
+        arg.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("missing {key}"))
+    };
+    Ok(RunEnd {
+        org_id: text("orgId")?,
+        factory_project_id: text("factoryProjectId")?,
+        work_item_id: text("workItemId")?,
+        role: text("role")?,
+        run_end: arg.get("runEnd").and_then(Value::as_str).map(str::to_owned),
+        runs_again: arg.get("runsAgain").and_then(Value::as_bool),
+    })
+}
+
+fn run_pause_of(call: &Value) -> Result<RunPause, String> {
+    let arg = call.pointer("/args/0").ok_or("runPaused args")?;
+    let text = |key: &str| {
+        arg.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("missing {key}"))
+    };
+    Ok(RunPause {
+        org_id: text("orgId")?,
+        factory_project_id: text("factoryProjectId")?,
+        work_item_id: text("workItemId")?,
+        role: text("role")?,
+    })
 }
 
 fn request_of(call: &Value) -> Result<MoveRequest, String> {
@@ -126,7 +173,9 @@ fn run_scenario(scenario: &Value, facts: &Value) -> Result<usize, String> {
         let op = entry.get("op").and_then(Value::as_str).unwrap_or("");
         let stages = entry.get("stages").cloned();
         let revision = entry.get("revision").cloned();
-        if let Some(item) = items
+        if stages.as_ref().is_some_and(Value::is_null) {
+            items.0.borrow_mut().remove(&card_id);
+        } else if let Some(item) = items
             .0
             .borrow_mut()
             .get_mut(&card_id)
@@ -142,38 +191,53 @@ fn run_scenario(scenario: &Value, facts: &Value) -> Result<usize, String> {
         let expected_result = entry.get("result").cloned().unwrap_or(Value::Null);
         let expected_describe = entry.get("describe").cloned().unwrap_or(Value::Null);
         let expected_run = entry.pointer("/run/payload").cloned();
-        if op.starts_with("requestMove") {
-            let call = entry.get("call").ok_or("call")?;
-            let request = request_of(call)?;
-            let answered = if expected_result.get("error").is_some() {
-                Err(expected_result
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned())
-            } else {
-                Ok(expected_result.clone())
-            };
-            let engine = Engine {
-                work_items: &items,
-                boards: &boards,
-                transitions: &Recorded(RefCell::new(vec![answered.clone()])),
-                store: &store,
-                auto_start: &NoAutoStart,
-            };
-            let got = engine.request_move(&request);
-            match (&answered, &got) {
-                (Err(want), Err(have)) if want == have => {}
-                (Ok(want), Ok(have)) if want == have => {}
-                _ => return Err(format!("{name}/{op}: result {got:?} != {answered:?}")),
-            }
-        }
+        let call = entry.get("call").cloned().unwrap_or(Value::Null);
+        let method = call.get("method").and_then(Value::as_str).unwrap_or("");
         let engine = Engine {
             work_items: &items,
             boards: &boards,
             transitions: &Recorded(RefCell::new(vec![])),
             store: &store,
             auto_start: &NoAutoStart,
+            outcomes: &NoOutcomes,
+        };
+        match method {
+            "requestMove" => {
+                let request = request_of(&call)?;
+                let answered = match expected_result.get("error").and_then(Value::as_str) {
+                    Some(error) => Err(error.to_owned()),
+                    None => Ok(expected_result.clone()),
+                };
+                let engine = Engine {
+                    transitions: &Recorded(RefCell::new(vec![answered.clone()])),
+                    ..engine
+                };
+                let got = engine.request_move(&request);
+                match (&answered, &got) {
+                    (Err(want), Err(have)) if want == have => {}
+                    (Ok(want), Ok(have)) if want == have => {}
+                    _ => return Err(format!("{name}/{op}: result {got:?} != {answered:?}")),
+                }
+            }
+            "runEnded" => {
+                let got = engine.run_ended(&run_end_of(&call)?)?;
+                if Value::Bool(got) != expected_result {
+                    return Err(format!("{name}/{op}: runEnded {got} != {expected_result}"));
+                }
+            }
+            "runPaused" => engine.run_paused(&run_pause_of(&call)?)?,
+            "cardDeleted" => {
+                let id = call
+                    .pointer("/args/0/workItemId")
+                    .and_then(Value::as_str)
+                    .ok_or("cardDeleted workItemId")?;
+                engine.card_deleted(id)?;
+            }
+            _ => {}
+        }
+        let engine = Engine {
+            transitions: &Recorded(RefCell::new(vec![])),
+            ..engine
         };
         let describe = engine.describe(&card_id)?.unwrap_or(Value::Null);
         if describe != expected_describe {
@@ -200,18 +264,6 @@ fn move_path_matches_captured_original_journal() -> Result<(), String> {
         .and_then(Value::as_array)
         .ok_or("scenarios")?
     {
-        let ops_supported = scenario
-            .get("journal")
-            .and_then(Value::as_array)
-            .is_some_and(|entries| {
-                entries.iter().all(|e| {
-                    let op = e.get("op").and_then(Value::as_str).unwrap_or("");
-                    op.starts_with("requestMove") || op.starts_with("describe")
-                })
-            });
-        if !ops_supported {
-            continue;
-        }
         run_scenario(scenario, facts)?;
         scenarios += 1;
     }

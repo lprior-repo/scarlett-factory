@@ -17,6 +17,28 @@ pub struct MoveRequest {
     pub actor: Actor,
 }
 
+/// A session run of a card ended (`runEnded` binding).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEnd {
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub role: String,
+    /// The ending run's id; an empty id counts as none, as the original's truthiness did.
+    pub run_end: Option<String>,
+    /// Whether the session runs again after this end; `None` when the caller did not say.
+    pub runs_again: Option<bool>,
+}
+
+/// A session run of a card paused for a person's answer (`runPaused` binding).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPause {
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub role: String,
+}
+
 /// Work item lookup (`workItems.get`). `Ok(None)` means the card does not exist.
 pub trait WorkItems {
     fn get(&self, org_id: &str, id: &str) -> Result<Option<Value>, String>;
@@ -32,6 +54,14 @@ pub trait Transitions {
 pub trait RunStore {
     fn get(&self, run_id: &str) -> Result<Option<Value>, String>;
     fn put(&self, run_id: &str, payload: Value) -> Result<(), String>;
+    fn delete(&self, run_id: &str) -> Result<(), String>;
+}
+
+/// Applies a card's pending phase outcome after its run ended (`applyPhaseOutcome`).
+/// Its body (review-phase and pull-request handling) is not ported here.
+pub trait PhaseOutcomes {
+    /// Whether a move was made.
+    fn apply(&self, run_end: &RunEnd) -> Result<bool, String>;
 }
 
 /// Whether a working phase starts on its own for this run (`startsInAutoPhase`).

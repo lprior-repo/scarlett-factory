@@ -11,4 +11,7 @@ pub mod transition;
 
 pub use board::Board;
 pub use engine::Engine;
-pub use ports::{AutoStart, Boards, MoveRequest, RunStore, Transitions, WorkItems};
+pub use ports::{
+    AutoStart, Boards, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore, Transitions,
+    WorkItems,
+};
