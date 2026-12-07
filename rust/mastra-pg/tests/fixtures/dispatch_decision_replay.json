@@ -1,0 +1,441 @@
+[
+  {
+    "name": "success: effect resolves, completion row write",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "dismissStaleReviews",
+        "idempotencyKey": "dismiss-1",
+        "installationId": 7,
+        "repository": "acme/widgets",
+        "pullRequestNumber": 42,
+        "approvingReviewId": "9001",
+        "approvingAuthor": "alice"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "ok",
+      "complete": true,
+      "propose": true,
+      "effectError": null,
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "dismissStaleReviews",
+        "args": {
+          "type": "dismissStaleReviews",
+          "idempotencyKey": "dismiss-1",
+          "installationId": 7,
+          "repository": "acme/widgets",
+          "pullRequestNumber": 42,
+          "approvingReviewId": "9001",
+          "approvingAuthor": "alice"
+        }
+      },
+      {
+        "method": "completeDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "effect error on first attempt: retryable failure, generation advances",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "dismissStaleReviews",
+        "idempotencyKey": "dismiss-1",
+        "installationId": 7,
+        "repository": "acme/widgets",
+        "pullRequestNumber": 42,
+        "approvingReviewId": "9001",
+        "approvingAuthor": "alice"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "throw",
+      "complete": true,
+      "propose": true,
+      "effectError": "gh 502: upstream unavailable",
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "dismissStaleReviews",
+        "args": {
+          "type": "dismissStaleReviews",
+          "idempotencyKey": "dismiss-1",
+          "installationId": 7,
+          "repository": "acme/widgets",
+          "pullRequestNumber": 42,
+          "approvingReviewId": "9001",
+          "approvingAuthor": "alice"
+        }
+      },
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644801000,
+        "lastError": "gh 502: upstream unavailable",
+        "failureCode": "unknown",
+        "terminal": false,
+        "advanceDeliveryGeneration": true,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "effect error at attempt 5: terminal failure",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 5,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "dismissStaleReviews",
+        "idempotencyKey": "dismiss-1",
+        "installationId": 7,
+        "repository": "acme/widgets",
+        "pullRequestNumber": 42,
+        "approvingReviewId": "9001",
+        "approvingAuthor": "alice"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "throw",
+      "complete": true,
+      "propose": true,
+      "effectError": "gh 502: upstream unavailable",
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "dismissStaleReviews",
+        "args": {
+          "type": "dismissStaleReviews",
+          "idempotencyKey": "dismiss-1",
+          "installationId": 7,
+          "repository": "acme/widgets",
+          "pullRequestNumber": 42,
+          "approvingReviewId": "9001",
+          "approvingAuthor": "alice"
+        }
+      },
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644816000,
+        "lastError": "gh 502: upstream unavailable",
+        "failureCode": "unknown",
+        "terminal": true,
+        "advanceDeliveryGeneration": true,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "board not configured: plain error, retryable",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 2,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "dismissStaleReviews",
+        "idempotencyKey": "dismiss-1",
+        "installationId": 7,
+        "repository": "acme/widgets",
+        "pullRequestNumber": 42,
+        "approvingReviewId": "9001",
+        "approvingAuthor": "alice"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "absent",
+      "complete": true,
+      "propose": true,
+      "effectError": null,
+      "absentError": "GitHub review dismissal is not configured.",
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644802000,
+        "lastError": "GitHub review dismissal is not configured.",
+        "failureCode": "unknown",
+        "terminal": false,
+        "advanceDeliveryGeneration": true,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "effect ok but completion refused: lease lost, generation kept",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "dismissStaleReviews",
+        "idempotencyKey": "dismiss-1",
+        "installationId": 7,
+        "repository": "acme/widgets",
+        "pullRequestNumber": 42,
+        "approvingReviewId": "9001",
+        "approvingAuthor": "alice"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "ok",
+      "complete": false,
+      "propose": true,
+      "effectError": null,
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "dismissStaleReviews",
+        "args": {
+          "type": "dismissStaleReviews",
+          "idempotencyKey": "dismiss-1",
+          "installationId": 7,
+          "repository": "acme/widgets",
+          "pullRequestNumber": 42,
+          "approvingReviewId": "9001",
+          "approvingAuthor": "alice"
+        }
+      },
+      {
+        "method": "completeDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "accepted": false
+      },
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644801000,
+        "lastError": "Factory decision lease was lost before completion.",
+        "failureCode": "unknown",
+        "terminal": false,
+        "advanceDeliveryGeneration": false,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "transition with no work item: requireItem error",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "transition",
+        "board": "b",
+        "stage": "s",
+        "idempotencyKey": "t"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "ok",
+      "complete": true,
+      "propose": true,
+      "effectError": null,
+      "absentError": null,
+      "boardError": "Factory decision is not linked to a work item."
+    },
+    "expectedCalls": [
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644801000,
+        "lastError": "Factory decision is not linked to a work item.",
+        "failureCode": "unknown",
+        "terminal": false,
+        "advanceDeliveryGeneration": true,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "approval proposal refused: lease lost before approval",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "sendMessage",
+        "untrustedPullRequestEvent": true,
+        "idempotencyKey": "m",
+        "message": "hi"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "ok",
+      "complete": true,
+      "propose": false,
+      "effectError": null,
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "proposeDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "accepted": false
+      },
+      {
+        "method": "failDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "availableAtMs": 1796644801000,
+        "lastError": "Factory decision lease was lost before approval could be requested.",
+        "failureCode": "unknown",
+        "terminal": false,
+        "advanceDeliveryGeneration": true,
+        "accepted": true
+      }
+    ]
+  },
+  {
+    "name": "approval proposal accepted: proposal written, decision not executed",
+    "cycles": 1,
+    "cycleNowMs": 1796644800000,
+    "leaseMs": 30000,
+    "row": {
+      "id": "dec-1",
+      "orgId": "org-1",
+      "factoryProjectId": "proj-1",
+      "workItemId": null,
+      "attempts": 1,
+      "deliveryGeneration": 1,
+      "failureOccurrence": 0,
+      "decision": {
+        "type": "sendMessage",
+        "untrustedPullRequestEvent": true,
+        "idempotencyKey": "m",
+        "message": "hi"
+      },
+      "approved": false
+    },
+    "knobs": {
+      "effect": "ok",
+      "complete": true,
+      "propose": true,
+      "effectError": null,
+      "absentError": null,
+      "boardError": null
+    },
+    "expectedCalls": [
+      {
+        "method": "proposeDeferredDecision",
+        "id": "dec-1",
+        "orgId": "org-1",
+        "factoryProjectId": "proj-1",
+        "ownerId": "owner",
+        "nowMs": 1796644800000,
+        "accepted": true
+      }
+    ]
+  }
+]
