@@ -3,6 +3,7 @@
 //! Pinned source: `dist/integrations/gitlab/*.js`. See `rust/MAP.md`.
 
 pub mod api;
+pub mod reconciliation_config;
 pub mod subscriptions;
 pub mod webhook;
 pub mod webhook_classify;

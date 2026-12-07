@@ -439,6 +439,14 @@ Fixture: `rust/factory-gitlab/tests/fixtures/dispatch.json` (21 cases, JSON only
 
 Capture method: throwaway script in `/tmp/gl-capture` (not committed; the repo carries no JS). It imports the `@mastra/factory` dist copy at `/tmp/gl-dist` (built for Node 26) and drives `dispatchGitLabWebhook` with a recording store, member-access, session and primer stub. Each case records `result` and an ordered `log` of store, member, resolver and callback operations, plus the `sendNotificationSignal` signal and user.
 
+### factory-gitlab: reconciliation interval and open modules
+
+Ported: `reconciliation-config.js` (`gitlabReconciliationInterval`) in `factory-gitlab/src/reconciliation_config.rs`. The env lookup is injected; the replay `tests/reconciliation_config_replay.rs` checks 12 cases captured from the JS (`tests/fixtures/reconciliation_config.json`, method below). It reuses `factory_reconcile::config::optional_positive_integer`.
+
+Capture method for that fixture: throwaway `/tmp/gl-capture-rc/capture.mjs` (not committed) imports `dist/integrations/gitlab/reconciliation-config.js`, sets `process.env` per case, and prints `{name, env, result}`.
+
+Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `version-control.js` 664; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `session-subscriptions.js` 189; `issue-reconciler.js` 122; `discovery.js` 105; `intake-lookup.js` 83; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
+
 ## Slice 13: factory-jira (Jira adapter), partial
 
 Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
