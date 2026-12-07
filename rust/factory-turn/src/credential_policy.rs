@@ -6,7 +6,10 @@
 use serde_json::Value;
 
 use crate::FactoryError;
-use crate::ports::{CredentialScope, Deps, PersonalDefaults, ScopeContext, Tenant, ThreadRef};
+use crate::ports::{
+    CredentialScope, Deps, PersonalDefaults, RunBinding, ScopeContext, SourceSession, Tenant,
+    ThreadRef,
+};
 use crate::request::RequestContext;
 
 /// The policy a turn runs under when it has an authenticated principal.
@@ -128,12 +131,13 @@ pub fn resolve_factory_model_policy(
     let Some(principal) = resolve_authenticated_credential_tenant(ctx.user) else {
         return Ok(None);
     };
-    let controller = ctx.controller;
-    let session_id = controller.and_then(|c| non_empty(c.session_id()));
-    let resource_id = controller.and_then(|c| non_empty(c.resource_id()));
-    let (Some(session_id), Some(resource_id), Some(controller)) =
-        (session_id, resource_id, controller)
-    else {
+    let Some(controller) = ctx.controller else {
+        return Ok(Some(principal_only(principal)));
+    };
+    let (Some(session_id), Some(resource_id)) = (
+        non_empty(controller.session_id()),
+        non_empty(controller.resource_id()),
+    ) else {
         return Ok(Some(principal_only(principal)));
     };
 
@@ -149,36 +153,53 @@ pub fn resolve_factory_model_policy(
         None => None,
     };
 
-    let Some(source) = source else {
-        if binding.is_none()
-            && (resource_id == principal.user_id || resource_id.starts_with("channel:"))
-        {
-            return Ok(Some(principal_only(principal)));
+    match source {
+        None => {
+            unsourced_policy(deps, principal, session_id, resource_id, binding.is_some()).map(Some)
         }
-        let factory_project = if binding.is_none()
-            && session_id == resource_id
-            && is_factory_project_uuid(resource_id)
-        {
+        Some(source) => sourced_policy(deps, principal, source, binding).map(Some),
+    }
+}
+
+/// A session with no source row: a principal's own resource, or a Factory project
+/// whose id is the session id, both only when no run binding exists.
+fn unsourced_policy(
+    deps: &Deps<'_>,
+    principal: Tenant,
+    session_id: &str,
+    resource_id: &str,
+    has_binding: bool,
+) -> Result<FactoryModelPolicy, FactoryError> {
+    if !has_binding && (resource_id == principal.user_id || resource_id.starts_with("channel:")) {
+        return Ok(principal_only(principal));
+    }
+    let factory_project =
+        if !has_binding && session_id == resource_id && is_factory_project_uuid(resource_id) {
             deps.projects.get_by_id(resource_id)?
         } else {
             None
         };
-        return match factory_project {
-            Some(project) if project.org_id == principal.org_id => Ok(Some(FactoryModelPolicy {
-                factory_project_id: Some(project.id),
-                factory_default_model_id: project.default_model_id,
-                tenant: Tenant {
-                    credential_scope: effective_model_scope(
-                        project.model_scope,
-                        ScopeContext::Session,
-                    ),
-                    ..principal
-                },
-            })),
-            _ => Err(FactoryError::new(OWNERSHIP_UNAVAILABLE)),
-        };
-    };
+    match factory_project {
+        Some(project) if project.org_id == principal.org_id => Ok(FactoryModelPolicy {
+            factory_project_id: Some(project.id),
+            factory_default_model_id: project.default_model_id,
+            tenant: Tenant {
+                credential_scope: effective_model_scope(project.model_scope, ScopeContext::Session),
+                ..principal
+            },
+        }),
+        _ => Err(FactoryError::new(OWNERSHIP_UNAVAILABLE)),
+    }
+}
 
+/// A session with a source row: ownership is checked against the principal, and
+/// the project comes from the run binding when one exists, else from the source.
+fn sourced_policy(
+    deps: &Deps<'_>,
+    principal: Tenant,
+    source: SourceSession,
+    binding: Option<RunBinding>,
+) -> Result<FactoryModelPolicy, FactoryError> {
     if source.org_id != principal.org_id
         || (source.is_private && source.user_id != principal.user_id)
     {
@@ -199,7 +220,7 @@ pub fn resolve_factory_model_policy(
     } else {
         ScopeContext::Session
     };
-    Ok(Some(FactoryModelPolicy {
+    Ok(FactoryModelPolicy {
         factory_project_id: Some(project.id),
         factory_default_model_id: project.default_model_id,
         tenant: Tenant {
@@ -207,7 +228,7 @@ pub fn resolve_factory_model_policy(
             user_id: source.user_id,
             credential_scope: effective_model_scope(project.model_scope, scope_context),
         },
-    }))
+    })
 }
 
 /// `routedPersonalDefaults`: the personal defaults a tenant runs on; none on

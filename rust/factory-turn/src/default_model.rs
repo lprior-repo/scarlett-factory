@@ -8,7 +8,10 @@ use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::credential_policy::{effective_model_scope, thread_run_binding};
-use crate::ports::{CredentialScope, Deps, HydrationReport, ScopeContext, SessionState, is_truthy};
+use crate::ports::{
+    CredentialScope, Deps, HydrationReport, Project, RunBinding, ScopeContext, SessionState,
+    SourceSession, is_truthy,
+};
 
 /// The agent types whose model is set together with the session model.
 const SUBAGENT_TYPES: [&str; 3] = ["explore", "plan", "execute"];
@@ -111,72 +114,38 @@ fn hydrate(
     report: &mut HydrationReport,
 ) -> Result<(), FactoryError> {
     let session_id = session.session_id().to_owned();
-    let resource_id = session.resource_id().to_owned();
     let thread_id = session.thread_id().to_owned();
     let Some(source) = deps.source_control.get_by_session_id(&session_id)? else {
         return clear_identity(session);
     };
-    let (Some(org_id), Some(source_project_id)) = (
-        source.org_id.as_deref(),
-        source
-            .factory_project_id
-            .as_deref()
-            .filter(|id| !id.is_empty()),
-    ) else {
+    let Some(org_id) = source.org_id.as_deref() else {
         return clear_identity(session);
     };
-    let binding = thread_run_binding(deps, org_id, &resource_id, &session_id, Some(&thread_id))?;
-    let project_id = binding
-        .as_ref()
-        .map_or(source_project_id, |run| run.factory_project_id.as_str());
-    let Some(project) = deps.projects.get_by_id(project_id)? else {
+    let Some((project, binding)) = owned_project(deps, &*session, &source, org_id)? else {
         return clear_identity(session);
     };
-    if project.org_id.as_deref() != Some(org_id) {
-        return clear_identity(session);
-    }
     let context = if binding.is_some() {
         ScopeContext::Run
     } else {
         ScopeContext::Session
     };
     let scope = effective_model_scope(project.model_scope, context);
-    session.set(vec![
-        ("factoryOrgId", Some(Value::String(org_id.to_owned()))),
-        (
-            "factoryModelScope",
-            Some(Value::String(scope_name(scope).to_owned())),
-        ),
-        (
-            "factoryOwnerUserId",
-            Some(Value::String(source.user_id.clone())),
-        ),
-    ])?;
+    write_identity(session, org_id, &source.user_id, scope)?;
     *identity_resolved = true;
     tenants.prime(org_id, &source.user_id, scope)?;
     if binding.is_some() || (!thread_id.is_empty() && session.first_user_message(&thread_id)?) {
         return Ok(());
     }
-    let personal_model = if scope == CredentialScope::Factory {
-        project.default_model_id.clone()
-    } else {
-        deps.model_defaults
-            .get(org_id, &source.user_id)?
-            .and_then(|defaults| defaults.model_id)
-    };
-    let scoped_model = match personal_model {
+    let personal = personal_default(
+        deps,
+        org_id,
+        &source.user_id,
+        scope,
+        project.default_model_id,
+    )?;
+    let scoped_model = match personal {
         Some(model_id) => Some(model_id),
-        None => {
-            let current = session.current_model().to_owned();
-            let current = Some(current.as_str()).filter(|model| !model.is_empty());
-            match providers.resolve(org_id, &source.user_id, scope, current) {
-                Ok(model) => model,
-                Err(error) => {
-                    report.warnings.push(error);
-                    None
-                }
-            }
-        }
+        None => provider_fallback(session, providers, report, org_id, &source.user_id, scope),
     };
     let Some(model_id) = scoped_model.filter(|model| !model.is_empty()) else {
         return Ok(());
@@ -187,6 +156,100 @@ fn hydrate(
         session.set_subagent_model(&model_id, agent_type)?;
     }
     Ok(())
+}
+
+/// The project a session runs under: the run binding's project when one exists,
+/// else the source's. `None` when the source has no project or the project is
+/// missing or belongs to another organisation.
+fn owned_project(
+    deps: &Deps<'_>,
+    session: &dyn DefaultModelSession,
+    source: &SourceSession,
+    org_id: &str,
+) -> Result<Option<(Project, Option<RunBinding>)>, FactoryError> {
+    let Some(source_project_id) = source
+        .factory_project_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let thread_id = session.thread_id();
+    let binding = thread_run_binding(
+        deps,
+        org_id,
+        session.resource_id(),
+        session.session_id(),
+        Some(thread_id),
+    )?;
+    let project_id = binding
+        .as_ref()
+        .map_or(source_project_id, |run| run.factory_project_id.as_str());
+    let Some(project) = deps.projects.get_by_id(project_id)? else {
+        return Ok(None);
+    };
+    if project.org_id.as_deref() != Some(org_id) {
+        return Ok(None);
+    }
+    Ok(Some((project, binding)))
+}
+
+/// Writes the three identity keys the session was resolved under.
+fn write_identity(
+    session: &mut dyn DefaultModelSession,
+    org_id: &str,
+    user_id: &str,
+    scope: CredentialScope,
+) -> Result<(), FactoryError> {
+    session.set(vec![
+        ("factoryOrgId", Some(Value::String(org_id.to_owned()))),
+        (
+            "factoryModelScope",
+            Some(Value::String(scope_name(scope).to_owned())),
+        ),
+        (
+            "factoryOwnerUserId",
+            Some(Value::String(user_id.to_owned())),
+        ),
+    ])
+}
+
+/// The personal default: a Factory-scoped session uses the project's default, any
+/// other scope the user's stored personal default.
+fn personal_default(
+    deps: &Deps<'_>,
+    org_id: &str,
+    user_id: &str,
+    scope: CredentialScope,
+    project_default: Option<String>,
+) -> Result<Option<String>, FactoryError> {
+    if scope == CredentialScope::Factory {
+        return Ok(project_default);
+    }
+    Ok(deps
+        .model_defaults
+        .get(org_id, user_id)?
+        .and_then(|defaults| defaults.model_id))
+}
+
+/// The provider's default for the tenant. A failed lookup is recorded as a warning
+/// and yields no model.
+fn provider_fallback(
+    session: &dyn DefaultModelSession,
+    providers: &dyn ProviderDefaults,
+    report: &mut HydrationReport,
+    org_id: &str,
+    user_id: &str,
+    scope: CredentialScope,
+) -> Option<String> {
+    let current = Some(session.current_model()).filter(|model| !model.is_empty());
+    match providers.resolve(org_id, user_id, scope, current) {
+        Ok(model) => model,
+        Err(error) => {
+            report.warnings.push(error);
+            None
+        }
+    }
 }
 
 /// `clearFactoryIdentity`: removes the three identity keys (JavaScript `undefined`).

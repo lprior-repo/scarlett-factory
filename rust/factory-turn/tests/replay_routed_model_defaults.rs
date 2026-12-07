@@ -190,7 +190,33 @@ fn with_projects(projects: Vec<Project>) -> HashMap<String, Project> {
 }
 
 fn scenario(name: &str) -> Result<Case, String> {
-    let user = Some(user_principal());
+    anonymous_scenario(name)
+        .or_else(|| personal_scenario(name))
+        .or_else(|| fallback_scenario(name))
+        .or_else(|| session_scenario(name))
+        .ok_or_else(|| format!("no scenario named {name}"))
+}
+
+fn anon_case(ctrl: Option<Ctrl>, fake: Fake) -> Case {
+    Case {
+        context: true,
+        user: None,
+        ctrl,
+        fake,
+    }
+}
+
+fn principal_case(ctrl: Option<Ctrl>, fake: Fake) -> Case {
+    Case {
+        context: true,
+        user: Some(user_principal()),
+        ctrl,
+        fake,
+    }
+}
+
+/// Requests with no authenticated principal.
+fn anonymous_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
     let case = match name {
@@ -200,116 +226,131 @@ fn scenario(name: &str) -> Result<Case, String> {
             ctrl: None,
             fake: Fake::default(),
         },
-        "no-controller" => Case {
-            context: true,
-            user: None,
-            ctrl: None,
-            fake: Fake::default(),
-        },
-        "anonymous-session-project" => Case {
-            context: true,
-            user: None,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        "no-controller" => anon_case(None, Fake::default()),
+        "anonymous-session-project" => anon_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: p(),
                 ..Fake::default()
             },
-        },
-        "anonymous-state-project-no-session" => Case {
-            context: true,
-            user: None,
-            ctrl: Some(Ctrl {
+        ),
+        "anonymous-state-project-no-session" => anon_case(
+            Some(Ctrl {
                 state_project: Some(PROJECT_ID.into()),
                 ..ctrl()
             }),
-            fake: Fake {
+            Fake {
                 projects: p(),
                 ..Fake::default()
             },
-        },
-        "anonymous-resource-uuid-no-session" => Case {
-            context: true,
-            user: None,
-            ctrl: Some(Ctrl {
+        ),
+        "anonymous-resource-uuid-no-session" => anon_case(
+            Some(Ctrl {
                 session_id: None,
                 resource_id: Some(PROJECT_ID.into()),
                 ..ctrl()
             }),
-            fake: Fake {
+            Fake {
                 projects: p(),
                 ..Fake::default()
             },
-        },
-        "anonymous-session-missing-project" => Case {
-            context: true,
-            user: None,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "anonymous-session-missing-project" => anon_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 ..Fake::default()
             },
-        },
-        "user-personal-defaults" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        _ => return None,
+    };
+    Some(case)
+}
+
+/// Principal requests whose session resolves to the principal's own defaults.
+fn personal_scenario(name: &str) -> Option<Case> {
+    let s1 = || with_sessions(&[("s1", session_row())]);
+    let p = || with_projects(vec![project(CredentialScope::User)]);
+    let case = match name {
+        "user-personal-defaults" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: p(),
                 personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
                 ..Fake::default()
             },
-        },
-        "user-personal-null" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "user-personal-null" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: p(),
                 personal: None,
                 ..Fake::default()
             },
-        },
-        "user-personal-throws" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "user-personal-throws" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: p(),
                 personal_throws: true,
                 ..Fake::default()
             },
-        },
-        "user-factory-scope-project" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "user-factory-scope-project" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: with_projects(vec![project(CredentialScope::Factory)]),
                 personal: Some(personal(Some("high"), vec![], None)),
                 ..Fake::default()
             },
-        },
-        "user-hybrid-session-personal" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        _ => return None,
+    };
+    Some(case)
+}
+
+/// Hybrid-scope personal defaults and a principal resource with no session row.
+fn fallback_scenario(name: &str) -> Option<Case> {
+    let s1 = || with_sessions(&[("s1", session_row())]);
+    let case = match name {
+        "user-hybrid-session-personal" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 projects: with_projects(vec![project(CredentialScope::Hybrid)]),
                 personal: Some(personal(Some("xhigh"), vec![], None)),
                 ..Fake::default()
             },
-        },
-        "private-other-owner-refused" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "principal-no-session-user-resource" => principal_case(
+            Some(Ctrl {
+                session_id: Some("s9".into()),
+                resource_id: Some("u1".into()),
+                ..ctrl()
+            }),
+            Fake {
+                personal: Some(personal(Some("low"), vec![], None)),
+                ..Fake::default()
+            },
+        ),
+        _ => return None,
+    };
+    Some(case)
+}
+
+/// Principal requests refused on ownership, organisation, or a missing project.
+fn session_scenario(name: &str) -> Option<Case> {
+    let s1 = || with_sessions(&[("s1", session_row())]);
+    let p = || with_projects(vec![project(CredentialScope::User)]);
+    let case = match name {
+        "private-other-owner-refused" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: with_sessions(&[(
                     "s1",
                     SourceSession {
@@ -321,12 +362,10 @@ fn scenario(name: &str) -> Result<Case, String> {
                 projects: p(),
                 ..Fake::default()
             },
-        },
-        "org-mismatch-refused" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "org-mismatch-refused" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: with_sessions(&[(
                     "s1",
                     SourceSession {
@@ -337,32 +376,17 @@ fn scenario(name: &str) -> Result<Case, String> {
                 projects: p(),
                 ..Fake::default()
             },
-        },
-        "principal-no-session-user-resource" => Case {
-            context: true,
-            user,
-            ctrl: Some(Ctrl {
-                session_id: Some("s9".into()),
-                resource_id: Some("u1".into()),
-                ..ctrl()
-            }),
-            fake: Fake {
-                personal: Some(personal(Some("low"), vec![], None)),
-                ..Fake::default()
-            },
-        },
-        "principal-missing-project-refused" => Case {
-            context: true,
-            user,
-            ctrl: Some(ctrl()),
-            fake: Fake {
+        ),
+        "principal-missing-project-refused" => principal_case(
+            Some(ctrl()),
+            Fake {
                 sessions: s1(),
                 ..Fake::default()
             },
-        },
-        other => return Err(format!("no scenario named {other}")),
+        ),
+        _ => return None,
     };
-    Ok(case)
+    Some(case)
 }
 
 fn pack_set_json(set: &ModelPackSet) -> Value {
@@ -449,31 +473,7 @@ fn session_route_matches_the_original() -> TestResult {
     assert_eq!(routes.len(), 4, "fixture route count");
     for entry in routes {
         let name = entry["name"].as_str().ok_or("route name")?;
-        let (user, ctrl, fake, context) = match name {
-            "stored-default"
-            | "unstored-matching-model-stamps-default"
-            | "stored-model-no-pack" => {
-                let stored = match name {
-                    "stored-default" => Some(json!({ "kind": "default" })),
-                    "stored-model-no-pack" => Some(json!({ "kind": "model" })),
-                    _ => None,
-                };
-                let fake = Fake {
-                    sessions: with_sessions(&[("s1", session_row())]),
-                    projects: with_projects(vec![project(CredentialScope::User)]),
-                    personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
-                    ..Fake::default()
-                };
-                (
-                    Some(user_principal()),
-                    Some(Ctrl { stored, ..ctrl() }),
-                    fake,
-                    true,
-                )
-            }
-            "no-controller" => (None, None, Fake::default(), false),
-            other => return Err(format!("no route scenario named {other}").into()),
-        };
+        let (user, ctrl, fake, context) = route_case(name)?;
         let ctx = RequestContext {
             user: user.as_ref(),
             controller: ctrl.as_ref().map(|c| c as &dyn Controller),
@@ -490,17 +490,49 @@ fn session_route_matches_the_original() -> TestResult {
             entry["output"],
             "route output for {name}"
         );
-        let stamped: Vec<Value> = ctrl
-            .as_ref()
-            .map(|c| {
-                c.sets
-                    .borrow()
-                    .iter()
-                    .map(|(key, value)| json!({ "key": key, "value": value }))
-                    .collect()
-            })
-            .unwrap_or_default();
-        assert_eq!(Value::Array(stamped), entry["stamped"], "stamps for {name}");
+        assert_eq!(
+            Value::Array(stamps(ctrl.as_ref())),
+            entry["stamped"],
+            "stamps for {name}"
+        );
     }
     Ok(())
+}
+
+/// The principal, controller, fake rows and context flag for one captured route.
+fn route_case(name: &str) -> Result<(Option<Value>, Option<Ctrl>, Fake, bool), String> {
+    match name {
+        "stored-default" => Ok(stored_route(Some(json!({ "kind": "default" })))),
+        "stored-model-no-pack" => Ok(stored_route(Some(json!({ "kind": "model" })))),
+        "unstored-matching-model-stamps-default" => Ok(stored_route(None)),
+        "no-controller" => Ok((None, None, Fake::default(), false)),
+        other => Err(format!("no route scenario named {other}")),
+    }
+}
+
+fn stored_route(stored: Option<Value>) -> (Option<Value>, Option<Ctrl>, Fake, bool) {
+    let fake = Fake {
+        sessions: with_sessions(&[("s1", session_row())]),
+        projects: with_projects(vec![project(CredentialScope::User)]),
+        personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
+        ..Fake::default()
+    };
+    (
+        Some(user_principal()),
+        Some(Ctrl { stored, ..ctrl() }),
+        fake,
+        true,
+    )
+}
+
+/// The `(key, value)` writes the route stamped on the controller, as captured.
+fn stamps(ctrl: Option<&Ctrl>) -> Vec<Value> {
+    ctrl.map(|c| {
+        c.sets
+            .borrow()
+            .iter()
+            .map(|(key, value)| json!({ "key": key, "value": value }))
+            .collect()
+    })
+    .unwrap_or_default()
 }

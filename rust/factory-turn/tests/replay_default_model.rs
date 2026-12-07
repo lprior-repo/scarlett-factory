@@ -6,7 +6,7 @@
 //! fake `routes/tenant-credentials.js` (Node module load hook) that returns a
 //! model, throws, or returns nothing; its cases replay against the same port.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 
 use factory_turn::FactoryError;
@@ -177,20 +177,34 @@ impl TenantPriming for NoPriming {
     }
 }
 
-/// A provider that resolves `model`, or fails when `fails` is set.
+/// A provider that resolves `model`, or fails when `fails` is set. Every call is
+/// recorded in the shape the capture writes (`providerCalls`).
 struct Provider {
     model: Option<String>,
     fails: bool,
+    calls: RefCell<Vec<Value>>,
+}
+
+fn scope_name(scope: CredentialScope) -> &'static str {
+    match scope {
+        CredentialScope::User => "user",
+        CredentialScope::Factory => "factory",
+        CredentialScope::Hybrid => "hybrid",
+    }
 }
 
 impl ProviderDefaults for Provider {
     fn resolve(
         &self,
-        _org_id: &str,
-        _user_id: &str,
-        _scope: CredentialScope,
-        _current_model: Option<&str>,
+        org_id: &str,
+        user_id: &str,
+        scope: CredentialScope,
+        current_model: Option<&str>,
     ) -> Result<Option<String>, FactoryError> {
+        self.calls.borrow_mut().push(json!({
+            "tenant": {"orgId": org_id, "userId": user_id, "credentialScope": scope_name(scope)},
+            "currentModel": current_model,
+        }));
         if self.fails {
             return Err(FactoryError::new("provider default lookup failed"));
         }
@@ -298,80 +312,86 @@ fn hydrate_matches_capture() -> TestResult {
     let cases = fixture.as_array().ok_or("fixture is not an array")?;
     assert!(!cases.is_empty());
     for case in cases {
-        let name = case["name"].as_str().ok_or("case has no name")?;
-        let input = &case["input"];
-        let sources = SourceRows {
-            row: source_row(&input["source"])?,
-            throws: flag(input, "sourceThrows")?,
-            calls: Cell::new(0),
-        };
-        let projects = ProjectRows {
-            rows: project_rows(&input["projects"])?,
-        };
-        let bindings = BindingRows {
-            binding: binding(&input["binding"])?,
-        };
-        let personal_rows = PersonalRows {
-            row: personal(&input["personal"]),
-            throws: flag(input, "personalThrows")?,
-        };
-        let deps = Deps {
-            source_control: &sources,
-            projects: &projects,
-            work_items: &bindings,
-            model_defaults: &personal_rows,
-        };
-        let mut session = Session {
-            values: object(&case["initial"], name)?.clone(),
-            log: Log::default(),
-            has_first_fn: !flag(input, "noFirstUser")?,
-            first_user: flag(input, "firstUser")?,
-            current_model: str_field(input, "currentModel")?,
-        };
-
-        let report = hydrate_session_default_model(
-            &mut session,
-            &deps,
-            &NoPriming,
-            &Provider {
-                model: None,
-                fails: false,
-            },
-        );
-
-        assert_eq!(
-            sources.calls.get() as u64,
-            case["getBySession"].as_u64().ok_or("getBySession")?,
-            "source lookups for {name}"
-        );
-        assert_eq!(
-            &session.values,
-            object(&case["state"], name)?,
-            "final state for {name}"
-        );
-        assert_eq!(json!(session.log.switched), case["switch"], "switch {name}");
-        assert_eq!(
-            json!(session.log.set_default),
-            case["setDefault"],
-            "setDefault {name}"
-        );
-        assert_eq!(
-            Value::Array(session.log.subagents),
-            case["subagent"],
-            "subagent {name}"
-        );
-        assert_eq!(
-            json!(session.log.state_sets),
-            case["stateSets"],
-            "state writes {name}"
-        );
-        let throws = flag(input, "sourceThrows")? || flag(input, "personalThrows")?;
-        assert_eq!(
-            report.warnings.len(),
-            usize::from(throws),
-            "warnings for {name}"
-        );
+        check_hydration_case(case)?;
     }
+    Ok(())
+}
+
+fn check_hydration_case(case: &Value) -> TestResult {
+    let name = case["name"].as_str().ok_or("case has no name")?;
+    let input = &case["input"];
+    let sources = SourceRows {
+        row: source_row(&input["source"])?,
+        throws: flag(input, "sourceThrows")?,
+        calls: Cell::new(0),
+    };
+    let projects = ProjectRows {
+        rows: project_rows(&input["projects"])?,
+    };
+    let bindings = BindingRows {
+        binding: binding(&input["binding"])?,
+    };
+    let personal_rows = PersonalRows {
+        row: personal(&input["personal"]),
+        throws: flag(input, "personalThrows")?,
+    };
+    let deps = Deps {
+        source_control: &sources,
+        projects: &projects,
+        work_items: &bindings,
+        model_defaults: &personal_rows,
+    };
+    let mut session = Session {
+        values: object(&case["initial"], name)?.clone(),
+        log: Log::default(),
+        has_first_fn: !flag(input, "noFirstUser")?,
+        first_user: flag(input, "firstUser")?,
+        current_model: str_field(input, "currentModel")?,
+    };
+    let provider = Provider {
+        model: None,
+        fails: false,
+        calls: RefCell::new(Vec::new()),
+    };
+    let report = hydrate_session_default_model(&mut session, &deps, &NoPriming, &provider);
+
+    assert_eq!(
+        sources.calls.get() as u64,
+        case["getBySession"].as_u64().ok_or("getBySession")?,
+        "source lookups for {name}"
+    );
+    assert_session_log(case, name, &session)?;
+    let throws = flag(input, "sourceThrows")? || flag(input, "personalThrows")?;
+    assert_eq!(
+        report.warnings.len(),
+        usize::from(throws),
+        "warnings for {name}"
+    );
+    Ok(())
+}
+
+fn assert_session_log(case: &Value, name: &str, session: &Session) -> TestResult {
+    assert_eq!(
+        &session.values,
+        object(&case["state"], name)?,
+        "final state for {name}"
+    );
+    assert_eq!(json!(session.log.switched), case["switch"], "switch {name}");
+    assert_eq!(
+        json!(session.log.set_default),
+        case["setDefault"],
+        "setDefault {name}"
+    );
+    assert_eq!(
+        json!(session.log.subagents),
+        case["subagent"],
+        "subagent {name}"
+    );
+    assert_eq!(
+        json!(session.log.state_sets),
+        case["stateSets"],
+        "state writes {name}"
+    );
     Ok(())
 }
 
@@ -426,8 +446,14 @@ fn hydrate_provider_matches_capture() -> TestResult {
         let provider = Provider {
             model: opt_str(&input["model"]),
             fails,
+            calls: RefCell::new(Vec::new()),
         };
         let (session, report) = hydrate_user_scope(&provider, &str_field(input, "currentModel")?);
+        assert_eq!(
+            json!(*provider.calls.borrow()),
+            case["providerCalls"],
+            "provider calls {name}"
+        );
         assert_eq!(json!(session.log.switched), case["switch"], "switch {name}");
         assert_eq!(
             json!(session.log.set_default),
