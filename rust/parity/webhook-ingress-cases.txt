@@ -1,0 +1,4 @@
+issue-comment-created|issue_comment|created
+pr-merged|pull_request|closed
+pr-synchronize|pull_request|synchronize
+pr-reopened|pull_request|reopened
