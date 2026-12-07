@@ -1,0 +1,2900 @@
+[
+  {
+    "name": "list_sources_two_connections_paged",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        },
+        {
+          "id": "conn-c",
+          "status": "revoked",
+          "accountLabel": "old.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/project/search?startAt=0&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "values": [
+              {
+                "id": "10000",
+                "key": "ENG",
+                "name": "Engineering"
+              },
+              {
+                "id": "10010",
+                "key": "PLAT",
+                "name": "Platform"
+              }
+            ],
+            "isLast": false
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/project/search?startAt=2&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "values": [
+              {
+                "id": "10020",
+                "key": "OPS",
+                "name": "Ops"
+              }
+            ],
+            "isLast": true
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/serverInfo",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "https://srv-conn-b.test/"
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/project/search?startAt=0&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "values": [
+              {
+                "id": "77",
+                "key": "Z",
+                "name": "Zed"
+              }
+            ],
+            "isLast": true
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": [
+        {
+          "id": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+          "name": "Engineering",
+          "type": "project",
+          "metadata": {
+            "key": "ENG",
+            "connectionId": "conn-a",
+            "site": "acme.atlassian.net"
+          }
+        },
+        {
+          "id": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAxMCJ9",
+          "name": "Platform",
+          "type": "project",
+          "metadata": {
+            "key": "PLAT",
+            "connectionId": "conn-a",
+            "site": "acme.atlassian.net"
+          }
+        },
+        {
+          "id": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAyMCJ9",
+          "name": "Ops",
+          "type": "project",
+          "metadata": {
+            "key": "OPS",
+            "connectionId": "conn-a",
+            "site": "acme.atlassian.net"
+          }
+        },
+        {
+          "id": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWIiLCJwcm9qZWN0SWQiOiI3NyJ9",
+          "name": "Zed",
+          "type": "project",
+          "metadata": {
+            "key": "Z",
+            "connectionId": "conn-b",
+            "site": "srv-conn-b.test"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "list_sources_no_active_connections_empty",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-c",
+          "status": "revoked",
+          "accountLabel": "old.atlassian.net"
+        }
+      ],
+      "cloudIds": {}
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": []
+    }
+  },
+  {
+    "name": "list_sources_cloud_id_missing_502",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "not-a-uuid"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Platform Jira connection context is missing a valid cloudId.",
+        "code": "jira_request_failed",
+        "status": 502
+      }
+    }
+  },
+  {
+    "name": "list_active_single_group_page_with_token",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "(project IN (10010) OR (project = 10000 AND (labels IS EMPTY OR labels NOT IN (\"old\")))) AND statusCategory != Done AND labels IN (\"triage\") ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "10001",
+                "key": "ENG-1",
+                "fields": {
+                  "summary": "First",
+                  "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "desc body"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "status": {
+                    "name": "In Progress",
+                    "statusCategory": {
+                      "key": "indeterminate"
+                    }
+                  },
+                  "priority": {
+                    "name": "High"
+                  },
+                  "assignee": {
+                    "displayName": "Ada"
+                  },
+                  "reporter": {
+                    "displayName": "Bob"
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [
+                    "urgent"
+                  ],
+                  "created": "2026-01-01T00:00:00.000+0000",
+                  "updated": "2026-01-02T00:00:00.000+0000"
+                }
+              },
+              {
+                "id": "10002",
+                "key": "ENG-2",
+                "fields": {
+                  "summary": null,
+                  "status": {
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [],
+                  "created": "2026-01-03",
+                  "updated": "2026-01-04"
+                }
+              }
+            ],
+            "nextPageToken": "tok-next"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "(project IN (10010) OR (project = 10000 AND (labels IS EMPTY OR labels NOT IN (\"old\")))) AND statusCategory != Done AND labels IN (\"triage\") ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30,
+          "nextPageToken": "tok-next"
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "10002",
+                "key": "ENG-2",
+                "fields": {
+                  "summary": null,
+                  "status": {
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [],
+                  "created": "2026-01-03",
+                  "updated": "2026-01-04"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "first": {
+          "issues": [
+            {
+              "id": "10001",
+              "identifier": "ENG-1",
+              "title": "First",
+              "url": "https://acme.atlassian.net/browse/ENG-1",
+              "author": "Bob",
+              "state": "In Progress",
+              "stateType": "started",
+              "priority": "High",
+              "assignee": "Ada",
+              "source": "ENG",
+              "labels": [
+                "urgent"
+              ],
+              "commentCount": null,
+              "createdAt": "2026-01-01T00:00:00.000+0000",
+              "updatedAt": "2026-01-02T00:00:00.000+0000",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "site": "acme.atlassian.net"
+            },
+            {
+              "id": "10002",
+              "identifier": "ENG-2",
+              "title": "ENG-2",
+              "url": "https://acme.atlassian.net/browse/ENG-2",
+              "author": null,
+              "state": "Done",
+              "stateType": "completed",
+              "priority": null,
+              "assignee": null,
+              "source": "ENG",
+              "labels": [],
+              "commentCount": null,
+              "createdAt": "2026-01-03",
+              "updatedAt": "2026-01-04",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTIiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "site": "acme.atlassian.net"
+            }
+          ],
+          "nextCursor": "eyJncm91cCI6MCwiamlyYSI6InRvay1uZXh0In0"
+        },
+        "second": {
+          "issues": [
+            {
+              "id": "10002",
+              "identifier": "ENG-2",
+              "title": "ENG-2",
+              "url": "https://acme.atlassian.net/browse/ENG-2",
+              "author": null,
+              "state": "Done",
+              "stateType": "completed",
+              "priority": null,
+              "assignee": null,
+              "source": "ENG",
+              "labels": [],
+              "commentCount": null,
+              "createdAt": "2026-01-03",
+              "updatedAt": "2026-01-04",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTIiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "site": "acme.atlassian.net"
+            }
+          ],
+          "nextCursor": null
+        }
+      }
+    }
+  },
+  {
+    "name": "list_active_two_groups_cursor_advances",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "project IN (10000) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "10001",
+                "key": "ENG-1",
+                "fields": {
+                  "summary": "First",
+                  "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "desc body"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "status": {
+                    "name": "In Progress",
+                    "statusCategory": {
+                      "key": "indeterminate"
+                    }
+                  },
+                  "priority": {
+                    "name": "High"
+                  },
+                  "assignee": {
+                    "displayName": "Ada"
+                  },
+                  "reporter": {
+                    "displayName": "Bob"
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [
+                    "urgent"
+                  ],
+                  "created": "2026-01-01T00:00:00.000+0000",
+                  "updated": "2026-01-02T00:00:00.000+0000"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/serverInfo",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "https://srv-conn-b.test/"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "(project = 20000 AND labels IN (\"ops\")) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "20001",
+                "key": "OPS-7",
+                "fields": {
+                  "summary": "Ops",
+                  "status": {
+                    "name": "Todo",
+                    "statusCategory": {
+                      "key": "new"
+                    }
+                  },
+                  "project": {
+                    "id": "20000",
+                    "key": "OPS"
+                  },
+                  "labels": [
+                    "ops"
+                  ],
+                  "created": "c",
+                  "updated": "u"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "project IN (10000) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "10001",
+                "key": "ENG-1",
+                "fields": {
+                  "summary": "First",
+                  "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "desc body"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "status": {
+                    "name": "In Progress",
+                    "statusCategory": {
+                      "key": "indeterminate"
+                    }
+                  },
+                  "priority": {
+                    "name": "High"
+                  },
+                  "assignee": {
+                    "displayName": "Ada"
+                  },
+                  "reporter": {
+                    "displayName": "Bob"
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [
+                    "urgent"
+                  ],
+                  "created": "2026-01-01T00:00:00.000+0000",
+                  "updated": "2026-01-02T00:00:00.000+0000"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "p1": {
+          "issues": [
+            {
+              "id": "10001",
+              "identifier": "ENG-1",
+              "title": "First",
+              "url": "https://acme.atlassian.net/browse/ENG-1",
+              "author": "Bob",
+              "state": "In Progress",
+              "stateType": "started",
+              "priority": "High",
+              "assignee": "Ada",
+              "source": "ENG",
+              "labels": [
+                "urgent"
+              ],
+              "commentCount": null,
+              "createdAt": "2026-01-01T00:00:00.000+0000",
+              "updatedAt": "2026-01-02T00:00:00.000+0000",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "site": "acme.atlassian.net"
+            }
+          ],
+          "nextCursor": "eyJncm91cCI6MX0"
+        },
+        "p2": {
+          "issues": [
+            {
+              "id": "20001",
+              "identifier": "OPS-7",
+              "title": "Ops",
+              "url": "https://srv-conn-b.test/browse/OPS-7",
+              "author": null,
+              "state": "Todo",
+              "stateType": "unstarted",
+              "priority": null,
+              "assignee": null,
+              "source": "OPS",
+              "labels": [
+                "ops"
+              ],
+              "commentCount": null,
+              "createdAt": "c",
+              "updatedAt": "u",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWIiLCJwcm9qZWN0SWQiOiIyMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWIiLCJpc3N1ZUlkIjoiT1BTLTciLCJwcm9qZWN0SWQiOiIyMDAwMCJ9",
+              "site": "srv-conn-b.test"
+            }
+          ],
+          "nextCursor": null
+        },
+        "p3": {
+          "issues": [
+            {
+              "id": "10001",
+              "identifier": "ENG-1",
+              "title": "First",
+              "url": "https://acme.atlassian.net/browse/ENG-1",
+              "author": "Bob",
+              "state": "In Progress",
+              "stateType": "started",
+              "priority": "High",
+              "assignee": "Ada",
+              "source": "ENG",
+              "labels": [
+                "urgent"
+              ],
+              "commentCount": null,
+              "createdAt": "2026-01-01T00:00:00.000+0000",
+              "updatedAt": "2026-01-02T00:00:00.000+0000",
+              "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "site": "acme.atlassian.net"
+            }
+          ],
+          "nextCursor": "eyJncm91cCI6MX0"
+        }
+      }
+    }
+  },
+  {
+    "name": "list_active_empty_scopes_no_request",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "issues": [],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "list_active_undecodable_scope_no_request",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "issues": [],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "list_active_invalid_cursor_400",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira pagination cursor is invalid.",
+        "code": "jira_request_failed",
+        "status": 400
+      }
+    }
+  },
+  {
+    "name": "list_active_cursor_past_end_empty",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "issues": [],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "list_active_jql_null_skips_group",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/serverInfo",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "https://srv-conn-b.test/"
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "project IN (20000) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "20001",
+                "key": "OPS-7",
+                "fields": {
+                  "summary": "Ops",
+                  "status": {
+                    "name": "Todo",
+                    "statusCategory": {
+                      "key": "new"
+                    }
+                  },
+                  "project": {
+                    "id": "20000",
+                    "key": "OPS"
+                  },
+                  "labels": [
+                    "ops"
+                  ],
+                  "created": "c",
+                  "updated": "u"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "issues": [
+          {
+            "id": "20001",
+            "identifier": "OPS-7",
+            "title": "Ops",
+            "url": "https://srv-conn-b.test/browse/OPS-7",
+            "author": null,
+            "state": "Todo",
+            "stateType": "unstarted",
+            "priority": null,
+            "assignee": null,
+            "source": "OPS",
+            "labels": [
+              "ops"
+            ],
+            "commentCount": null,
+            "createdAt": "c",
+            "updatedAt": "u",
+            "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWIiLCJwcm9qZWN0SWQiOiIyMDAwMCJ9",
+            "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWIiLCJpc3N1ZUlkIjoiT1BTLTciLCJwcm9qZWN0SWQiOiIyMDAwMCJ9",
+            "site": "srv-conn-b.test"
+          }
+        ],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "list_active_auth_failure_propagates",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "project IN (10000) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 401,
+          "body": {
+            "errorMessages": [
+              "expired"
+            ]
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira API request failed (401): expired",
+        "code": "jira_auth_failed",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "list_active_unknown_connection_refused_no_request",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira connection is unavailable or requires reauthentication.",
+        "code": "jira_auth_failed",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "list_items_maps_poll_rows",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/search/jql",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "jql": "project IN (10000) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "issues": [
+              {
+                "id": "10001",
+                "key": "ENG-1",
+                "fields": {
+                  "summary": "First",
+                  "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "desc body"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "status": {
+                    "name": "In Progress",
+                    "statusCategory": {
+                      "key": "indeterminate"
+                    }
+                  },
+                  "priority": {
+                    "name": "High"
+                  },
+                  "assignee": {
+                    "displayName": "Ada"
+                  },
+                  "reporter": {
+                    "displayName": "Bob"
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [
+                    "urgent"
+                  ],
+                  "created": "2026-01-01T00:00:00.000+0000",
+                  "updated": "2026-01-02T00:00:00.000+0000"
+                }
+              },
+              {
+                "id": "10002",
+                "key": "ENG-2",
+                "fields": {
+                  "summary": null,
+                  "status": {
+                    "name": "Done",
+                    "statusCategory": {
+                      "key": "done"
+                    }
+                  },
+                  "project": {
+                    "id": "10000",
+                    "key": "ENG"
+                  },
+                  "labels": [],
+                  "created": "2026-01-03",
+                  "updated": "2026-01-04"
+                }
+              }
+            ],
+            "nextPageToken": null
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "source": {
+              "type": "issue",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "url": "https://acme.atlassian.net/browse/ENG-1"
+            },
+            "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+            "title": "ENG-1: First",
+            "status": "In Progress",
+            "labels": [
+              "urgent"
+            ],
+            "assignee": "Ada",
+            "createdAt": "2026-01-01T00:00:00.000+0000",
+            "updatedAt": "2026-01-02T00:00:00.000+0000",
+            "metadata": {
+              "identifier": "ENG-1",
+              "issueRef": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "state": "In Progress",
+              "stateType": "started",
+              "priority": "High",
+              "project": "ENG",
+              "site": "acme.atlassian.net",
+              "assignee": "Ada",
+              "assignees": [],
+              "creator": "Bob",
+              "author": "Bob",
+              "labels": [
+                "urgent"
+              ],
+              "createdAt": "2026-01-01T00:00:00.000+0000",
+              "updatedAt": "2026-01-02T00:00:00.000+0000"
+            }
+          },
+          {
+            "source": {
+              "type": "issue",
+              "externalId": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTIiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "url": "https://acme.atlassian.net/browse/ENG-2"
+            },
+            "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+            "title": "ENG-2: ENG-2",
+            "status": "Done",
+            "labels": [],
+            "assignee": null,
+            "createdAt": "2026-01-03",
+            "updatedAt": "2026-01-04",
+            "metadata": {
+              "identifier": "ENG-2",
+              "issueRef": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTIiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+              "state": "Done",
+              "stateType": "completed",
+              "priority": null,
+              "project": "ENG",
+              "site": "acme.atlassian.net",
+              "assignee": null,
+              "assignees": [],
+              "creator": null,
+              "author": null,
+              "labels": [],
+              "createdAt": "2026-01-03",
+              "updatedAt": "2026-01-04"
+            }
+          }
+        ],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "list_items_no_sources_empty",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {}
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "items": [],
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "name": "get_issue_comments_paged",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "First",
+              "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "desc body"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "priority": {
+                "name": "High"
+              },
+              "assignee": {
+                "displayName": "Ada"
+              },
+              "reporter": {
+                "displayName": "Bob"
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": [
+                "urgent"
+              ],
+              "created": "2026-01-01T00:00:00.000+0000",
+              "updated": "2026-01-02T00:00:00.000+0000"
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/comment?startAt=0&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "comments": [
+              {
+                "author": {
+                  "displayName": "U0"
+                },
+                "body": {
+                  "type": "doc",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "c0"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "created": "t0"
+              },
+              {
+                "author": null,
+                "body": {
+                  "type": "doc",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "c1"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "created": "t1"
+              }
+            ],
+            "total": 3
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/comment?startAt=2&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "comments": [
+              {
+                "author": {
+                  "displayName": "U2"
+                },
+                "body": {
+                  "type": "doc",
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "c2"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "created": "t2"
+              }
+            ],
+            "total": 3
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "First",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": "Bob",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "Ada",
+        "source": "ENG",
+        "labels": [
+          "urgent"
+        ],
+        "commentCount": 3,
+        "createdAt": "2026-01-01T00:00:00.000+0000",
+        "updatedAt": "2026-01-02T00:00:00.000+0000",
+        "description": "desc body",
+        "comments": [
+          {
+            "author": "U0",
+            "body": "c0",
+            "createdAt": "t0"
+          },
+          {
+            "author": null,
+            "body": "c1",
+            "createdAt": "t1"
+          },
+          {
+            "author": "U2",
+            "body": "c2",
+            "createdAt": "t2"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "get_issue_key_lookup_across_connections_first_404",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/serverInfo",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "baseUrl": "https://srv-conn-b.test/"
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/OPS-7?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 404,
+          "body": {}
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/issue/OPS-7?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "20001",
+            "key": "OPS-7",
+            "fields": {
+              "summary": "Ops",
+              "status": {
+                "name": "Todo",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "project": {
+                "id": "20000",
+                "key": "OPS"
+              },
+              "labels": [
+                "ops"
+              ],
+              "created": "c",
+              "updated": "u"
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-b/ex/jira/22222222-2222-4222-8222-222222222222/rest/api/3/issue/OPS-7/comment?startAt=0&maxResults=50",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "comments": [],
+            "total": 0
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "20001",
+        "identifier": "OPS-7",
+        "title": "Ops",
+        "url": "https://srv-conn-b.test/browse/OPS-7",
+        "author": null,
+        "state": "Todo",
+        "stateType": "unstarted",
+        "priority": null,
+        "assignee": null,
+        "source": "OPS",
+        "labels": [
+          "ops"
+        ],
+        "commentCount": 0,
+        "createdAt": "c",
+        "updatedAt": "u",
+        "description": null,
+        "comments": []
+      }
+    }
+  },
+  {
+    "name": "get_issue_missing_everywhere_null",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/NOPE-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 404,
+          "body": {}
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "get_issue_no_active_connections_401",
+    "setup": {
+      "connections": [],
+      "cloudIds": {}
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira connection is unavailable or requires reauthentication.",
+        "code": "jira_auth_failed",
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "get_issue_project_mismatch_null",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/OPS-7?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "20001",
+            "key": "OPS-7",
+            "fields": {
+              "summary": "Ops",
+              "status": {
+                "name": "Todo",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "project": {
+                "id": "20000",
+                "key": "OPS"
+              },
+              "labels": [
+                "ops"
+              ],
+              "created": "c",
+              "updated": "u"
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "get_issue_reference_conn_mismatch_null_no_request",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "create_comment_numeric_id_resolves_key",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/10001?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "First",
+              "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "desc body"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "priority": {
+                "name": "High"
+              },
+              "assignee": {
+                "displayName": "Ada"
+              },
+              "reporter": {
+                "displayName": "Bob"
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": [
+                "urgent"
+              ],
+              "created": "2026-01-01T00:00:00.000+0000",
+              "updated": "2026-01-02T00:00:00.000+0000"
+            }
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/comment",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Hi"
+                  }
+                ]
+              },
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "there"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 201,
+          "body": {
+            "id": "555"
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "555",
+        "url": "https://acme.atlassian.net/browse/ENG-1?focusedCommentId=555"
+      }
+    }
+  },
+  {
+    "name": "create_comment_key_404_null",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-9/comment",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 404,
+          "body": {}
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "create_comment_lookup_404_null_no_post",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/10099?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 404,
+          "body": {}
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "create_comment_multi_site_no_connection_refused",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        },
+        {
+          "id": "conn-b",
+          "status": "active",
+          "accountLabel": null
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111",
+        "conn-b": "22222222-2222-4222-8222-222222222222"
+      }
+    },
+    "trace": [],
+    "outcome": {
+      "ok": false,
+      "error": {
+        "name": "JiraApiError",
+        "message": "Jira issue reference must identify a connection when multiple sites are connected.",
+        "code": "jira_request_failed",
+        "status": 400
+      }
+    }
+  },
+  {
+    "name": "update_already_matches_no_transition",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "S",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": null,
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": null,
+        "assignee": null,
+        "source": "ENG",
+        "labels": [],
+        "commentCount": null,
+        "createdAt": "",
+        "updatedAt": ""
+      }
+    }
+  },
+  {
+    "name": "update_completed_transitions_then_refetch",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "11",
+                "to": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                }
+              },
+              {
+                "id": "21",
+                "to": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                }
+              },
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              },
+              {
+                "id": "41",
+                "to": {
+                  "name": "Cancelled",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "transition": {
+            "id": "31"
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 204,
+          "body": null
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "S",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": null,
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": null,
+        "assignee": null,
+        "source": "ENG",
+        "labels": [],
+        "commentCount": null,
+        "createdAt": "",
+        "updatedAt": ""
+      }
+    }
+  },
+  {
+    "name": "update_canceled_matches_cancel_name",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "Cancelled",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "S",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": null,
+        "state": "Cancelled",
+        "stateType": "completed",
+        "priority": null,
+        "assignee": null,
+        "source": "ENG",
+        "labels": [],
+        "commentCount": null,
+        "createdAt": "",
+        "updatedAt": ""
+      }
+    }
+  },
+  {
+    "name": "update_canceled_no_transition_null",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "11",
+                "to": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                }
+              },
+              {
+                "id": "21",
+                "to": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                }
+              },
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "update_byName_case_insensitive",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "11",
+                "to": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                }
+              },
+              {
+                "id": "21",
+                "to": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                }
+              },
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              },
+              {
+                "id": "41",
+                "to": {
+                  "name": "Cancelled",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "transition": {
+            "id": "31"
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 204,
+          "body": null
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "S",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": null,
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": null,
+        "assignee": null,
+        "source": "ENG",
+        "labels": [],
+        "commentCount": null,
+        "createdAt": "",
+        "updatedAt": ""
+      }
+    }
+  },
+  {
+    "name": "update_byName_no_match_null",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "11",
+                "to": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                }
+              },
+              {
+                "id": "21",
+                "to": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                }
+              },
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              },
+              {
+                "id": "41",
+                "to": {
+                  "name": "Cancelled",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": null
+    }
+  },
+  {
+    "name": "update_unstarted_from_done_transitions",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {
+        "conn-a": "11111111-1111-4111-8111-111111111111"
+      }
+    },
+    "trace": [
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "transitions": [
+              {
+                "id": "11",
+                "to": {
+                  "name": "To Do",
+                  "statusCategory": {
+                    "key": "new"
+                  }
+                }
+              },
+              {
+                "id": "21",
+                "to": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                }
+              },
+              {
+                "id": "31",
+                "to": {
+                  "name": "Done",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              },
+              {
+                "id": "41",
+                "to": {
+                  "name": "Cancelled",
+                  "statusCategory": {
+                    "key": "done"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "method": "POST",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1/transitions",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "transition": {
+            "id": "11"
+          }
+        },
+        "timeoutMs": "signal",
+        "response": {
+          "status": 204,
+          "body": null
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://connect.test/proxy/conn-a/ex/jira/11111111-1111-4111-8111-111111111111/rest/api/3/issue/ENG-1?fields=summary%2Cdescription%2Cstatus%2Cassignee%2Creporter%2Clabels%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated",
+        "authorization": "Bearer mastra-connect",
+        "accept": "application/json",
+        "extraHeaders": {},
+        "body": null,
+        "timeoutMs": "signal",
+        "response": {
+          "status": 200,
+          "body": {
+            "id": "10001",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "S",
+              "status": {
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              },
+              "project": {
+                "id": "10000",
+                "key": "ENG"
+              },
+              "labels": []
+            }
+          }
+        }
+      }
+    ],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "id": "10001",
+        "identifier": "ENG-1",
+        "title": "S",
+        "url": "https://acme.atlassian.net/browse/ENG-1",
+        "author": null,
+        "state": "Done",
+        "stateType": "completed",
+        "priority": null,
+        "assignee": null,
+        "source": "ENG",
+        "labels": [],
+        "commentCount": null,
+        "createdAt": "",
+        "updatedAt": ""
+      }
+    }
+  },
+  {
+    "name": "resolve_intake_dispatch_issue_ref",
+    "setup": {
+      "connections": [
+        {
+          "id": "conn-a",
+          "status": "active",
+          "accountLabel": "acme.atlassian.net"
+        }
+      ],
+      "cloudIds": {}
+    },
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "dispatch": {
+          "connection": {
+            "type": "oauth",
+            "accessToken": "jira-connection:conn-a"
+          },
+          "sourceId": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+          "issueId": "ENG-1"
+        },
+        "other": null,
+        "bad": null
+      }
+    }
+  },
+  {
+    "name": "codec_source_and_reference",
+    "trace": [],
+    "outcome": {
+      "ok": true,
+      "value": {
+        "source": "jira-project:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+        "sourceDecodeGood": {
+          "connectionId": "conn-a",
+          "projectId": "10000"
+        },
+        "sourceDecodeNoPrefix": null,
+        "sourceDecodeBadJson": null,
+        "sourceDecodeNumericFields": null,
+        "issueRef": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiRU5HLTEifQ",
+        "issueRefWithProject": "jira-issue:eyJjb25uZWN0aW9uSWQiOiJjb25uLWEiLCJpc3N1ZUlkIjoiMTAwMDEiLCJwcm9qZWN0SWQiOiIxMDAwMCJ9",
+        "issueDecodeGood": {
+          "connectionId": "conn-a",
+          "issueId": "ENG-1",
+          "projectId": "p"
+        },
+        "issueDecodeNoProject": {
+          "connectionId": "conn-a",
+          "issueId": "ENG-1"
+        },
+        "issueDecodeMissingIssue": null,
+        "issueDecodeNoPrefix": null,
+        "uuid": true
+      }
+    }
+  }
+]
