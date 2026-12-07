@@ -6,6 +6,8 @@ pub mod factory_dispatch_lease_renewal;
 pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_run_bindings;
+pub mod memory_thread_list;
+pub mod memory_threads;
 pub mod workflow_append;
 pub mod workflow_delete;
 pub mod workflow_execution_lease;
