@@ -246,9 +246,12 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
         let load = load.clone();
         move |decision_id: String, act: Act| {
             let (project_id, load) = (project_id.clone(), load.clone());
+            let issued = *generation.peek();
             spawn(async move {
                 acting.set(Some((decision_id.clone(), act.verb())));
                 match api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await {
+                    // A feed that was reset meanwhile (navigation) is not refreshed for the old view.
+                    Ok(_) if *generation.peek() != issued => {}
                     Ok(_) => load(true),
                     Err(error) => failure.set(Some(error.to_string())),
                 }
