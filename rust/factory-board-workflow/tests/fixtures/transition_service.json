@@ -3420,7 +3420,7 @@
       ]
     },
     {
-      "name": "run_start_cross_board_same_role_drops_skill",
+      "name": "run_start_cross_board_agent_rejected_invalid_transition",
       "input": {
         "boards": [
           "work",
@@ -3752,7 +3752,7 @@
       ]
     },
     {
-      "name": "review_to_execute_human_not_accepted",
+      "name": "review_to_execute_human_accepted",
       "input": {
         "boards": [
           "work"
