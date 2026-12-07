@@ -10,7 +10,7 @@ mod support;
 async fn projects_full_run_with_references_and_summarizes_only_successful_steps()
 -> Result<(), Box<dyn Error>> {
     let pool = support::pool().await?;
-    sqlx::raw_sql(include_str!("support/full_run.sql"))
+    sqlx::raw_sql(support::fixtures::FULL_RUN)
         .execute(&pool)
         .await?;
     let full = load_workflow_run(&pool, "full-child", "full-run", SuccessfulSteps::Full)

@@ -162,6 +162,8 @@ struct Feed {
     loaded: Signal<bool>,
     loading: Signal<bool>,
     failure: Signal<Option<String>>,
+    /// Bumped on every reset; a response from an older generation is dropped.
+    generation: Signal<u64>,
 }
 
 impl Feed {
@@ -173,16 +175,26 @@ impl Feed {
             mut loaded,
             mut loading,
             mut failure,
+            mut generation,
         } = self;
+        if !reset && *loading.peek() {
+            return;
+        }
         if reset {
+            generation += 1;
             pages.set(Vec::new());
             cursor.set(None);
             loaded.set(false);
         }
+        let issued = *generation.peek();
         spawn(async move {
             loading.set(true);
             let before = if reset { None } else { cursor.read().clone() };
-            match api::get::<Page>(&list_url(&project_id, group, before.as_deref())).await {
+            let result = api::get::<Page>(&list_url(&project_id, group, before.as_deref())).await;
+            if *generation.peek() != issued {
+                return;
+            }
+            match result {
                 Ok(page) => {
                     failure.set(None);
                     pages.write().extend(page.decisions);
@@ -209,6 +221,7 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
     let loaded = use_signal(|| false);
     let loading = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
+    let generation = use_signal(|| 0_u64);
     let mut acting = use_signal(|| None::<(String, &'static str)>);
 
     let effect_project = project_id.clone();
@@ -218,6 +231,7 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
         loaded,
         loading,
         failure,
+        generation,
     };
     let load = {
         let project_id = project_id.clone();
