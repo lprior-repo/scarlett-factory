@@ -423,6 +423,8 @@ pub struct ProjectReads {
     pub pool: PgPool,
     pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
+    /// Whether `sessionRepository` is registered (`surface.js` needs a source-control registration).
+    pub session_repository_registered: bool,
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,
     pub absent_integration_status: bool,

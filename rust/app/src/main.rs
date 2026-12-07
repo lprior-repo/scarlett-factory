@@ -86,6 +86,16 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     }
 }
 
+/// Mirrors `surface.js` registering `sessionRepository` only with a source-control
+/// registration. A parity fixture (`SCARLETT_PARITY_SOURCE_CONTROL`) supplies those
+/// registrations itself; otherwise they come from the real configuration.
+fn session_repository_registered(config: &environment::SourceControlConfig) -> bool {
+    match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL") {
+        Err(std::env::VarError::NotPresent) => config.github.is_some() || config.gitlab.is_some(),
+        _ => true,
+    }
+}
+
 /// Builds the source-control configuration once from the real environment.
 /// Mirrors `src/mastra/index.ts` `sourceControlIntegrations()`; a `requiredEnv`
 /// failure stops startup.
@@ -323,6 +333,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             pool,
             split_window,
             integrations,
+            session_repository_registered: session_repository_registered(&source_control_config),
             native_features,
             mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
