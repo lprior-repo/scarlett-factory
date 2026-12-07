@@ -78,7 +78,7 @@ fn required(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Result<Stri
 /// - `GITLAB_ACCESS_TOKEN` enables GitLab; only the exact value `group` selects group tokens.
 pub fn build_source_control_config(
     lookup: impl Fn(&str) -> Option<String>,
-    gh_auth_token: impl FnOnce() -> Result<String, ()>,
+    gh_auth_token: impl FnOnce() -> Option<String>,
 ) -> Result<SourceControlConfig, String> {
     let github = if GITHUB_APP_KEYS
         .iter()
@@ -102,11 +102,11 @@ pub fn build_source_control_config(
         Some(GithubAuth::Token(token))
     } else {
         match gh_auth_token() {
-            Ok(output) => {
+            Some(output) => {
                 let token = output.trim();
                 (!token.is_empty()).then(|| GithubAuth::Token(token.to_string()))
             }
-            Err(()) => {
+            None => {
                 eprintln!(
                     "[GitHub] Disabled: GITHUB_ACCESS_TOKEN is unset and `gh auth token` failed. Run `gh auth login` or set GITHUB_ACCESS_TOKEN, then restart."
                 );
@@ -129,19 +129,19 @@ pub fn build_source_control_config(
     Ok(SourceControlConfig { github, gitlab })
 }
 
-/// Runs `gh auth token` for the token-mode fallback. `Err` means the CLI could not
+/// Runs `gh auth token` for the token-mode fallback. `None` means the CLI could not
 /// run or exited unsuccessfully; its stderr is discarded because it could hold a token.
-pub fn gh_cli_auth_token() -> Result<String, ()> {
+pub fn gh_cli_auth_token() -> Option<String> {
     let output = std::process::Command::new("gh")
         .args(["auth", "token"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
-        .map_err(drop)?;
+        .ok()?;
     if !output.status.success() {
-        return Err(());
+        return None;
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -159,7 +159,7 @@ mod tests {
         }
     }
 
-    fn no_gh() -> Result<String, ()> {
+    fn no_gh() -> Option<String> {
         panic!("gh auth token must not run when the environment supplies a token")
     }
 
@@ -227,13 +227,13 @@ mod tests {
     #[test]
     fn token_mode_falls_back_to_gh_cli_token() {
         let config =
-            build_source_control_config(env_from(&[]), || Ok(" gho_cli\n".to_string())).unwrap();
+            build_source_control_config(env_from(&[]), || Some(" gho_cli\n".to_string())).unwrap();
         assert!(matches!(config.github, Some(GithubAuth::Token(token)) if token == "gho_cli"));
     }
 
     #[test]
     fn token_mode_without_any_token_disables_github() {
-        let config = build_source_control_config(env_from(&[]), || Err(())).unwrap();
+        let config = build_source_control_config(env_from(&[]), || None).unwrap();
         assert!(config.github.is_none());
     }
 
@@ -244,7 +244,7 @@ mod tests {
             ("GITLAB_BASE_URL", "https://gitlab.example.com"),
         ];
         let config =
-            build_source_control_config(env_from(&pairs), || Ok("gho_cli".to_string())).unwrap();
+            build_source_control_config(env_from(&pairs), || Some("gho_cli".to_string())).unwrap();
         let gitlab = config.gitlab.expect("GitLab enabled");
         assert_eq!(gitlab.access_token, "glpat_token");
         assert!(gitlab.token_type == GitlabTokenType::Personal);
@@ -262,7 +262,7 @@ mod tests {
             ("GITLAB_ACCESS_TOKEN_TYPE", "group"),
             ("GITLAB_WEBHOOK_SECRET", "wh-secret"),
         ];
-        let gitlab = build_source_control_config(env_from(&group), || Ok("gho_cli".to_string()))
+        let gitlab = build_source_control_config(env_from(&group), || Some("gho_cli".to_string()))
             .unwrap()
             .gitlab
             .expect("GitLab enabled");
@@ -274,7 +274,7 @@ mod tests {
             ("GITLAB_ACCESS_TOKEN_TYPE", "Group"),
         ];
         let gitlab =
-            build_source_control_config(env_from(&mixed_case), || Ok("gho_cli".to_string()))
+            build_source_control_config(env_from(&mixed_case), || Some("gho_cli".to_string()))
                 .unwrap()
                 .gitlab
                 .expect("GitLab enabled");
