@@ -145,6 +145,25 @@ impl Board {
         &self.name
     }
 
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The board's tool rules as declared (`tools`); empty when it declares none.
+    pub fn tools(&self) -> &[ToolRuleDecl] {
+        &self.tools
+    }
+
+    /// The board's event rules as declared (`events`), one entry per integration.
+    pub fn events(&self) -> &[EventRulesDecl] {
+        &self.events
+    }
+
+    /// Whether the board declares a `transitionPolicy` function.
+    pub fn has_transition_policy(&self) -> bool {
+        self.transition_policy
+    }
+
     pub fn initial_phase(&self) -> &str {
         &self.initial_phase
     }
