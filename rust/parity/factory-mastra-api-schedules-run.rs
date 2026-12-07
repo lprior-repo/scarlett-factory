@@ -1,4 +1,3 @@
-use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -6,17 +5,10 @@ use sqlx::PgPool;
 
 use super::super::factory_mastra_api_agents::agent_is_registered;
 use super::super::factory_mastra_api_workflows::{WorkflowRunStart, start_workflow_run};
-use super::super::original;
-use super::{Original, ScheduleRow, database_error, native_json};
+use super::{ScheduleRow, database_error, native_json};
 
 #[tracing::instrument(skip_all)]
-pub(super) async fn handle(
-    pool: &PgPool,
-    row: ScheduleRow,
-    original: State<Original>,
-    request: axum::extract::Request,
-    headers: HeaderMap,
-) -> Response {
+pub(super) async fn handle(pool: &PgPool, row: ScheduleRow, headers: HeaderMap) -> Response {
     if row.target.0.get("type").and_then(Value::as_str) == Some("agent") {
         // The shipped Mastra constructor has no editor (src/mastra/index.ts:163-171),
         // so the worker's optional editor resolver is unavailable
@@ -40,26 +32,11 @@ pub(super) async fn handle(
             .and_then(Value::as_str)
             .is_some_and(|value| !value.is_empty());
         let registered = agent_is_registered(agent_id);
-        if thread_id.is_some() && (has_resource_id || !registered) {
-            // Threaded schedules with a resource use sendSignal and configured provider adapters execute
-            // agent.generate; the native server has no equivalent worker (worker-3v9MNKg9.js:265-495).
-            // A threaded run with an unregistered agent keeps the original self-clean path.
-            return original::proxy(original, request).await;
-        }
         let scheduled_fire_at = chrono::Utc::now().timestamp_millis();
         let claim_id = format!("manual_{}_{}", row.id, scheduled_fire_at);
-        let reason = if registered {
-            if thread_id.is_some() {
-                // The worker rejects a thread without a resource before calling getMemory
-                // (worker-3v9MNKg9.js:265-270).
-                "resourceId required when threadId is set".to_owned()
-            } else {
-                // The worker's agent.generate call fails without model selection; record the
-                // observed no-model failure without making a provider request
-                // (worker-3v9MNKg9.js:448-495).
-                "No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned()
-            }
-        } else {
+        let reason = if !registered {
+            // The worker self-cleans the schedule row before recording the failure
+            // (worker-3v9MNKg9.js:186).
             if let Err(error) = sqlx::query("DELETE FROM \"mastra_schedules\" WHERE id = $1")
                 .bind(&row.id)
                 .execute(pool)
@@ -67,9 +44,25 @@ pub(super) async fn handle(
             {
                 tracing::debug!(%error, "could not self-clean missing-agent schedule");
             }
-            format!("agent \"{agent_id}\" no longer registered")
+            Some(format!("agent \"{agent_id}\" no longer registered"))
+        } else if thread_id.is_none() {
+            // The worker's agent.generate call fails without model selection; record the
+            // observed no-model failure without making a provider request
+            // (worker-3v9MNKg9.js:448-495).
+            Some("No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned())
+        } else if has_resource_id {
+            // The sendSignal path calls agent.getMemory() first, which throws for this lab
+            // request (no authenticated user); the worker records no trigger
+            // (worker-3v9MNKg9.js:283).
+            None
+        } else {
+            // The worker rejects a thread without a resource before calling getMemory
+            // (worker-3v9MNKg9.js:265-270).
+            Some("resourceId required when threadId is set".to_owned())
         };
-        record_agent_trigger(pool, &row.id, &claim_id, scheduled_fire_at, &reason).await;
+        if let Some(reason) = reason {
+            record_agent_trigger(pool, &row.id, &claim_id, scheduled_fire_at, &reason).await;
+        }
         return agent_schedule_response(&row.id, &claim_id, scheduled_fire_at, &headers);
     }
 

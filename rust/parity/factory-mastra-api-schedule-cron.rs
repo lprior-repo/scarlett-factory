@@ -20,21 +20,6 @@ pub(super) fn next_fire_at(
     next_in_timezone(expression, timezone, after)
 }
 
-/// Croner rejects patterns that are not five to seven whitespace-separated fields before
-/// touching the schedule row (croner/dist/croner.js, `CronPattern: invalid configuration
-/// format`). Nickname patterns (`@...`) are rewritten first, so they are not covered here.
-pub(super) fn invalid_field_count_message(expression: &str) -> Option<String> {
-    if expression.contains('@') {
-        return None;
-    }
-    let fields = expression.split_whitespace().count();
-    (!(5..=7).contains(&fields)).then(|| {
-        format!(
-            "CronPattern: invalid configuration format ('{expression}'), exactly five, six, or seven space separated parts are required."
-        )
-    })
-}
-
 fn next_in_timezone(
     expression: &str,
     timezone: &str,
