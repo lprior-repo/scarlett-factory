@@ -167,123 +167,103 @@ fn ctrl(session_id: &str, resource_id: &str) -> Option<Ctrl> {
 }
 
 fn policy_case(name: &str) -> Result<PolicyCase, String> {
-    let user = Some(user_principal());
-    let s1 = || ctrl("s1", "r1");
-    let owned = || session("org_1", "u1", false, Some(PROJECT_ID));
-    let proj = |scope| project_map(vec![project(scope, "org_1")]);
-    let (user, controller, fake) = match name {
-        "no-principal" => (None, s1(), Fake::default()),
-        "no-controller" => (user, None, Fake::default()),
-        "principal-no-session-user-resource" => (user, ctrl("s9", "u1"), Fake::default()),
-        "principal-channel-resource" => (user, ctrl("s9", "channel:c1"), Fake::default()),
-        "factory-project-session" => (
-            user,
-            ctrl(PROJECT_ID, PROJECT_ID),
-            Fake {
-                projects: proj(CredentialScope::Hybrid),
-                ..Fake::default()
-            },
-        ),
-        "factory-project-org-mismatch" => (
-            user,
-            ctrl(PROJECT_ID, PROJECT_ID),
-            Fake {
-                projects: project_map(vec![project(CredentialScope::User, "org_9")]),
-                ..Fake::default()
-            },
-        ),
-        "unknown-session-not-owner" => (user, ctrl("s9", "r9"), Fake::default()),
-        "session-org-mismatch" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", session("org_9", "u1", false, Some(PROJECT_ID))),
-                projects: proj(CredentialScope::User),
-                ..Fake::default()
-            },
-        ),
-        "session-private-other-owner" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", session("org_1", "u2", true, Some(PROJECT_ID))),
-                projects: proj(CredentialScope::User),
-                ..Fake::default()
-            },
-        ),
-        "session-no-project" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", session("org_1", "u1", false, None)),
-                ..Fake::default()
-            },
-        ),
-        "session-project-missing" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                ..Fake::default()
-            },
-        ),
-        "session-user-scope" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                projects: proj(CredentialScope::User),
-                ..Fake::default()
-            },
-        ),
-        "session-hybrid-scope" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                projects: proj(CredentialScope::Hybrid),
-                ..Fake::default()
-            },
-        ),
-        "session-factory-scope" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                projects: proj(CredentialScope::Factory),
-                ..Fake::default()
-            },
-        ),
-        "bound-run-hybrid" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                projects: proj(CredentialScope::Hybrid),
-                binding: Some(RunBinding {
-                    factory_project_id: PROJECT_ID.into(),
-                }),
-                ..Fake::default()
-            },
-        ),
-        "bound-run-project-missing" => (
-            user,
-            s1(),
-            Fake {
-                sessions: session_map("s1", owned()),
-                binding: Some(RunBinding {
-                    factory_project_id: "7c1d2e3f-0000-4c6d-8e7f-901234567890".into(),
-                }),
-                ..Fake::default()
-            },
-        ),
-        other => return Err(format!("no inputs mirror captured policy case {other}")),
-    };
+    let fake = scenario_fake(name)
+        .ok_or_else(|| format!("no inputs mirror captured policy case {name}"))?;
     Ok(PolicyCase {
-        user,
-        controller,
+        user: (name != "no-principal").then(user_principal),
+        controller: controller_for(name),
         fake,
     })
+}
+
+fn controller_for(name: &str) -> Option<Ctrl> {
+    match name {
+        "no-controller" => None,
+        "principal-no-session-user-resource" => ctrl("s9", "u1"),
+        "principal-channel-resource" => ctrl("s9", "channel:c1"),
+        "factory-project-session" | "factory-project-org-mismatch" => ctrl(PROJECT_ID, PROJECT_ID),
+        "unknown-session-not-owner" => ctrl("s9", "r9"),
+        _ => ctrl("s1", "r1"),
+    }
+}
+
+fn scenario_fake(name: &str) -> Option<Fake> {
+    match name {
+        "no-principal"
+        | "no-controller"
+        | "principal-no-session-user-resource"
+        | "principal-channel-resource"
+        | "unknown-session-not-owner" => Some(Fake::default()),
+        "factory-project-session" => Some(Fake {
+            projects: scope_projects(CredentialScope::Hybrid, "org_1"),
+            ..Fake::default()
+        }),
+        "factory-project-org-mismatch" => Some(Fake {
+            projects: scope_projects(CredentialScope::User, "org_9"),
+            ..Fake::default()
+        }),
+        _ => session_fake(name),
+    }
+}
+
+fn scope_projects(scope: CredentialScope, org: &str) -> HashMap<String, Project> {
+    project_map(vec![project(scope, org)])
+}
+
+fn session_fake(name: &str) -> Option<Fake> {
+    let owned = || session("org_1", "u1", false, Some(PROJECT_ID));
+    let fake = match name {
+        "session-org-mismatch" => Fake {
+            sessions: session_map("s1", session("org_9", "u1", false, Some(PROJECT_ID))),
+            projects: scope_projects(CredentialScope::User, "org_1"),
+            ..Fake::default()
+        },
+        "session-private-other-owner" => Fake {
+            sessions: session_map("s1", session("org_1", "u2", true, Some(PROJECT_ID))),
+            projects: scope_projects(CredentialScope::User, "org_1"),
+            ..Fake::default()
+        },
+        "session-no-project" => Fake {
+            sessions: session_map("s1", session("org_1", "u1", false, None)),
+            ..Fake::default()
+        },
+        "session-project-missing" => Fake {
+            sessions: session_map("s1", owned()),
+            ..Fake::default()
+        },
+        "session-user-scope" => Fake {
+            sessions: session_map("s1", owned()),
+            projects: scope_projects(CredentialScope::User, "org_1"),
+            ..Fake::default()
+        },
+        "session-hybrid-scope" => Fake {
+            sessions: session_map("s1", owned()),
+            projects: scope_projects(CredentialScope::Hybrid, "org_1"),
+            ..Fake::default()
+        },
+        "session-factory-scope" => Fake {
+            sessions: session_map("s1", owned()),
+            projects: scope_projects(CredentialScope::Factory, "org_1"),
+            ..Fake::default()
+        },
+        "bound-run-hybrid" => Fake {
+            sessions: session_map("s1", owned()),
+            projects: scope_projects(CredentialScope::Hybrid, "org_1"),
+            binding: Some(RunBinding {
+                factory_project_id: PROJECT_ID.into(),
+            }),
+            ..Fake::default()
+        },
+        "bound-run-project-missing" => Fake {
+            sessions: session_map("s1", owned()),
+            binding: Some(RunBinding {
+                factory_project_id: "7c1d2e3f-0000-4c6d-8e7f-901234567890".into(),
+            }),
+            ..Fake::default()
+        },
+        _ => return None,
+    };
+    Some(fake)
 }
 
 fn scope_name(scope: CredentialScope) -> &'static str {
