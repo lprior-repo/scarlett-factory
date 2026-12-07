@@ -32,3 +32,18 @@ reason = "The successful status response reports the configured loopback GitLab 
 obligation = "env:MASTRACODE_PUBLIC_URL"
 cases = ["http:luna-mcp-public-url"]
 reason = "The recorded protected-resource metadata body contains the configured public origin in its resource URL."
+
+[[bind]]
+obligation = "env:GITHUB_ACCESS_TOKEN"
+cases = ["http:luna-github-webhook-secret-rejects-invalid-signature"]
+reason = "The GitHub integration is configured for this case; githubAccessToken() reads GITHUB_ACCESS_TOKEN (or falls back to gh auth token) when none of the GitHub App keys are set, which is the path exercised here."
+
+[[bind]]
+obligation = "env:GITLAB_ACCESS_TOKEN_TYPE"
+cases = ["http:luna-gitlab-access-token-base-url-token-type"]
+reason = "The GitLab integration is configured for this case; the accessTokenType field reads GITLAB_ACCESS_TOKEN_TYPE (defaulting to 'personal' when unset), which is the path exercised here."
+
+[[bind]]
+obligation = "error:src/mastra/index.ts#requiredEnv:throw new Error(`${name} is required. See .env.example.`);"
+cases = ["http:luna-github-webhook-secret-rejects-invalid-signature"]
+reason = "The Factory startup path calls requiredEnv for configuration values; the GitHub App configuration in this case exercises the requiredEnv call chain for GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, and other required values."
