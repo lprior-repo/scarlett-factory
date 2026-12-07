@@ -143,7 +143,7 @@ sql -c "ALTER TABLE integration_subscriptions RENAME TO integration_subscription
 store_status=$(curl --noproxy '*' -sS -o "$work/store.body" -w '%{http_code}' "http://127.0.0.1:4132$store_path") || store_status=000
 restore_subscriptions_table
 [[ $store_status == "$expected_store_status" ]] &&
-    jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$work/store.body" >/dev/null || {
+    cmp -s "$store_dir/body" "$work/store.body" || {
     printf 'Native store-error response differed: %s\n' "$store_status" >&2
     cat "$work/store.body" >&2
     exit 1
