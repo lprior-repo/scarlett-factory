@@ -22,6 +22,8 @@ use skills::mesh_stats;
 use skills::shapekeys;
 use skills::geometry_nodes;
 use skills::hair_grooming;
+use skills::hardsurface_stack;
+use skills::turntable;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -44,6 +46,10 @@ enum Cmd {
     GeometryNodes(GeometryNodesArgs),
     /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
     HairGrooming(HairGroomingArgs),
+    /// Hard-surface modifier stack: booleans, Bevel, preset finish, optional apply.
+    ApplyStack(ApplyStackArgs),
+    /// Look-dev scene: framed camera, studio/HDRI light rig, optional backdrop, looping turntable.
+    Turntable(TurntableArgs),
 }
 
 #[derive(clap::Args)]
@@ -75,6 +81,40 @@ struct ExportAssetArgs {
     /// Extra exporter kwargs as key=value.
     #[arg(long, num_args = 0..)]
     set: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct TurntableArgs {
+    /// Objects to frame; default: selected, else visible asset objects.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Light rig.
+    #[arg(long, value_enum, default_value = "studio")]
+    rig: turntable::Rig,
+    /// Environment image for the HDRI world (`//` is blend-relative).
+    #[arg(long)]
+    hdri: Option<String>,
+    /// HDRI world strength.
+    #[arg(long, default_value_t = 1.0)]
+    hdri_strength: f64,
+    /// Turntable frames; 1 makes a still, N loops frames 1..N.
+    #[arg(long, default_value_t = 120)]
+    frames: i64,
+    /// Camera focal length in mm.
+    #[arg(long, default_value_t = 85.0)]
+    lens: f64,
+    /// Add a grey cyclorama backdrop.
+    #[arg(long)]
+    backdrop: bool,
+    /// Camera elevation in degrees.
+    #[arg(long, default_value_t = 15.0)]
+    elevation: f64,
+    /// Save the .blend after the scene is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -236,6 +276,47 @@ struct HairGroomingArgs {
     blend: Option<PathBuf>,
 }
 
+/// Hard-surface modifier stack (booleans, Bevel, preset finish) with optional apply.
+#[derive(clap::Args)]
+struct ApplyStackArgs {
+    /// Mesh objects to finish; default: selected, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Stack preset.
+    #[arg(long, value_enum, default_value = "midpoly")]
+    preset: hardsurface_stack::Preset,
+    /// Bevel width in metres (default 1% of the largest dimension).
+    #[arg(long)]
+    width: Option<f64>,
+    /// Bevel segments (default per preset).
+    #[arg(long)]
+    segments: Option<i64>,
+    /// Bevel angle limit in degrees.
+    #[arg(long, default_value_t = 30.0)]
+    angle: f64,
+    /// Boolean cutter objects (wireframe, hidden from render).
+    #[arg(long, num_args = 0..)]
+    cutters: Vec<String>,
+    /// Boolean solver.
+    #[arg(long, value_enum, default_value = "exact")]
+    solver: hardsurface_stack::Solver,
+    /// Boolean operation.
+    #[arg(long, value_enum, default_value = "difference")]
+    operation: hardsurface_stack::Operation,
+    /// Add a Triangulate modifier (keeps custom normals).
+    #[arg(long)]
+    triangulate: bool,
+    /// Apply the stack's modifiers after building it.
+    #[arg(long)]
+    apply: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -332,6 +413,36 @@ fn main() -> ExitCode {
                 atlas_columns: a.atlas_columns,
                 atlas_res: a.atlas_res,
                 out: a.out,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::ApplyStack(a) => print_result(hardsurface_stack::run(
+            &hardsurface_stack::Options {
+                objects: a.objects,
+                preset: a.preset,
+                width: a.width,
+                segments: a.segments,
+                angle: a.angle,
+                cutters: a.cutters,
+                solver: a.solver,
+                operation: a.operation,
+                triangulate: a.triangulate,
+                apply: a.apply,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::Turntable(a) => print_result(turntable::run(
+            &turntable::Options {
+                objects: a.objects,
+                rig: a.rig,
+                hdri: a.hdri,
+                hdri_strength: a.hdri_strength,
+                frames: a.frames,
+                lens: a.lens,
+                backdrop: a.backdrop,
+                elevation: a.elevation,
                 save: a.save,
             },
             a.blend.as_deref(),
