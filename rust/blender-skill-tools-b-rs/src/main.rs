@@ -30,8 +30,13 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+<<<<<<< HEAD
 use skills::track_camera;
 use skills::vse_edit;
+=======
+use skills::decal;
+use skills::smart_material;
+>>>>>>> e3411b9
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -77,10 +82,17 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+<<<<<<< HEAD
     TrackCamera(TrackCameraArgs),
     /// Assemble a video edit in the Video Sequencer: clips with crossfades, title, music bed with
     /// fade-out; renders H.264 MP4 or PNG frames. Builds into its own scene.
     VseEdit(VseEditArgs),
+=======
+    /// Decal mesh conformed to a surface: shrinkwrap at a fixed offset, measured gap, alpha material.
+    Decal(DecalArgs),
+    /// Reversible wear/grime/dust/rust layers on Principled materials, driven by curvature.
+    SmartMaterial(SmartMaterialArgs),
+>>>>>>> e3411b9
 }
 
 #[derive(clap::Args)]
@@ -501,6 +513,109 @@ struct SceneAuditArgs {
     blend: Option<PathBuf>,
 }
 
+/// Decal mesh conformed to a surface without z-fighting.
+#[derive(clap::Args)]
+struct DecalArgs {
+    /// Object the decal conforms to.
+    #[arg(long)]
+    target: String,
+    /// World point near the surface.
+    #[arg(long, required = true, num_args = 3, value_names = ["X", "Y", "Z"], allow_hyphen_values = true)]
+    at: Vec<f64>,
+    /// Image file (`//` is blend-relative).
+    #[arg(long)]
+    image: Option<String>,
+    /// Linear RGB when there is no image.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.8, 0.8, 0.8])]
+    color: Vec<f64>,
+    /// Width in m (height from image aspect).
+    #[arg(long, default_value_t = 0.5)]
+    size: f64,
+    /// Degrees about the surface normal.
+    #[arg(long, default_value_t = 0.0)]
+    rotation: f64,
+    /// Metres above the surface.
+    #[arg(long, default_value_t = 0.002)]
+    offset: f64,
+    /// Starting grid subdivisions (auto-doubles to 128 when the gap is too small).
+    #[arg(long, default_value_t = 16)]
+    subdiv: i64,
+    /// Object name (default `DC_<image stem>` or `DC_Decal`).
+    #[arg(long)]
+    name: Option<String>,
+    /// Save the .blend after the decal is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Smart material layers: edge wear, grime, dust, rust and breakup driven by curvature; reversible.
+#[derive(clap::Args)]
+struct SmartMaterialArgs {
+    /// Object names; default: selected meshes, else visible ones.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Edge wear amount 0-1 (paint chipped to the under-material).
+    #[arg(long, default_value_t = 0.0)]
+    wear: f64,
+    /// Cavity grime amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    grime: f64,
+    /// Top dust amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    dust: f64,
+    /// Rust amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    rust: f64,
+    /// Roughness breakup amount 0-1.
+    #[arg(long, default_value_t = 0.3)]
+    breakup: f64,
+    /// Mask pattern scale in metres.
+    #[arg(long, default_value_t = 0.1)]
+    scale: f64,
+    /// Curvature band width in metres (point-attribute path).
+    #[arg(long, default_value_t = 0.02)]
+    edge_width: f64,
+    /// Curvature contrast gain.
+    #[arg(long, default_value_t = 1.0)]
+    gain: f64,
+    /// Under-material sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.56, 0.57, 0.58])]
+    under_color: Vec<f64>,
+    /// Under-material metallic 0-1.
+    #[arg(long, default_value_t = 1.0)]
+    under_metallic: f64,
+    /// Under-material roughness 0-1.
+    #[arg(long, default_value_t = 0.35)]
+    under_roughness: f64,
+    /// Grime colour sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.22, 0.19, 0.15])]
+    grime_color: Vec<f64>,
+    /// Dust colour sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.71, 0.67, 0.6])]
+    dust_color: Vec<f64>,
+    /// Baked curvature image (replaces the computed TX_Curvature attribute).
+    #[arg(long)]
+    curvature_map: Option<String>,
+    /// Baked ambient-occlusion image for the grime mask.
+    #[arg(long)]
+    ao_map: Option<String>,
+    /// UV map for the mask images (default: active).
+    #[arg(long)]
+    uv: Option<String>,
+    /// Restore the original inputs and drop the layer nodes.
+    #[arg(long)]
+    remove: bool,
+    /// Save the .blend after applying.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Simulation setup and bake: rigid bodies, classic cloth presets, node cloth, colliders, then bake.
 #[derive(clap::Args)]
 struct SimSetupArgs {
@@ -893,6 +1008,43 @@ fn main() -> ExitCode {
                     )
                 }),
         ),
+        Cmd::Decal(a) => print_result(decal::run(
+            &decal::Options {
+                target: a.target,
+                at: [a.at[0], a.at[1], a.at[2]],
+                image: a.image,
+                color: [a.color[0], a.color[1], a.color[2]],
+                size: a.size,
+                rotation: a.rotation,
+                offset: a.offset,
+                subdiv: a.subdiv,
+                name: a.name,
+                save: a.save,
+                blend: a.blend,
+            },
+        )),
+        Cmd::SmartMaterial(a) => print_result(smart_material::run(&smart_material::Options {
+            objects: a.objects,
+            wear: a.wear,
+            grime: a.grime,
+            dust: a.dust,
+            rust: a.rust,
+            breakup: a.breakup,
+            scale: a.scale,
+            edge_width: a.edge_width,
+            gain: a.gain,
+            under_color: [a.under_color[0], a.under_color[1], a.under_color[2]],
+            under_metallic: a.under_metallic,
+            under_roughness: a.under_roughness,
+            grime_color: [a.grime_color[0], a.grime_color[1], a.grime_color[2]],
+            dust_color: [a.dust_color[0], a.dust_color[1], a.dust_color[2]],
+            curvature_map: a.curvature_map,
+            ao_map: a.ao_map,
+            uv: a.uv,
+            remove: a.remove,
+            save: a.save,
+            blend: a.blend,
+        })),
         Cmd::SimSetup(a) => print_result(sim_setup::Preset::parse(&a.preset).and_then(|preset| {
             let set = a.set.iter().map(|raw| sim_setup::parse_set(raw)).collect::<anyhow::Result<Vec<_>>>()?;
             sim_setup::run(
@@ -1023,5 +1175,24 @@ fn main() -> ExitCode {
             shard: a.shard,
             child: a.child,
         })),
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn decal_without_at_is_a_parse_error_not_a_panic() {
+        let err = Cli::try_parse_from(["bst", "decal", "--target", "Wall"])
+            .err()
+            .expect("missing --at must be rejected by the parser");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn decal_at_needs_exactly_three_values() {
+        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2"]).is_err());
+        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"]).is_ok());
     }
 }

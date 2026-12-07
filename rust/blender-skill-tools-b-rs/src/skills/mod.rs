@@ -15,5 +15,10 @@ pub mod retopo_uv;
 pub mod sculpt_ops;
 pub mod scene_audit;
 pub mod sim_setup;
+<<<<<<< HEAD
 pub mod track_camera;
 pub mod vse_edit;
+=======
+pub mod decal;
+pub mod smart_material;
+>>>>>>> e3411b9
