@@ -162,14 +162,7 @@ fn a2a_response(status: StatusCode, body: Value, headers: &axum::http::HeaderMap
 }
 
 fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response {
-    let Some(registry) = super::factory_mastra_api_agents::registry() else {
-        eprintln!("Mastra registry snapshot invalid");
-        return a2a_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Agent registry unavailable"}),
-            request.headers(),
-        );
-    };
+    let registry = super::factory_mastra_api_agents::registry();
     let agent = registry.get("agents").and_then(|agents| agents.get(id));
     let Some(agent) = agent else {
         return native_json(
