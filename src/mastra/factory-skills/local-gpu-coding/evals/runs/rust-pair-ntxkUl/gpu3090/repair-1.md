@@ -1,3 +1,4 @@
+``` text
 
 == SOURCE FORMAT ==
 FORMAT_EXIT=0
@@ -68,3 +69,4 @@ For more information about this error, try `rustc --explain E0308`.
 error: could not compile `selection_fixture` (lib) due to 2 previous errors
 TEST_EXIT=101
 CLIPPY_BLOCKED=compilation_or_behavior_failure
+```

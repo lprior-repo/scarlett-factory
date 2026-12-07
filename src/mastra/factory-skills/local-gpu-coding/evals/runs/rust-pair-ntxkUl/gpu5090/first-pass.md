@@ -1,3 +1,4 @@
+``` text
 
 == SOURCE FORMAT ==
 Diff in /home/lewis/.agents/skills/local-gpu-coding/evals/runs/rust-pair-ntxkUl/gpu5090/src/lib.rs:171:
@@ -42,3 +43,4 @@ error[E0308]: mismatched types
 For more information about this error, try `rustc --explain E0308`.
 error: could not compile `selection_fixture` (lib) due to 1 previous error
 CLIPPY_EXIT=101
+```

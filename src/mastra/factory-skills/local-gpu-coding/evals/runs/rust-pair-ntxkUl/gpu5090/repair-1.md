@@ -1,3 +1,4 @@
+``` text
 
 == SOURCE FORMAT ==
 FORMAT_EXIT=0
@@ -305,3 +306,4 @@ error: arithmetic operation that can potentially result in unexpected side-effec
 
 error: could not compile `selection_fixture` (lib) due to 25 previous errors
 CLIPPY_EXIT=101
+```
