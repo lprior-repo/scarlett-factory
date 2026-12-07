@@ -16,6 +16,12 @@
 {"name":"export-oracle-agent-empty","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"export-oracle-agent-override","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Override text\",\"name\":\"Overridden\",\"unknownField\":1}"}
 {"name":"export-invalid-body","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"name\":5}"}
+{"name":"export-scorers-rate-too-big","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"scorers\":{\"s\":{\"sampling\":{\"type\":\"ratio\",\"rate\":2}}}}"}
+{"name":"export-scorers-nested-order","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"scorers\":{\"a\":{\"description\":5},\"b\":{\"sampling\":{\"type\":\"ratio\",\"rate\":9}}}}"}
+{"name":"export-scorers-wrapped-invalid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"scorers\":{\"s\":5}}"}
+{"name":"export-durable-unknown-key-order","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":{\"foo\":1,\"cleanupTimeoutMs\":-1}}"}
+{"name":"export-durable-string","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":\"yes\"}"}
+{"name":"export-durable-fractional-timeout","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":{\"cleanupTimeoutMs\":1.5}}"}
 {"name":"export-malformed-json","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"create-dependent-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"dependent-agent\",\"name\":\"Dependent Agent\",\"instructions\":\"Delegate\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"agents\":{\"oracle-agent\":{\"description\":\"sub\"}},\"autoPublish\":true}"}
 {"name":"dependents-of-oracle-agent","method":"GET","path":"/api/stored/agents/oracle-agent/dependents"}
