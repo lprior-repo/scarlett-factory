@@ -103,7 +103,7 @@ clean=(env -i "PATH=$PATH" "HOME=$recording/home" "TMPDIR=$recording/tmp" LANG=C
   "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
   MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   FACTORY_STATE_SECRET=gitlab-merge-request-read-oracle PORT=4128 HOST=127.0.0.1)
-profiles=(success invalid-id wrong-org wrong-repository upstream-404)
+profiles=(success invalid-id wrong-org wrong-repository upstream-404 head-success)
 for profile in "${profiles[@]}"; do
   name="gitlab-merge-request-$profile"
   input="$recording/$name-inputs.jsonl"
@@ -111,13 +111,15 @@ for profile in "${profiles[@]}"; do
   link=e2000000-0000-4000-8000-000000000042
   iid=42
   base_profile=success
+  method=GET
   case "$profile" in
     invalid-id) iid=not-a-number ;;
     wrong-org) project=a1000000-0000-4000-8000-000000000007 ;;
     wrong-repository) link=e2000000-0000-4000-8000-000000000099 ;;
     upstream-404) iid=404; base_profile=not-found ;;
+    head-success) method=HEAD ;;
   esac
-  jq -nc --arg name "$name" --arg path "/web/gitlab/projects/$link/prs/$iid?factoryProjectId=$project" '{name:$name,method:"GET",path:$path}' >"$input"
+  jq -nc --arg name "$name" --arg method "$method" --arg path "/web/gitlab/projects/$link/prs/$iid?factoryProjectId=$project" '{name:$name,method:$method,path:$path}' >"$input"
   start_line=$(wc -l <"$fixture_log")
   mkdir -- "$recording/$name"
   "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=http://127.0.0.1:43935/mrs/$base_profile" \
@@ -133,6 +135,7 @@ for profile in "${profiles[@]}"; do
     success)
       [[ $status == 200 ]] && jq -e '. == {number:42,title:"Synthetic merge request",url:"http://gitlab.invalid/acme-gl/alpha/-/merge_requests/42",author:"synthetic-author",assignees:["synthetic-assignee"],requestedReviewers:["synthetic-reviewer"],baseBranch:"main",headBranch:"feature/synthetic",createdAt:"2026-01-02T03:04:05.000Z",updatedAt:"2026-01-03T04:05:06.000Z",description:"Synthetic merge request description."}' "$body" >/dev/null || { echo 'Successful merge-request projection differed.' >&2; exit 1; }
       ;;
+    head-success) [[ $status == 200 && ! -s $body ]] || { echo 'HEAD merge-request response carried a body.' >&2; exit 1; } ;;
     invalid-id) [[ $status == 400 ]] && jq -e '. == {error:"invalid_request"}' "$body" >/dev/null || { echo 'Invalid merge-request id response differed.' >&2; exit 1; } ;;
     wrong-org) [[ $status == 404 ]] && jq -e '. == {error:"factory_project_not_found"}' "$body" >/dev/null || { echo 'Wrong-org response differed.' >&2; exit 1; } ;;
     wrong-repository) [[ $status == 404 ]] && jq -e '. == {error:"project_repository_not_found"}' "$body" >/dev/null || { echo 'Wrong-repository response differed.' >&2; exit 1; } ;;
@@ -143,7 +146,7 @@ for profile in "${profiles[@]}"; do
   stop_original
   count=$(($(wc -l <"$fixture_log") - start_line))
   expected_count=2
-  if [[ $profile == success || $profile == upstream-404 ]]; then expected_count=4; fi
+  if [[ $profile == success || $profile == upstream-404 || $profile == head-success ]]; then expected_count=4; fi
   [[ $count == "$expected_count" ]] || { echo "Unexpected upstream request count for $name: $count (expected $expected_count)." >&2; exit 1; }
   list_path="/mrs/$base_profile/api/v4/projects/6001/merge_requests?state=opened&order_by=updated_at&sort=desc&page=1&per_page=30"
   if [[ $expected_count == 4 ]]; then
@@ -186,4 +189,4 @@ printf '%s\n' "$store_status" >"$store_dir/status"
 [[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { echo "Store error response differed: $store_status" >&2; exit 1; }
 stop_processes
 trap - EXIT
-printf 'PASS: six original GitLab merge-request recordings; synthetic projection, validation/tenant/repository short-circuits, store error, upstream 404, and exact loopback GET headers/path verified. %s\n' "$recording"
+printf 'PASS: seven original GitLab merge-request recordings; synthetic projection, validation/tenant/repository short-circuits, store error, upstream 404, HEAD without body, and exact loopback GET headers/path verified. %s\n' "$recording"
