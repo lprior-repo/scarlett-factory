@@ -229,7 +229,7 @@ run_case() {
       RECORDER="$RECORDER" bash "$script" "$recording" "$RUN_ROOT/output/gitlab-issue-read-fixture" "$CANDIDATE"
       ;;
     replay-gitlab-merge-request-read.sh)
-      bash "$PARITY_DIR/record-gitlab-merge-request-read.sh" "$LAB" "$RECORDER" "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+      bash "$PARITY_DIR/record-gitlab-merge-request-read.sh" "$LAB" "$RECORDER" "$PARITY_DIR/gitlab-merge-request-read-fixture.rs" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
         tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
         return 1
       }
