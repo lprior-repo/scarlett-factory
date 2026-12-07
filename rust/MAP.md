@@ -458,6 +458,12 @@ Narrowed surface, only: list and get pull requests, register installation and re
 
 Capture method: throwaway Node 26 script in `/tmp/gl-capture/vc/` (not committed) imports the real `version-control.js` built in `/tmp/gl-dist`, drives each op against a fake GitLab transport and recording store/context stubs, and writes `version-control-replay.json`, which was copied to the fixture.
 
+### factory-gitlab: rules.js (`rules.js`, 796 lines, not ported as a unit)
+
+Already ported in `mastra-contracts`: the exported pure projections `activitySignalFor`, `boardEventFor`, `updateEventFor` (`gitlab_rules_events.rs`), and `mergeRequestSourceKey` (`gitlab_mr_reconcile_events.rs`), plus the reference codecs in `gitlab_reference.rs`.
+
+Not ported: `GitLabRules` (lines 200-758, the ingest and rule-evaluation class), the non-exported helpers `settled`, `combined`, `timestamp`, `labelColors`, `eventName`, `hostFromPayload`, `cardInOtherGitLabProject`, `carriesAttachedMergeRequest`, `withRuleTimeout`, `gitlabMergeRequestTrusted`, `currentLists`, and `attachGitLabRules`. The class needs modules that are not ported in Rust: `rules/event-rules.js` (283), `rules/validation.js` (470), `boards/semantics.js` (339), `boards/project-boards.js` (443), `integrations/closing-references.js` (67), the work-items storage contract (`storage/domains/work-items/base.js`, 3198), and `integration.js` (741; only its reference codecs are ported). Non-exported helpers cannot be captured from `dist` directly, so they need the class as the capture surface.
+
 ## factory-gitlab (slice 12): intake lookup (`intake-lookup.js`)
 
 Pinned source: `@mastra/factory/dist/integrations/gitlab/intake-lookup.js` (83 lines). Crate: `rust/factory-gitlab`, module `src/intake_lookup.rs` (`lookup_gitlab_intake`), replay `tests/intake_lookup_replay.rs`, fixture `tests/fixtures/intake_lookup.json` (39 cases, JSON only).
