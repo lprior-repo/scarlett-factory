@@ -217,3 +217,6 @@ Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blen
 Blender-skill scripts ported, continued: `blender-scene-setup` (`scene-audit`; its `scene_audit.py` and `_bpyx.py` removed).
 
 Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` removed).
+
+Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
+- `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.

@@ -11,8 +11,8 @@ use anyhow::{Result, bail};
 use serde_json::Value;
 
 use crate::blender;
-use crate::helpers;
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary};
+use crate::helpers::{self, first_or_none};
+use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, pos, s, ternary};
 
 /// Mirror axis for `symmetrize=`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +183,7 @@ fn emit_op(g: &mut Block, kind: &Kind) {
             );
             g.set(
                 "_m",
-                call("next", vec![pos(existing), pos(none())])
+                first_or_none(existing)
                     .or(new_modifier("Multires", "MULTIRES")),
             );
             g.for_(name("_"), call("range", vec![pos(int(levels))]), |f| {
@@ -253,18 +253,12 @@ pub fn program(o: &Options) -> Block {
         g.expr(name("bpy").attr("context").attr("view_layer").method("update", vec![]));
         g.set(
             "_mr",
-            call(
-                "next",
-                vec![
-                    pos(comp(
-                        name("m"),
-                        name("m"),
-                        name("_ob").attr("modifiers"),
-                        Some(name("m").attr("type").eq(s("MULTIRES"))),
-                    )),
-                    pos(none()),
-                ],
-            ),
+            first_or_none(comp(
+                name("m"),
+                name("m"),
+                name("_ob").attr("modifiers"),
+                Some(name("m").attr("type").eq(s("MULTIRES"))),
+            )),
         );
         g.assign(
             name("_report").at(name("_ob").attr("name")),

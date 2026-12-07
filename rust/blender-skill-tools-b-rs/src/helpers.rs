@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::py::{Block, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{Block, Expr, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple};
 
 /// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
 pub fn prelude() -> Block {
@@ -174,6 +174,11 @@ pub fn def_ctx(b: &mut Block) {
             ],
         ));
     });
+}
+
+/// `next(iter(seq), None)`: the first item of `seq`, else None.
+pub fn first_or_none(seq: Expr) -> Expr {
+    call("next", vec![pos(call("iter", vec![pos(seq)])), pos(none())])
 }
 
 /// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.

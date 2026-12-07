@@ -29,6 +29,7 @@ use skills::turntable;
 use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
+use skills::sim_setup;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -73,6 +74,7 @@ enum Cmd {
     /// Audit scene hygiene: units, scale/rotation, names, scene-root objects, materials, images,
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
+    SimSetup(SimSetupArgs),
 }
 
 #[derive(clap::Args)]
@@ -493,6 +495,63 @@ struct SceneAuditArgs {
     blend: Option<PathBuf>,
 }
 
+/// Simulation setup and bake: rigid bodies, classic cloth presets, node cloth, colliders, then bake.
+#[derive(clap::Args)]
+struct SimSetupArgs {
+    /// Set up rigid bodies (active and passive).
+    #[arg(long)]
+    rigid: bool,
+    /// Active rigid bodies; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    active: Vec<String>,
+    /// Passive rigid bodies; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    passive: Vec<String>,
+    /// Collision shape: CONVEX_HULL, MESH, BOX, SPHERE, CAPSULE, CYLINDER, CONE, COMPOUND.
+    #[arg(long, default_value = "CONVEX_HULL")]
+    shape: String,
+    /// Active body density in kg/m^3 (wood 500, concrete 2400, steel 7850).
+    #[arg(long, default_value_t = 500.0)]
+    density: f64,
+    #[arg(long, default_value_t = 0.5)]
+    friction: f64,
+    #[arg(long, default_value_t = 0.1)]
+    bounce: f64,
+    /// Mesh to make classic cloth.
+    #[arg(long)]
+    cloth: Option<String>,
+    /// Classic cloth preset: cotton, denim, leather, rubber, silk.
+    #[arg(long, default_value = "cotton")]
+    preset: String,
+    /// Vertex group whose weight-1 vertices are pinned.
+    #[arg(long)]
+    pin: Option<String>,
+    /// Collider objects.
+    #[arg(long, num_args = 0..)]
+    colliders: Vec<String>,
+    /// Mesh to make node-based cloth (Blender 5.2+ asset).
+    #[arg(long)]
+    gn_cloth: Option<String>,
+    /// Node cloth inputs as Name=value; a leading @ binds an attribute.
+    #[arg(long = "set", num_args = 0..)]
+    set: Vec<String>,
+    /// Frame range START END.
+    #[arg(long, num_args = 2)]
+    frames: Vec<i64>,
+    /// Bake the simulation frame by frame.
+    #[arg(long)]
+    bake: bool,
+    /// Convert baked active rigid bodies to keyframes (for export).
+    #[arg(long)]
+    to_keys: bool,
+    /// Save the .blend after setup and bake.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to set up (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -744,6 +803,34 @@ fn main() -> ExitCode {
                     )
                 }),
         ),
+        Cmd::SimSetup(a) => print_result(sim_setup::Preset::parse(&a.preset).and_then(|preset| {
+            let set = a.set.iter().map(|raw| sim_setup::parse_set(raw)).collect::<anyhow::Result<Vec<_>>>()?;
+            sim_setup::run(
+                &sim_setup::Options {
+                    rigid: a.rigid,
+                    active: a.active,
+                    passive: a.passive,
+                    shape: a.shape,
+                    density: a.density,
+                    friction: a.friction,
+                    bounce: a.bounce,
+                    cloth: a.cloth,
+                    preset,
+                    pin: a.pin,
+                    colliders: a.colliders,
+                    gn_cloth: a.gn_cloth,
+                    set,
+                    frames: match a.frames[..] {
+                        [lo, hi] => Some((lo, hi)),
+                        _ => None,
+                    },
+                    bake: a.bake,
+                    to_keys: a.to_keys,
+                    save: a.save,
+                },
+                a.blend.as_deref(),
+            )
+        })),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
