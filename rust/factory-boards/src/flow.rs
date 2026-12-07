@@ -31,8 +31,16 @@ fn grants(phase: &crate::phase::Phase, tool: &str) -> bool {
         && phase.tools.iter().any(|granted| granted == tool)
 }
 
-/// Derives the flow roles of `board`, mirroring `boardFlow` step for step.
-pub fn board_flow(board: &Board) -> BoardFlow {
+/// The review seats and the build phase derived from them: pull request review, self review,
+/// the build phase that hands off to the review seat, and the build phase's role.
+struct ReviewRoles<'a> {
+    pull_request_review: Option<&'a str>,
+    self_review: Option<&'a str>,
+    build: Option<&'a str>,
+    build_role: Option<&'a str>,
+}
+
+fn review_roles(board: &Board) -> ReviewRoles<'_> {
     let phases = board.phases();
     let pull_request_review = phases
         .iter()
@@ -60,8 +68,23 @@ pub fn board_flow(board: &Board) -> BoardFlow {
             .map(|phase| phase.key.as_str())
     });
     let build_role = build.and_then(|build| board.role_for_phase(build));
-    let triage = build.and_then(|build| {
-        phases
+    ReviewRoles {
+        pull_request_review,
+        self_review,
+        build,
+        build_role,
+    }
+}
+
+/// The working phase that is neither the build phase nor a review seat, if any.
+fn triage_phase<'a>(
+    board: &'a Board,
+    build: Option<&str>,
+    build_role: Option<&str>,
+) -> Option<&'a str> {
+    build.and_then(|build| {
+        board
+            .phases()
             .iter()
             .find(|phase| {
                 phase.kind == PhaseKind::Working
@@ -70,8 +93,14 @@ pub fn board_flow(board: &Board) -> BoardFlow {
                     && phase.runner_context.as_deref() != build_role
             })
             .map(|phase| phase.key.as_str())
-    });
-    let terminals: Vec<&str> = phases
+    })
+}
+
+/// The completed and canceled targets: the source closure when declared, otherwise the first
+/// terminal phase for completion and the next terminal for cancellation.
+fn terminal_targets(board: &Board) -> (Option<&str>, Option<&str>) {
+    let terminals: Vec<&str> = board
+        .phases()
         .iter()
         .filter(|phase| phase.kind == PhaseKind::Terminal)
         .map(|phase| phase.key.as_str())
@@ -89,6 +118,14 @@ pub fn board_flow(board: &Board) -> BoardFlow {
                 .find(|key| Some(*key) != completed)
         })
         .or(completed);
+    (completed, canceled)
+}
+
+/// Derives the flow roles of `board`, mirroring `boardFlow` step for step.
+pub fn board_flow(board: &Board) -> BoardFlow {
+    let roles = review_roles(board);
+    let triage = triage_phase(board, roles.build, roles.build_role);
+    let (completed, canceled) = terminal_targets(board);
     let reference = |phase: &str| PhaseRef {
         phase: phase.to_owned(),
         title: board
@@ -101,9 +138,9 @@ pub fn board_flow(board: &Board) -> BoardFlow {
         completed: completed.map(reference),
         canceled: canceled.map(reference),
         triage: triage.map(str::to_owned),
-        pull_request_review: pull_request_review.map(str::to_owned),
-        self_review: self_review.map(str::to_owned),
-        build: build.map(str::to_owned),
-        build_role: build_role.map(str::to_owned),
+        pull_request_review: roles.pull_request_review.map(str::to_owned),
+        self_review: roles.self_review.map(str::to_owned),
+        build: roles.build.map(str::to_owned),
+        build_role: roles.build_role.map(str::to_owned),
     }
 }

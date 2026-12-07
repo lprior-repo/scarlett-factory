@@ -222,6 +222,12 @@ fn phase_json(board: &Board, key: &str) -> Result<Value, Box<dyn Error>> {
 }
 
 fn compare_board(label: &str, expected: &Value, board: &Board) -> TestResult {
+    compare_identity(label, expected, board)?;
+    compare_transitions_and_roles(label, expected, board)?;
+    compare_starts_and_flow(label, expected, board)
+}
+
+fn compare_identity(label: &str, expected: &Value, board: &Board) -> TestResult {
     let expected_phases = expected.get("phases").ok_or("expected phases")?;
     let mut phases = serde_json::Map::new();
     for phase in board.phases() {
@@ -244,6 +250,10 @@ fn compare_board(label: &str, expected: &Value, board: &Board) -> TestResult {
         expected.get("sourceClosed").cloned().unwrap_or(Value::Null),
         "{label}: sourceClosed"
     );
+    Ok(())
+}
+
+fn compare_transitions_and_roles(label: &str, expected: &Value, board: &Board) -> TestResult {
     let keys: Vec<String> = board.phases().iter().map(|p| p.key.clone()).collect();
     let mut transitions = Vec::new();
     for from in &keys {
@@ -279,6 +289,11 @@ fn compare_board(label: &str, expected: &Value, board: &Board) -> TestResult {
         expected.get("phaseForRole").cloned().unwrap_or(Value::Null),
         "{label}: phaseForRole"
     );
+    Ok(())
+}
+
+fn compare_starts_and_flow(label: &str, expected: &Value, board: &Board) -> TestResult {
+    let keys: Vec<String> = board.phases().iter().map(|p| p.key.clone()).collect();
     let starts: serde_json::Map<String, Value> = keys
         .iter()
         .map(|key| (key.clone(), json!(board.starts_automatically(key))))
