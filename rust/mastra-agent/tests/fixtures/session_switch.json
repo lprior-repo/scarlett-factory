@@ -82,7 +82,8 @@
           ]
         }
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "set model success, live true",
@@ -169,7 +170,8 @@
           "threadId": "t1",
           "modelId": "anthropic/claude-b"
         }
-      ]
+      ],
+      "messagingCalls": 1
     },
     {
       "name": "set model success, live false",
@@ -256,7 +258,8 @@
           "threadId": "t1",
           "modelId": "openai/gpt-x"
         }
-      ]
+      ],
+      "messagingCalls": 1
     },
     {
       "name": "thread without resourceId uses session id",
@@ -339,7 +342,8 @@
           "threadId": "t1",
           "modelId": "anthropic/claude-a"
         }
-      ]
+      ],
+      "messagingCalls": 1
     },
     {
       "name": "binding thread wins over current thread",
@@ -428,7 +432,8 @@
           "threadId": "tb",
           "modelId": "anthropic/claude-a"
         }
-      ]
+      ],
+      "messagingCalls": 1
     },
     {
       "name": "row outside the scope project refuses even with a binding",
@@ -505,7 +510,8 @@
         "ok": false,
         "error": "Session not found or not owned by you in this Factory."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "no thread refuses",
@@ -571,7 +577,8 @@
         "ok": false,
         "error": "Session has no conversation thread yet."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "unknown model with usable list",
@@ -645,7 +652,8 @@
         "ok": false,
         "error": "Unknown model nope/x. Models available to it: anthropic/claude-a, anthropic/claude-b, openai/gpt-x."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "known model without credential",
@@ -717,7 +725,8 @@
         "ok": false,
         "error": "Model mistral/m-1 exists, but this session's credential scope (server) has no credential for its provider. Models available to it: anthropic/claude-a, anthropic/claude-b."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "known model, no usable models at all",
@@ -784,7 +793,8 @@
         "ok": false,
         "error": "Model mistral/m-1 exists, but this session's credential scope (server) has no credential for its provider. No models are available to it; connect a provider credential first."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "list with nine usable gets ellipsis",
@@ -905,7 +915,8 @@
           ]
         }
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "list with nothing usable",
@@ -974,7 +985,8 @@
           "models": []
         }
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "missing row refuses",
@@ -1031,7 +1043,8 @@
         "ok": false,
         "error": "Session not found or not owned by you in this Factory."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "other user's row refuses",
@@ -1094,7 +1107,8 @@
         "ok": false,
         "error": "Session not found or not owned by you in this Factory."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "other org row refuses",
@@ -1157,7 +1171,8 @@
         "ok": false,
         "error": "Session not found or not owned by you in this Factory."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "other project row refuses",
@@ -1220,7 +1235,8 @@
         "ok": false,
         "error": "Session not found or not owned by you in this Factory."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "no person: unrelated session refuses",
@@ -1283,7 +1299,8 @@
         "ok": false,
         "error": "Without a person in this turn, only this session and the side sessions it started can switch models."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 0
     },
     {
       "name": "no person: own session allowed",
@@ -1360,7 +1377,8 @@
           ]
         }
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "no person: side session started by this session allowed",
@@ -1437,7 +1455,8 @@
           ]
         }
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
     },
     {
       "name": "messaging unavailable refuses",
@@ -1500,7 +1519,281 @@
         "ok": false,
         "error": "Session model switching is not available on this server."
       },
-      "setCalls": []
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "unowned row with messaging down asks ownership, not messaging",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "other",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session not found or not owned by you in this Factory."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "no person refusal never asks messaging",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": "other-origin"
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": false
+        },
+        "interactive": false
+      },
+      "expected": {
+        "ok": false,
+        "error": "Without a person in this turn, only this session and the side sessions it started can switch models."
+      },
+      "setCalls": [],
+      "messagingCalls": 0
+    },
+    {
+      "name": "owned row with messaging down asks messaging once",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "messaging": false,
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "Session model switching is not available on this server."
+      },
+      "setCalls": [],
+      "messagingCalls": 1
+    },
+    {
+      "name": "set model failure propagates",
+      "input": {
+        "world": {
+          "row": {
+            "sessionId": "s1",
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "userId": "user1",
+            "originSessionId": null
+          },
+          "currentThread": "t1",
+          "threads": {
+            "t1": {
+              "resourceId": "r1"
+            }
+          },
+          "listedModels": [
+            {
+              "id": "anthropic/claude-a",
+              "provider": "anthropic",
+              "modelName": "claude-a",
+              "hasApiKey": true
+            },
+            {
+              "id": "anthropic/claude-b",
+              "provider": "anthropic",
+              "modelName": "claude-b",
+              "hasApiKey": true
+            },
+            {
+              "id": "openai/gpt-x",
+              "provider": "openai",
+              "modelName": "gpt-x",
+              "hasApiKey": false
+            },
+            {
+              "id": "mistral/m-1",
+              "provider": "mistral",
+              "modelName": "m-1",
+              "hasApiKey": false
+            }
+          ],
+          "storedProviders": [
+            "anthropic"
+          ],
+          "messaging": true,
+          "setError": "controller write failed",
+          "catalogUsable": [
+            "anthropic/claude-a",
+            "anthropic/claude-b"
+          ]
+        },
+        "args": {
+          "sessionId": "s1",
+          "modelId": "anthropic/claude-a"
+        },
+        "scope": {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "userId": "user1",
+          "sessionId": "sess1",
+          "threadId": "thr1",
+          "interactive": true
+        },
+        "interactive": true
+      },
+      "expected": {
+        "ok": false,
+        "error": "controller write failed"
+      },
+      "setCalls": [
+        {
+          "method": "setThreadModel",
+          "resourceId": "r1",
+          "threadId": "t1",
+          "modelId": "anthropic/claude-a"
+        }
+      ],
+      "messagingCalls": 1
     },
     {
       "name": "live model wins",

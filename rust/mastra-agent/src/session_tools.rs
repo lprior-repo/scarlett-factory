@@ -102,12 +102,13 @@ pub fn unrunnable_model_error(model_id: &str, catalog: &ModelCatalog) -> String 
 }
 
 /// Refusal for `factory_switch_session_model`, checked in the original's order:
-/// ownership of the row, the no-person gate, then messaging availability.
+/// ownership of the row, the no-person gate, then messaging availability. `messaging_available`
+/// is called only once both pass, as the original calls `deps.messaging()` only at that point.
 pub fn switch_preflight_error(
     scope: &ToolScope,
     session_id: &str,
     row: Option<&SessionRow>,
-    messaging_available: bool,
+    messaging_available: impl FnOnce() -> bool,
 ) -> Option<&'static str> {
     let owned = row.is_some_and(|row| {
         row.org_id == scope.org_id
@@ -124,7 +125,7 @@ pub fn switch_preflight_error(
             "Without a person in this turn, only this session and the side sessions it started can switch models.",
         );
     }
-    if !messaging_available {
+    if !messaging_available() {
         return Some("Session model switching is not available on this server.");
     }
     None

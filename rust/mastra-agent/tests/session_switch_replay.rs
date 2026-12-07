@@ -10,7 +10,7 @@
 //! world is the output of the real `buildModelCatalog` (server branch) for that world's
 //! credentials, recorded as input. Capture method: rust/MAP.md ("session switch").
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use mastra_agent::session_switch::{
@@ -29,6 +29,8 @@ struct World {
     threads: BTreeMap<String, ThreadRecord>,
     messaging: bool,
     set_live: bool,
+    set_error: Option<String>,
+    messaging_calls: Cell<usize>,
     usable: Vec<String>,
     known: BTreeSet<String>,
     set_calls: RefCell<Vec<Value>>,
@@ -80,6 +82,8 @@ fn world_of(value: &Value) -> World {
         threads,
         messaging: value["messaging"].as_bool().unwrap_or(false),
         set_live: value["setLive"].as_bool().unwrap_or(false),
+        set_error: text(value, "setError"),
+        messaging_calls: Cell::new(0),
         usable,
         known,
         set_calls: RefCell::new(Vec::new()),
@@ -100,6 +104,7 @@ impl SwitchPorts for World {
     }
 
     fn messaging_available(&self) -> bool {
+        self.messaging_calls.set(self.messaging_calls.get() + 1);
         self.messaging
     }
 
@@ -141,14 +146,22 @@ impl SwitchPorts for World {
         })
     }
 
-    fn set_thread_model(&self, resource_id: &str, thread_id: &str, model_id: &str) -> bool {
+    fn set_thread_model(
+        &self,
+        resource_id: &str,
+        thread_id: &str,
+        model_id: &str,
+    ) -> Result<bool, String> {
         self.set_calls.borrow_mut().push(json!({
             "method": "setThreadModel",
             "resourceId": resource_id,
             "threadId": thread_id,
             "modelId": model_id,
         }));
-        self.set_live
+        match &self.set_error {
+            Some(error) => Err(error.clone()),
+            None => Ok(self.set_live),
+        }
     }
 }
 
@@ -173,7 +186,7 @@ fn outcome(result: Result<Value, String>) -> Value {
 fn session_switch_fixtures_replay_against_original_js() {
     let fixtures: Value = serde_json::from_str(FIXTURES).unwrap();
     let cases = fixtures["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 28);
+    assert_eq!(cases.len(), 32);
 
     for case in cases {
         let name = case["name"].as_str().unwrap();
@@ -199,6 +212,14 @@ fn session_switch_fixtures_replay_against_original_js() {
                 world.set_calls.borrow().as_slice(),
                 expected_calls.as_slice(),
                 "setCalls: {name}"
+            );
+        }
+
+        if let Some(expected) = case["messagingCalls"].as_u64() {
+            assert_eq!(
+                world.messaging_calls.get(),
+                usize::try_from(expected).unwrap(),
+                "messagingCalls: {name}"
             );
         }
     }

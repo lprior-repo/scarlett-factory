@@ -48,8 +48,9 @@ pub trait SwitchPorts {
         thread_id: &str,
         resource_id: &str,
     ) -> Result<ModelCatalog, String>;
-    /// `controller.setThreadModel({ resourceId, threadId, modelId })`; returns `live`.
-    fn set_thread_model(&self, resource_id: &str, thread_id: &str, model_id: &str) -> bool;
+    /// `controller.setThreadModel({ resourceId, threadId, modelId })`; returns `live`. A failed
+    /// write is the controller's error, propagated unchanged.
+    fn set_thread_model(&self, resource_id: &str, thread_id: &str, model_id: &str) -> Result<bool, String>;
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -98,9 +99,9 @@ pub fn switch_session_model(
     model_id: Option<&str>,
 ) -> Result<Value, String> {
     let row = ports.session_row(session_id);
-    if let Some(refusal) =
-        switch_preflight_error(scope, session_id, row.as_ref(), ports.messaging_available())
-    {
+    if let Some(refusal) = switch_preflight_error(scope, session_id, row.as_ref(), || {
+        ports.messaging_available()
+    }) {
         return Err(refusal.to_owned());
     }
     let thread_id = resolve_session_thread(ports, session_id)
@@ -116,7 +117,7 @@ pub fn switch_session_model(
     if !catalog.usable.iter().any(|usable| usable == model_id) {
         return Err(unrunnable_model_error(model_id, &catalog));
     }
-    let live = ports.set_thread_model(&resource_id, &thread_id, model_id);
+    let live = ports.set_thread_model(&resource_id, &thread_id, model_id)?;
     Ok(json!({
         "sessionId": session_id,
         "threadId": thread_id,
