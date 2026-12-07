@@ -171,7 +171,7 @@ Not ported: the PostgreSQL reads and writes that surround these rules (session c
 
 **residual: `titleFrom` surrogate split.** When the 120-unit cut falls inside a surrogate pair, the original keeps the lone high surrogate. A Rust `String` cannot hold it, so the port returns the 119 characters before it. The fixture records the dropped unit in `loneHighSurrogateTail`.
 
-**residual: session-tool I/O not captured.** `sessionModelCatalog`/`buildModelCatalog` (credential and provider reads), `sessionModel` (session and work-item reads), the success paths of both tools (`setThreadModel`, `createSession`, kickoff), and the `switch` model-list output are not ported or replayed.
+**residual: session-tool I/O partly ported.** `session_switch.rs` ports the `factory_switch_session_model` decisions (`switch` model list and set, refusals) and `sessionModel` (`resolve_session_thread`, `session_model`) against `tests/fixtures/session_switch.json` (28 cases from the original JS, captured under Node 20 by a throwaway script in `/tmp`, not kept). Reads and writes sit behind the narrow `SwitchPorts` trait. Not ported: the provider side of `sessionModelCatalog`/`buildModelCatalog` (credential and provider reads; `withCodexFastModels` in `routes/config.js`), the thread listing behind `newest_factory_thread` (`listFactorySessionThreads`), and the success paths of `factory_start_session` (`createSession`, kickoff).
 
 **residual: tool registry is not ported.** Tool registration, zod input schemas, dispatch, and result/error serialization depend on Core's `createTool` and the Code SDK tool-call contract, which are not reimplemented here. No tool is invoked through a Rust registry yet.
 
@@ -626,7 +626,7 @@ Not ported (slice 4 remainder):
 - Message persistence. `turn_messages` shapes messages in memory; no storage trait is defined and no persistence behavior was captured.
 - Prompt assembly beyond instructions and the prompt string passed to the request.
 - Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
-- Streaming (slice 5) and memory-embedder (slice 6).
+- Streaming (slice 5). The memory embedder (slice 6) is ported in `mastra-memory`; see that section.
 
 ### issue reconciler (`issue-reconciler.js`)
 

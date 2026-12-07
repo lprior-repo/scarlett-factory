@@ -25,7 +25,7 @@ pub struct ToolScope {
 /// The Factory session row fields the preflight checks read.
 pub struct SessionRow {
     pub org_id: String,
-    pub factory_project_id: String,
+    pub factory_project_id: Option<String>,
     pub user_id: String,
     pub origin_session_id: Option<String>,
 }
@@ -111,7 +111,7 @@ pub fn switch_preflight_error(
 ) -> Option<&'static str> {
     let owned = row.is_some_and(|row| {
         row.org_id == scope.org_id
-            && row.factory_project_id == scope.factory_project_id
+            && row.factory_project_id.as_deref() == Some(scope.factory_project_id.as_str())
             && row.user_id == scope.user_id
     });
     if !owned {

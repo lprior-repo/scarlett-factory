@@ -37,7 +37,7 @@ fn row_of(value: &Value) -> Option<SessionRow> {
     value.as_object()?;
     Some(SessionRow {
         org_id: text(value, "orgId"),
-        factory_project_id: text(value, "factoryProjectId"),
+        factory_project_id: value["factoryProjectId"].as_str().map(str::to_owned),
         user_id: text(value, "userId"),
         origin_session_id: value["originSessionId"].as_str().map(str::to_owned),
     })
