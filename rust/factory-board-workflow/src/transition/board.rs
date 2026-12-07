@@ -23,6 +23,10 @@ pub struct Phase {
     pub tools: Vec<String>,
     /// The tool whose success ends a working phase (`exitTool.id`).
     pub exit_tool: Option<String>,
+    /// Whether the exit tool's success is approved automatically (`exitTool.autoApprove`).
+    pub exit_tool_auto_approve: bool,
+    /// The rule group that gates the exit tool's automatic approval (`exitTool.autoApproveWhen`).
+    pub exit_tool_auto_approve_when: Option<Value>,
     /// The skill a working phase's run invokes (`runner.skill`).
     pub skill: Option<String>,
     /// Instructions appended to the run's work-item reference (`runner.instructions`).
@@ -157,6 +161,11 @@ fn phase_from_json(phase: &Value) -> Result<Phase, String> {
             .pointer("/exitTool/id")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        exit_tool_auto_approve: phase
+            .pointer("/exitTool/autoApprove")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        exit_tool_auto_approve_when: phase.pointer("/exitTool/autoApproveWhen").cloned(),
         skill: phase
             .pointer("/runner/skill")
             .and_then(Value::as_str)

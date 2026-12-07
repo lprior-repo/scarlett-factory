@@ -18,6 +18,7 @@ pub struct PolicyContext<'a> {
     pub reenter: bool,
     pub is_human_transition: bool,
     pub plan_approved: bool,
+    pub plans_auto_approved: bool,
 }
 
 /// A policy's answer.

@@ -79,6 +79,10 @@ fn call_from_json(value: &Value) -> Result<TransitionCall, String> {
             .get("planApproved")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        plans_auto_approved: value
+            .get("plansAutoApproved")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         completed_tool: value
             .get("completedTool")
             .and_then(Value::as_str)

@@ -327,6 +327,7 @@ fn check_policy(call: &TransitionCall, route: &Route<'_>, item: &WorkItem) -> Re
         reenter: request.reenter,
         is_human_transition: request.is_human_transition(),
         plan_approved: call.plan_approved,
+        plans_auto_approved: call.plans_auto_approved,
     };
     match policy.evaluate(&context) {
         Ok(PolicyVerdict::Allow) => Ok(()),
