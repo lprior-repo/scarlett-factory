@@ -71,13 +71,19 @@ pub(in crate::units) async fn handle(
     };
     match routed(&storage.pool, &factory_project_id, &source_id).await {
         Ok(Some(true)) => {}
-        Ok(Some(false)) => {
+        Ok(Some(false)) | Ok(None) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "gitlab_issue_not_routed"),
                 request.headers(),
             );
         }
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Err(store_error) => {
+            eprintln!("GitLab issue route store lookup failed: {store_error}");
+            return respond(
+                error(StatusCode::BAD_GATEWAY, "gitlab_fetch_failed"),
+                request.headers(),
+            );
+        }
     }
     if let Err(message) = check_direct_reference(gitlab, &reference.source) {
         return respond(auth_failure(message), request.headers());

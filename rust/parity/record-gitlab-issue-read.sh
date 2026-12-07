@@ -112,10 +112,11 @@ SQL
 issue17=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":17,"custom":true}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 issue18=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":18}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 unselected=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"741","issueIid":17}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
+store_error_issue=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":17,"store_error":true}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 inputs=$proof/inputs.jsonl
 jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unbound_project" \
     --arg issue17 "gitlab-issue%3A$issue17" --arg issue18 "gitlab-issue%3A$issue18" \
-    --arg unselected "gitlab-issue%3A$unselected" '
+    --arg unselected "gitlab-issue%3A$unselected" --arg store_error "gitlab-issue%3A$store_error_issue" '
     [
       {name:"issue-owner-not-found-before-source-check",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$owner)},
       {name:"issue-source-selected-but-unbound",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$unbound)},
@@ -132,6 +133,35 @@ mkdir "$recording"
 cat "$proof/record.json"
 count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.cases == $count and (.recorded | length == $count)' "$proof/record.json" >/dev/null
+
+# Drive a store error by breaking the intake binding schema, then verify the original's
+# 502 gitlab_fetch_failed short-circuit is preserved.
+store_proof=$proof/store-error
+mkdir "$store_proof"
+sql -c "BEGIN;"
+sql -c "DROP TABLE IF EXISTS intake_source_subscriptions;"
+sql -c "CREATE TABLE intake_source_subscriptions (dummy TEXT);"
+sql -c "COMMIT;"
+store_inputs=$store_proof/inputs.jsonl
+jq -nc --arg store_error "gitlab-issue%3A$store_error_issue" --arg project "$project" \
+    '{name:"issue-store-error",method:"GET",path:("/web/gitlab/issues/"+$store_error+"?factoryProjectId="+$project)}' > "$store_inputs"
+: > "$wire_log"
+store_recording=$store_proof/recording
+mkdir "$store_recording"
+"${clean[@]}" "$recorder" app record "$store_recording" --name gitlab-issue-store-error --http --no-traps \
+    --port "$port" --inputs "$store_inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
+    npm --prefix "$lab" run dev >"$store_proof/record.json"
+jq -e '.cases == 1 and (.recorded | length == 1)' "$store_proof/record.json" >/dev/null
+store_case_dir=$(jq -er '.dir' "$store_proof/record.json")
+store_body="$store_case_dir/issue-store-error.body"
+jq -e '. == {error:"gitlab_fetch_failed"}' "$store_body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; }
+"$recorder" app replay "$store_recording"
+jq -e '. == {error:"gitlab_fetch_failed"}' "$store_body" >/dev/null || { echo 'Replayed store error response differed.' >&2; exit 1; }
+sql -c "BEGIN;"
+sql -c "DROP TABLE intake_source_subscriptions;"
+sql -c "CREATE TABLE intake_source_subscriptions (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, integration_id TEXT NOT NULL, source_id TEXT NOT NULL, factory_project_id TEXT NOT NULL, labels JSONB, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);"
+sql -c "INSERT INTO intake_source_subscriptions (id, org_id, integration_id, source_id, factory_project_id, labels, created_at, updated_at) VALUES ($binding_id, 'local', 'gitlab', $source_id, $project, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');" -v binding="$binding_id" -v source_id="$source_id" -v project="$project"
+sql -c "COMMIT;"
 
 cases=$recording/rust/app-cases/http
 jq -e '.error == "factory_project_not_found"' "$cases/issue-owner-not-found-before-source-check.body" >/dev/null

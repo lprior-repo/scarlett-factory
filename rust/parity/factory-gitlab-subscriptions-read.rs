@@ -76,7 +76,19 @@ pub(in crate::units) async fn handle(
     };
     let rows = match list_subscriptions(&storage.pool, &target, &thread_id).await {
         Ok(Some(rows)) => rows,
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Ok(None) => {
+            return respond(
+                error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+                request.headers(),
+            );
+        }
+        Err(store_error) => {
+            eprintln!("GitLab subscription list failed: {store_error}");
+            return respond(
+                error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+                request.headers(),
+            );
+        }
     };
     match project_subscriptions(&rows) {
         Ok(body) => respond(
@@ -86,7 +98,13 @@ pub(in crate::units) async fn handle(
             },
             request.headers(),
         ),
-        Err(_) => original::proxy(State(original), request).await,
+        Err(projection_error) => {
+            eprintln!("GitLab subscription projection failed: {projection_error}");
+            respond(
+                error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+                request.headers(),
+            )
+        }
     }
 }
 

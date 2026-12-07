@@ -95,7 +95,13 @@ pub(in crate::units) async fn handle(
                 request.headers(),
             );
         }
-        Err(_) => return original::proxy(State(original), request).await,
+        Err(store_error) => {
+            eprintln!("GitLab merge request route store lookup failed: {store_error}");
+            return respond(
+                error(StatusCode::BAD_GATEWAY, "gitlab_fetch_failed"),
+                request.headers(),
+            );
+        }
     };
     let Some(connection_host) = target.connection_host.as_deref() else {
         return respond(
