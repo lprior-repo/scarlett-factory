@@ -972,6 +972,23 @@ fn memory_config_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
     issues
 }
 
+/// `workspaceRefSchema`: `id` and `provider` are checked; the `inline` config (the full
+/// `snapshotConfigSchema$5`) is only checked to be an object.
+fn workspace_ref_valid(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    match map.get("type").and_then(Value::as_str) {
+        Some("id") => map.get("workspaceId").is_some_and(Value::is_string),
+        Some("provider") => {
+            map.get("provider").is_some_and(Value::is_string)
+                && map.get("config").is_some_and(Value::is_object)
+        }
+        Some("inline") => map.get("config").is_some_and(Value::is_object),
+        _ => false,
+    }
+}
+
 /// `memory` as a conditional field: absent or `null` is valid, a single ref or a variant array.
 fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
     body.get("memory").map_or_else(Vec::new, |value| {
@@ -981,7 +998,7 @@ fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
 
 /// zod issues for the snapshot config fields of an export or change-request body, in
 /// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
-/// `inputProcessors`, `outputProcessors`, `workspace`, and the `toolChoice` /
+/// `inputProcessors`, `outputProcessors`, and the `toolChoice` /
 /// `modelSettings` members of `defaultOptions`.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
@@ -1013,6 +1030,9 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     push_issues(&mut issues, scorers_issues(body));
     union_issue(&mut issues, body, "skills", |value| {
         conditional_valid(value, skill_record_valid)
+    });
+    union_issue(&mut issues, body, "workspace", |value| {
+        conditional_valid(value, workspace_ref_valid)
     });
     union_issue(&mut issues, body, "browser", |value| {
         value.is_boolean() || value.is_null() || conditional_valid(value, browser_ref_valid)

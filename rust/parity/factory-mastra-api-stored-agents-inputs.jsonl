@@ -132,3 +132,10 @@
 {"name":"mem-legacy-semantic-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"vector\":\"v\",\"embedder\":\"e\",\"options\":{\"semanticRecall\":{\"topK\":3,\"messageRange\":2}}}}"}
 {"name":"mem-history-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"options\":{\"messageHistory\":{\"maxTokens\":5,\"atMaxRemoveTokens\":9}}}}"}
 {"name":"mem-variant-array","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":[{\"value\":{\"type\":\"id\",\"memoryId\":\"m\"}}]}"}
+{"name":"ws-not-ref","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":5}"}
+{"name":"ws-null","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":null}"}
+{"name":"ws-id-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"id\",\"workspaceId\":\"w\"}}"}
+{"name":"ws-id-missing","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"id\"}}"}
+{"name":"ws-type-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"other\"}}"}
+{"name":"ws-provider-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"provider\",\"provider\":\"p\",\"config\":{}}}"}
+{"name":"ws-provider-noconfig","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"workspace\":{\"type\":\"provider\",\"provider\":\"p\"}}"}
