@@ -594,16 +594,7 @@ async fn versions(
     let Some(raw_selector) = tail.get(1).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", headers);
     };
-    let version_id = if raw_selector == "@latest" {
-        match sqlx::query_scalar::<_, String>("SELECT id FROM mastra_agent_versions WHERE \"agentId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1")
-            .bind(id).fetch_optional(pool).await {
-            Ok(Some(version_id)) => version_id,
-            Ok(None) => return response(StatusCode::NOT_FOUND, "Version not found", headers),
-            Err(_) => return response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
-        }
-    } else {
-        hono_param(raw_selector)
-    };
+    let version_id = hono_param(raw_selector);
     let version = match sqlx::query(
         "SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.id=$1",
     )
@@ -1057,7 +1048,7 @@ fn has_own(value: &Value, key: &str) -> bool {
 }
 
 /// Hono's routed path: `decodeURI` with `%25` protected, so reserved escapes such as `%2F` keep their segment.
-fn hono_routed_path(raw: &str) -> String {
+pub(super) fn hono_routed_path(raw: &str) -> String {
     decode_percent(&raw.replace("%25", "%2525"), is_uri_reserved)
 }
 
@@ -1258,9 +1249,9 @@ pub(super) async fn handle(
             .await;
         match exists {
             Ok(row) if !row.get::<bool, _>(0) => {
-                return response(
+                return native_json(
                     StatusCode::NOT_FOUND,
-                    format!("Agent with id {id} not found"),
+                    json!({"error":format!("Agent with id {id} not found")}),
                     &headers,
                 );
             }

@@ -26,8 +26,9 @@ async fn native_route_registry_guard(
     request: Request,
     next: Next,
 ) -> Response {
+    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
-        && !factory_route_registry::is_registered(request.method(), request.uri().path())
+        && !factory_route_registry::is_registered(request.method(), &routed)
     {
         return factory_route_registry::fallback(State(original), request).await;
     }

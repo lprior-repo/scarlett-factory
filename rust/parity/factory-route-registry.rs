@@ -38,9 +38,8 @@ fn registered_in(
         })
 }
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
-    if matches!(&original, Original::Disabled)
-        && !is_registered(request.method(), request.uri().path())
-    {
+    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
         return if request.method() == Method::OPTIONS {
             preflight(request.headers())
         } else if should_serve_spa_fallback(
