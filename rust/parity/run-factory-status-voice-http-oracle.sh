@@ -38,6 +38,9 @@ run_inner() {
     cat "$log" >&2
     return 1
   }
+  seed_fixtures() {
+    psql -X -q -v ON_ERROR_STOP=1 "$database_url" -f "$ROOT/factory-status-voice-fixtures.sql" >/dev/null
+  }
   stop_app() {
     kill -TERM -- -"$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
@@ -76,12 +79,14 @@ run_inner() {
   }
 
   start_app original
+  seed_fixtures
   capture original
   stop_app
   "$ROOT/regen-factory-status-voice-versions.sh" "$LAB/mastra/mastra-packages.json" --check
   dropdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   start_app native
+  seed_fixtures
   capture native
   stop_app
   if ! diff -u <(jq -S -c . "$LAB/original.jsonl" | sort) <(jq -S -c . "$LAB/native.jsonl" | sort); then
@@ -101,7 +106,7 @@ else
   APP=$(realpath -e -- "$app")
   CANDIDATE=$(realpath -e -- "$candidate")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
+  for tool in bwrap initdb pg_ctl createdb dropdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
   done
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-status-voice-oracle.XXXXXX")

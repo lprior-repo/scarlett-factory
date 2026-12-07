@@ -2,15 +2,16 @@
 
 #![forbid(unsafe_code)]
 
-use axum::extract::{Extension, State};
+use axum::extract::Extension;
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::factory_sandbox_env_input::{SecretKey, factory_secret_read::read_secret};
 use super::{
-    Original, ProjectReads, factory_request_gate::local_request, local_mutation_request,
-    native_json, native_raw_json, original, plain_loopback_request,
+    ProjectReads, factory_projects, factory_request_gate::local_request, native_json,
+    native_raw_json,
 };
 
 const VERSIONS: &str = include_str!("factory-status-voice-versions.json");
@@ -127,85 +128,44 @@ struct GithubInstallation {
 }
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: axum::extract::Request,
 ) -> Response {
     let path = request.uri().path();
     let method = request.method().clone();
+    // The gate answers non-local requests to Standard-auth routes with 401 before this handler
+    // runs (factory-request-gate.rs `auth_mode`); github/status and config/versions pass through
+    // to answer their own auth, so this handler checks locality itself where it matters.
     if method == Method::GET && path == "/web/config/versions" {
-        if local_mutation_request(&request) {
-            return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
-        }
-        if !request
-            .headers()
-            .contains_key(axum::http::header::AUTHORIZATION)
-        {
-            return unauthorized(request.headers());
-        }
-        if matches!(&original_state, Original::Disabled) {
-            if local_request(&request) {
-                return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
-            }
-            return unauthorized(request.headers());
-        }
-        return original::proxy(State(original_state), request).await;
+        return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
     }
     if method == Method::GET && path == "/web/github/status" {
-        if storage.integrations.contains(&"github") {
-            if local_mutation_request(&request) {
-                return github_configured_status(&storage.pool, request.headers()).await;
-            }
-            if request
-                .headers()
-                .contains_key(axum::http::header::AUTHORIZATION)
-            {
-                if matches!(&original_state, Original::Disabled) {
-                    if local_request(&request) {
-                        return github_configured_status(&storage.pool, request.headers()).await;
-                    }
-                    return native_json(
-                        StatusCode::UNAUTHORIZED,
-                        json!({"error":"unauthorized","reason":"auth_required"}),
-                        request.headers(),
-                    );
-                }
-                return original::proxy(State(original_state), request).await;
-            }
-
+        // Missing config answers before any auth (`integrations/github/routes.js:224-233`); a configured
+        // integration needs a tenant, which only a local request resolves (`local-auth.js:39-46`).
+        if !storage.integrations.contains(&"github") {
+            return native_json(StatusCode::OK, github_missing_config(), request.headers());
+        }
+        if !local_request(&request) {
             return native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized","reason":"auth_required"}),
                 request.headers(),
             );
         }
-        if storage.absent_integration_status && plain_loopback_request(&request) {
-            return native_json(StatusCode::OK, github_missing_config(), request.headers());
-        }
-        return original::proxy(State(original_state), request).await;
+        return github_configured_status(&storage.pool, request.headers()).await;
     }
     if method == Method::GET && path == "/web/status" {
         return native_json(StatusCode::OK, json!({"problems": []}), request.headers());
     }
     if path == "/web/voice/settings" && (method == Method::GET || method == Method::PUT) {
-        if local_mutation_request(&request) {
-            return voice_settings(&storage.pool, method, original_state, request).await;
-        }
-        if !request
-            .headers()
-            .contains_key(axum::http::header::AUTHORIZATION)
-        {
-            return unauthorized(request.headers());
-        }
-        if matches!(&original_state, Original::Disabled) {
-            if local_request(&request) {
-                return voice_settings(&storage.pool, method, original_state, request).await;
-            }
-            return unauthorized(request.headers());
-        }
+        return voice_settings(&storage, method, request).await;
     }
-
-    original::proxy(State(original_state), request).await
+    // Only the registered method/path pairs above reach this handler (the gate rejects the rest).
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Not Found"}),
+        request.headers(),
+    )
 }
 
 fn github_missing_config() -> Value {
@@ -313,128 +273,252 @@ fn internal_error(headers: &axum::http::HeaderMap) -> Response {
         headers,
     )
 }
-fn unauthorized(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::UNAUTHORIZED,
-        json!({"error":"unauthorized"}),
-        headers,
-    )
+
+const LOCAL: &str = "local";
+
+/// The credential rows and settings row a voice request uses. Without `factoryId`, or for a Factory
+/// project whose `modelScope` is not `factory`, these are the local user's. A `factory` project uses
+/// its organization's shared credentials and its own settings row (`voicePolicy`).
+struct Scope {
+    name: &'static str,
+    user_keys: bool,
+    org_id: String,
+    user_id: String,
 }
 
-async fn voice_settings(
+impl Scope {
+    fn user() -> Self {
+        Self {
+            name: "user",
+            user_keys: true,
+            org_id: LOCAL.to_owned(),
+            user_id: LOCAL.to_owned(),
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct CredentialRow {
+    provider: String,
+    user_id: Option<String>,
+    data: sqlx::types::Json<Value>,
+}
+
+/// A stored `api_key` credential: its provider and its key when the stored key is a string.
+struct ApiKey {
+    provider: String,
+    key: Option<String>,
+}
+
+/// The credential rows the scope may use: the user's rows, or the shared rows of a Factory project.
+/// A stored secret that cannot be decrypted fails the request.
+async fn api_keys(
     pool: &PgPool,
-    method: Method,
-    original_state: Original,
-    request: axum::extract::Request,
-) -> Response {
-    let headers = request.headers().clone();
-    let factory_id = if method == Method::GET {
-        request.uri().query().and_then(|query| {
+    key: Option<&SecretKey>,
+    scope: &Scope,
+    headers: &axum::http::HeaderMap,
+) -> Result<Vec<ApiKey>, Response> {
+    let rows = sqlx::query_as::<_, CredentialRow>(
+        "SELECT provider, user_id, data FROM model_provider_credentials WHERE org_id = $1 AND (user_id IS NULL OR user_id = $2)",
+    )
+    .bind(scope.org_id.as_str())
+    .bind(scope.user_id.as_str())
+    .fetch_all(pool)
+    .await
+    .map_err(|_| unavailable(headers))?;
+    rows.into_iter()
+        .filter(|row| row.user_id.is_some() == scope.user_keys)
+        .map(|row| -> Result<Option<ApiKey>, Response> {
+            let secret = read_secret(key, row.data.0)
+                .map_err(|_| internal_error(headers))?
+                .value;
+            Ok(
+                (secret.get("type").and_then(Value::as_str) == Some("api_key")).then(|| ApiKey {
+                    provider: row.provider,
+                    key: secret.get("key").and_then(Value::as_str).map(str::to_owned),
+                }),
+            )
+        })
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+/// `saved` for a provider: its voice key is stored under `openai-codex` for `openai`, and a key only
+/// counts when it is a non-empty string.
+fn has_key(keys: &[ApiKey], provider: &str) -> bool {
+    let id = if provider == "openai" {
+        "openai-codex"
+    } else {
+        provider
+    };
+    keys.iter()
+        .any(|key| key.provider == id && key.key.as_deref().is_some_and(|value| !value.is_empty()))
+}
+
+fn query_factory_id(request: &axum::extract::Request) -> Option<String> {
+    request
+        .uri()
+        .query()
+        .and_then(|query| {
             form_urlencoded::parse(query.as_bytes())
                 .find_map(|(key, value)| (key == "factoryId").then(|| value.into_owned()))
         })
-    } else {
-        None
-    };
-    if factory_id.as_deref().is_some_and(|id| !id.is_empty()) {
-        return original::proxy(State(original_state), request).await;
-    }
-    let saved_body = if method == Method::PUT {
-        let (parts, body) = request.into_parts();
-        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
-            Ok(body) => body,
-            Err(_) => return bad_voice_body(&headers),
-        };
-        match serde_json::from_slice::<Value>(&bytes) {
-            Ok(value) => {
-                if value
-                    .get("factoryId")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| !id.is_empty())
-                {
-                    let request =
-                        axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
-                    return original::proxy(State(original_state), request).await;
-                }
-                match validate_body(value) {
-                    Ok(body) => Some(body),
-                    Err(message) => {
-                        return native_json(
-                            StatusCode::BAD_REQUEST,
-                            json!({"error":message}),
-                            &headers,
-                        );
-                    }
-                }
-            }
-            Err(_) => return bad_voice_body(&headers),
-        }
-    } else {
-        None
-    };
-    if ensure_schema(pool).await.is_err() {
-        return unavailable(&headers);
-    }
-    if let Some(body) = saved_body {
-        if let Some((provider, model)) = body {
-            let result = sqlx::query("INSERT INTO voice_settings (id, org_id, user_id, provider, model, updated_at) VALUES (gen_random_uuid(), 'local', 'local', $1, $2, NOW()) ON CONFLICT (org_id, user_id) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, updated_at = NOW()")
-                .bind(provider)
-                .bind(model)
-                .execute(pool)
-                .await;
-            if result.is_err() {
-                return unavailable(&headers);
-            }
-        } else if sqlx::query(
-            "DELETE FROM voice_settings WHERE org_id = 'local' AND user_id = 'local'",
-        )
-        .execute(pool)
+        .filter(|id| !id.is_empty())
+}
+
+/// A non-empty `factoryId` resolves the Factory project for the local tenant; a missing project,
+/// including another organization's, is a 404 before any voice storage is touched.
+async fn factory_scope(
+    storage: &ProjectReads,
+    headers: &axum::http::HeaderMap,
+    id: &str,
+) -> Result<Scope, Response> {
+    let project = factory_projects::get(&storage.pool, LOCAL, id)
         .await
-        .is_err()
-        {
-            return unavailable(&headers);
-        }
-    }
-    let saved = sqlx::query_as::<_, SavedVoice>(
-        "SELECT provider, model FROM voice_settings WHERE org_id = 'local' AND user_id = 'local'",
-    )
-    .fetch_optional(pool)
-    .await;
-    let saved = match saved {
-        Ok(record) => record,
-        Err(_) => return unavailable(&headers),
+        .map_err(|_| internal_error(headers))?;
+    let Some(project) = project else {
+        return Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"factory_project_not_found"}),
+            headers,
+        ));
     };
-    let model_choice = saved
+    let record = &project["project"];
+    if record["modelScope"].as_str() != Some("factory") {
+        return Ok(Scope::user());
+    }
+    match (record["orgId"].as_str(), record["id"].as_str()) {
+        (Some(org_id), Some(project_id)) => Ok(Scope {
+            name: "factory",
+            user_keys: false,
+            org_id: org_id.to_owned(),
+            user_id: format!("factory-project:{project_id}"),
+        }),
+        _ => Err(internal_error(headers)),
+    }
+}
+
+fn settings_response(
+    headers: &axum::http::HeaderMap,
+    scope: &Scope,
+    keys: &[ApiKey],
+    saved: Option<SavedVoice>,
+) -> Response {
+    let choice = saved.filter(|entry| valid_model(&entry.provider, &entry.model));
+    let selected = choice
         .as_ref()
-        .filter(|entry| valid_model(&entry.provider, &entry.model));
-    let selected = model_choice.map(|entry| json!({"provider":entry.provider,"model":entry.model}));
-    let effective = match model_choice {
-        Some(entry) if provider_key(&entry.provider).is_some() => {
+        .map(|entry| json!({"provider":entry.provider,"model":entry.model}));
+    let effective = match &choice {
+        Some(entry) if has_key(keys, &entry.provider) => {
             Some(json!({"provider":entry.provider,"model":entry.model}))
         }
         Some(_) => None,
-        None => {
-            first_env_model().map(|entry| json!({"provider":entry.provider,"model":entry.model}))
-        }
+        None => MODELS
+            .iter()
+            .find(|entry| has_key(keys, entry.provider))
+            .map(|entry| json!({"provider":entry.provider,"model":entry.model})),
     };
-    let keys = PROVIDERS
+    let key_rows = PROVIDERS
         .iter()
         .map(|(provider, env_var)| {
-            json!({"provider":provider,"envVar":env_var,"saved":provider_key(provider).is_some(),"fromEnv":provider_env_key(env_var).is_some()})
+            json!({"provider":provider,"envVar":env_var,"saved":has_key(keys, provider),"fromEnv":false})
         })
         .collect::<Vec<_>>();
     native_json(
         StatusCode::OK,
         json!({
-            "scope":"user",
+            "scope":scope.name,
             "selected":selected,
             "canEdit":true,
             "effective":effective,
             "models":MODELS.iter().map(|entry| json!({"provider":entry.provider,"model":entry.model,"label":entry.label})).collect::<Vec<_>>(),
-            "keys":keys
+            "keys":key_rows
         }),
-        &headers,
+        headers,
     )
+}
+
+async fn voice_settings(
+    storage: &ProjectReads,
+    method: Method,
+    request: axum::extract::Request,
+) -> Response {
+    let headers = request.headers().clone();
+    let (factory_id, body) = if method == Method::GET {
+        (query_factory_id(&request), None)
+    } else {
+        let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => return bad_voice_body(&headers),
+        };
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) => {
+                let factory_id = value
+                    .get("factoryId")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                (factory_id, Some(value))
+            }
+            Err(_) => return bad_voice_body(&headers),
+        }
+    };
+    let scope = match factory_id {
+        None => Scope::user(),
+        Some(id) => match factory_scope(storage, &headers, &id).await {
+            Ok(scope) => scope,
+            Err(response) => return response,
+        },
+    };
+    let update = match body.map(validate_body).transpose() {
+        Ok(update) => update,
+        Err(message) => {
+            return native_json(StatusCode::BAD_REQUEST, json!({"error":message}), &headers);
+        }
+    };
+    let pool = &storage.pool;
+    if ensure_schema(pool).await.is_err() {
+        return unavailable(&headers);
+    }
+    if let Some(change) = update {
+        let written = match change {
+            Some((provider, model)) => {
+                sqlx::query("INSERT INTO voice_settings (id, org_id, user_id, provider, model, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, NOW()) ON CONFLICT (org_id, user_id) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, updated_at = NOW()")
+                    .bind(scope.org_id.as_str())
+                    .bind(scope.user_id.as_str())
+                    .bind(provider)
+                    .bind(model)
+                    .execute(pool)
+                    .await
+            }
+            None => {
+                sqlx::query("DELETE FROM voice_settings WHERE org_id = $1 AND user_id = $2")
+                    .bind(scope.org_id.as_str())
+                    .bind(scope.user_id.as_str())
+                    .execute(pool)
+                    .await
+            }
+        };
+        if written.is_err() {
+            return unavailable(&headers);
+        }
+    }
+    let saved = match sqlx::query_as::<_, SavedVoice>(
+        "SELECT provider, model FROM voice_settings WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(scope.org_id.as_str())
+    .bind(scope.user_id.as_str())
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(saved) => saved,
+        Err(_) => return unavailable(&headers),
+    };
+    let keys = match api_keys(pool, storage.sandbox_env_key.as_ref(), &scope, &headers).await {
+        Ok(keys) => keys,
+        Err(response) => return response,
+    };
+    settings_response(&headers, &scope, &keys, saved)
 }
 
 fn bad_voice_body(headers: &axum::http::HeaderMap) -> Response {
@@ -498,24 +582,4 @@ fn valid_model(provider: &str, model: &str) -> bool {
     MODELS
         .iter()
         .any(|entry| entry.provider == provider && entry.model == model)
-}
-
-fn provider_env_key(env_var: &str) -> Option<String> {
-    std::env::var(env_var)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn provider_key(provider: &str) -> Option<String> {
-    PROVIDERS
-        .iter()
-        .find(|(candidate, _)| *candidate == provider)
-        .and_then(|(_, env_var)| provider_env_key(env_var))
-}
-
-fn first_env_model() -> Option<&'static SttModel> {
-    MODELS
-        .iter()
-        .find(|entry| provider_key(entry.provider).is_some())
 }
