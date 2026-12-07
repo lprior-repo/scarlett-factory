@@ -12,6 +12,7 @@ pub mod planner_help;
 pub mod planner_quality;
 pub mod planner_review;
 pub mod planner_schema;
+pub mod planner_task_schema;
 pub mod pyval;
 pub mod redqueen;
 pub mod redqueen_board;

@@ -31,22 +31,12 @@ struct Lab {
 }
 
 impl Lab {
-    /// A sandboxed HOME with the task schemas, a `cue` stub (fails when CUE_FAIL is set) and a recording `bd` stub.
+    /// A sandboxed HOME with a recording `bd` stub.
     fn new() -> Self {
         let lab = Self {
             home: TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}")),
             work: TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}")),
         };
-        let schemas = lab.home.path().join(".agents/skills/planner/schemas");
-        fs::create_dir_all(&schemas).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        for name in ["task-schema.cue", "bead-template.cue"] {
-            fs::write(schemas.join(name), "package planner\n")
-                .unwrap_or_else(|e| panic!("write: {e}"));
-        }
-        lab.stub(
-            "cue",
-            "if [ -n \"$CUE_FAIL\" ]; then echo 'description: incomplete value' >&2; exit 1; fi\n",
-        );
         lab.stub(
             "bd",
             "printf '%s\\n' \"$*\" >> \"$HOME/bd.log\"\nif [ \"$1\" = create ]; then echo 'Created vb-abc123'; fi\n",
@@ -75,8 +65,7 @@ impl Lab {
                 "PATH",
                 format!("{}:/usr/bin:/bin", self.home.path().join("bin").display()),
             )
-            .env("BEADS_SCHEMA_DIR", self.home.path().join("schemas"))
-            .env_remove("CUE_FAIL");
+            .env("BEADS_SCHEMA_DIR", self.home.path().join("schemas"));
         command
     }
 
@@ -200,22 +189,50 @@ fn add_task_rejects_bad_input_without_touching_the_session() {
 }
 
 #[test]
-fn cue_rejection_is_reported_and_the_task_is_not_stored() {
+fn schema_violations_are_listed_and_the_task_is_not_stored() {
     let lab = Lab::new();
     lab.init();
-    let out = lab
-        .command(&["add-task", "s1", "--task-json", STRONG_TASK])
-        .env("CUE_FAIL", "1")
-        .output()
-        .unwrap_or_else(|e| panic!("spawn: {e}"));
+    let broken = STRONG_TASK
+        .replace(
+            r#""trigger":"WHEN user submits""#,
+            r#""trigger":"user submits""#,
+        )
+        .replace(
+            r#""happy":["login with creds returns 200","login refresh returns token"]"#,
+            r#""happy":["only one"]"#,
+        );
+    let out = lab.add(&broken);
+    assert_eq!(out.status.code(), Some(1));
+    let printed = stdout(&out);
+    assert!(
+        printed.contains("❌ Task validation failed:\n"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(
+            "   ears.event_driven.0.trigger: invalid value \"user submits\" (out of bound =~\"^WHEN .+\")"
+        ),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("   tests.happy: invalid value [\"only one\"]"),
+        "{printed}"
+    );
+    assert!(stderr(&out).contains("Task does not conform to the task schema"));
+    assert!(!lab.session().contains("t1"));
+}
+
+#[test]
+fn unknown_top_level_fields_are_refused() {
+    let lab = Lab::new();
+    lab.init();
+    let out = lab.add(&STRONG_TASK.replace(r#""title":"#, r#""surprise":1,"title":"#));
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stdout(&out).contains("❌ Task validation failed:\n   description: incomplete value"),
+        stdout(&out).contains("   surprise: field not allowed"),
         "{}",
         stdout(&out)
     );
-    assert!(stderr(&out).contains("Task does not conform to CUE schema"));
-    assert!(!lab.session().contains("t1"));
 }
 
 #[test]
@@ -407,7 +424,7 @@ fn process_runs_every_phase_and_reports() {
 }
 
 #[test]
-fn validate_requires_cue_and_bd_on_path() {
+fn validate_requires_bd_on_path() {
     let lab = Lab::new();
     lab.init();
     let out = lab
@@ -416,9 +433,5 @@ fn validate_requires_cue_and_bd_on_path() {
         .output()
         .unwrap_or_else(|e| panic!("spawn: {e}"));
     assert_eq!(out.status.code(), Some(1));
-    assert!(
-        stderr(&out).contains(
-            "Required command 'cue' not found. Install with: brew install cue-lang/tap/cue"
-        )
-    );
+    assert!(stderr(&out).contains("Required command 'bd' not found. Ensure beads is installed."));
 }

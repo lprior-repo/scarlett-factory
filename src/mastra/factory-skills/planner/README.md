@@ -8,7 +8,6 @@ Deterministic planning agent that decomposes complex work into atomic beads usin
 - `PROMPT.md` - AI usage guide with examples
 - `skill-tools planner` - native Rust implementation of the state machine (replaces the retired Nushell `planner.nu`)
 - `BEAD_TEMPLATE.md` - Template reference (symlinked from Intent CLI)
-- `enhanced-bead.cue` - CUE schema for validation (symlinked from Intent CLI)
 
 ## Quick Start
 
@@ -40,7 +39,7 @@ Each phase is deterministic and produces auditable state in `~/.local/share/plan
 ## Integration
 
 - **Templates**: Uses `.beads/BEAD_TEMPLATE.md` from Intent CLI
-- **Validation**: Uses `schema/enhanced-bead.cue` for CUE validation
+- **Validation**: Tasks are checked against the `#Task` contract compiled into `skill-tools planner add-task`; beads are checked for non-empty content in `validate`
 - **Persistence**: Creates beads via `bd create` command
 - **State**: YAML session files for idempotency
 

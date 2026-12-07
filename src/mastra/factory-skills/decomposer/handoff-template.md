@@ -1,6 +1,6 @@
 # Planner Handoff Template
 
-The Decomposer Drafter must output tasks matching this EXACT JSON schema. The `planner` skill uses CUE validation (`schema/enhanced-bead.cue`) which strictly requires ALL of these fields to be present. Do not skip any arrays or objects.
+The Decomposer Drafter must output tasks matching this EXACT JSON schema. The `planner` skill validates every task with `skill-tools planner add-task` (the `#Task` contract), which strictly requires ALL of these fields to be present. Do not skip any arrays or objects.
 
 **CRITICAL RULE:** The `effort` field MUST be `"15min"`, `"30min"`, `"1hr"`, or `"2hr"`. 
 **DO NOT USE `"4hr"`**. If a task feels like it needs 4 hours, your slicing failed. Slice it smaller.

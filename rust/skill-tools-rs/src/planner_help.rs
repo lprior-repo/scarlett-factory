@@ -21,7 +21,7 @@ pub fn print_usage() {
         "",
         "Bead Generation:",
         "  generate-bead - Generate bead YAML from task",
-        "  validate      - Validate bead against CUE schema",
+        "  validate      - Validate bead against the bead schema",
         "  create        - Create bead in bd database",
         "  process       - Generate, validate, and create all beads",
         "",

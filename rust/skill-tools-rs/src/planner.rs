@@ -1,7 +1,8 @@
 //! Native replacement for the retired `planner.nu`: deterministic bead decomposition sessions.
 //!
-//! State lives in YAML session files under `~/.local/share/planner/sessions`; task schemas are
-//! checked with `cue vet`; beads are written to the tracker with `bd`.
+//! State lives in YAML session files under `~/.local/share/planner/sessions`; tasks are checked
+//! against the compiled `#Task` contract ([`crate::planner_task_schema`]); beads are written to the
+//! tracker with `bd`.
 
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
@@ -16,10 +17,9 @@ use serde_json::{Map, Value, json};
 use crate::planner_bead::expand_template;
 use crate::planner_quality::{quality_gate, review_task};
 use crate::planner_schema::generate_bead_schema_file;
+use crate::planner_task_schema::validate_task;
 
 const SESSION_DIR: &str = "~/.local/share/planner/sessions";
-const TASK_SCHEMA_PATH: &str = "~/.agents/skills/planner/schemas/task-schema.cue";
-const BEAD_SCHEMA_PATH: &str = "~/.agents/skills/planner/schemas/bead-template.cue";
 const VALID_TYPES: [&str; 5] = ["feature", "bug", "task", "epic", "chore"];
 const VALID_EFFORTS: [&str; 5] = ["15min", "30min", "1hr", "2hr", "4hr"];
 const MAX_DESCRIPTION_BYTES: usize = 1_000_000;
@@ -278,9 +278,6 @@ pub fn validate_session_id(session_id: &str) -> Result<()> {
 }
 
 fn check_required_commands() -> Result<()> {
-    if !on_path("cue") {
-        bail!("Required command 'cue' not found. Install with: brew install cue-lang/tap/cue");
-    }
     if !on_path("bd") {
         bail!("Required command 'bd' not found. Ensure beads is installed.");
     }
@@ -297,37 +294,7 @@ fn check_required_files() -> Result<()> {
         );
         println!("   Create a BEAD_TEMPLATE.md or the script will use fallback");
     }
-    let task_schema = expand(TASK_SCHEMA_PATH);
-    if !task_schema.exists() {
-        bail!("Task schema not found: {}", task_schema.display());
-    }
-    let bead_schema = expand(BEAD_SCHEMA_PATH);
-    if !bead_schema.exists() {
-        bail!("Bead schema not found: {}", bead_schema.display());
-    }
     Ok(())
-}
-
-/// `cue vet` the task against `#Task`; returns the failure text when it does not conform.
-fn validate_task_with_cue(task: &Value) -> Option<String> {
-    let schema = expand(TASK_SCHEMA_PATH);
-    let dir = temp_base().join(format!("planner-validate-{}", random_chars(8)));
-    let outcome =
-        (|| -> Result<Option<String>> {
-            fs::create_dir_all(&dir)?;
-            let file = dir.join("task.json");
-            fs::write(&file, serde_json::to_string_pretty(task)?)?;
-            let result = Process::new("cue")
-                .arg("vet")
-                .arg(&schema)
-                .arg(&file)
-                .args(["-d", "#Task"])
-                .output()?;
-            Ok((!result.status.success())
-                .then(|| String::from_utf8_lossy(&result.stderr).into_owned()))
-        })();
-    let _ = fs::remove_dir_all(&dir);
-    outcome.unwrap_or_else(|error| Some(error.to_string()))
 }
 
 // ── session persistence ───────────────────────────────────────────────────────
@@ -454,11 +421,14 @@ fn add_task(session_id: &str, task_json: &str) -> Result<()> {
         bail!("Task ID '{id_text}' already exists in session");
     }
 
-    println!("📋 Validating task against CUE schema...");
-    if let Some(failure) = validate_task_with_cue(&task) {
+    println!("📋 Validating task against the task schema...");
+    let failures = validate_task(&task);
+    if !failures.is_empty() {
         println!("❌ Task validation failed:");
-        println!("   {failure}");
-        bail!("Task does not conform to CUE schema");
+        for failure in &failures {
+            println!("   {failure}");
+        }
+        bail!("Task does not conform to the task schema");
     }
     println!("✅ Task validation passed");
 

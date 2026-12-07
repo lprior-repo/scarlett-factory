@@ -33,7 +33,7 @@ The planner has a clear separation of concerns:
 | **Parse requirements** | Script (deterministic) | Extract sections from user input |
 | **Break down into tasks** | AI (creative) | Requires understanding of architecture and dependencies |
 | **Generate bead YAML** | Script (deterministic) | Template filling from structured input |
-| **Validate against schema** | CUE (deterministic) | `cue vet` ensures completeness |
+| **Validate against schema** | Script (deterministic) | `add-task` rejects tasks that miss any required field |
 | **Create beads** | `bd create` (deterministic) | Persists to bead database |
 | **Track state** | Script (deterministic) | YAML state file for idempotency |
 
@@ -70,9 +70,9 @@ PLANNER_DETERMINISTIC(user_input, planner_script):
 
   # PHASE 4: Validate beads (deterministic)
   for bead in session.beads:
-    # Validate against CUE schema
-    cue_result = cue vet schema/enhanced-bead.cue <bead.cue>
-    if cue_result.exit_code != 0:
+    # Validate the bead
+    result = $P validate <session-id> <bead-id>
+    if result.exit_code != 0:
       # Validation failed - report errors
       $P mark-invalid <session-id> <bead-id> <error>
     else:
@@ -145,7 +145,7 @@ Every bead generated must have all 16 sections from `BEAD_TEMPLATE.md`:
 
 ## Validation Rules
 
-All beads must pass CUE validation from `schema/enhanced-bead.cue`:
+Every bead is expected to satisfy these rules:
 
 - ID matches pattern: `^intent-cli-[a-z0-9]+$`
 - Title format: `"Component: Description"`
@@ -175,7 +175,7 @@ $P add-task my-feature task.json
 # Generate bead YAML from task
 $P generate-bead my-feature task-001
 
-# Validate bead against CUE schema
+# Validate bead
 $P validate my-feature task-001
 
 # Create bead in bd database
@@ -296,7 +296,7 @@ bd list --filter "auth:"
 
 Every bead must pass:
 
-- [ ] CUE schema validation (`cue vet`)
+- [ ] Task schema validation (`add-task`)
 - [ ] Template completeness (all 16 sections present)
 - [ ] EARS coverage (ubiquitous + event-driven + unwanted requirements)
 - [ ] Test coverage (happy path + error path)
@@ -401,7 +401,7 @@ summary:
 
 1. **Atomic Tasks** - Each bead is a single, implementable unit (max 4hr)
 2. **Complete Specifications** - All 16 sections filled with real content
-3. **Deterministic Validation** - CUE schema must pass, no exceptions
+3. **Deterministic Validation** - the task schema must pass, no exceptions
 4. **Idempotency** - Re-running with same input creates same beads
 5. **Audit Trail** - Session state tracks all decisions and outcomes
 6. **Quality First** - Invalid beads are rejected, not created
