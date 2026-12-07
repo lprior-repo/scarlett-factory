@@ -115,9 +115,6 @@ pub fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
 }
 
 impl IntakeIssue {
-    /// A project-stream issue is routed to its own project.
-    fn from_project_issue(issue: LinearIssue) -> Self {
-
     /// Routes an issue to its own project, as `linearIssueToIntakeIssue` does.
     pub fn from_issue(issue: LinearIssue) -> Self {
         Self {
@@ -247,8 +244,6 @@ pub fn list_intake_issues(
             issues: page
                 .issues
                 .into_iter()
-                .map(IntakeIssue::from_project_issue)
-
                 .map(IntakeIssue::from_issue)
                 .collect(),
             next_cursor,
@@ -307,11 +302,6 @@ pub fn list_intake_issues(
             issue,
         });
     }
-
-    let project_issues = project_page
-        .issues
-        .into_iter()
-        .map(IntakeIssue::from_project_issue);
 
     let project_issues = project_page.issues.into_iter().map(IntakeIssue::from_issue);
     let combined: Vec<IntakeIssue> = project_issues.chain(team_issues).collect();

@@ -75,13 +75,6 @@ const FIXTURES: [&str; 2] = [
 ];
 
 pub fn load(name: &str) -> (VecDeque<Recorded>, Value) {
-    let fixture: Value =
-        serde_json::from_str(include_str!("../fixtures/linear-replay.json")).unwrap_or(Value::Null);
-    let scenario = fixture["scenarios"]
-        .as_array()
-        .and_then(|list| list.iter().find(|s| s["name"] == name))
-        .cloned()
-
     let scenario = FIXTURES
         .iter()
         .filter_map(|text| serde_json::from_str::<Value>(text).ok())
