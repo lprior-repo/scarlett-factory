@@ -266,3 +266,18 @@ Open dependencies (narrow traits; no behavior is stubbed):
 - Knowledge runtime, project store, and auth I/O: `resolve_view` takes `ViewFacts` and closures for project existence and runtime access, so it does not perform those lookups.
 - `visible_change` takes an `at` timestamp already rendered as ISO-8601 by the caller.
 - Vector store and recall behavior are not ported here; only the embedder resolution contract is.
+
+## Mastra session environment and workspace (slice 2)
+
+Pure library ports in [`mastra-workspace`](mastra-workspace/) and [`mastra-sandbox`](mastra-sandbox/), checked against JSON fixtures in [`mastra-workspace/parity`](mastra-workspace/parity/) captured from the installed `@mastra/factory` dist: workdir naming and containment, project environment resolution, grouped repository-access planning and its provider-call trace, session repository resolution, environment state snapshots and cache keys, the local sandbox spec and env allow-list, and sandbox-gone classification with UTF-16-exact error bounding. `cargo test` passes in both crates (23 and 6 tests) and clippy is clean. No `rust/app` route is wired to these modules yet, and no database is touched.
+
+Not ported, and still running in the original:
+
+- Filesystem, git and toolchain operations, and the sandbox create/destroy lifecycle.
+- The session-sandbox memo, the async retirement coordinator and per-session locks, and destroy-for-recreate.
+- Settings schema validation, project-environment payload and build handling, and the remote working-directory probe.
+- Metrics and warning sinks, and in-flight de-duplication of grouped repository access (the Rust planner is synchronous).
+- Database loaders for the rows these functions consume.
+- The `index.ts` `TMPDIR` directory creation: `scarlett_session_env` returns the path and the caller must create it.
+- Capture method: a throwaway Node script (kept outside the repo, not committed) imported the installed `@mastra/factory` dist, ran each function with the inputs listed in the fixture, and wrote the outputs as JSON. The repo keeps only the JSON, which the Rust tests read; re-capture needs Node and the pinned package.
+- Known gap: the `String`-form `bounded_error` replaces lone surrogates with U+FFFD. The UTF-16 form `bounded_error_utf16` is exact.

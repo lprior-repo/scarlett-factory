@@ -1,0 +1,47 @@
+[
+  {
+    "label": "no-project",
+    "links": [],
+    "slugs": []
+  },
+  {
+    "label": "own-in-env",
+    "links": [
+      "l1"
+    ],
+    "slugs": [
+      "acme/web"
+    ]
+  },
+  {
+    "label": "own-out-of-env",
+    "links": [
+      "l1",
+      "l4"
+    ],
+    "slugs": [
+      "acme/web",
+      "acme/own"
+    ]
+  },
+  {
+    "label": "own-unknown",
+    "links": [
+      "l1"
+    ],
+    "slugs": [
+      "acme/web"
+    ]
+  },
+  {
+    "label": "own-wrong-integration",
+    "links": [
+      "l1",
+      "l2"
+    ],
+    "slugs": [
+      "acme/web",
+      "acme/api"
+    ]
+  }
+]
