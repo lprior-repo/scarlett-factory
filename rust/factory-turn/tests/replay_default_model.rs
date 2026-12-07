@@ -1,9 +1,10 @@
 //! Replays `fixtures/default_model_hydration.json`, captured from
-//! `hydrateSessionDefaultModel` in `session/default-model-hydration.js`. Each
-//! case's final state, model switches, default and subagent sets, state writes
-//! and source-control lookups must match the capture exactly. The provider
-//! resolver and tenant priming are not captured: the capture's provider returns
-//! no model, so the fallback success path is covered by the unit cases below.
+//! `hydrateSessionDefaultModel` in `session/default-model-hydration.js` with a
+//! provider that returns no model. Each case's final state, model switches,
+//! default and subagent sets, state writes and source-control lookups must match
+//! the capture exactly. `fixtures/default_model_provider.json` is captured with a
+//! fake `routes/tenant-credentials.js` (Node module load hook) that returns a
+//! model, throws, or returns nothing; its cases replay against the same port.
 
 use std::cell::Cell;
 use std::error::Error;
@@ -21,6 +22,7 @@ use serde_json::{Map, Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/default_model_hydration.json");
+const PROVIDER_FIXTURE: &str = include_str!("fixtures/default_model_provider.json");
 
 #[derive(Default)]
 struct Log {
@@ -374,7 +376,7 @@ fn hydrate_matches_capture() -> TestResult {
 }
 
 /// A user-scoped project with no personal default, for the provider fallback.
-fn hydrate_user_scope(provider: &Provider) -> (Session, HydrationReport) {
+fn hydrate_user_scope(provider: &Provider, current_model: &str) -> (Session, HydrationReport) {
     let sources = SourceRows {
         row: Some(SourceSession {
             org_id: Some("org_1".to_owned()),
@@ -408,35 +410,41 @@ fn hydrate_user_scope(provider: &Provider) -> (Session, HydrationReport) {
         model_defaults: &personal_rows,
     };
     let mut session = fresh_session(&Map::new());
+    session.current_model = current_model.to_owned();
     let report = hydrate_session_default_model(&mut session, &deps, &NoPriming, provider);
     (session, report)
 }
 
 #[test]
-fn provider_fallback_applies_resolved_model() {
-    let (session, report) = hydrate_user_scope(&Provider {
-        model: Some("anthropic/provider-1".to_owned()),
-        fails: false,
-    });
-    assert_eq!(
-        session.log.switched,
-        vec!["anthropic/provider-1".to_owned()]
-    );
-    assert_eq!(
-        session.log.set_default,
-        vec!["anthropic/provider-1".to_owned()]
-    );
-    assert_eq!(session.log.subagents.len(), 3);
-    assert!(report.warnings.is_empty());
-}
-
-#[test]
-fn provider_failure_warns_and_applies_no_model() {
-    let (session, report) = hydrate_user_scope(&Provider {
-        model: None,
-        fails: true,
-    });
-    assert!(session.log.switched.is_empty());
-    assert!(session.log.set_default.is_empty());
-    assert_eq!(report.warnings.len(), 1);
+fn hydrate_provider_matches_capture() -> TestResult {
+    let cases: Vec<Value> = serde_json::from_str(PROVIDER_FIXTURE)?;
+    assert!(!cases.is_empty(), "provider fixture has cases");
+    for case in &cases {
+        let name = case["name"].as_str().ok_or("case has no name")?;
+        let input = &case["input"];
+        let fails = flag(input, "fails")?;
+        let provider = Provider {
+            model: opt_str(&input["model"]),
+            fails,
+        };
+        let (session, report) = hydrate_user_scope(&provider, &str_field(input, "currentModel")?);
+        assert_eq!(json!(session.log.switched), case["switch"], "switch {name}");
+        assert_eq!(
+            json!(session.log.set_default),
+            case["setDefault"],
+            "setDefault {name}"
+        );
+        assert_eq!(
+            Value::Array(session.log.subagents),
+            case["subagent"],
+            "subagent {name}"
+        );
+        assert_eq!(
+            &session.values,
+            object(&case["state"], name)?,
+            "state {name}"
+        );
+        assert_eq!(report.warnings.len(), usize::from(fails), "warnings {name}");
+    }
+    Ok(())
 }
