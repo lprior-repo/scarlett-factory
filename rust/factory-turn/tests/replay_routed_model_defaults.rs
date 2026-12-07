@@ -279,6 +279,11 @@ fn anonymous_scenario(name: &str) -> Option<Case> {
 
 /// Principal requests whose session resolves to the principal's own defaults.
 fn personal_scenario(name: &str) -> Option<Case> {
+    personal_defaults_scenario(name).or_else(|| personal_failure_scenario(name))
+}
+
+/// Personal defaults present, absent, or in a factory-scope project.
+fn personal_defaults_scenario(name: &str) -> Option<Case> {
     let s1 = || with_sessions(&[("s1", session_row())]);
     let p = || with_projects(vec![project(CredentialScope::User)]);
     let case = match name {
@@ -300,6 +305,16 @@ fn personal_scenario(name: &str) -> Option<Case> {
                 ..Fake::default()
             },
         ),
+        _ => return None,
+    };
+    Some(case)
+}
+
+/// Project or personal reads that throw, and the factory-scope project case.
+fn personal_failure_scenario(name: &str) -> Option<Case> {
+    let s1 = || with_sessions(&[("s1", session_row())]);
+    let p = || with_projects(vec![project(CredentialScope::User)]);
+    let case = match name {
         "projects-read-throws" => principal_case(
             Some(ctrl()),
             Fake {

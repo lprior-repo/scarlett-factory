@@ -2,9 +2,10 @@
 //! `@mastra/core` AgentController turn against a stub OpenAI-compatible SSE
 //! provider. Each case's scripted steps are served to the Rust turn in order;
 //! the wire bodies it sends, the events it emits and the rows it stores must
-//! equal the capture after masking timestamps, stacks, URLs and dates on both
-//! sides. Ids are supplied by a queue holding the capture's ids in draw order,
-//! so a turn that draws a different number of ids fails.
+//! equal the capture after masking the listed dynamic fields on both sides; each
+//! masked field must have the expected shape. Ids are supplied by a queue
+//! holding the capture's ids in draw order, so a turn that draws a different
+//! number of ids fails.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -128,26 +129,111 @@ impl RowSink for SavedRows {
     }
 }
 
-/// Masks the fields the capture masks: timestamps, error stacks, URLs, dates.
-fn normalize(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, inner)| {
-                    let masked = match key.as_str() {
-                        "createdAt" | "updatedAt" | "acceptedAt" => json!("<time>"),
-                        "stack" => json!("<stack>"),
-                        "url" => json!("<url>"),
-                        "date" => json!("<date>"),
-                        _ => normalize(inner),
-                    };
-                    (key.clone(), masked)
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(normalize).collect()),
-        other => other.clone(),
+/// The dynamic fields the capture masks, by path from each event or row.
+/// `[]` steps through an array. Every other key is compared exactly.
+#[derive(Clone, Copy)]
+enum Dynamic {
+    Time,
+    Stack,
+    Url,
+    Date,
+}
+
+const EVENT_MASKS: &[(&[&str], Dynamic)] = &[
+    (&["error", "stack"], Dynamic::Stack),
+    (&["error", "url"], Dynamic::Url),
+    (&["error", "responseHeaders", "date"], Dynamic::Date),
+    (&["message", "createdAt"], Dynamic::Time),
+    (
+        &["message", "content", "metadata", "signal", "createdAt"],
+        Dynamic::Time,
+    ),
+    (
+        &["message", "content", "metadata", "signal", "acceptedAt"],
+        Dynamic::Time,
+    ),
+    (
+        &["message", "content", "parts", "[]", "data", "createdAt"],
+        Dynamic::Time,
+    ),
+    (
+        &["message", "content", "parts", "[]", "data", "acceptedAt"],
+        Dynamic::Time,
+    ),
+];
+
+const ROW_MASKS: &[(&[&str], Dynamic)] = &[
+    (&["createdAt"], Dynamic::Time),
+    (
+        &["content", "metadata", "signal", "createdAt"],
+        Dynamic::Time,
+    ),
+    (
+        &["content", "metadata", "signal", "acceptedAt"],
+        Dynamic::Time,
+    ),
+    (&["content", "parts", "[]", "createdAt"], Dynamic::Time),
+    (&["content", "parts", "[]", "updatedAt"], Dynamic::Time),
+];
+
+/// Replaces the value at `path` when it has the kind's shape. A value of
+/// another shape is left as it is, so the comparison fails on it.
+fn mask_at(value: &mut Value, path: &[&str], kind: Dynamic) {
+    match path.split_first() {
+        None => mask_leaf(value, kind),
+        Some((&"[]", rest)) => {
+            if let Value::Array(items) = value {
+                for item in items {
+                    mask_at(item, rest, kind);
+                }
+            }
+        }
+        Some((key, rest)) => {
+            if let Some(inner) = value.get_mut(*key) {
+                mask_at(inner, rest, kind);
+            }
+        }
     }
+}
+
+fn mask_leaf(value: &mut Value, kind: Dynamic) {
+    let shaped = match kind {
+        Dynamic::Time => value.is_number() || value.as_str().is_some_and(is_iso_time),
+        // The port has no JS call stack, so its error stack is null.
+        Dynamic::Stack => value.is_string() || value.is_null(),
+        Dynamic::Url => value.as_str().is_some_and(|u| u.starts_with("http://")),
+        Dynamic::Date => value.as_str().is_some_and(|d| d.ends_with(" GMT")),
+    };
+    if shaped {
+        *value = json!(match kind {
+            Dynamic::Time => "<time>",
+            Dynamic::Stack => "<stack>",
+            Dynamic::Url => "<url>",
+            Dynamic::Date => "<date>",
+        });
+    }
+}
+
+fn is_iso_time(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 24
+        && bytes[4] == b'-'
+        && bytes[10] == b'T'
+        && bytes[23] == b'Z'
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+}
+
+/// Masks the dynamic fields of every event or row in `items`.
+fn normalize(items: &Value, masks: &[(&[&str], Dynamic)]) -> Value {
+    let mut out = items.clone();
+    if let Value::Array(list) = &mut out {
+        for item in list {
+            for (path, kind) in masks {
+                mask_at(item, path, *kind);
+            }
+        }
+    }
+    out
 }
 
 fn string_list(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
@@ -171,9 +257,10 @@ fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(rows)
 }
 
-fn replay_case(fixture: &Value, case: &Value) -> TestResult {
+/// The turn configuration the capture's fixture records.
+fn turn_config(fixture: &Value) -> TurnConfig {
     let config_json = &fixture["config"];
-    let config = TurnConfig {
+    TurnConfig {
         model: config_json["model"].as_str().unwrap_or_default().to_owned(),
         provider: config_json["provider"]
             .as_str()
@@ -192,7 +279,11 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
             .unwrap_or_default()
             .to_owned(),
         tools: fixture["tools"].as_array().cloned().unwrap_or_default(),
-    };
+    }
+}
+
+fn replay_case(fixture: &Value, case: &Value) -> TestResult {
+    let config = turn_config(fixture);
     let input = case["input"].as_str().ok_or("input is not a string")?;
     let abort_flag = Rc::new(Cell::new(false));
     let provider = ScriptedProvider {
@@ -234,16 +325,16 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
         &Value::Array(expected_bodies),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(record.events)),
-        &normalize(&case["events"]),
+        &normalize(&Value::Array(record.events), EVENT_MASKS),
+        &normalize(&case["events"], EVENT_MASKS),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(record.rows)),
-        &normalize(&case["messages"]),
+        &normalize(&Value::Array(record.rows), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(sink.0)),
-        &normalize(&case["messages"]),
+        &normalize(&Value::Array(sink.0), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
     )?;
     if ids.next != ids.queue.len() {
         return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());

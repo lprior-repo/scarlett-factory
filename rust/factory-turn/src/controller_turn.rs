@@ -332,7 +332,7 @@ impl Turn<'_> {
         Ok(Next::Finish("aborted"))
     }
 
-    /// Emits the call parts, runs each call in order, and stores the step.
+    /// Emits the step's start, runs each call in order, and stores the step.
     fn finish_tools(
         &mut self,
         mid: &str,
@@ -341,23 +341,7 @@ impl Turn<'_> {
     ) -> Result<(), FactoryError> {
         let now = self.now();
         let thread = self.config.thread_id.clone();
-        let mut ready = Vec::with_capacity(calls.len());
-        for acc in calls.into_values() {
-            self.events.push(json!({
-                "type": "tool_input_end",
-                "threadId": thread,
-                "toolCallId": acc.id,
-                "messageId": mid,
-            }));
-            let args: Value = serde_json::from_str(&acc.args)
-                .map_err(|e| FactoryError::new(format!("tool call arguments are not JSON: {e}")))?;
-            ready.push(ReadyCall {
-                id: acc.id,
-                name: acc.name,
-                raw_args: acc.args,
-                args,
-            });
-        }
+        let ready = self.ready_calls(&thread, mid, calls)?;
         let parts: Vec<Value> = ready
             .iter()
             .map(|call| call_part(&call.id, &call.name, &call.args))
@@ -370,37 +354,7 @@ impl Turn<'_> {
         let mut wire_calls = Vec::with_capacity(ready.len());
         let mut tool_rows = Vec::with_capacity(ready.len());
         for (index, call) in ready.iter().enumerate() {
-            self.events.push(json!({
-                "type": "tool_start",
-                "threadId": thread,
-                "toolCallId": call.id,
-                "toolName": call.name,
-                "args": call.args,
-            }));
-            self.events.push(json!({
-                "type": "tool_approval_required",
-                "threadId": thread,
-                "toolCallId": call.id,
-                "toolName": call.name,
-                "args": call.args,
-            }));
-            let result = self.deps.tools.run(&call.name, &call.args)?;
-            self.events.push(json!({
-                "type": "message_update",
-                "id": mid,
-                "event": {
-                    "type": "part",
-                    "index": index,
-                    "part": result_part(&call.id, &call.name, &call.args, &result),
-                },
-            }));
-            self.events.push(json!({
-                "type": "tool_end",
-                "threadId": thread,
-                "toolCallId": call.id,
-                "result": result,
-                "isError": false,
-            }));
+            let result = self.run_call(&thread, mid, index, call)?;
             stored_parts.push(stored_tool_part(
                 &call.id, &call.name, &call.args, &result, &now,
             ));
@@ -435,6 +389,75 @@ impl Turn<'_> {
             Some(metadata),
         ));
         Ok(())
+    }
+
+    /// Closes each streamed call and parses its arguments as JSON.
+    fn ready_calls(
+        &mut self,
+        thread: &str,
+        mid: &str,
+        calls: BTreeMap<u64, CallAcc>,
+    ) -> Result<Vec<ReadyCall>, FactoryError> {
+        let mut ready = Vec::with_capacity(calls.len());
+        for acc in calls.into_values() {
+            self.events.push(json!({
+                "type": "tool_input_end",
+                "threadId": thread,
+                "toolCallId": acc.id,
+                "messageId": mid,
+            }));
+            let args: Value = serde_json::from_str(&acc.args)
+                .map_err(|e| FactoryError::new(format!("tool call arguments are not JSON: {e}")))?;
+            ready.push(ReadyCall {
+                id: acc.id,
+                name: acc.name,
+                raw_args: acc.args,
+                args,
+            });
+        }
+        Ok(ready)
+    }
+
+    /// Runs one call: its start and approval events, the tool, and its result part.
+    fn run_call(
+        &mut self,
+        thread: &str,
+        mid: &str,
+        index: usize,
+        call: &ReadyCall,
+    ) -> Result<Value, FactoryError> {
+        self.events.push(json!({
+            "type": "tool_start",
+            "threadId": thread,
+            "toolCallId": call.id,
+            "toolName": call.name,
+            "args": call.args,
+        }));
+        self.events.push(json!({
+            "type": "tool_approval_required",
+            "threadId": thread,
+            "toolCallId": call.id,
+            "toolName": call.name,
+            "args": call.args,
+        }));
+        let result = self.deps.tools.run(&call.name, &call.args)?;
+        self.events.push(json!({
+            "type": "message_update",
+            "id": mid,
+            "event": {
+                "type": "part",
+                "index": index,
+                "part": result_part(&call.id, &call.name, &call.args, &result),
+            },
+        }));
+        self.events.push(json!({
+            "type": "tool_end",
+            "threadId": thread,
+            "toolCallId": call.id,
+            "result": result,
+            "isError": false,
+        }));
+        Ok(result)
     }
 
     /// Emits the error event and stores the error row for a non-2xx answer.
