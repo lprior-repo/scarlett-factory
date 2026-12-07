@@ -25,3 +25,16 @@
 {"name":"mcp-transport-unknown-server-v1","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Content-Type":"application/json","X-MCPServer-Version":"1.0"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
 {"name":"mcp-transport-non-local-host","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Host":"example.invalid","Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
 {"name":"mcp-transport-foreign-origin","method":"POST","path":"/api/mcp/no-such-server/mcp","headers":{"Origin":"https://untrusted.invalid","Content-Type":"application/json"},"body":"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}"}
+{"name":"non-local-host-registry","method":"GET","path":"/api/mcp/v0/servers","headers":{"Host":"example.invalid"}}
+{"name":"non-local-host-agent-card","method":"GET","path":"/api/.well-known/code-agent/agent-card.json","headers":{"Host":"example.invalid"}}
+{"name":"non-local-host-put-mcp","method":"PUT","path":"/api/mcp/no-such-server/mcp","headers":{"Host":"example.invalid"}}
+{"name":"non-local-host-tools","method":"GET","path":"/api/mcp/no-such-server/tools","headers":{"Host":"example.invalid"}}
+{"name":"put-registry-local","method":"PUT","path":"/api/mcp/v0/servers"}
+{"name":"head-registry-local","method":"HEAD","path":"/api/mcp/v0/servers"}
+{"name":"post-registry-local","method":"POST","path":"/api/mcp/v0/servers","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"delete-mcp-transport-local","method":"DELETE","path":"/api/mcp/no-such-server/mcp"}
+{"name":"post-agent-card-local","method":"POST","path":"/api/.well-known/code-agent/agent-card.json","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"get-mcp-transport-get","method":"GET","path":"/api/mcp/no-such-server/mcp"}
+{"name":"get-mcp-nested-unknown","method":"GET","path":"/api/mcp/no-such-server/mcp/extra"}
+{"name":"get-mcp-server-subpath","method":"GET","path":"/api/mcp/v0/servers/no-such-server/tools"}
+{"name":"get-mcp-unknown-root","method":"GET","path":"/api/mcp/unknown"}

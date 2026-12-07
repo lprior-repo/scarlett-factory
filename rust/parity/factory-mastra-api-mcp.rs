@@ -206,26 +206,33 @@ fn pagination_error(request: &Request) -> Option<serde_json::Value> {
     })
 }
 
+fn transport_not_found(path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
+    let id = path
+        .strip_prefix("/api/mcp/")
+        .and_then(|suffix| suffix.strip_suffix("/mcp"))
+        .filter(|id| !id.is_empty() && !id.contains('/'))?;
+    Some(native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": format!("MCP server '{id}' not found")}),
+        headers,
+    ))
+}
+
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
     if !local_auth_host(&request) {
-        return original::proxy(State(original_state), request).await;
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     if request.method() != Method::GET {
         // MCP transport: POST /api/mcp/{server_id}/mcp
-        let path = request.uri().path();
-        if let Some(id) = path
-            .strip_prefix("/api/mcp/")
-            .and_then(|suffix| suffix.strip_suffix("/mcp"))
-            .filter(|id| !id.is_empty() && !id.contains('/'))
-        {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": format!("MCP server '{id}' not found")}),
-                request.headers(),
-            );
+        if let Some(response) = transport_not_found(request.uri().path(), request.headers()) {
+            return response;
         }
         return original::proxy(State(original_state), request).await;
     }
@@ -292,6 +299,9 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             json!({"error": format!("MCP server with ID '{id}' not found")}),
             request.headers(),
         );
+    }
+    if let Some(response) = transport_not_found(path, request.headers()) {
+        return response;
     }
     original::proxy(State(original_state), request).await
 }
