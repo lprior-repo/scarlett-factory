@@ -38,8 +38,8 @@ pub enum StateMatch<'a> {
     Name(&'a str),
 }
 
-/// Mirrors `getLinearAccessToken`: intake operations need an OAuth connection.
-pub fn require_oauth(connection_type: &str) -> Result<(), LinearError> {
+/// Mirrors `getLinearAccessToken`, which each intake op calls before any request.
+fn require_oauth(connection_type: &str) -> Result<(), LinearError> {
     if connection_type == "oauth" {
         Ok(())
     } else {
@@ -107,8 +107,10 @@ fn created_at(comment: &Value) -> &str {
 /// comment count and comments. `None` when the issue doesn't exist.
 pub fn get_intake_issue(
     client: &Client<'_>,
+    connection_type: &str,
     id_or_identifier: &str,
 ) -> Result<Option<Value>, LinearError> {
+    require_oauth(connection_type)?;
     let Some(detail) = fetch_issue_detail(client, id_or_identifier)? else {
         return Ok(None);
     };
@@ -137,9 +139,11 @@ pub fn get_intake_issue(
 /// returns `{id, url}`. `None` when the issue doesn't exist.
 pub fn create_intake_comment(
     client: &Client<'_>,
+    connection_type: &str,
     id_or_identifier: &str,
     body: &str,
 ) -> Result<Option<Value>, LinearError> {
+    require_oauth(connection_type)?;
     let Some(issue_id) = client.resolve_issue_id(id_or_identifier)? else {
         return Ok(None);
     };
@@ -156,9 +160,11 @@ pub fn create_intake_comment(
 /// doesn't exist.
 pub fn update_intake_issue(
     client: &Client<'_>,
+    connection_type: &str,
     id_or_identifier: &str,
     target: StateMatch<'_>,
 ) -> Result<Option<Value>, LinearError> {
+    require_oauth(connection_type)?;
     let Some(detail) = fetch_issue_detail(client, id_or_identifier)? else {
         return Ok(None);
     };

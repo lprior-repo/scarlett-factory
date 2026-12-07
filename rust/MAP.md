@@ -279,7 +279,7 @@ OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/l
 - Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
 
 Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_replay.rs`, fixture `tests/fixtures/linear-intake-ops.json`, 17 scenarios captured from the installed `integration.js` by `/tmp/linear-capture/capture_intake_ops.mjs` with a scripted `fetch`): `get_intake_issue` (`getIssue`), `create_intake_comment` (`createComment`), and `update_intake_issue` (`updateIssue`, matching the target state by `StateMatch::Type` or case-insensitive `StateMatch::Name`, skipping the write when the issue is already in that state).
-- Ported refusals: `require_oauth` (non-OAuth connection) returns `NotOAuthConnection` before any request, as the JS `getLinearAccessToken` path does. Missing issues, unmatched states, and a missing team resolve to `null`.
+- Ported refusals: each of the three ops takes the connection type and refuses a non-OAuth connection (`NotOAuthConnection`, the JS `getLinearAccessToken` error) before any request, as the JS ops do internally. Missing issues, unmatched states, and a missing team resolve to `null`.
 - Ordering: comments sort by `createdAt` using a stable sort over the ISO strings, which matches JS `Date` order for the ISO timestamps Linear returns.
 - Caller-owned: the JS fetches a fresh access token first; the host supplies the authorized `Client` (see the OAuth section).
 
