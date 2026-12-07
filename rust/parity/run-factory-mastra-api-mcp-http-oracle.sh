@@ -18,7 +18,8 @@ run_inner() {
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" \
+      # The prompt's Common binaries line is resolved from PATH per process in both runtimes; SCARLETT_PARITY_NATIVE_ONLY still forbids delegation.
+      setsid env -i PATH="$PATH" HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
@@ -89,8 +90,10 @@ else
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   "$ROOT/regen-factory-mastra-registry.sh" "$APP" "$LAB/factory-mastra-registry.generated.json"
-  if ! cmp -s "$ROOT/factory-mastra-registry.json" "$LAB/factory-mastra-registry.generated.json"; then
-    diff -u "$ROOT/factory-mastra-registry.json" "$LAB/factory-mastra-registry.generated.json" >&2 || true
+  # Prompt date and common-binary values vary by request/process, so neither is part of the snapshot comparison.
+  undated() { sed -E -e 's/\\nDate: [0-9]{4}-[0-9]{2}-[0-9]{2}\\n/\\nDate: (per request)\\n/g' -e 's/\\nCommon binaries: [^\\]*\\n/\\nCommon binaries: (per process)\\n/g' -- "$1"; }
+  if ! cmp -s <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json"); then
+    diff -u <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json") >&2 || true
     printf 'Mastra registry snapshot is stale; run regen-factory-mastra-registry.sh\n' >&2
     exit 1
   fi

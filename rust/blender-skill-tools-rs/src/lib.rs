@@ -2,14 +2,20 @@
 //! the `bpy` work runs inside headless Blender as generated programs (see [`bpy`]).
 
 pub mod addon;
+pub mod bind;
 pub mod bake_action;
 pub mod bpy;
 pub mod env;
 pub mod garment;
 pub mod kit;
 pub mod loop_check;
+pub mod pyrepr;
+pub mod qa;
 pub mod retarget;
+pub mod review;
+pub mod rig_check;
 pub mod runner;
+pub mod stress_poses;
 
 /// Round to `n` decimal places (for compact report numbers).
 pub fn round_to(x: f64, n: i32) -> f64 {

@@ -61,6 +61,10 @@
 {"name":"datasets-generate-items-missing-required","method":"POST","path":"/api/datasets/@datasetId/generate-items","headers":{"Content-Type":"application/json"},"body":"{}"}
 {"name":"datasets-generate-items-unknown-dataset","method":"POST","path":"/api/datasets/does-not-exist/generate-items","headers":{"Content-Type":"application/json"},"body":"{\"modelId\":\"fixture\",\"prompt\":\"test\"}"}
 {"name":"datasets-cluster-failures-missing-required","method":"POST","path":"/api/datasets/cluster-failures","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"datasets-unmatched-nested-get","method":"GET","path":"/api/datasets/@datasetId/bogus","body":null}
+{"name":"datasets-unmatched-collection-put","method":"PUT","path":"/api/datasets","body":"{}"}
+{"name":"datasets-unmatched-item-post","method":"POST","path":"/api/datasets/@datasetId/items/@itemId","body":"{}"}
+{"name":"datasets-unmatched-experiment-get","method":"GET","path":"/api/datasets/@datasetId/experiments/oracle-experiment/bogus","body":null}
 {"name":"datasets-delete-item","method":"DELETE","path":"/api/datasets/@datasetId/items/@itemId"}
 {"name":"datasets-items-after-delete","method":"GET","path":"/api/datasets/@datasetId/items"}
 {"name":"experiment-delete","method":"DELETE","path":"/api/datasets/@datasetId/experiments/oracle-experiment"}

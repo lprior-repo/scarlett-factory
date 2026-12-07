@@ -376,7 +376,7 @@ mod tests {
         );
         assert!(input.is_ok());
         let Ok(input) = input else { return };
-        assert_eq!(input.models.len(), 368);
+        assert_eq!(input.models.len(), 373);
         assert_eq!(
             input.models.first().and_then(|model| model.id.as_deref()),
             Some("mastra/aion-labs/aion-2.0")
@@ -407,7 +407,7 @@ mod tests {
             super::super::factory_model_projection::project_catalog(projection, &reasoning);
         assert!(projected.is_ok());
         let Ok(projected) = projected else { return };
-        assert_eq!(projected.len(), 368);
+        assert_eq!(projected.len(), 373);
         assert!(projected.iter().all(|model| model["provider"] == "mastra"));
     }
 

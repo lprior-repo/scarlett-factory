@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, retarget, retarget::RetargetArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner, stress_poses, stress_poses::StressPosesArgs};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -45,8 +45,18 @@ enum Cmd {
     BakeAction(BakeArgs),
     /// Check that a cycle loops (end pose, seam speed); --fix keys the first frame onto the last.
     LoopCheck(LoopArgs),
+    /// Skin meshes to an armature (auto, proxy, envelope or group-only), then clean weights for export.
+    BindMesh(BindArgs),
+    /// Check mesh/asset QA: z-fighting, detached parts, normals, topology, UVs, weights, materials.
+    QaCheck(QaArgs),
     /// Retarget an animated source rig onto a target rig as a new constraint-free action.
     Retarget(RetargetArgs),
+    /// Render multi-angle Workbench views (solid, random, wire, material) into one contact sheet.
+    ReviewShots(ReviewArgs),
+    /// Validate a skeleton and its skinned meshes for export; optional safe fixes.
+    RigCheck(RigCheckArgs),
+    /// Key a QA_Stress action of extreme poses to review deformation (or clear it).
+    StressPoses(StressPosesArgs),
 }
 
 fn main() -> ExitCode {
@@ -83,7 +93,27 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::KitCheck(args) => emit(kit::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::BakeAction(args) => emit(bake_action::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::LoopCheck(args) => emit(loop_check::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::QaCheck(args) => {
+            args.validate()?;
+            emit(qa::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::BindMesh(args) => {
+            args.validate()?;
+            emit(bind::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::RigCheck(args) => {
+            args.validate()?;
+            emit(rig_check::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::StressPoses(args) => {
+            args.validate()?;
+            emit(stress_poses::run(&exe, blend, cli.user_prefs, args)?)
+        }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::ReviewShots(args) => {
+            args.validate()?;
+            emit(review::run(&exe, blend, cli.user_prefs, args)?)
+        }
     }
 }
 
