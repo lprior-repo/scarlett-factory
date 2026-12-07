@@ -101,7 +101,7 @@ curl --noproxy '*' -fsS --max-time 2 http://127.0.0.1:43935/health >/dev/null ||
 token=synthetic-gitlab-token
 clean=(env -i "PATH=$PATH" "HOME=$recording/home" "TMPDIR=$recording/tmp" LANG=C.UTF-8 TZ=UTC
   "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-  MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   FACTORY_STATE_SECRET=gitlab-merge-request-read-oracle PORT=4128 HOST=127.0.0.1)
 profiles=(success invalid-id wrong-org wrong-repository upstream-404 store-error)
 for profile in "${profiles[@]}"; do

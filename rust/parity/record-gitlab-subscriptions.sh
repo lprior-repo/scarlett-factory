@@ -21,12 +21,13 @@ for env_file in "$lab"/.env*; do
 done
 proof=$(mktemp -d "$lab/gitlab-subscriptions-replay.XXXXXX")
 printf 'GitLab subscriptions replay: %s\n' "$proof"
+mkdir -p -- "$proof/home" "$proof/tmp"
 port=43972
 base=http://127.0.0.1:43972
-project=ea100000-0000-4000-8000-000000000001
 session=f9000000-0000-4000-8000-000000000001
 thread=fb000000-0000-4000-8000-000000000001
 resource=f8000000-0000-4000-8000-000000000001
+project=ea100000-0000-4000-8000-000000000001
 export TZ=UTC PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=gitlab-subscriptions-parity
@@ -34,7 +35,6 @@ unset GH_TOKEN GITHUB_TOKEN GITHUB_ACCESS_TOKEN GITLAB_TOKEN GITLAB_ACCESS_TOKEN
 export GITLAB_ACCESS_TOKEN=synthetic-gitlab-subscriptions-token GITLAB_BASE_URL=http://127.0.0.1:43973
 export GITLAB_ACCESS_TOKEN_TYPE=personal
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
-setsid_bin=$(command -v setsid)
 app_pid=
 stop_group() {
     local pid=$1
@@ -46,9 +46,9 @@ cleanup() {
     stop_group "$app_pid"
 }
 trap cleanup EXIT
-clean=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=UTC
+clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 TZ=UTC
     "DATABASE_URL=$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
+    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
     FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" HOST=127.0.0.1 PORT="$port"
     GITLAB_ACCESS_TOKEN="$GITLAB_ACCESS_TOKEN" GITLAB_BASE_URL="$GITLAB_BASE_URL"
@@ -64,88 +64,72 @@ start_original() {
     cat "$proof/original.log" >&2
     return 1
 }
+# Sets CASE_RECORDING and CASE_BODY for the recorded case.
+record_case() {
+    local name=$1 case_proof=$2 path=$3 inputs
+    mkdir -p "$case_proof"
+    inputs=$case_proof/inputs.jsonl
+    jq -nc --arg name "$name" --arg path "$path" '{name:$name,method:"GET",path:$path}' >"$inputs"
+    CASE_RECORDING=$case_proof/recording
+    mkdir "$CASE_RECORDING"
+    "${clean[@]}" "$recorder" app record "$CASE_RECORDING" --name "$name" --http --no-traps \
+        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
+        npm --prefix "$lab" run dev >"$case_proof/record.json"
+    jq -e '.cases == 1 and (.recorded | length == 1)' "$case_proof/record.json" >/dev/null
+    CASE_BODY=$(jq -er '.dir' "$case_proof/record.json")/$name.body
+}
 
-# Insert synthetic subscription rows for the happy-path case.
+# Insert synthetic subscription rows for the happy-path case; target_key is NOT NULL.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
-    -v session="$session" -v thread="$thread" -v resource="$resource" <<'SQL'
+    -v session="$session" -v thread="$thread" -v resource="$resource" -v project="$project" <<'SQL'
 BEGIN;
+DELETE FROM integration_subscriptions WHERE id IN ('f0000000-0000-4000-8000-000000000001', 'f0000000-0000-4000-8000-000000000002');
 INSERT INTO integration_subscriptions
-  (id, integration_id, org_id, session_id, thread_id, status, data, created_at, updated_at)
+  (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at)
 VALUES
-  ('f0000000-0000-4000-8000-000000000001', 'gitlab', 'local', :'session', :'thread',
+  ('f0000000-0000-4000-8000-000000000001', 'gitlab', 'local',
+   'change-request:gitlab:gitlab.example:' || :'project' || ':42', :'session', NULL, :'thread',
    'subscribed', '{"host":"gitlab.example","projectPath":"acme/alpha","changeRequestId":"42"}',
    '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-  ('f0000000-0000-4000-8000-000000000002', 'gitlab', 'local', :'resource', :'thread',
+  ('f0000000-0000-4000-8000-000000000002', 'gitlab', 'local',
+   'change-request:gitlab:gitlab.example:' || :'project' || ':99', :'resource', NULL, :'thread',
    'subscribed', '{"host":"gitlab.example","projectPath":"acme/beta","changeRequestId":"99"}',
    '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 COMMIT;
 SQL
 
+# The original creates its schema on startup. Stop it before the cases read the fixture rows.
 start_original
 stop_group "$app_pid"
 app_pid=
 
 # Happy path: session-scoped subscriptions.
-happy_inputs=$proof/happy-inputs.jsonl
-jq -nc --arg session "$session" --arg thread "$thread" \
-    '{name:"subscriptions-session",method:"GET",path:("/web/gitlab/subscriptions?sessionId="+$session+"&threadId="+$thread)}' > "$happy_inputs"
-recording=$proof/recording
-mkdir "$recording"
-"${clean[@]}" "$recorder" app record "$recording" --name gitlab-subscriptions --http --no-traps \
-    --port "$port" --inputs "$happy_inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
-    npm --prefix "$lab" run dev >"$proof/record.json"
-jq -e '.cases == 1 and (.recorded | length == 1)' "$proof/record.json" >/dev/null
-case_dir=$(jq -er '.dir' "$proof/record.json")
-happy_body="$case_dir/subscriptions-session.body"
-jq -e '.subscriptions | length == 1 and .[0].id == "f0000000-0000-4000-8000-000000000001"' "$happy_body" >/dev/null || { echo 'Happy path response differed.' >&2; exit 1; }
-"$recorder" app replay "$recording"
-jq -e '.subscriptions | length == 1 and .[0].id == "f0000000-0000-4000-8000-000000000001"' "$happy_body" >/dev/null || { echo 'Replayed happy path response differed.' >&2; exit 1; }
+happy_path="/web/gitlab/subscriptions?sessionId=$session&threadId=$thread"
+record_case subscriptions-session "$proof/happy" "$happy_path"
+happy_recording=$CASE_RECORDING happy_body=$CASE_BODY
+jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullName:"acme/alpha",pullRequestNumber:42,status:"subscribed",updatedAt:"2026-01-01T00:00:00.000Z",url:"https://gitlab.example/acme/alpha/-/merge_requests/42"}]}' \
+    "$happy_body" >/dev/null || { echo 'Happy path response differed.' >&2; exit 1; }
+"${clean[@]}" "$recorder" app replay "$happy_recording"
+jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullName:"acme/alpha",pullRequestNumber:42,status:"subscribed",updatedAt:"2026-01-01T00:00:00.000Z",url:"https://gitlab.example/acme/alpha/-/merge_requests/42"}]}' \
+    "$happy_body" >/dev/null || { echo 'Replayed happy path response differed.' >&2; exit 1; }
 
-# Store error: drop the subscriptions table.
-store_proof=$proof/store-error
-mkdir "$store_proof"
-sql -c "BEGIN;"
-sql -c "DROP TABLE integration_subscriptions;"
+# Store error: rename the subscriptions table so the original's query fails before projection.
+sql -c "ALTER TABLE integration_subscriptions RENAME TO integration_subscriptions_parked;"
 sql -c "CREATE TABLE integration_subscriptions (dummy TEXT);"
-sql -c "COMMIT;"
-store_inputs=$store_proof/inputs.jsonl
-jq -nc --arg session "$session" --arg thread "$thread" \
-    '{name:"subscriptions-store-error",method:"GET",path:("/web/gitlab/subscriptions?sessionId="+$session+"&threadId="+$thread)}' > "$store_inputs"
-store_recording=$store_proof/recording
-mkdir "$store_recording"
-"${clean[@]}" "$recorder" app record "$store_recording" --name gitlab-subscriptions-store-error --http --no-traps \
-    --port "$port" --inputs "$store_inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
-    npm --prefix "$lab" run dev >"$store_proof/record.json"
-jq -e '.cases == 1 and (.recorded | length == 1)' "$store_proof/record.json" >/dev/null
-store_case_dir=$(jq -er '.dir' "$store_proof/record.json")
-store_body="$store_case_dir/subscriptions-store-error.body"
-jq -e '. == {error:"internal_error"}' "$store_body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; }
-"$recorder" app replay "$store_recording"
-jq -e '. == {error:"internal_error"}' "$store_body" >/dev/null || { echo 'Replayed store error response differed.' >&2; exit 1; }
-
-# Restore table for malformed row test.
-sql -c "BEGIN;"
+record_case subscriptions-store-error "$proof/store-error" "$happy_path"
+store_recording=$CASE_RECORDING store_body=$CASE_BODY
 sql -c "DROP TABLE integration_subscriptions;"
-sql -c "CREATE TABLE integration_subscriptions (id TEXT PRIMARY KEY, integration_id TEXT NOT NULL, org_id TEXT NOT NULL, session_id TEXT, resource_id TEXT, thread_id TEXT, status TEXT, data JSONB, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);"
-sql -c "INSERT INTO integration_subscriptions (id, integration_id, org_id, session_id, thread_id, status, data, created_at, updated_at) VALUES ('f1000000-0000-4000-8000-000000000001', 'gitlab', 'local', $session, $thread, 'subscribed', null, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');" -v session="$session" -v thread="$thread"
-sql -c "COMMIT;"
+sql -c "ALTER TABLE integration_subscriptions_parked RENAME TO integration_subscriptions;"
+jq -e '.error == "internal_error" and (.message | type == "string")' "$store_body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; }
+"${clean[@]}" "$recorder" app replay "$store_recording"
+jq -e '.error == "internal_error" and (.message | type == "string")' "$store_body" >/dev/null || { echo 'Replayed store error response differed.' >&2; exit 1; }
 
-# Malformed row: data is null, causing projection error.
-malformed_proof=$proof/malformed
-mkdir "$malformed_proof"
-malformed_inputs=$malformed_proof/inputs.jsonl
-jq -nc --arg session "$session" --arg thread "$thread" \
-    '{name:"subscriptions-malformed",method:"GET",path:("/web/gitlab/subscriptions?sessionId="+$session+"&threadId="+$thread)}' > "$malformed_inputs"
-malformed_recording=$malformed_proof/recording
-mkdir "$malformed_recording"
-"${clean[@]}" "$recorder" app record "$malformed_recording" --name gitlab-subscriptions-malformed --http --no-traps \
-    --port "$port" --inputs "$malformed_inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
-    npm --prefix "$lab" run dev >"$malformed_proof/record.json"
-jq -e '.cases == 1 and (.recorded | length == 1)' "$malformed_proof/record.json" >/dev/null
-malformed_case_dir=$(jq -er '.dir' "$malformed_proof/record.json")
-malformed_body="$malformed_case_dir/subscriptions-malformed.body"
-jq -e '. == {error:"internal_error"}' "$malformed_body" >/dev/null || { echo 'Malformed row response differed.' >&2; exit 1; }
-"$recorder" app replay "$malformed_recording"
-jq -e '. == {error:"internal_error"}' "$malformed_body" >/dev/null || { echo 'Replayed malformed row response differed.' >&2; exit 1; }
+# Malformed row: a JSON null in data makes the original's projection throw.
+sql -c "UPDATE integration_subscriptions SET data = 'null'::jsonb WHERE id = 'f0000000-0000-4000-8000-000000000001';"
+record_case subscriptions-malformed "$proof/malformed" "$happy_path"
+malformed_recording=$CASE_RECORDING malformed_body=$CASE_BODY
+jq -e '.error == "internal_error" and (.message | type == "string")' "$malformed_body" >/dev/null || { echo 'Malformed row response differed.' >&2; exit 1; }
+"${clean[@]}" "$recorder" app replay "$malformed_recording"
+jq -e '.error == "internal_error" and (.message | type == "string")' "$malformed_body" >/dev/null || { echo 'Replayed malformed row response differed.' >&2; exit 1; }
 
 printf 'PASS: original GitLab subscriptions happy path, store error, and malformed row recordings verified. %s\n' "$proof"
