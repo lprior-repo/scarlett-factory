@@ -46,20 +46,21 @@ if [[ -n $(ss -Hln "sport = :$port") ]]; then
     exit 2
 fi
 
-clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC MASTRA_AUTO_REFRESH_PROVIDERS=false
+clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC
     HOST=127.0.0.1 "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     FACTORY_STATE_SECRET=scarlett-model-catalog)
+original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 record() {
     local dir=$root/$1 inputs=$2 count
     shift 2
     count=$(jq -s length "$inputs")
-    "${clean_env[@]}" "$recorder" app record "$dir" --name model-catalog --http --no-traps \
+    "${original_env[@]}" "$recorder" app record "$dir" --name model-catalog --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json "$@" \
         -- npm --prefix "$lab" run dev >"$dir/record.json"
     jq -e --argjson count "$count" '.cases == $count and (.recorded | length) == $count' "$dir/record.json"
-    "${clean_env[@]}" "$recorder" app replay "$dir" --json >"$dir/replay.json"
+    "${original_env[@]}" "$recorder" app replay "$dir" --json >"$dir/replay.json"
     jq -e --argjson count "$count" '.total == $count and .passed == .total' "$dir/replay.json"
 }
 
@@ -132,7 +133,7 @@ jq -e '. == {models:[]}' "$empty/catalog-unscoped.body"
 replay_native empty
 
 # Seed through the shipped API. Saving with check:false does not call the provider.
-"${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
+"${original_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 &
 server=$!
 stop_server() {
     kill -TERM -- "-$server" 2>/dev/null || true
@@ -301,7 +302,7 @@ SQL
     get_models() {
         curl -q --noproxy '*' -fsS --max-time 5 "$1/web/config/models$2"
     }
-    "${clean_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-damage.log" 2>&1 &
+    "${original_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-damage.log" 2>&1 &
     server=$!
     trap cleanup_damage EXIT
     wait_for_server "$base" "$server" "$root/original-damage.log"
