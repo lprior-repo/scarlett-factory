@@ -99,7 +99,15 @@ async fn work_detail(
         project_skills: &skills,
         local_skill_exists: &|_| false,
     };
-    let board = match read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await? {
+    let mut get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    if matches!(get, BoardGet::WorkNotSeeded) {
+        // The original's describe() seeds a missing Work row, then reads it.
+        if !registry_snapshot(pool, org_id, project_id).await?.prepared {
+            return Ok(delegate(DelegateReason::RegistryNotReady));
+        }
+        get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    }
+    let board = match get {
         BoardGet::Found(board) => board,
         BoardGet::InvalidProjectId | BoardGet::ProjectNotFound => {
             return Ok(BoardRead::ProjectNotFound);
