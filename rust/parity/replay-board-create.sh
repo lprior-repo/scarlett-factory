@@ -51,7 +51,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
         {key:"run",name:"Run",kind:"working",runner:{skill:"absent-parity-skill"}}]}|tojson))
 ' > "$proof/inputs.jsonl"
 "$recorder" app record "$proof" --name board-create --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$proof" --build "$wrapper" --json >"$proof/replay.json" || {
     cat "$proof/replay.json" >&2
     exit 1

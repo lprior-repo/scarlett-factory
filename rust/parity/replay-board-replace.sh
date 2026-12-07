@@ -199,7 +199,7 @@ jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --sl
 ' > "$root/inputs.jsonl"
 snapshot > "$root/before-record.json"
 "$recorder" app record "$root" --name board-replace --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$wrapper" --json > "$root/replay.json" || {
     cat "$root/replay.json" >&2
     exit 1

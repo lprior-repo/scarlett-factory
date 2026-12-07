@@ -124,7 +124,7 @@ seed_state
 dump_state "$root/before.tsv"
 "$recorder" app record "$root" --name board-delete --http --no-traps \
     --inputs "$source_dir/board-delete-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root"
 dump_state "$root/original.tsv"
 diff -u "$root/before.tsv" "$root/original.tsv"

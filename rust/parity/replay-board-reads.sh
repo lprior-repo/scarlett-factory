@@ -154,7 +154,7 @@ COMMIT;
 SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
     --inputs "$source_dir/board-reads-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 reset_unseeded_projects
 "$recorder" app replay "$recording"
 report=$recording/replay.json
