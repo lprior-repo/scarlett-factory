@@ -18,11 +18,13 @@ use factory_turn::controller_turn::{
     AbortSignal, ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig,
     TurnDeps, send,
 };
+use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
+const THREAD_FIXTURE: &str = include_str!("fixtures/thread_history.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
 /// Serves the capture's scripted steps in order and records each request body.
@@ -416,6 +418,7 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
             tools: &mut tools,
             approval: &mut approval,
             abort: &abort,
+            history: &NoHistory,
             sink: &mut sink,
         },
     )?;
@@ -448,6 +451,103 @@ fn replays_every_captured_turn() -> TestResult {
     for case in cases {
         let name = case["name"].as_str().unwrap_or_default();
         replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// A thread with no stored rows.
+struct NoHistory;
+
+impl ThreadHistory for NoHistory {
+    fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
+        Ok(Vec::new())
+    }
+}
+
+/// A thread whose stored rows the capture recorded after turn one.
+struct StoredRows(Vec<Value>);
+
+impl ThreadHistory for StoredRows {
+    fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Ids are not part of the wire bodies, so any distinct sequence will do.
+#[derive(Default)]
+struct CountingIds(usize);
+
+impl IdSource for CountingIds {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id-{}", self.0)
+    }
+}
+
+fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
+    let mut config = turn_config(fixture);
+    config.max_steps = JS_DEFAULT_MAX_STEPS;
+    config.yolo = false;
+    let input = case["input"].as_str().ok_or("input is not a string")?;
+    let requests = case["requests"]
+        .as_array()
+        .ok_or("requests is not an array")?;
+    let steps = requests
+        .iter()
+        .map(|request| json!({"kind": "stream", "chunks": request["response"]["chunks"]}))
+        .collect();
+    let abort_flag = Rc::new(Cell::new(false));
+    let provider = ScriptedProvider {
+        steps,
+        next: Cell::new(0),
+        bodies: RefCell::new(Vec::new()),
+        abort: Rc::clone(&abort_flag),
+    };
+    let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
+    let mut ids = CountingIds::default();
+    let mut tools = EchoTools::default();
+    let mut approval = CaseDecision { decline: false };
+    let abort = FlagAbort(abort_flag);
+    let mut sink = SavedRows::default();
+    send(
+        &config,
+        input,
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &FixedClock,
+            tools: &mut tools,
+            approval: &mut approval,
+            abort: &abort,
+            history: &history,
+            sink: &mut sink,
+        },
+    )?;
+    let bodies = provider.bodies.borrow();
+    if bodies.len() != requests.len() {
+        return Err(format!(
+            "sent {} requests, capture has {}",
+            bodies.len(),
+            requests.len()
+        )
+        .into());
+    }
+    for (actual, request) in bodies.iter().zip(requests) {
+        assert_eq_json(actual, &request["body"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn replays_thread_history() -> TestResult {
+    let fixture: Value = serde_json::from_str(THREAD_FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    if cases.is_empty() {
+        return Err("thread fixture has no cases".into());
+    }
+    for case in cases {
+        let name = case["name"].as_str().unwrap_or_default();
+        replay_history_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
     Ok(())
 }

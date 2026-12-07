@@ -16,6 +16,7 @@ use crate::controller_rows::{
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
     text_part, user_signal_row, user_signal_start,
 };
+use crate::thread_history::{ThreadHistory, chat_history};
 
 /// Draws the next message id.
 pub trait IdSource {
@@ -83,6 +84,7 @@ pub struct TurnDeps<'a> {
     pub tools: &'a mut dyn ToolRunner,
     pub approval: &'a mut dyn ApprovalGate,
     pub abort: &'a dyn AbortSignal,
+    pub history: &'a dyn ThreadHistory,
     pub sink: &'a mut dyn RowSink,
 }
 
@@ -169,10 +171,9 @@ impl Turn<'_> {
             &self.config.thread_id,
             &self.config.resource_id,
         ));
-        let mut chat = vec![
-            json!({"role": "system", "content": self.config.instructions}),
-            json!({"role": "user", "content": text}),
-        ];
+        let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
+        chat.extend(chat_history(&self.deps.history.stored_rows()?)?);
+        chat.push(json!({"role": "user", "content": text}));
         let mut steps = 0;
         let reason = loop {
             let request = build_chat_request(&self.config.model, &chat, &self.config.tools);

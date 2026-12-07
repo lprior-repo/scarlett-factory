@@ -22,6 +22,7 @@ pub mod provider_ids;
 pub mod reply_credential;
 pub mod request;
 pub mod routed_model_defaults;
+pub mod thread_history;
 pub mod turn_loop;
 pub mod turn_messages;
 pub mod turn_tools;
