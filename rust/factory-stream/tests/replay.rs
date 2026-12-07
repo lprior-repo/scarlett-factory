@@ -7,8 +7,9 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use common::{TestResult, ensure_eq, load_records, session_events};
+use common::{TestResult, ensure_eq, load_fixture};
 use factory_feed::memory_broker::MemoryBroker;
 use factory_feed::topic::Scope;
 use factory_stream::event::{ControllerEvent, StreamError, decode};
@@ -27,6 +28,15 @@ impl SessionOwners for Owners {
     }
 }
 
+/// The captured records of one scenario and session, in capture order.
+pub fn session_events(records: &[Value], scenario: &str, session: &str) -> Vec<Value> {
+    records
+        .iter()
+        .filter(|record| record["scenario"] == scenario && record["sessionId"] == session)
+        .map(|record| record["event"].clone())
+        .collect()
+}
+
 fn reduce(records: &[Value], scenario: &str, session: &str) -> Result<RunTranscript, StreamError> {
     let mut transcript = RunTranscript::new();
     for event in session_events(records, scenario, session) {
@@ -37,7 +47,7 @@ fn reduce(records: &[Value], scenario: &str, session: &str) -> Result<RunTranscr
 
 #[test]
 fn every_captured_event_round_trips_through_sse() -> TestResult {
-    let records = load_records()?;
+    let records = load_fixture("stream.jsonl")?;
     ensure_eq("record count", &records.len(), &97)?;
     for record in &records {
         let payload = json!({ "event": record["event"] });
@@ -52,7 +62,7 @@ fn every_captured_event_round_trips_through_sse() -> TestResult {
 
 #[test]
 fn completed_run_persists_its_message_usage_and_terminal() -> TestResult {
-    let records = load_records()?;
+    let records = load_fixture("stream.jsonl")?;
     let transcript = reduce(&records, "completed", "s-completed")?;
     ensure_eq(
         "messages",
@@ -84,7 +94,7 @@ fn completed_run_persists_its_message_usage_and_terminal() -> TestResult {
 
 #[test]
 fn failure_and_cancel_paths_keep_what_streamed() -> TestResult {
-    let records = load_records()?;
+    let records = load_fixture("stream.jsonl")?;
 
     let provider = reduce(&records, "provider_error", "s-provider-error")?;
     ensure_eq("provider messages", &provider.messages, &Vec::new())?;
@@ -136,7 +146,7 @@ fn failure_and_cancel_paths_keep_what_streamed() -> TestResult {
 
 #[test]
 fn concurrent_sessions_reduce_independently() -> TestResult {
-    let records = load_records()?;
+    let records = load_fixture("stream.jsonl")?;
     let a = reduce(&records, "two_sessions", "s-two-a")?;
     let b = reduce(&records, "two_sessions", "s-two-b")?;
     ensure_eq("a text", &a.messages[0].text, &"AAA".to_owned())?;
@@ -147,7 +157,7 @@ fn concurrent_sessions_reduce_independently() -> TestResult {
 
 #[test]
 fn disconnect_capture_has_no_backlog_on_resubscribe() -> TestResult {
-    let records = load_records()?;
+    let records = load_fixture("stream.jsonl")?;
     let late = session_events(&records, "disconnect", "s-disconnect")
         .into_iter()
         .find(|event| event["type"] == "late_events")
@@ -164,20 +174,27 @@ fn live_delivery_is_scoped_to_tenant_and_session() -> TestResult {
     };
     ensure_eq(
         "foreign tenant",
-        &hub.subscribe(&owners, "org-b", "s-a").err(),
+        &hub.subscribe(&owners, "org-b", "s-a", |_| Ok(())).err(),
         &Some(StreamError::NotFound),
     )?;
     ensure_eq(
         "unknown session",
-        &hub.subscribe(&owners, "org-a", "s-missing").err(),
+        &hub.subscribe(&owners, "org-a", "s-missing", |_| Ok(()))
+            .err(),
         &Some(StreamError::NotFound),
     )?;
-    let receiver = hub.subscribe(&owners, "org-a", "s-a")?;
-    let other = hub.subscribe(&owners, "org-b", "s-b")?;
-    ensure_eq("delivered to s-a", &hub.publish("s-a", &event), &1)?;
-    ensure_eq("no one on s-c", &hub.publish("s-c", &event), &0)?;
-    ensure_eq("received", &receiver.try_recv().ok(), &Some(event))?;
-    ensure_eq("other session untouched", &other.try_recv().is_err(), &true)
+    let (seen, sink) = collector();
+    let (seen_other, sink_other) = collector();
+    hub.subscribe(&owners, "org-a", "s-a", sink)?;
+    hub.subscribe(&owners, "org-b", "s-b", sink_other)?;
+    ensure_eq(
+        "delivered to s-a",
+        &hub.publish("s-a", &event).delivered,
+        &1,
+    )?;
+    ensure_eq("no one on s-c", &hub.publish("s-c", &event).delivered, &0)?;
+    ensure_eq("received", &take(&seen)?, &vec![event])?;
+    ensure_eq("other session untouched", &take(&seen_other)?.len(), &0)
 }
 
 #[test]
@@ -185,8 +202,42 @@ fn late_subscriber_gets_no_earlier_events() -> TestResult {
     let owners = Owners(HashMap::from([("s-a", "org-a")]));
     let hub = SessionHub::new();
     hub.publish("s-a", &ControllerEvent::AgentStart);
-    let receiver = hub.subscribe(&owners, "org-a", "s-a")?;
-    ensure_eq("backlog", &receiver.try_recv().is_err(), &true)
+    let (seen, sink) = collector();
+    hub.subscribe(&owners, "org-a", "s-a", sink)?;
+    ensure_eq("backlog", &take(&seen)?.len(), &0)
+}
+
+#[test]
+fn unsubscribed_session_stream_receives_nothing_more() -> TestResult {
+    let owners = Owners(HashMap::from([("s-a", "org-a")]));
+    let hub = SessionHub::new();
+    let (seen, sink) = collector();
+    let id = hub.subscribe(&owners, "org-a", "s-a", sink)?;
+    hub.publish("s-a", &ControllerEvent::AgentStart);
+    ensure_eq("removed", &hub.unsubscribe("s-a", id), &true)?;
+    hub.publish("s-a", &ControllerEvent::AgentStart);
+    ensure_eq("only the first event", &take(&seen)?.len(), &1)
+}
+
+type Seen = Arc<Mutex<Vec<ControllerEvent>>>;
+
+fn collector() -> (
+    Seen,
+    impl Fn(&ControllerEvent) -> Result<(), String> + Send + Sync + 'static,
+) {
+    let seen = Seen::default();
+    let sink = Arc::clone(&seen);
+    (seen, move |event: &ControllerEvent| {
+        sink.lock()
+            .map_err(|error| error.to_string())?
+            .push(event.clone());
+        Ok(())
+    })
+}
+
+fn take(seen: &Seen) -> Result<Vec<ControllerEvent>, String> {
+    let mut events = seen.lock().map_err(|error| error.to_string())?;
+    Ok(std::mem::take(&mut *events))
 }
 
 #[test]

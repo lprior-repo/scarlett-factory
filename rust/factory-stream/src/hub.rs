@@ -3,13 +3,11 @@
 //! Each subscriber receives only the events published for its own session,
 //! in publish order, and only those published after it subscribed (no
 //! replay). A subscription is checked against the session's owning tenant
-//! first; a foreign or unknown session answers `NotFound`.
-
-use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+//! first; a foreign or unknown session answers `NotFound`. Delivery and
+//! removal follow `fanout::Fanout` (the original's `EventEmitterPubSub`).
 
 use crate::event::{ControllerEvent, StreamError};
+use crate::fanout::{Delivery, Fanout, SubscriptionId};
 
 /// Maps a session id to its owning tenant. Session creation lives outside
 /// this crate; this trait is the only thing the stream needs from it.
@@ -19,7 +17,7 @@ pub trait SessionOwners {
 
 #[derive(Default)]
 pub struct SessionHub {
-    subscribers: Mutex<HashMap<String, Vec<Sender<ControllerEvent>>>>,
+    fanout: Fanout<ControllerEvent>,
 }
 
 impl SessionHub {
@@ -27,42 +25,31 @@ impl SessionHub {
         Self::default()
     }
 
-    /// Opens a live subscription for `session_id` on behalf of `tenant`.
-    pub fn subscribe(
+    /// Subscribes `sink` to the live events of `session_id` on behalf of
+    /// `tenant`. The sink is called synchronously from `publish`.
+    pub fn subscribe<F>(
         &self,
         owners: &dyn SessionOwners,
         tenant: &str,
         session_id: &str,
-    ) -> Result<Receiver<ControllerEvent>, StreamError> {
+        sink: F,
+    ) -> Result<SubscriptionId, StreamError>
+    where
+        F: Fn(&ControllerEvent) -> Result<(), String> + Send + Sync + 'static,
+    {
         if owners.tenant_of(session_id).as_deref() != Some(tenant) {
             return Err(StreamError::NotFound);
         }
-        let (sender, receiver) = channel();
-        self.lock()
-            .entry(session_id.to_owned())
-            .or_default()
-            .push(sender);
-        Ok(receiver)
+        Ok(self.fanout.subscribe(session_id, sink))
     }
 
-    /// Delivers `event` to the session's live subscribers and returns how
-    /// many took it. Subscribers whose receiver is gone are dropped.
-    pub fn publish(&self, session_id: &str, event: &ControllerEvent) -> usize {
-        let mut subscribers = self.lock();
-        let Some(senders) = subscribers.get_mut(session_id) else {
-            return 0;
-        };
-        senders.retain(|sender| sender.send(event.clone()).is_ok());
-        let delivered = senders.len();
-        if senders.is_empty() {
-            subscribers.remove(session_id);
-        }
-        delivered
+    /// Removes a subscription. Only an explicit unsubscribe removes one.
+    pub fn unsubscribe(&self, session_id: &str, id: SubscriptionId) -> bool {
+        self.fanout.unsubscribe(session_id, id)
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Vec<Sender<ControllerEvent>>>> {
-        self.subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Delivers `event` to the session's subscribers.
+    pub fn publish(&self, session_id: &str, event: &ControllerEvent) -> Delivery {
+        self.fanout.publish(session_id, event)
     }
 }

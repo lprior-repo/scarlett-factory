@@ -6,23 +6,14 @@ use serde_json::Value;
 
 pub type TestResult = Result<(), Box<dyn Error>>;
 
-/// Loads `tests/fixtures/stream.jsonl`: one captured record per line.
-pub fn load_records() -> Result<Vec<Value>, Box<dyn Error>> {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/stream.jsonl"
+/// Loads one fixture from `tests/fixtures`: one JSON record per line.
+pub fn load_fixture(name: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
     ))?;
     text.lines()
         .map(|line| serde_json::from_str(line).map_err(Into::into))
-        .collect()
-}
-
-/// The captured records of one scenario and session, in capture order.
-pub fn session_events(records: &[Value], scenario: &str, session: &str) -> Vec<Value> {
-    records
-        .iter()
-        .filter(|record| record["scenario"] == scenario && record["sessionId"] == session)
-        .map(|record| record["event"].clone())
         .collect()
 }
 

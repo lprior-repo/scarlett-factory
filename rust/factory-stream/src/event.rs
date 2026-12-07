@@ -7,6 +7,8 @@ use std::fmt;
 
 use serde_json::Value;
 
+use crate::run_audit::usage_counts;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamError {
     /// The payload is JSON but lacks a field the event type requires.
@@ -113,31 +115,6 @@ pub fn decode(payload: &Value) -> Result<ControllerEvent, StreamError> {
             event_type: other.to_owned(),
         },
     })
-}
-
-/// Usage fields the run audit sums (`USAGE_FIELDS` in `run-audit.js`), in
-/// the order the original lists them. Non-numeric values are ignored.
-pub const USAGE_FIELDS: [&str; 8] = [
-    "promptTokens",
-    "completionTokens",
-    "totalTokens",
-    "reasoningTokens",
-    "cachedInputTokens",
-    "cacheCreationInputTokens",
-    "cacheCreationInputTokens5m",
-    "cacheCreationInputTokens1h",
-];
-
-fn usage_counts(usage: &Value) -> Vec<(String, u64)> {
-    USAGE_FIELDS
-        .iter()
-        .filter_map(|field| {
-            usage
-                .get(*field)
-                .and_then(Value::as_u64)
-                .map(|value| ((*field).to_owned(), value))
-        })
-        .collect()
 }
 
 /// `error` payloads carry `error: { message }` or a bare string.

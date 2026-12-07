@@ -7,8 +7,10 @@
 //! list: rust/MAP.md ("factory-stream").
 
 pub mod event;
+pub mod fanout;
 pub mod feed_touch;
 pub mod hub;
 pub mod reconnect;
+pub mod run_audit;
 pub mod sse;
 pub mod transcript;
