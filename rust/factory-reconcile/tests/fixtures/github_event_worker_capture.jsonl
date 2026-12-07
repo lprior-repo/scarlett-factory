@@ -1,50 +1,759 @@
-{"fn":"parseEvent","name":"valid issues","input":{"id":"evt-1","deliveryId":"del-1","event":"issues","payload":{"action":"opened"}},"expected":{"event":"issues","deliveryId":"del-1","payload":{"action":"opened"}},"actual":{"event":"issues","deliveryId":"del-1","payload":{"action":"opened"}}}
-{"fn":"parseEvent","name":"valid pull_request","input":{"id":"evt-2","deliveryId":"del-2","event":"pull_request","payload":{"action":"closed"}},"expected":{"event":"pull_request","deliveryId":"del-2","payload":{"action":"closed"}},"actual":{"event":"pull_request","deliveryId":"del-2","payload":{"action":"closed"}}}
-{"fn":"parseEvent","name":"valid push","input":{"id":"evt-3","deliveryId":"del-3","event":"push","payload":{}},"expected":{"event":"push","deliveryId":"del-3","payload":{}},"actual":{"event":"push","deliveryId":"del-3","payload":{}}}
-{"fn":"parseEvent","name":"missing id","input":{"deliveryId":"del-4","event":"issues","payload":{"action":"opened"}},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"missing deliveryId","input":{"id":"evt-5","event":"issues","payload":{"action":"opened"}},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"missing event","input":{"id":"evt-6","deliveryId":"del-6","payload":{"action":"opened"}},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"unsupported event","input":{"id":"evt-7","deliveryId":"del-7","event":"star","payload":{}},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"missing payload","input":{"id":"evt-8","deliveryId":"del-8","event":"issues"},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"payload is array","input":{"id":"evt-9","deliveryId":"del-9","event":"issues","payload":[]},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"payload is string","input":{"id":"evt-10","deliveryId":"del-10","event":"issues","payload":"not an object"},"expected":null,"actual":null}
-{"fn":"parseEvent","name":"issue_comment","input":{"id":"evt-11","deliveryId":"del-11","event":"issue_comment","payload":{"action":"created"}},"expected":{"event":"issue_comment","deliveryId":"del-11","payload":{"action":"created"}},"actual":{"event":"issue_comment","deliveryId":"del-11","payload":{"action":"created"}}}
-{"fn":"parseEvent","name":"pull_request_review","input":{"id":"evt-12","deliveryId":"del-12","event":"pull_request_review","payload":{"action":"submitted"}},"expected":{"event":"pull_request_review","deliveryId":"del-12","payload":{"action":"submitted"}},"actual":{"event":"pull_request_review","deliveryId":"del-12","payload":{"action":"submitted"}}}
-{"fn":"parseEvent","name":"pull_request_review_comment","input":{"id":"evt-13","deliveryId":"del-13","event":"pull_request_review_comment","payload":{"action":"created"}},"expected":{"event":"pull_request_review_comment","deliveryId":"del-13","payload":{"action":"created"}},"actual":{"event":"pull_request_review_comment","deliveryId":"del-13","payload":{"action":"created"}}}
-{"fn":"isFactoryIngestedEvent","name":"issues closed","input":{"event":"issues","payload":{"action":"closed"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues opened","input":{"event":"issues","payload":{"action":"opened"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues reopened","input":{"event":"issues","payload":{"action":"reopened"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues edited","input":{"event":"issues","payload":{"action":"edited"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues labeled","input":{"event":"issues","payload":{"action":"labeled"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues unlabeled","input":{"event":"issues","payload":{"action":"unlabeled"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues assigned","input":{"event":"issues","payload":{"action":"assigned"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues unassigned","input":{"event":"issues","payload":{"action":"unassigned"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issues other action","input":{"event":"issues","payload":{"action":"locked"}},"expected":false,"actual":false}
-{"fn":"isFactoryIngestedEvent","name":"pull_request closed","input":{"event":"pull_request","payload":{"action":"closed"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request opened","input":{"event":"pull_request","payload":{"action":"opened"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request synchronize","input":{"event":"pull_request","payload":{"action":"synchronize"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request review_requested","input":{"event":"pull_request","payload":{"action":"review_requested"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request reopened","input":{"event":"pull_request","payload":{"action":"reopened"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request labeled","input":{"event":"pull_request","payload":{"action":"labeled"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request other action","input":{"event":"pull_request","payload":{"action":"edited"}},"expected":false,"actual":false}
-{"fn":"isFactoryIngestedEvent","name":"pull_request_review submitted","input":{"event":"pull_request_review","payload":{"action":"submitted"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request_review edited","input":{"event":"pull_request_review","payload":{"action":"edited"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request_review dismissed","input":{"event":"pull_request_review","payload":{"action":"dismissed"}},"expected":false,"actual":false}
-{"fn":"isFactoryIngestedEvent","name":"issue_comment created","input":{"event":"issue_comment","payload":{"action":"created"}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issue_comment edited with PR issue","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":{"url":"https://api.github.com/repos/owner/repo/pulls/1"}}}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"issue_comment edited without PR issue","input":{"event":"issue_comment","payload":{"action":"edited","issue":{}}},"expected":false,"actual":false}
-{"fn":"isFactoryIngestedEvent","name":"issue_comment edited null issue","input":{"event":"issue_comment","payload":{"action":"edited"}},"expected":false,"actual":false}
-{"fn":"isFactoryIngestedEvent","name":"push","input":{"event":"push","payload":{}},"expected":true,"actual":true}
-{"fn":"isFactoryIngestedEvent","name":"pull_request_review_comment","input":{"event":"pull_request_review_comment","payload":{"action":"created"}},"expected":false,"actual":false}
-{"fn":"normalizeSettings","name":"valid settings","input":{"version":1,"repositories":{"123":{"afterTimestamp":100}}},"expected":{"version":1,"repositories":{"123":{"afterTimestamp":100}}},"actual":{"version":1,"repositories":{"123":{"afterTimestamp":100}}}}
-{"fn":"normalizeSettings","name":"null","input":null,"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"undefined","expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"wrong version","input":{"version":2,"repositories":{}},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"missing repositories","input":{"version":1},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"repositories not object","input":{"version":1,"repositories":[]},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"empty repositories","input":{"version":1,"repositories":{}},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
-{"fn":"normalizeSettings","name":"deep copy","input":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}},"expected":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}},"actual":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}}}
-{"fn":"getLeaseProvider","name":"pubsub with provider function","expected":"RealLeaseProvider","actual":"RealLeaseProvider"}
-{"fn":"getLeaseProvider","name":"pubsub provider function returns null","expected":"NoopLeaseProvider","actual":"NoopLeaseProvider"}
-{"fn":"getLeaseProvider","name":"pubsub is lease provider","expected":"object","actual":"object"}
-{"fn":"getLeaseProvider","name":"plain object","expected":"NoopLeaseProvider","actual":"NoopLeaseProvider"}
+{"fn":"parseEvent","name":"valid issues","input":{"id":"evt-1","deliveryId":"del-1","event":"issues","payload":{"action":"opened"}},"expected":{"event":"issues","deliveryId":"del-1","payload":{"action":"opened"}}}
+{"fn":"parseEvent","name":"valid pull_request nested","input":{"id":"evt-2","deliveryId":"del-2","event":"pull_request","payload":{"action":"closed","pull_request":{"number":1,"labels":[{"name":"x"}]}}},"expected":{"event":"pull_request","deliveryId":"del-2","payload":{"action":"closed","pull_request":{"number":1,"labels":[{"name":"x"}]}}}}
+{"fn":"parseEvent","name":"valid push empty payload","input":{"id":"evt-3","deliveryId":"del-3","event":"push","payload":{}},"expected":{"event":"push","deliveryId":"del-3","payload":{}}}
+{"fn":"parseEvent","name":"numeric id","input":{"id":1,"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id zero","input":{"id":0,"deliveryId":"d","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"id 2.5","input":{"id":2.5,"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id negative","input":{"id":-1,"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id string zero is truthy","input":{"id":"0","deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id space is truthy","input":{"id":" ","deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id empty string","input":{"id":"","deliveryId":"d","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"id null","input":{"id":null,"deliveryId":"d","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"id false","input":{"id":false,"deliveryId":"d","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"id true","input":{"id":true,"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id empty array is truthy","input":{"id":[],"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id object is truthy","input":{"id":{},"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"id one-element array","input":{"id":[0],"deliveryId":"d","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"d","payload":{}}}
+{"fn":"parseEvent","name":"missing id","input":{"deliveryId":"d","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"deliveryId 1.0 kept raw","input":{"id":"e","deliveryId":1.0,"event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":1,"payload":{}}}
+{"fn":"parseEvent","name":"deliveryId zero","input":{"id":"e","deliveryId":0,"event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"deliveryId negative zero","input":{"id":"e","deliveryId":-0.0,"event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"deliveryId 1e0","input":{"id":"e","deliveryId":1e0,"event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":1,"payload":{}}}
+{"fn":"parseEvent","name":"deliveryId array kept","input":{"id":"e","deliveryId":["a",1],"event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":["a",1],"payload":{}}}
+{"fn":"parseEvent","name":"deliveryId object kept","input":{"id":"e","deliveryId":{"a":null},"event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":{"a":null},"payload":{}}}
+{"fn":"parseEvent","name":"deliveryId empty string","input":{"id":"e","deliveryId":"","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"deliveryId false","input":{"id":"e","deliveryId":false,"event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"missing deliveryId","input":{"id":"e","event":"issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"event star","input":{"id":"e","deliveryId":"d","event":"star","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"event array","input":{"id":"e","deliveryId":"d","event":["issues"],"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"event number","input":{"id":"e","deliveryId":"d","event":1,"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"event case differs","input":{"id":"e","deliveryId":"d","event":"Issues","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"event null","input":{"id":"e","deliveryId":"d","event":null,"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"missing event","input":{"id":"e","deliveryId":"d","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"payload null","input":{"id":"e","deliveryId":"d","event":"issues","payload":null},"expected":null}
+{"fn":"parseEvent","name":"payload zero","input":{"id":"e","deliveryId":"d","event":"issues","payload":0},"expected":null}
+{"fn":"parseEvent","name":"payload empty string","input":{"id":"e","deliveryId":"d","event":"issues","payload":""},"expected":null}
+{"fn":"parseEvent","name":"payload true","input":{"id":"e","deliveryId":"d","event":"issues","payload":true},"expected":null}
+{"fn":"parseEvent","name":"payload empty array","input":{"id":"e","deliveryId":"d","event":"issues","payload":[]},"expected":null}
+{"fn":"parseEvent","name":"payload array of object","input":{"id":"e","deliveryId":"d","event":"issues","payload":[{}]},"expected":null}
+{"fn":"parseEvent","name":"missing payload","input":{"id":"e","deliveryId":"d","event":"issues"},"expected":null}
+{"fn":"parseEvent","name":"payload own __proto__ key","input":{"id":"e","deliveryId":"d","event":"issues","payload":{"__proto__":{"x":1}}},"expected":{"event":"issues","deliveryId":"d","payload":{"__proto__":{"x":1}}}}
+{"fn":"parseEvent","name":"payload weird nested","input":{"id":"e","deliveryId":"d","event":"issues","payload":{"action":[1,null,{"a":[]}],"n":1.0}},"expected":{"event":"issues","deliveryId":"d","payload":{"action":[1,null,{"a":[]}],"n":1}}}
+{"fn":"parseEvent","name":"empty input","input":{},"expected":null}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"closed\"","input":{"event":"issues","payload":{"action":"closed"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"closed\"","input":{"event":"pull_request","payload":{"action":"closed"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"closed\"","input":{"event":"pull_request_review","payload":{"action":"closed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"closed\"","input":{"event":"issue_comment","payload":{"action":"closed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"closed\"","input":{"event":"push","payload":{"action":"closed"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"opened\"","input":{"event":"issues","payload":{"action":"opened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"opened\"","input":{"event":"pull_request","payload":{"action":"opened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"opened\"","input":{"event":"pull_request_review","payload":{"action":"opened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"opened\"","input":{"event":"issue_comment","payload":{"action":"opened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"opened\"","input":{"event":"push","payload":{"action":"opened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"synchronize\"","input":{"event":"issues","payload":{"action":"synchronize"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"synchronize\"","input":{"event":"pull_request","payload":{"action":"synchronize"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"synchronize\"","input":{"event":"pull_request_review","payload":{"action":"synchronize"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"synchronize\"","input":{"event":"issue_comment","payload":{"action":"synchronize"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"synchronize\"","input":{"event":"push","payload":{"action":"synchronize"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"review_requested\"","input":{"event":"issues","payload":{"action":"review_requested"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"review_requested\"","input":{"event":"pull_request","payload":{"action":"review_requested"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"review_requested\"","input":{"event":"pull_request_review","payload":{"action":"review_requested"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"review_requested\"","input":{"event":"issue_comment","payload":{"action":"review_requested"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"review_requested\"","input":{"event":"push","payload":{"action":"review_requested"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"reopened\"","input":{"event":"issues","payload":{"action":"reopened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"reopened\"","input":{"event":"pull_request","payload":{"action":"reopened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"reopened\"","input":{"event":"pull_request_review","payload":{"action":"reopened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"reopened\"","input":{"event":"issue_comment","payload":{"action":"reopened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"reopened\"","input":{"event":"push","payload":{"action":"reopened"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"labeled\"","input":{"event":"issues","payload":{"action":"labeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"labeled\"","input":{"event":"pull_request","payload":{"action":"labeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"labeled\"","input":{"event":"pull_request_review","payload":{"action":"labeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"labeled\"","input":{"event":"issue_comment","payload":{"action":"labeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"labeled\"","input":{"event":"push","payload":{"action":"labeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"unlabeled\"","input":{"event":"issues","payload":{"action":"unlabeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"unlabeled\"","input":{"event":"pull_request","payload":{"action":"unlabeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"unlabeled\"","input":{"event":"pull_request_review","payload":{"action":"unlabeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"unlabeled\"","input":{"event":"issue_comment","payload":{"action":"unlabeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"unlabeled\"","input":{"event":"push","payload":{"action":"unlabeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"assigned\"","input":{"event":"issues","payload":{"action":"assigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"assigned\"","input":{"event":"pull_request","payload":{"action":"assigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"assigned\"","input":{"event":"pull_request_review","payload":{"action":"assigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"assigned\"","input":{"event":"issue_comment","payload":{"action":"assigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"assigned\"","input":{"event":"push","payload":{"action":"assigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"unassigned\"","input":{"event":"issues","payload":{"action":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"unassigned\"","input":{"event":"pull_request","payload":{"action":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"unassigned\"","input":{"event":"pull_request_review","payload":{"action":"unassigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"unassigned\"","input":{"event":"issue_comment","payload":{"action":"unassigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"unassigned\"","input":{"event":"push","payload":{"action":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"edited\"","input":{"event":"issues","payload":{"action":"edited"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"edited\"","input":{"event":"pull_request","payload":{"action":"edited"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"edited\"","input":{"event":"pull_request_review","payload":{"action":"edited"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"edited\"","input":{"event":"issue_comment","payload":{"action":"edited"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"edited\"","input":{"event":"push","payload":{"action":"edited"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"submitted\"","input":{"event":"issues","payload":{"action":"submitted"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"submitted\"","input":{"event":"pull_request","payload":{"action":"submitted"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"submitted\"","input":{"event":"pull_request_review","payload":{"action":"submitted"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"submitted\"","input":{"event":"issue_comment","payload":{"action":"submitted"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"submitted\"","input":{"event":"push","payload":{"action":"submitted"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"dismissed\"","input":{"event":"issues","payload":{"action":"dismissed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"dismissed\"","input":{"event":"pull_request","payload":{"action":"dismissed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"dismissed\"","input":{"event":"pull_request_review","payload":{"action":"dismissed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"dismissed\"","input":{"event":"issue_comment","payload":{"action":"dismissed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"dismissed\"","input":{"event":"push","payload":{"action":"dismissed"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"created\"","input":{"event":"issues","payload":{"action":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"created\"","input":{"event":"pull_request","payload":{"action":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"created\"","input":{"event":"pull_request_review","payload":{"action":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"created\"","input":{"event":"issue_comment","payload":{"action":"created"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"push action \"created\"","input":{"event":"push","payload":{"action":"created"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"locked\"","input":{"event":"issues","payload":{"action":"locked"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"locked\"","input":{"event":"pull_request","payload":{"action":"locked"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"locked\"","input":{"event":"pull_request_review","payload":{"action":"locked"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"locked\"","input":{"event":"issue_comment","payload":{"action":"locked"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"locked\"","input":{"event":"push","payload":{"action":"locked"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"OPENED\"","input":{"event":"issues","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"OPENED\"","input":{"event":"pull_request","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"OPENED\"","input":{"event":"pull_request_review","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"OPENED\"","input":{"event":"issue_comment","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"OPENED\"","input":{"event":"push","payload":{"action":"OPENED"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action \"\"","input":{"event":"issues","payload":{"action":""}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action \"\"","input":{"event":"pull_request","payload":{"action":""}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action \"\"","input":{"event":"pull_request_review","payload":{"action":""}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action \"\"","input":{"event":"issue_comment","payload":{"action":""}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action \"\"","input":{"event":"push","payload":{"action":""}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action null","input":{"event":"issues","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action null","input":{"event":"pull_request","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action null","input":{"event":"pull_request_review","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action null","input":{"event":"issue_comment","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action null","input":{"event":"push","payload":{"action":null}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action true","input":{"event":"issues","payload":{"action":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action true","input":{"event":"pull_request","payload":{"action":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action true","input":{"event":"pull_request_review","payload":{"action":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action true","input":{"event":"issue_comment","payload":{"action":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action true","input":{"event":"push","payload":{"action":true}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action false","input":{"event":"issues","payload":{"action":false}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action false","input":{"event":"pull_request","payload":{"action":false}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action false","input":{"event":"pull_request_review","payload":{"action":false}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action false","input":{"event":"issue_comment","payload":{"action":false}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action false","input":{"event":"push","payload":{"action":false}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action 0","input":{"event":"issues","payload":{"action":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action 0","input":{"event":"pull_request","payload":{"action":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action 0","input":{"event":"pull_request_review","payload":{"action":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action 0","input":{"event":"issue_comment","payload":{"action":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action 0","input":{"event":"push","payload":{"action":0}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action 1","input":{"event":"issues","payload":{"action":1}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action 1","input":{"event":"pull_request","payload":{"action":1}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action 1","input":{"event":"pull_request_review","payload":{"action":1}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action 1","input":{"event":"issue_comment","payload":{"action":1}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action 1","input":{"event":"push","payload":{"action":1}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action 2.5","input":{"event":"issues","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action 2.5","input":{"event":"pull_request","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action 2.5","input":{"event":"pull_request_review","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action 2.5","input":{"event":"issue_comment","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action 2.5","input":{"event":"push","payload":{"action":2.5}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action []","input":{"event":"issues","payload":{"action":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action []","input":{"event":"pull_request","payload":{"action":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action []","input":{"event":"pull_request_review","payload":{"action":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action []","input":{"event":"issue_comment","payload":{"action":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action []","input":{"event":"push","payload":{"action":[]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action {}","input":{"event":"issues","payload":{"action":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action {}","input":{"event":"pull_request","payload":{"action":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action {}","input":{"event":"pull_request_review","payload":{"action":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action {}","input":{"event":"issue_comment","payload":{"action":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action {}","input":{"event":"push","payload":{"action":{}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [\"labeled\"]","input":{"event":"issues","payload":{"action":["labeled"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [\"labeled\"]","input":{"event":"pull_request","payload":{"action":["labeled"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [\"labeled\"]","input":{"event":"pull_request_review","payload":{"action":["labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [\"labeled\"]","input":{"event":"issue_comment","payload":{"action":["labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [\"labeled\"]","input":{"event":"push","payload":{"action":["labeled"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [\"opened\"]","input":{"event":"issues","payload":{"action":["opened"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [\"opened\"]","input":{"event":"pull_request","payload":{"action":["opened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [\"opened\"]","input":{"event":"pull_request_review","payload":{"action":["opened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [\"opened\"]","input":{"event":"issue_comment","payload":{"action":["opened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [\"opened\"]","input":{"event":"push","payload":{"action":["opened"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [\"closed\"]","input":{"event":"issues","payload":{"action":["closed"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [\"closed\"]","input":{"event":"pull_request","payload":{"action":["closed"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [\"closed\"]","input":{"event":"pull_request_review","payload":{"action":["closed"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [\"closed\"]","input":{"event":"issue_comment","payload":{"action":["closed"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [\"closed\"]","input":{"event":"push","payload":{"action":["closed"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [\"reopened\"]","input":{"event":"issues","payload":{"action":["reopened"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [\"reopened\"]","input":{"event":"pull_request","payload":{"action":["reopened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [\"reopened\"]","input":{"event":"pull_request_review","payload":{"action":["reopened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [\"reopened\"]","input":{"event":"issue_comment","payload":{"action":["reopened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [\"reopened\"]","input":{"event":"push","payload":{"action":["reopened"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [[\"opened\"]]","input":{"event":"issues","payload":{"action":[["opened"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [[\"opened\"]]","input":{"event":"pull_request","payload":{"action":[["opened"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [[\"opened\"]]","input":{"event":"pull_request_review","payload":{"action":[["opened"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [[\"opened\"]]","input":{"event":"issue_comment","payload":{"action":[["opened"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [[\"opened\"]]","input":{"event":"push","payload":{"action":[["opened"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [[\"labeled\"]]","input":{"event":"issues","payload":{"action":[["labeled"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [[\"labeled\"]]","input":{"event":"pull_request","payload":{"action":[["labeled"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [[\"labeled\"]]","input":{"event":"pull_request_review","payload":{"action":[["labeled"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [[\"labeled\"]]","input":{"event":"issue_comment","payload":{"action":[["labeled"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [[\"labeled\"]]","input":{"event":"push","payload":{"action":[["labeled"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [null,\"labeled\"]","input":{"event":"issues","payload":{"action":[null,"labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [null,\"labeled\"]","input":{"event":"pull_request","payload":{"action":[null,"labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [null,\"labeled\"]","input":{"event":"pull_request_review","payload":{"action":[null,"labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [null,\"labeled\"]","input":{"event":"issue_comment","payload":{"action":[null,"labeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [null,\"labeled\"]","input":{"event":"push","payload":{"action":[null,"labeled"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [\"labeled\",\"unlabeled\"]","input":{"event":"issues","payload":{"action":["labeled","unlabeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [\"labeled\",\"unlabeled\"]","input":{"event":"pull_request","payload":{"action":["labeled","unlabeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [\"labeled\",\"unlabeled\"]","input":{"event":"pull_request_review","payload":{"action":["labeled","unlabeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [\"labeled\",\"unlabeled\"]","input":{"event":"issue_comment","payload":{"action":["labeled","unlabeled"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [\"labeled\",\"unlabeled\"]","input":{"event":"push","payload":{"action":["labeled","unlabeled"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [1,\"x\"]","input":{"event":"issues","payload":{"action":[1,"x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [1,\"x\"]","input":{"event":"pull_request","payload":{"action":[1,"x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [1,\"x\"]","input":{"event":"pull_request_review","payload":{"action":[1,"x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [1,\"x\"]","input":{"event":"issue_comment","payload":{"action":[1,"x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [1,\"x\"]","input":{"event":"push","payload":{"action":[1,"x"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action [[[\"edited\"]]]","input":{"event":"issues","payload":{"action":[[["edited"]]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action [[[\"edited\"]]]","input":{"event":"pull_request","payload":{"action":[[["edited"]]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action [[[\"edited\"]]]","input":{"event":"pull_request_review","payload":{"action":[[["edited"]]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action [[[\"edited\"]]]","input":{"event":"issue_comment","payload":{"action":[[["edited"]]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action [[[\"edited\"]]]","input":{"event":"push","payload":{"action":[[["edited"]]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues action {\"action\":\"opened\"}","input":{"event":"issues","payload":{"action":{"action":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request action {\"action\":\"opened\"}","input":{"event":"pull_request","payload":{"action":{"action":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review action {\"action\":\"opened\"}","input":{"event":"pull_request_review","payload":{"action":{"action":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment action {\"action\":\"opened\"}","input":{"event":"issue_comment","payload":{"action":{"action":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push action {\"action\":\"opened\"}","input":{"event":"push","payload":{"action":{"action":"opened"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issues missing action","input":{"event":"issues","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request missing action","input":{"event":"pull_request","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"push missing action","input":{"event":"push","payload":{}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"push with array action","input":{"event":"push","payload":{"action":[]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request null","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request false","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":false}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request 0","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":0}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request \"\"","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":""}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request true","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":true}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request 1","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":1}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request \"x\"","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":"x"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request []","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":[]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request {}","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":{}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request [null]","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":[null]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request [\"\"]","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":[""]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request [0]","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":[0]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue.pull_request -1","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":-1}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited pull_request key missing","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"number":1}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue array","input":{"event":"issue_comment","payload":{"action":"edited","issue":[{"pull_request":{}}]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue string","input":{"event":"issue_comment","payload":{"action":"edited","issue":"pull_request"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue number","input":{"event":"issue_comment","payload":{"action":"edited","issue":5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue null","input":{"event":"issue_comment","payload":{"action":"edited","issue":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue empty object","input":{"event":"issue_comment","payload":{"action":"edited","issue":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited issue with pull_request and extra keys","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":{"url":"u"},"title":null}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited array action","input":{"event":"issue_comment","payload":{"action":["edited"],"issue":{"pull_request":{}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review_comment created","input":{"event":"pull_request_review_comment","payload":{"action":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review_comment edited","input":{"event":"pull_request_review_comment","payload":{"action":"edited"}},"expected":false}
+{"fn":"normalizeSettings","name":"valid settings","input":{"version":1,"repositories":{"123":{"afterTimestamp":100}}},"expected":{"version":1,"repositories":{"123":{"afterTimestamp":100}}}}
+{"fn":"normalizeSettings","name":"version 1.0 accepted","input":{"version":1.0,"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"version 1e0 accepted","input":{"version":1e0,"repositories":{"a":1}},"expected":{"version":1,"repositories":{"a":1}}}
+{"fn":"normalizeSettings","name":"version string rejected","input":{"version":"1","repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"version true rejected","input":{"version":true,"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"version array rejected","input":{"version":[1],"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"version 2","input":{"version":2,"repositories":{"a":1}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"version 0","input":{"version":0,"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"missing version","input":{"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"missing repositories","input":{"version":1},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories null","input":{"version":1,"repositories":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories false","input":{"version":1,"repositories":false},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories zero","input":{"version":1,"repositories":0},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories empty string","input":{"version":1,"repositories":""},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories string","input":{"version":1,"repositories":"x"},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories true","input":{"version":1,"repositories":true},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories empty array spreads to object","input":{"version":1,"repositories":[]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories array spreads to index keys","input":{"version":1,"repositories":[{"afterTimestamp":1},"x",null,[2]]},"expected":{"version":1,"repositories":{"0":{"afterTimestamp":1},"1":"x","2":null,"3":[2]}}}
+{"fn":"normalizeSettings","name":"repositories nested array","input":{"version":1,"repositories":[[]]},"expected":{"version":1,"repositories":{"0":[]}}}
+{"fn":"normalizeSettings","name":"repositories array of numbers","input":{"version":1.0,"repositories":[1.0,-0.0]},"expected":{"version":1,"repositories":{"0":1,"1":0}}}
+{"fn":"normalizeSettings","name":"repositories own __proto__ key","input":{"version":1,"repositories":{"__proto__":{"x":1}}},"expected":{"version":1,"repositories":{"__proto__":{"x":1}}}}
+{"fn":"normalizeSettings","name":"repositories duplicate key last wins","input":{"version":1,"repositories":{"a":1,"a":2}},"expected":{"version":1,"repositories":{"a":2}}}
+{"fn":"normalizeSettings","name":"extra top-level keys dropped","input":{"version":1,"repositories":{},"extra":1},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"deep nested repositories","input":{"version":1,"repositories":{"nested":{"deep":[{"x":null}]}}},"expected":{"version":1,"repositories":{"nested":{"deep":[{"x":null}]}}}}
+{"fn":"normalizeSettings","name":"top-level array","input":[{"version":1,"repositories":{}}],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level string","input":"version","expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level number","input":5,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level zero","input":0,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level true","input":true,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level false","input":false,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level null","input":null,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level empty array","input":[],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"top-level empty string","input":"","expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"undefined input","expected":{"version":1,"repositories":{}}}
+{"fn":"getLeaseProvider","name":"function returns object","input":{"getLeaseProviderFunction":{"returns":{"kind":"custom"}},"functionMethods":[]},"expected":{"kind":"returned","value":{"kind":"custom"}}}
+{"fn":"getLeaseProvider","name":"function returns null","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"function returns undefined","input":{"getLeaseProviderFunction":{},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"function returns zero","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":[]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"function returns false","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"function returns empty string","input":{"getLeaseProviderFunction":{"returns":""},"functionMethods":[]},"expected":{"kind":"returned","value":""}}
+{"fn":"getLeaseProvider","name":"function returns empty array","input":{"getLeaseProviderFunction":{"returns":[]},"functionMethods":[]},"expected":{"kind":"returned","value":[]}}
+{"fn":"getLeaseProvider","name":"function returns empty object","input":{"getLeaseProviderFunction":{"returns":{}},"functionMethods":[]},"expected":{"kind":"returned","value":{}}}
+{"fn":"getLeaseProvider","name":"function returns string","input":{"getLeaseProviderFunction":{"returns":"p"},"functionMethods":[]},"expected":{"kind":"returned","value":"p"}}
+{"fn":"getLeaseProvider","name":"function returns nested","input":{"getLeaseProviderFunction":{"returns":{"a":[1,null,{"b":"c"}]}},"functionMethods":[]},"expected":{"kind":"returned","value":{"a":[1,null,{"b":"c"}]}}}
+{"fn":"getLeaseProvider","name":"function null wins over methods","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"function returns data wins over methods","input":{"getLeaseProviderFunction":{"returns":7},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":7}}
+{"fn":"getLeaseProvider","name":"methods only is lease provider","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"data getLeaseProvider with methods","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"data getLeaseProvider object with methods","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"methods missing releaseLease","input":{"functionMethods":["acquireLease","getLeaseOwner","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"methods missing transferLease","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"method data not function","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"plain object","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"getLeaseProvider data only","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"getLeaseProvider array","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"parseEvent","name":"random parseEvent 0","input":{"id":{"pull_request":1e0,"__proto__":null},"deliveryId":1,"event":"push","payload":[-1,1.0]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 1","input":{"id":{"event":null,"version":-1,"payload":"locked"},"deliveryId":{"pull_request":"1"},"payload":{"x":null,"pull_request":"del-r"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 2","input":{"id":null,"deliveryId":0,"event":"push","payload":{"pull_request":-0,"afterTimestamp":[null,{}]}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 3","input":{"id":2.50,"deliveryId":[1e21],"event":"pull_request_review","payload":{"__proto__":{"afterTimestamp":{"__proto__":"labeled","event":"unassigned","x":"assigned"},"action":{},"repositories":{"afterTimestamp":"opened","x":"","id":-0.0}},"event":false,"0":"locked","payload":"synchronize"}},"expected":{"event":"pull_request_review","deliveryId":[1e+21],"payload":{"0":"locked","__proto__":{"afterTimestamp":{"__proto__":"labeled","event":"unassigned","x":"assigned"},"action":{},"repositories":{"afterTimestamp":"opened","x":"","id":0}},"event":false,"payload":"synchronize"}}}
+{"fn":"parseEvent","name":"random parseEvent 4","input":{"id":["submitted"],"deliveryId":"unlabeled","event":"push","payload":{}},"expected":{"event":"push","deliveryId":"unlabeled","payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 5","input":{"id":{"afterTimestamp":null,"__proto__":false,"id":"issues"},"event":"issue_comment","payload":{"afterTimestamp":[],"payload":null,"issue":"dismissed"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 6","input":{"id":{},"deliveryId":12345678901234567890,"event":"issues","payload":["Opened"]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 7","input":{"id":["locked"],"deliveryId":["del-r"],"event":"push","payload":{"1":"id","id":{"getLeaseProvider":{"id":null,"0":"evt-r","1":true},"id":null,"x":"labeled"}}},"expected":{"event":"push","deliveryId":["del-r"],"payload":{"1":"id","id":{"getLeaseProvider":{"0":"evt-r","1":true,"id":null},"id":null,"x":"labeled"}}}}
+{"fn":"parseEvent","name":"random parseEvent 8","input":{"id":{"version":"x"},"event":"push","payload":{"event":-1,"payload":true}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 9","input":{"id":["labeled","pull_request"],"deliveryId":"assigned","event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":"assigned","payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 10","input":{"id":"x","deliveryId":{},"event":"pull_request_review_comment","payload":{"id":{"x":"closed"},"afterTimestamp":"review_requested","getLeaseProvider":-1,"payload":"issues"}},"expected":{"event":"pull_request_review_comment","deliveryId":{},"payload":{"id":{"x":"closed"},"afterTimestamp":"review_requested","getLeaseProvider":-1,"payload":"issues"}}}
+{"fn":"parseEvent","name":"random parseEvent 11","input":{"id":{"__proto__":"id","pull_request":0,"__proto__":-0},"deliveryId":{"0":"issues","version":"x","version":-0.0},"event":"issue_comment","payload":{}},"expected":{"event":"issue_comment","deliveryId":{"0":"issues","version":0},"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 12","input":{"id":{},"deliveryId":{},"event":"issues","payload":{"afterEventId":"edited","x":{},"1":[{"x":0,"__proto__":"pull_request"}],"0":1e0}},"expected":{"event":"issues","deliveryId":{},"payload":{"0":1,"1":[{"x":0,"__proto__":"pull_request"}],"afterEventId":"edited","x":{}}}}
+{"fn":"parseEvent","name":"random parseEvent 13","input":{"id":[1.0],"deliveryId":true,"event":"pull_request_review_comment","payload":{"afterTimestamp":"Opened","deliveryId":"issue","afterEventId":[{"id":"opened","0":"pull_request","version":"issue"}],"version":[[],[true],"unlabeled"]}},"expected":{"event":"pull_request_review_comment","deliveryId":true,"payload":{"afterTimestamp":"Opened","deliveryId":"issue","afterEventId":[{"0":"pull_request","id":"opened","version":"issue"}],"version":[[],[true],"unlabeled"]}}}
+{"fn":"parseEvent","name":"random parseEvent 14","input":{"deliveryId":{"x":12345678901234567890,"repositories":null},"event":"pull_request"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 15","input":{"id":"del-r","deliveryId":12345678901234567890,"event":"push","payload":{"version":[{"__proto__":null,"0":"reopened","afterEventId":"synchronize"},1,"reopened"]}},"expected":{"event":"push","deliveryId":12345678901234567000,"payload":{"version":[{"0":"reopened","__proto__":null,"afterEventId":"synchronize"},1,"reopened"]}}}
+{"fn":"parseEvent","name":"random parseEvent 16","input":{"payload":{"__proto__":"assigned","0":null,"afterTimestamp":"opened"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 17","input":{"id":{"issue":1.0},"deliveryId":{"event":"labeled","getLeaseProvider":"closed"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 18","input":{"id":"reopened","event":"pull_request_review_comment","payload":{"x":{},"issue":{"issue":{"0":1,"afterEventId":"labeled","getLeaseProvider":true},"afterEventId":{"getLeaseProvider":null}}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 19","input":{"id":{"1":"edited","1":"version"},"deliveryId":[],"event":"pull_request","payload":{}},"expected":{"event":"pull_request","deliveryId":[],"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 20","input":{"id":[null,0],"event":"issues"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 21","input":{"id":{"0":1e21},"deliveryId":{"issue":true},"event":"push","payload":{}},"expected":{"event":"push","deliveryId":{"issue":true},"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 22","input":{"id":[],"deliveryId":{"afterTimestamp":null,"payload":false},"payload":null},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 23","input":{"id":[null,"unlabeled",null],"event":"pull_request_review_comment","payload":{"getLeaseProvider":{"event":{"afterEventId":"version"}},"deliveryId":1,"id":"opened","deliveryId":null}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 24","input":{"id":{"x":"created","1":true},"deliveryId":"pull_request","payload":[]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 25","input":{"id":null,"deliveryId":1,"event":"pull_request_review","payload":{"deliveryId":{},"afterEventId":-0}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 26","input":{"id":0,"event":[],"payload":{"id":[-0.0],"pull_request":[{}],"payload":[],"__proto__":"1"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 27","input":{"id":[null],"deliveryId":null,"event":"pull_request","payload":{"0":"opened","payload":{"__proto__":"assigned"}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 28","input":{"id":-1,"deliveryId":["x"],"event":"push","payload":{}},"expected":{"event":"push","deliveryId":["x"],"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 29","input":{"deliveryId":{},"event":"push","payload":{"version":"synchronize","payload":{},"afterEventId":"Opened"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 30","input":{"deliveryId":"id","event":"push","payload":{"afterTimestamp":{"issue":"unassigned","repositories":["unassigned","issues","review_requested"],"repositories":["del-r"]},"version":"version","payload":"review_requested","event":"action"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 31","input":{"id":"created","deliveryId":-1,"event":"pull_request_review_comment","payload":{"issue":-1,"getLeaseProvider":false,"0":"created"}},"expected":{"event":"pull_request_review_comment","deliveryId":-1,"payload":{"0":"created","issue":-1,"getLeaseProvider":false}}}
+{"fn":"parseEvent","name":"random parseEvent 32","input":{"id":{},"deliveryId":{"x":"pull_request","issue":null,"pull_request":"edited"},"event":"assigned","payload":{"issue":0}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 33","input":{"deliveryId":[2.50,null,"synchronize"],"payload":{"action":[],"x":-1}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 34","input":{"id":{"afterTimestamp":"issues","payload":null,"1":null},"deliveryId":-0.0,"event":"pull_request","payload":{"afterTimestamp":{"x":["created","del-r","edited"],"action":"0","x":false},"deliveryId":{"1":"issues","event":[null,"action",2.5]},"1":1e21,"id":[["unassigned",""],[]]}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 35","input":{"id":"review_requested","event":"issues"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 36","input":{"id":["0","version"],"deliveryId":"locked","payload":{"x":true,"payload":{},"version":[],"afterEventId":{}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 37","input":{"id":null,"event":"pull_request_review","payload":{"afterEventId":"review_requested","action":{"id":[2.5,"Opened","action"]},"payload":{"id":"issues"},"afterEventId":"action"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 38","input":{"id":"labeled","deliveryId":1e21,"event":"issues","payload":{}},"expected":{"event":"issues","deliveryId":1e+21,"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 39","input":{"id":12345678901234567890,"deliveryId":"closed","event":"pull_request_review","payload":{"version":true}},"expected":{"event":"pull_request_review","deliveryId":"closed","payload":{"version":true}}}
+{"fn":"parseEvent","name":"random parseEvent 40","input":{"id":[],"deliveryId":[null,"review_requested",null],"event":"push","payload":"issue"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 41","input":{"id":null,"deliveryId":"x","event":["version","action",0],"payload":[null]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 42","input":{"deliveryId":"repositories","event":"push","payload":{"payload":"created"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 43","input":{"id":["1"],"deliveryId":{"id":1e0,"getLeaseProvider":false},"payload":{"1":2.5,"pull_request":[-1,[null,null,"closed"],[-0]],"afterTimestamp":{"action":12345678901234567890,"0":"submitted"},"getLeaseProvider":1e0}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 44","input":{"id":"id","deliveryId":{},"event":"pull_request","payload":{"payload":null,"pull_request":1e0,"0":{"deliveryId":{"action":"reopened"},"__proto__":null}}},"expected":{"event":"pull_request","deliveryId":{},"payload":{"0":{"deliveryId":{"action":"reopened"},"__proto__":null},"payload":null,"pull_request":1}}}
+{"fn":"parseEvent","name":"random parseEvent 45","input":{"id":[1.0],"deliveryId":["unlabeled","closed"],"event":{"deliveryId":"dismissed"},"payload":{"id":{"id":null,"pull_request":"del-r"},"action":-0}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 46","input":{"deliveryId":{"getLeaseProvider":"opened","event":"locked","repositories":"0"},"event":"push","payload":{"repositories":"dismissed","deliveryId":-1}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 47","input":{"id":"evt-r","event":"pull_request_review","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 48","input":{"id":{"getLeaseProvider":"issue","event":1.0,"x":"locked"},"deliveryId":[],"event":"push","payload":[]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 49","input":{"id":"pull_request","deliveryId":{},"event":[],"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 50","input":{"id":"action","deliveryId":-1,"event":"pull_request_review_comment"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 51","input":{"id":["issues","id",1e0],"deliveryId":"version","event":"push","payload":{"id":"assigned","getLeaseProvider":"pull_request","afterEventId":{},"afterTimestamp":[]}},"expected":{"event":"push","deliveryId":"version","payload":{"id":"assigned","getLeaseProvider":"pull_request","afterEventId":{},"afterTimestamp":[]}}}
+{"fn":"parseEvent","name":"random parseEvent 52","input":{"deliveryId":"issue","event":"issues","payload":{"1":"evt-r"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 53","input":{"id":[],"event":"pull_request_review_comment","payload":{"1":"repositories","payload":0,"version":"repositories"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 54","input":{"id":"action","deliveryId":"opened","event":"issues","payload":{"action":[[]],"getLeaseProvider":false}},"expected":{"event":"issues","deliveryId":"opened","payload":{"action":[[]],"getLeaseProvider":false}}}
+{"fn":"parseEvent","name":"random parseEvent 55","input":{"id":2.50,"deliveryId":-0,"event":{"deliveryId":1.0}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 56","input":{"id":["opened"],"deliveryId":{"1":12345678901234567890,"version":1},"event":"push"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 57","input":{"deliveryId":["closed",12345678901234567890,null],"event":"x","payload":[null,"x"]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 58","input":{"id":"closed","deliveryId":[],"event":"pull_request","payload":"reopened"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 59","input":{"id":{"afterTimestamp":"opened"},"event":"issues","payload":{"event":"version","afterTimestamp":"assigned"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 60","input":{"id":[-0.0],"deliveryId":-1,"event":"pull_request","payload":{"pull_request":{},"id":1.0,"__proto__":"unassigned","__proto__":[]}},"expected":{"event":"pull_request","deliveryId":-1,"payload":{"pull_request":{},"id":1,"__proto__":[]}}}
+{"fn":"parseEvent","name":"random parseEvent 61","input":{"id":"opened","deliveryId":"synchronize","event":"issue_comment","payload":{"pull_request":"reopened","payload":[{},{"__proto__":-0.0},{"event":0}],"deliveryId":[["edited"]],"__proto__":null}},"expected":{"event":"issue_comment","deliveryId":"synchronize","payload":{"pull_request":"reopened","payload":[{},{"__proto__":0},{"event":0}],"deliveryId":[["edited"]],"__proto__":null}}}
+{"fn":"parseEvent","name":"random parseEvent 62","input":{"id":[null,-0,-0],"deliveryId":"edited","event":"issue_comment"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 63","input":{"id":-1,"deliveryId":{"deliveryId":"action"},"event":"pull_request_review_comment","payload":null},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 64","input":{"id":"","deliveryId":{"pull_request":"unassigned","issue":"reopened","issue":"opened"},"event":"pull_request","payload":{"issue":null,"afterEventId":"review_requested","afterTimestamp":"synchronize"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 65","input":{"id":null,"deliveryId":null,"event":"pull_request_review_comment","payload":{"payload":null,"payload":12345678901234567890}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 66","input":{"id":null,"deliveryId":["action",null,"pull_request"],"payload":{"x":null,"pull_request":"edited","payload":null,"id":"labeled"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 67","input":{"id":2.50,"deliveryId":[false,"created",null],"payload":{"x":["edited",{"getLeaseProvider":"assigned","issue":1e21}],"0":{"issue":"del-r","id":[false,"version"],"deliveryId":{"afterEventId":false,"payload":"edited"}}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 68","input":{"deliveryId":{"action":"reopened"},"event":"issues"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 69","input":{"id":"unassigned","deliveryId":"unassigned","event":"push","payload":{"payload":"assigned","action":2.5,"__proto__":[]}},"expected":{"event":"push","deliveryId":"unassigned","payload":{"payload":"assigned","action":2.5,"__proto__":[]}}}
+{"fn":"parseEvent","name":"random parseEvent 70","input":{"id":[],"event":"issue_comment","payload":{"repositories":{"payload":[],"__proto__":12345678901234567890},"id":[[-1],{"x":-1,"version":2.5,"id":"synchronize"}],"1":{"getLeaseProvider":{},"repositories":"issue"},"__proto__":{"0":-1}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 71","input":{"id":[],"deliveryId":{"repositories":1e21,"repositories":true},"event":"push","payload":{"__proto__":{"deliveryId":null,"afterTimestamp":-1},"id":{"version":"1","getLeaseProvider":[12345678901234567890,1,null]}}},"expected":{"event":"push","deliveryId":{"repositories":true},"payload":{"__proto__":{"deliveryId":null,"afterTimestamp":-1},"id":{"version":"1","getLeaseProvider":[12345678901234567000,1,null]}}}}
+{"fn":"parseEvent","name":"random parseEvent 72","input":{"deliveryId":"version","event":"pull_request_review_comment","payload":{"x":"Opened","0":2.50,"event":"1"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 73","input":{"id":-0,"event":"issue_comment","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 74","input":{"id":false,"deliveryId":"created","event":"pull_request_review_comment","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 75","input":{"id":{"event":0,"0":true,"deliveryId":"created"},"deliveryId":"synchronize","event":"pull_request","payload":{"afterTimestamp":"closed","afterEventId":"review_requested"}},"expected":{"event":"pull_request","deliveryId":"synchronize","payload":{"afterTimestamp":"closed","afterEventId":"review_requested"}}}
+{"fn":"parseEvent","name":"random parseEvent 76","input":{"id":{},"deliveryId":[-0.0,"pull_request"],"event":"pull_request_review","payload":{"version":["dismissed"],"x":-0,"0":{"afterEventId":{"payload":"issues","0":"dismissed","version":"locked"},"action":null,"issue":1.0}}},"expected":{"event":"pull_request_review","deliveryId":[0,"pull_request"],"payload":{"0":{"afterEventId":{"0":"dismissed","payload":"issues","version":"locked"},"action":null,"issue":1},"version":["dismissed"],"x":0}}}
+{"fn":"parseEvent","name":"random parseEvent 77","input":{"id":[],"deliveryId":1,"event":"pull_request_review_comment","payload":[null]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 78","input":{"id":{"getLeaseProvider":"synchronize"},"deliveryId":["id","action"],"payload":"pull_request"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 79","input":{"id":{},"event":"issue_comment","payload":[]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 80","input":{"id":[],"deliveryId":"x","event":"pull_request_review_comment","payload":{"id":{"pull_request":-0},"payload":{"afterTimestamp":null}}},"expected":{"event":"pull_request_review_comment","deliveryId":"x","payload":{"id":{"pull_request":0},"payload":{"afterTimestamp":null}}}}
+{"fn":"parseEvent","name":"random parseEvent 81","input":{"id":2.5,"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 82","input":{"id":{"id":12345678901234567890,"version":"synchronize","afterTimestamp":"pull_request"},"deliveryId":["labeled",12345678901234567890],"event":null,"payload":["0",""]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 83","input":{"id":true,"deliveryId":true,"event":"issue_comment","payload":{"getLeaseProvider":{"payload":"created","1":true,"getLeaseProvider":{}},"issue":"del-r","x":[{},"labeled",["0",-0]],"payload":{"afterEventId":[1]}}},"expected":{"event":"issue_comment","deliveryId":true,"payload":{"getLeaseProvider":{"1":true,"payload":"created","getLeaseProvider":{}},"issue":"del-r","x":[{},"labeled",["0",0]],"payload":{"afterEventId":[1]}}}}
+{"fn":"parseEvent","name":"random parseEvent 84","input":{"id":["unlabeled"],"deliveryId":{"deliveryId":"synchronize","action":true},"event":"pull_request","payload":{}},"expected":{"event":"pull_request","deliveryId":{"deliveryId":"synchronize","action":true},"payload":{}}}
+{"fn":"parseEvent","name":"random parseEvent 85","input":{"id":{"event":-0.0,"event":2.50,"__proto__":"evt-r"},"deliveryId":{"version":"synchronize"},"event":"pull_request","payload":"x"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 86","input":{"id":[0,"issue","1"],"deliveryId":["Opened"],"event":"push"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 87","input":{"id":{"afterTimestamp":true},"event":"pull_request_review","payload":{"0":"synchronize","0":[],"issue":"submitted","afterTimestamp":"evt-r"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 88","input":{"id":"repositories","deliveryId":[2.50,"edited",""],"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 89","input":{"id":[],"deliveryId":null,"event":[-0.0]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 90","input":{"id":[],"deliveryId":[],"payload":{"repositories":{},"getLeaseProvider":"created","issue":null,"payload":true}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 91","input":{"id":{"__proto__":"version"},"deliveryId":{"pull_request":null,"0":null,"payload":true},"event":"issues","payload":-1},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 92","input":{"id":null,"deliveryId":1,"event":"issue_comment","payload":{"id":[{},-0.0],"repositories":-1,"x":"pull_request"}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 93","input":{"id":1,"deliveryId":["version","unlabeled"],"event":"issues","payload":{"repositories":[],"action":"labeled","1":{"deliveryId":["synchronize"],"payload":{}}}},"expected":{"event":"issues","deliveryId":["version","unlabeled"],"payload":{"1":{"deliveryId":["synchronize"],"payload":{}},"repositories":[],"action":"labeled"}}}
+{"fn":"parseEvent","name":"random parseEvent 94","input":{"id":"0","deliveryId":"unlabeled","event":"x","payload":{"deliveryId":null,"deliveryId":["issues"],"action":2.50,"pull_request":{"0":12345678901234567890,"action":{"afterEventId":1,"afterEventId":"issue"},"id":null}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 95","input":{"deliveryId":["version",-1,""],"payload":false},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 96","input":{"id":["x","issues"],"deliveryId":1,"event":"id","payload":{"id":[null],"afterEventId":null}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 97","input":{"deliveryId":null,"event":"push","payload":"synchronize"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 98","input":{"id":12345678901234567890,"event":{},"payload":{"action":"synchronize","deliveryId":[1.0],"pull_request":"review_requested","repositories":12345678901234567890}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 99","input":{"id":true,"deliveryId":"unlabeled","payload":2.5},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 100","input":{"id":"0","deliveryId":null,"event":"pull_request_review_comment","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 101","input":{"id":-0.0,"deliveryId":"synchronize","event":12345678901234567890,"payload":{"issue":true,"1":null}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 102","input":{"id":"","deliveryId":[],"event":"pull_request_review","payload":{"repositories":{"1":"reopened","payload":{"event":null,"pull_request":false,"getLeaseProvider":"evt-r"},"x":{"afterEventId":1e21}},"__proto__":null}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 103","input":{"id":1e21,"deliveryId":"version","event":["issues",-0.0,"edited"],"payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 104","input":{"id":{"getLeaseProvider":1,"repositories":"submitted"},"event":[],"payload":2.50},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 105","input":{"id":["version",-1,0],"event":[1.0,true],"payload":"created"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 106","input":{"id":{"id":null,"afterTimestamp":"pull_request"},"deliveryId":["reopened","1",1e0],"event":"push","payload":["evt-r",null,"action"]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 107","input":{"id":{},"event":"pull_request","payload":[true]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 108","input":{"id":{},"deliveryId":0,"event":"pull_request_review_comment","payload":{"deliveryId":{"afterEventId":{"action":1e21,"event":"1","getLeaseProvider":true}},"id":[null,["unlabeled","unlabeled",1e21]]}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 109","input":{"id":{"afterEventId":null,"afterEventId":-0.0,"pull_request":true},"deliveryId":{"0":null,"event":"issues","repositories":"unassigned"},"event":"pull_request_review_comment"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 110","input":{"event":"pull_request_review_comment","payload":{"pull_request":"opened","getLeaseProvider":["repositories","Opened"],"afterEventId":[2.5,false,12345678901234567890]}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 111","input":{"id":[],"deliveryId":{"__proto__":2.5,"afterTimestamp":"synchronize"},"event":[2.5,"id",0],"payload":{"issue":[["locked","del-r",1.0],[],null],"1":null,"event":[{"payload":null},{"0":null},1e21]}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 112","input":{"id":"evt-r","event":"pull_request","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 113","input":{"deliveryId":[-0.0,1e21,null],"event":"pull_request_review_comment","payload":{}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 114","input":{"id":{"1":1.0,"id":false},"deliveryId":"unassigned","payload":{"event":[[12345678901234567890,false],[]],"pull_request":[],"1":[[],2.5,{"afterTimestamp":"issue"}],"issue":{"version":[],"deliveryId":"labeled","id":1}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 115","input":{"id":null,"deliveryId":"pull_request","event":"issues","payload":12345678901234567890},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 116","input":{"id":{"action":"","event":false},"deliveryId":{"payload":null},"event":"push","payload":{"action":[1e0],"issue":"closed"}},"expected":{"event":"push","deliveryId":{"payload":null},"payload":{"action":[1],"issue":"closed"}}}
+{"fn":"parseEvent","name":"random parseEvent 117","input":{"id":null,"deliveryId":null,"event":"pull_request_review_comment"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 118","input":{"id":["closed","assigned"],"event":"x"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 119","input":{"id":["labeled","opened"],"deliveryId":{"issue":"unlabeled"},"event":[],"payload":{"afterEventId":"x","getLeaseProvider":{}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 120","input":{"id":"locked","deliveryId":{"deliveryId":"synchronize","repositories":0,"action":-0},"event":"issue_comment","payload":null},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 121","input":{"id":false,"deliveryId":-0.0,"event":"issues","payload":{"afterEventId":[[null,"unlabeled"]],"pull_request":{"action":{"0":"pull_request","event":"assigned"}},"version":{}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 122","input":{"id":{"afterEventId":"del-r","event":1e0},"deliveryId":"x","event":"issue_comment","payload":{"issue":{"getLeaseProvider":false,"id":{"__proto__":"version"},"version":"opened"},"deliveryId":"unassigned","deliveryId":{"afterEventId":-0}}},"expected":{"event":"issue_comment","deliveryId":"x","payload":{"issue":{"getLeaseProvider":false,"id":{"__proto__":"version"},"version":"opened"},"deliveryId":{"afterEventId":0}}}}
+{"fn":"parseEvent","name":"random parseEvent 123","input":{"id":[],"deliveryId":[],"event":"pull_request_review","payload":[]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 124","input":{"id":{"pull_request":"id","id":"issue"},"deliveryId":{"0":2.50},"event":"issue_comment","payload":[-1,null]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 125","input":{"deliveryId":true,"payload":[1e21,1.0,"locked"]},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 126","input":{"id":true,"deliveryId":["0"],"event":"pull_request_review_comment"},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 127","input":{"deliveryId":[0,12345678901234567890,"review_requested"],"payload":{"1":false,"issue":{"afterTimestamp":1e21,"0":[null,2.5],"getLeaseProvider":{"version":"version","getLeaseProvider":2.5,"event":"closed"}},"action":{"afterTimestamp":["id",-0.0,"edited"],"repositories":{},"x":{"action":"pull_request","afterTimestamp":"issue"}}}},"expected":null}
+{"fn":"parseEvent","name":"random parseEvent 128","input":{"id":"unlabeled","deliveryId":{"issue":-0.0,"action":true},"event":"issue_comment","payload":{"action":null,"version":"x","issue":{},"deliveryId":1e0}},"expected":{"event":"issue_comment","deliveryId":{"issue":0,"action":true},"payload":{"action":null,"version":"x","issue":{},"deliveryId":1}}}
+{"fn":"parseEvent","name":"random parseEvent 129","input":{"deliveryId":{"id":"labeled"},"event":"issue_comment","payload":"evt-r"},"expected":null}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 0","input":{"event":"pull_request_review","payload":{"action":"labeled","issue":{"pull_request":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 1","input":{"event":"issue_comment","payload":{"action":["opened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 2","input":{"event":"pull_request","payload":{"action":[1,"x"],"issue":"closed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 3","input":{"event":"pull_request","payload":{"pull_request":"closed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 4","input":{"event":"issue_comment","payload":{"action":["closed"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 5","input":{"event":"pull_request_review","payload":{"action":"edited","issue":{"pull_request":{"afterTimestamp":"assigned","deliveryId":"edited"}},"pull_request":true}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 6","input":{"event":"pull_request_review_comment","payload":{"action":[["opened"]],"pull_request":["action"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 7","input":{"event":"issues","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 8","input":{"event":"pull_request_review","payload":{"action":"unlabeled","issue":{"payload":{"0":"assigned"},"x":{"0":true}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 9","input":{"event":"pull_request_review_comment","payload":{"action":1e0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 10","input":{"event":"issues","payload":{"action":["labeled","unlabeled"],"issue":{"pull_request":["unassigned","id",1e21]}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 11","input":{"event":"issues","payload":{"action":"opened","pull_request":"unlabeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 12","input":{"event":"pull_request_review","payload":{"action":"OPENED"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 13","input":{"event":"issues","payload":{"action":false}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 14","input":{"event":"issue_comment","payload":{"action":"assigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 15","input":{"event":"push","payload":{"action":["1"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 16","input":{"event":"push","payload":{"action":{"__proto__":"locked"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 17","input":{"event":"issues","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 18","input":{"event":"pull_request_review_comment","payload":{"action":0,"issue":[{"repositories":"opened","version":"0"},{},""]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 19","input":{"event":"push","payload":{"action":[["labeled"]],"issue":{"pull_request":{"getLeaseProvider":1e21}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 20","input":{"event":"pull_request_review_comment","payload":{"action":["closed"],"issue":{"pull_request":1},"pull_request":{"0":null,"payload":12345678901234567890,"action":"repositories"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 21","input":{"event":"pull_request_review","payload":{"action":0,"pull_request":{"action":null,"x":"1","x":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 22","input":{"event":"issue_comment","payload":{"action":"locked"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 23","input":{"event":"issues","payload":{"action":{"id":1,"pull_request":"unlabeled","x":1e21},"issue":{"pull_request":2.5},"pull_request":"version"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 24","input":{"event":"push","payload":{"action":12345678901234567890,"issue":{"pull_request":null}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 25","input":{"event":"pull_request_review_comment","payload":{"action":"synchronize","pull_request":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 26","input":{"event":"pull_request","payload":{"action":"pull_request","issue":{"pull_request":"issue"},"pull_request":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 27","input":{"event":"issue_comment","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 28","input":{"event":"push","payload":{"action":2.5}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 29","input":{"event":"issue_comment","payload":{"action":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 30","input":{"event":"pull_request_review_comment","payload":{"action":"created","issue":{"pull_request":[-0,1,1]}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 31","input":{"event":"pull_request","payload":{"action":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 32","input":{"event":"push","payload":{"action":[1,"x"],"issue":{"pull_request":{}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 33","input":{"event":"pull_request_review","payload":{"action":{"action":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 34","input":{"event":"pull_request_review","payload":{"action":"submitted","issue":{"pull_request":true}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 35","input":{"event":"pull_request_review","payload":{"action":[1,"x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 36","input":{"event":"issue_comment","payload":{"action":"unassigned","pull_request":[-0]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 37","input":{"event":"issues","payload":{"action":[true,"dismissed","pull_request"],"issue":{"pull_request":[false,"assigned"]},"pull_request":"unlabeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 38","input":{"event":"issue_comment","payload":{"action":false,"issue":{"pull_request":"x"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 39","input":{"event":"push","payload":{"action":"dismissed","issue":{"pull_request":2.50},"pull_request":false}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 40","input":{"event":"pull_request","payload":{"action":"edited","issue":{"deliveryId":{"id":null,"x":"issue","payload":null}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 41","input":{"event":"pull_request_review_comment","payload":{"action":"edited"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 42","input":{"event":"pull_request","payload":{"action":{"__proto__":"assigned","afterTimestamp":"repositories","getLeaseProvider":"closed"},"issue":{"pull_request":true}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 43","input":{"event":"pull_request","payload":{"action":"reopened","issue":{"pull_request":{"afterTimestamp":1e21}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 44","input":{"event":"issue_comment","payload":{"action":"labeled","issue":null,"pull_request":["1","1"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 45","input":{"event":"push","payload":{"issue":{"pull_request":0},"pull_request":null}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 46","input":{"event":"pull_request_review_comment","payload":{"issue":{"pull_request":[]}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 47","input":{"event":"pull_request","payload":{"action":"locked","issue":{"pull_request":"synchronize"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 48","input":{"event":"pull_request_review","payload":{"action":0,"issue":{"pull_request":{"1":"id"}},"pull_request":{"version":"opened"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 49","input":{"event":"issues","payload":{"action":"edited","pull_request":"del-r"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 50","input":{"event":"push","payload":{"issue":{"pull_request":["edited",-0.0]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 51","input":{"event":"pull_request_review","payload":{"action":{"action":"opened"},"issue":{"pull_request":{"0":1,"getLeaseProvider":"unlabeled"}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 52","input":{"event":"pull_request_review_comment","payload":{"action":["labeled","unlabeled"],"issue":{"pull_request":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 53","input":{"event":"pull_request_review","payload":{"action":"unlabeled","pull_request":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 54","input":{"event":"pull_request_review","payload":{"action":"edited"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 55","input":{"event":"issues","payload":{"action":1e21,"issue":"unlabeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 56","input":{"event":"issues","payload":{"action":"dismissed","issue":{"pull_request":"opened"},"pull_request":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 57","input":{"event":"issue_comment","payload":{"action":2.5,"issue":{"pull_request":[]},"pull_request":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 58","input":{"event":"pull_request_review","payload":{"action":"dismissed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 59","input":{"event":"pull_request","payload":{"action":"labeled","pull_request":["unlabeled",null]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 60","input":{"event":"issues","payload":{"action":"edited","issue":1e21,"pull_request":[2.50]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 61","input":{"event":"push","payload":{"action":{"repositories":-0},"issue":{"pull_request":{}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 62","input":{"event":"issue_comment","payload":{"action":"opened","issue":"pull_request","pull_request":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 63","input":{"event":"pull_request","payload":{"action":{"action":"opened"},"pull_request":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 64","input":{"event":"pull_request","payload":{"action":[["labeled"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 65","input":{"event":"issues","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 66","input":{"event":"pull_request_review_comment","payload":{"action":"closed","issue":{"afterTimestamp":"repositories"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 67","input":{"event":"push","payload":{"action":[1,"x"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 68","input":{"event":"pull_request_review_comment","payload":{"action":"locked","issue":{"pull_request":true},"pull_request":"version"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 69","input":{"event":"push","payload":{"action":1}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 70","input":{"event":"pull_request_review","payload":{"action":"opened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 71","input":{"event":"pull_request","payload":{"action":[[["edited"]]],"pull_request":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 72","input":{"event":"pull_request_review","payload":{"action":"locked","issue":{"pull_request":{"action":1}},"pull_request":[-0]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 73","input":{"event":"issues","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 74","input":{"event":"pull_request_review","payload":{"action":"reopened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 75","input":{"event":"pull_request_review_comment","payload":{"issue":{"pull_request":"locked"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 76","input":{"event":"push","payload":{"action":"unassigned","issue":{"event":[]},"pull_request":{"getLeaseProvider":"repositories"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 77","input":{"event":"pull_request_review","payload":{"issue":{"pull_request":false},"pull_request":1e21}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 78","input":{"event":"push","payload":{"action":"dismissed","pull_request":{"x":"assigned","issue":null,"version":"dismissed"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 79","input":{"event":"issues","payload":{"action":"assigned","pull_request":null}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 80","input":{"event":"issue_comment","payload":{"action":["opened"],"issue":{"pull_request":null},"pull_request":"closed"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 81","input":{"event":"pull_request","payload":{"action":[["opened"]],"issue":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 82","input":{"event":"issue_comment","payload":{"action":""}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 83","input":{"event":"issue_comment","payload":{"action":{"payload":null,"1":"unassigned","action":"assigned"},"issue":"version"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 84","input":{"event":"pull_request_review","payload":{"action":"unassigned","issue":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 85","input":{"event":"pull_request","payload":{"issue":[[],"locked","locked"],"pull_request":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 86","input":{"event":"pull_request_review","payload":{"action":"repositories","issue":{"pull_request":null},"pull_request":["x"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 87","input":{"event":"issue_comment","payload":{"action":"","issue":"1"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 88","input":{"event":"push","payload":{"action":"closed","issue":{"pull_request":{"__proto__":-0.0}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 89","input":{"event":"issue_comment","payload":{"action":"OPENED","issue":{"pull_request":"repositories"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 90","input":{"event":"pull_request","payload":{"action":"opened","issue":{"pull_request":{}}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 91","input":{"event":"issues","payload":{"action":["edited","id"],"pull_request":{"1":"del-r","version":"unassigned"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 92","input":{"event":"pull_request_review","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 93","input":{"event":"pull_request","payload":{"action":"repositories","issue":{"pull_request":-0.0}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 94","input":{"event":"push","payload":{"action":1,"issue":{"pull_request":"issue"}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 95","input":{"event":"pull_request_review_comment","payload":{"action":[["opened"]]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 96","input":{"event":"pull_request_review_comment","payload":{"action":"labeled","issue":{"pull_request":-0.0},"pull_request":"Opened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 97","input":{"event":"pull_request","payload":{"action":{"action":"opened"},"pull_request":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 98","input":{"event":"push","payload":{"action":2.5,"issue":[]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 99","input":{"event":"pull_request_review_comment","payload":{"action":"created","issue":{"pull_request":1.0},"pull_request":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 100","input":{"event":"issue_comment","payload":{"action":1,"pull_request":{"issue":1e21,"version":-1}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 101","input":{"event":"pull_request","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 102","input":{"event":"push","payload":{"action":"dismissed","pull_request":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 103","input":{"event":"push","payload":{"action":""}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 104","input":{"event":"issue_comment","payload":{"action":"edited","pull_request":[2.5,"Opened",null]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 105","input":{"event":"pull_request_review","payload":{"action":1,"pull_request":"created"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 106","input":{"event":"pull_request_review","payload":{"action":["labeled","unlabeled"],"issue":{"pull_request":"submitted"},"pull_request":{"pull_request":"edited","x":true,"version":"edited"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 107","input":{"event":"issues","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 108","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":null},"pull_request":1.0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 109","input":{"event":"pull_request_review_comment","payload":{"action":2.5}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 110","input":{"event":"issue_comment","payload":{"action":"unassigned"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 111","input":{"event":"pull_request_review","payload":{"action":"reopened","issue":{"pull_request":"action"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 112","input":{"event":"push","payload":{"action":{}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 113","input":{"event":"pull_request_review_comment","payload":{"action":["opened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 114","input":{"event":"pull_request","payload":{"pull_request":{"id":"edited"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 115","input":{"event":"pull_request_review","payload":{"action":["labeled"],"issue":{"pull_request":1e21}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 116","input":{"event":"push","payload":{"action":1,"issue":{"pull_request":{"version":"opened","__proto__":-1,"__proto__":"unassigned"}},"pull_request":"issue"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 117","input":{"event":"push","payload":{"action":"labeled","issue":{"0":-1,"payload":["x"]}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 118","input":{"event":"pull_request_review","payload":{"action":[null,"labeled"],"pull_request":"id"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 119","input":{"event":"issues","payload":{"action":"unlabeled","issue":[2.5],"pull_request":[]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 120","input":{"event":"pull_request_review_comment","payload":{"action":1,"issue":{"pull_request":-1}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 121","input":{"event":"pull_request_review","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 122","input":{"event":"pull_request","payload":{"action":"closed"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 123","input":{"event":"pull_request_review","payload":{"action":1,"issue":{"pull_request":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 124","input":{"event":"issue_comment","payload":{"action":{"action":"opened"},"pull_request":{"version":null,"id":"assigned"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 125","input":{"event":"push","payload":{"action":["closed"],"pull_request":["unassigned"]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 126","input":{"event":"pull_request","payload":{"action":[["labeled"]]}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 127","input":{"event":"pull_request","payload":{"action":true,"issue":{"pull_request":"review_requested"},"pull_request":1.0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 128","input":{"event":"pull_request_review_comment","payload":{"action":"labeled","issue":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 129","input":{"event":"issues","payload":{"action":{},"pull_request":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 130","input":{"event":"issue_comment","payload":{"issue":{"version":null,"event":"action","action":{"event":false}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 131","input":{"event":"pull_request","payload":{"action":"labeled"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 132","input":{"event":"pull_request_review","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 133","input":{"event":"push","payload":{"action":{"action":"opened"},"issue":{"pull_request":false}}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 134","input":{"event":"pull_request_review_comment","payload":{"action":-0.0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 135","input":{"event":"pull_request_review_comment","payload":{"action":"synchronize"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 136","input":{"event":"pull_request_review","payload":{"issue":{"pull_request":null}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 137","input":{"event":"issues","payload":{"pull_request":1.0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 138","input":{"event":"pull_request_review","payload":{"action":[null,"labeled"],"issue":1e0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 139","input":{"event":"pull_request","payload":{"action":"submitted","issue":{"getLeaseProvider":"action"},"pull_request":{"pull_request":true}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 140","input":{"event":"issues","payload":{"action":["reopened"],"pull_request":"version"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 141","input":{"event":"issues","payload":{"action":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 142","input":{"event":"issue_comment","payload":{"action":null}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 143","input":{"event":"issue_comment","payload":{"action":"synchronize","issue":[]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 144","input":{"event":"issues","payload":{"action":[null,"labeled"],"issue":{"pull_request":"submitted"},"pull_request":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 145","input":{"event":"pull_request_review","payload":{"action":true,"issue":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 146","input":{"event":"pull_request","payload":{"action":"review_requested","issue":null,"pull_request":null}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 147","input":{"event":"pull_request_review","payload":{"action":"assigned","issue":[{"id":"repositories"},["1"]],"pull_request":{"repositories":"1"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 148","input":{"event":"issues","payload":{"action":"unassigned"}},"expected":true}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 149","input":{"event":"issue_comment","payload":{"action":["reopened"]}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 150","input":{"event":"pull_request_review","payload":{"action":"labeled"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 151","input":{"event":"issue_comment","payload":{"action":null,"issue":{"pull_request":[]},"pull_request":true}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 152","input":{"event":"pull_request","payload":{}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 153","input":{"event":"issues","payload":{"action":0}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 154","input":{"event":"pull_request_review","payload":{"action":0,"issue":{"pull_request":1e0}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 155","input":{"event":"pull_request","payload":{"action":"edited","issue":"reopened"}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 156","input":{"event":"issue_comment","payload":{"action":"unassigned","issue":{"pull_request":[0,null,"reopened"]},"pull_request":{}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 157","input":{"event":"pull_request_review_comment","payload":{"action":[null,"labeled"],"issue":{"pull_request":{}}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 158","input":{"event":"pull_request_review","payload":{"action":{"x":false},"issue":{"pull_request":[]},"pull_request":{"1":2.50,"afterTimestamp":"submitted","payload":"locked"}}},"expected":false}
+{"fn":"isFactoryIngestedEvent","name":"random isFactory 159","input":{"event":"issues","payload":{"action":true}},"expected":false}
+{"fn":"normalizeSettings","name":"random normalizeSettings 0","input":{"repositories":{"version":[],"version":"Opened","version":[{"payload":"unlabeled","version":-0},["unlabeled"],null],"action":true}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 1","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 2","input":{"version":1.0,"repositories":[[{"id":null,"version":false},{"pull_request":-0.0,"afterTimestamp":1e21},"unassigned"],[-0]]},"expected":{"version":1,"repositories":{"0":[{"id":null,"version":false},{"pull_request":0,"afterTimestamp":1e+21},"unassigned"],"1":[0]}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 3","input":{"version":[1]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 4","input":{"version":null,"repositories":{"0":{},"pull_request":false}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 5","input":{"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 6","input":{"version":1e0,"repositories":1e0},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 7","input":{"repositories":{"0":-1}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 8","input":{"version":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 9","input":{"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 10","input":{"version":{},"repositories":[]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 11","input":1e21,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 12","input":{"version":null,"repositories":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 13","input":{"repositories":{"payload":[2.50,null,"edited"],"repositories":[1.0],"issue":{"action":"evt-r"}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 14","input":{"repositories":"unassigned"},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 15","input":{"version":{},"repositories":"unlabeled"},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 16","input":{"repositories":["repositories",{"getLeaseProvider":[],"payload":{"repositories":"action"},"version":"dismissed"}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 17","input":{"version":true,"repositories":{"version":null,"id":"0"}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 18","input":{"version":1,"repositories":{"getLeaseProvider":[null,[]],"1":{"getLeaseProvider":true,"event":"unlabeled"},"__proto__":null}},"expected":{"version":1,"repositories":{"1":{"getLeaseProvider":true,"event":"unlabeled"},"getLeaseProvider":[null,[]],"__proto__":null}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 19","input":{"repositories":{"id":{"afterEventId":true},"repositories":{}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 20","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 21","input":{"repositories":[[1e21,"1"],{},[]]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 22","input":{"version":1e0,"repositories":["version","evt-r"]},"expected":{"version":1,"repositories":{"0":"version","1":"evt-r"}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 23","input":{"repositories":["issue",12345678901234567890]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 24","input":{"version":{}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 25","input":{"version":1e0,"repositories":[{"1":true,"afterTimestamp":[]},[]]},"expected":{"version":1,"repositories":{"0":{"1":true,"afterTimestamp":[]},"1":[]}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 26","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 27","input":{"repositories":["",{"event":null,"issue":{"payload":null,"afterEventId":"id","0":false}}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 28","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 29","input":{"version":true,"repositories":1},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 30","input":{"repositories":{"event":"closed","getLeaseProvider":[["submitted","0"],{"afterTimestamp":2.50,"1":0}],"id":[[],{"1":"evt-r","repositories":false,"afterTimestamp":2.50},"synchronize"],"repositories":{}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 31","input":{"version":2,"repositories":{"pull_request":{},"1":[{"afterEventId":"closed","id":0,"0":-0.0}],"x":"pull_request","__proto__":["unlabeled"]}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 32","input":{"repositories":[{"deliveryId":{"0":false,"afterEventId":-0,"x":"closed"},"deliveryId":1,"action":{"x":2.50,"1":"evt-r","action":"synchronize"}},{"0":null,"__proto__":false,"action":{"1":1e0,"afterTimestamp":-1,"action":false}}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 33","input":{"repositories":[]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 34","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 35","input":{"repositories":{"deliveryId":2.50}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 36","input":{"repositories":[{"event":[null,-0,null],"action":null},12345678901234567890]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 37","input":-1,"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 38","input":{"version":true,"repositories":[[["issue"],[-0.0,"locked","opened"],"del-r"],-0]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 39","input":{"version":2,"repositories":{"__proto__":"submitted","__proto__":{"issue":"0"}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 40","input":{"repositories":{"1":"unassigned","0":""}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 41","input":{"repositories":["Opened",null]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 42","input":{"repositories":[{"getLeaseProvider":"issue","afterEventId":"version"},{"event":1e21,"issue":[]}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 43","input":{"repositories":{"version":1,"id":[2.50]}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 44","input":{"version":1,"repositories":false},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 45","input":[{"repositories":[],"deliveryId":["0",12345678901234567890]}],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 46","input":{"repositories":{"getLeaseProvider":[],"issue":"dismissed"}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 47","input":{"version":2,"repositories":1.0},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 48","input":{"version":true},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 49","input":{"repositories":false},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 50","input":{"version":1.0,"repositories":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 51","input":{"repositories":[{},-0.0]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 52","input":{"version":[1],"repositories":[[],["version",true,"del-r"],{}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 53","input":{"repositories":{"pull_request":{},"x":2.5,"pull_request":"0","issue":12345678901234567890}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 54","input":{"version":"1"},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 55","input":{"version":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 56","input":{"version":true},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 57","input":{"version":[1],"repositories":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 58","input":{"version":2},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 59","input":{"repositories":{"0":"issues","deliveryId":["submitted"],"event":"x"}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 60","input":[{"getLeaseProvider":"evt-r","0":"issues"},"version",[]],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 61","input":{"repositories":[{"issue":["action"],"version":-1},[{"pull_request":true,"afterTimestamp":null},["issue","closed"]]]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 62","input":[[],0],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 63","input":{"repositories":[-0,[1e21],"repositories"]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 64","input":{"repositories":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 65","input":{"version":2,"repositories":1e0},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 66","input":{"repositories":["dismissed",{"event":"evt-r"}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 67","input":{"version":2,"repositories":{"__proto__":"created","payload":2.5,"version":[{"afterEventId":"x","x":"closed","1":null},"issue"],"version":[{"afterTimestamp":null,"deliveryId":"repositories","afterTimestamp":"reopened"}]}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 68","input":{"repositories":{"version":-0.0,"afterTimestamp":1.0,"issue":{"afterTimestamp":"evt-r"}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 69","input":{"version":1.0,"repositories":{"pull_request":{"deliveryId":1}}},"expected":{"version":1,"repositories":{"pull_request":{"deliveryId":1}}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 70","input":{"version":2},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 71","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 72","input":{"version":null},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 73","input":{"version":1,"repositories":{"action":{"1":"synchronize"},"x":{"issue":"unassigned","0":"unlabeled","action":"synchronize"},"repositories":{}}},"expected":{"version":1,"repositories":{"action":{"1":"synchronize"},"x":{"0":"unlabeled","issue":"unassigned","action":"synchronize"},"repositories":{}}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 74","input":{"version":true,"repositories":{"__proto__":{},"afterEventId":2.5,"payload":{},"1":{"payload":[1.0,"repositories"],"id":[null,-1,"unassigned"],"1":[]}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 75","input":{"repositories":{"1":"version","1":{}}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 76","input":{},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 77","input":{"repositories":[{"afterTimestamp":["1"]},"id"]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 78","input":{"version":true,"repositories":{"0":[]}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 79","input":{"repositories":[[{"x":"issues","x":"reopened"}],{"afterTimestamp":{"afterTimestamp":"opened","pull_request":-0},"pull_request":null,"getLeaseProvider":{"0":1e21,"0":"review_requested","getLeaseProvider":"1"}}]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 80","input":{"repositories":[[{"afterEventId":0}],"issues"]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 81","input":{"version":1},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 82","input":{"version":"1","repositories":[{"deliveryId":null},"opened"]},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 83","input":{"repositories":"evt-r"},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 84","input":{"version":true,"repositories":{"id":null}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 85","input":{"version":2},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 86","input":[],"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 87","input":{"version":0,"repositories":{"getLeaseProvider":false,"deliveryId":{"x":{"afterEventId":"evt-r"},"payload":[1e0,"issue"],"repositories":[true,"action"]},"afterTimestamp":[["","action"],false,{}]}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 88","input":{"repositories":{"payload":[["dismissed"],{"0":null}],"0":"opened","__proto__":[],"deliveryId":"issues"}},"expected":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"random normalizeSettings 89","input":{"version":1e0,"repositories":"unlabeled"},"expected":{"version":1,"repositories":{}}}
+{"fn":"getLeaseProvider","name":"random lease 0","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 1","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 2","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":[]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 3","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 4","input":{"functionMethods":["acquireLease","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 5","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 6","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 7","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 8","input":{"getLeaseProviderFunction":{"returns":""},"functionMethods":["acquireLease","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":""}}
+{"fn":"getLeaseProvider","name":"random lease 9","input":{"functionMethods":["getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 10","input":{"functionMethods":["acquireLease","getLeaseOwner","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 11","input":{"getLeaseProviderFunction":{},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 12","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 13","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 14","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 15","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 16","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","releaseLease","renewLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 17","input":{"getLeaseProviderFunction":{"returns":[1,{"0":null,"pull_request":"created","__proto__":"pull_request"},"x"]},"functionMethods":[]},"expected":{"kind":"returned","value":[1,{"0":null,"pull_request":"created","__proto__":"pull_request"},"x"]}}
+{"fn":"getLeaseProvider","name":"random lease 18","input":{"functionMethods":["getLeaseOwner","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 19","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 20","input":{"getLeaseProviderFunction":{},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 21","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 22","input":{"getLeaseProviderFunction":{"returns":[]},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"returned","value":[]}}
+{"fn":"getLeaseProvider","name":"random lease 23","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 24","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 25","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 26","input":{"getLeaseProviderFunction":{"returns":{"1":null,"__proto__":[]}},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":{"1":null,"__proto__":[]}}}
+{"fn":"getLeaseProvider","name":"random lease 27","input":{"getLeaseProviderFunction":{"returns":[]},"functionMethods":[]},"expected":{"kind":"returned","value":[]}}
+{"fn":"getLeaseProvider","name":"random lease 28","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 29","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 30","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 31","input":{"getLeaseProviderFunction":{"returns":{"version":null}},"functionMethods":["acquireLease","getLeaseOwner","renewLease","transferLease"]},"expected":{"kind":"returned","value":{"version":null}}}
+{"fn":"getLeaseProvider","name":"random lease 32","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 33","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 34","input":{"getLeaseProviderFunction":{"returns":""},"functionMethods":[]},"expected":{"kind":"returned","value":""}}
+{"fn":"getLeaseProvider","name":"random lease 35","input":{"getLeaseProviderFunction":{},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 36","input":{"getLeaseProviderFunction":{"returns":""},"functionMethods":[]},"expected":{"kind":"returned","value":""}}
+{"fn":"getLeaseProvider","name":"random lease 37","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 38","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 39","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 40","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 41","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 42","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["acquireLease","getLeaseOwner","renewLease","transferLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 43","input":{"getLeaseProviderFunction":{},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 44","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 45","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 46","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 47","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 48","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 49","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 50","input":{"getLeaseProviderFunction":{"returns":[1e+21,[]]},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":[1e+21,[]]}}
+{"fn":"getLeaseProvider","name":"random lease 51","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 52","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 53","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":[]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 54","input":{"getLeaseProviderFunction":{"returns":[]},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease"]},"expected":{"kind":"returned","value":[]}}
+{"fn":"getLeaseProvider","name":"random lease 55","input":{"functionMethods":["acquireLease","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 56","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 57","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":[]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 58","input":{"functionMethods":["renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 59","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 60","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 61","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 62","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":[]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 63","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":[]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 64","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 65","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 66","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 67","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 68","input":{"getLeaseProviderFunction":{"returns":0},"functionMethods":["getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":0}}
+{"fn":"getLeaseProvider","name":"random lease 69","input":{"getLeaseProviderFunction":{"returns":[]},"functionMethods":[]},"expected":{"kind":"returned","value":[]}}
+{"fn":"getLeaseProvider","name":"random lease 70","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 71","input":{"getLeaseProviderFunction":{"returns":false},"functionMethods":["releaseLease","renewLease","transferLease"]},"expected":{"kind":"returned","value":false}}
+{"fn":"getLeaseProvider","name":"random lease 72","input":{"getLeaseProviderFunction":{},"functionMethods":["getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 73","input":{"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"pubsub"}}
+{"fn":"getLeaseProvider","name":"random lease 74","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 75","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 76","input":{"getLeaseProviderFunction":{"returns":null},"functionMethods":["acquireLease","getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 77","input":{"functionMethods":[]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 78","input":{"functionMethods":["getLeaseOwner","releaseLease","renewLease","transferLease"]},"expected":{"kind":"noop"}}
+{"fn":"getLeaseProvider","name":"random lease 79","input":{"getLeaseProviderFunction":{},"functionMethods":["acquireLease","getLeaseOwner","renewLease"]},"expected":{"kind":"noop"}}
