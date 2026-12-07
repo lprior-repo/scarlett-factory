@@ -166,7 +166,7 @@ fn def_sock(b: &mut Block) {
             )
             .or(name("_coll").method("get", vec![pos(name("key"))])),
         );
-        d.if_(name("_s").is_none(), |t| {
+        d.if_(name("_s").identical_none(), |t| {
             let have = comp(
                 name("s").attr("name"),
                 name("s"),
@@ -237,7 +237,7 @@ fn def_build(b: &mut Block) {
                         .attr("node_groups")
                         .method("get", vec![pos(name("spec").at(s("name")))]),
                 );
-                e.if_(name("_nt").is_none(), |n| {
+                e.if_(name("_nt").identical_none(), |n| {
                     n.assign(
                         name("_nt"),
                         name("bpy").attr("data").attr("node_groups").method(
@@ -278,7 +278,7 @@ fn def_build(b: &mut Block) {
                             g.if_(
                                 call("len", vec![pos(name("item"))])
                                     .gt(int(2))
-                                    .and(name("item").at(int(2)).is_not_none())
+                                    .and(name("item").at(int(2)).not_identical_none())
                                     .and(call(
                                         "hasattr",
                                         vec![pos(name("_sk")), pos(s("default_value"))],
@@ -707,7 +707,7 @@ fn def_describe(b: &mut Block) {
                                 );
                                 g.if_else(
                                     name("_dv")
-                                        .is_not_none()
+                                        .not_identical_none()
                                         .and(call(
                                             "hasattr",
                                             vec![pos(name("_dv")), pos(s("__len__"))],
@@ -749,7 +749,7 @@ fn def_describe(b: &mut Block) {
                                     },
                                 );
                                 g.ret(ternary(
-                                    name("_dv").is_not_none().and(
+                                    name("_dv").not_identical_none().and(
                                         call(
                                             "isinstance",
                                             vec![
@@ -776,7 +776,7 @@ fn def_describe(b: &mut Block) {
                                         name("p").attr("is_readonly").not().and(
                                             name("p")
                                                 .attr("identifier")
-                                                .is_in(
+                                                .in_(
                                                     name("bpy")
                                                         .attr("types")
                                                         .attr("Node")
@@ -1008,15 +1008,16 @@ mod tests {
     use crate::py::render;
 
     #[test]
-    fn parse_val_follows_original_order() {
-        assert!(matches!(parse_val("3").unwrap(), Expr::Int(3)));
-        assert!(matches!(parse_val("2.5").unwrap(), Expr::Float(f) if f == 2.5));
-        assert!(matches!(parse_val("TRUE").unwrap(), Expr::Bool(true)));
-        assert!(matches!(parse_val("@mask").unwrap(), Expr::Str(ref t) if t == "@mask"));
+    fn parse_val_follows_original_order() -> anyhow::Result<()> {
+        assert!(matches!(parse_val("3")?, Expr::Int(3)));
+        assert!(matches!(parse_val("2.5")?, Expr::Float(f) if f == 2.5));
+        assert!(matches!(parse_val("TRUE")?, Expr::Bool(true)));
+        assert!(matches!(parse_val("@mask")?, Expr::Str(ref t) if t == "@mask"));
         assert_eq!(
-            render(&Block(vec![py::Stmt::Expr(parse_val("1,2.5").unwrap())])).trim(),
+            render(&Block(vec![py::Stmt::Expr(parse_val("1,2.5")?)])).trim(),
             "(1.0, 2.5)"
         );
+        Ok(())
     }
 
     #[test]
@@ -1025,9 +1026,10 @@ mod tests {
     }
 
     #[test]
-    fn set_requires_equals() {
+    fn set_requires_equals() -> anyhow::Result<()> {
         assert!(split_set("Density").is_err());
-        assert_eq!(split_set("Mask=@paint").unwrap(), ("Mask", "@paint"));
+        assert_eq!(split_set("Mask=@paint")?, ("Mask", "@paint"));
+        Ok(())
     }
 
     #[test]

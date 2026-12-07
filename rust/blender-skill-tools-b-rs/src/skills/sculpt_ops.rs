@@ -346,24 +346,22 @@ mod tests {
     use super::*;
     use crate::py::render;
 
-    fn opts(ops: &[&str]) -> Options {
-        Options {
+    fn opts(ops: &[&str]) -> Result<Options> {
+        Ok(Options {
             objects: vec!["Blob".into()],
-            ops: ops.iter().map(|o| Op::parse(o).unwrap()).collect(),
+            ops: ops.iter().map(|o| Op::parse(o)).collect::<Result<_>>()?,
             save: None,
-        }
+        })
     }
 
     #[test]
-    fn symmetrize_defaults_to_positive_x() {
+    fn symmetrize_defaults_to_positive_x() -> anyhow::Result<()> {
+        assert_eq!(Op::parse("symmetrize")?.kind, Kind::Symmetrize(Axis::PosX));
         assert_eq!(
-            Op::parse("symmetrize").unwrap().kind,
-            Kind::Symmetrize(Axis::PosX)
-        );
-        assert_eq!(
-            Op::parse("symmetrize=-Z").unwrap().kind,
+            Op::parse("symmetrize=-Z")?.kind,
             Kind::Symmetrize(Axis::NegZ)
         );
+        Ok(())
     }
 
     #[test]
@@ -375,27 +373,30 @@ mod tests {
     }
 
     #[test]
-    fn detail_splits_strength_and_scale() {
+    fn detail_splits_strength_and_scale() -> anyhow::Result<()> {
         assert_eq!(
-            Op::parse("detail=0.01,0.05").unwrap().kind,
+            Op::parse("detail=0.01,0.05")?.kind,
             Kind::Detail {
                 strength: 0.01,
                 scale: 0.05
             }
         );
+        Ok(())
     }
 
     #[test]
-    fn multires_emits_catmull_clark_subdivide_per_level() {
-        let src = render(&program(&opts(&["multires=3"])));
+    fn multires_emits_catmull_clark_subdivide_per_level() -> anyhow::Result<()> {
+        let src = render(&program(&opts(&["multires=3"])?));
         assert!(src.contains("range(3)"));
         assert!(src.contains("mode='CATMULL_CLARK'"));
+        Ok(())
     }
 
     #[test]
-    fn apply_op_skips_multires_modifiers() {
-        let src = render(&program(&opts(&["apply"])));
+    fn apply_op_skips_multires_modifiers() -> anyhow::Result<()> {
+        let src = render(&program(&opts(&["apply"])?));
         assert!(src.contains("_apply(_ob, True)"));
         assert!(src.contains("'MULTIRES'"));
+        Ok(())
     }
 }

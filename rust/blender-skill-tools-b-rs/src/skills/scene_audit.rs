@@ -312,7 +312,7 @@ pub fn program(o: &Options) -> Block {
                         s("in_scene_root"),
                         name("ob")
                             .attr("name")
-                            .is_in(scene.clone().attr("collection").attr("objects")),
+                            .in_(scene.clone().attr("collection").attr("objects")),
                     ),
                 ]))],
         ));

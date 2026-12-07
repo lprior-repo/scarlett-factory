@@ -638,14 +638,14 @@ pub fn inspect_program() -> Block {
     let o = || name("o");
     let in_scene = o()
         .attr("name")
-        .is_in(name("bpy").attr("context").attr("scene").attr("objects"));
+        .in_(name("bpy").attr("context").attr("scene").attr("objects"));
     let record = py::dict(vec![
         (s("name"), o().attr("name")),
         (s("type"), o().attr("type")),
         (
             s("parent"),
             ternary(
-                o().attr("parent").is_not_none(),
+                o().attr("parent").not_identical_none(),
                 o().attr("parent").attr("name"),
                 none(),
             ),
@@ -922,8 +922,8 @@ pub fn run(req: &Request, blend: Option<&Path>) -> Result<Value> {
 mod tests {
     use super::*;
 
-    fn inspect(value: Value) -> Inspect {
-        serde_json::from_value(value).unwrap_or_else(|e| panic!("bad fixture: {e}"))
+    fn inspect(value: Value) -> anyhow::Result<Inspect> {
+        Ok(serde_json::from_value(value)?)
     }
 
     fn rec(name: &str, kind: &str, parent: Option<&str>, children: &[&str]) -> Value {
@@ -962,20 +962,21 @@ mod tests {
     }
 
     #[test]
-    fn gather_adds_children_and_armature_parent() {
+    fn gather_adds_children_and_armature_parent() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [rec("Rig", "ARMATURE", None, &["Body"]), rec("Body", "MESH", Some("Rig"), &[])],
             "scene_order": ["Rig", "Body"],
             "collections": {},
             "actions": [],
-        }));
+        }))?;
         let got = scene.gather(&["Body".to_owned()], None).unwrap_or_default();
         assert_eq!(got, vec!["Body".to_owned(), "Rig".to_owned()]);
+        Ok(())
     }
 
     #[test]
-    fn batch_groups_each_top_level_object_with_its_children() {
+    fn batch_groups_each_top_level_object_with_its_children() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [
@@ -986,7 +987,7 @@ mod tests {
             "scene_order": ["A", "B"],
             "collections": {},
             "actions": [],
-        }));
+        }))?;
         let obs = vec!["A".to_owned(), "A_child".to_owned(), "B".to_owned()];
         let jobs = batch_jobs(&scene, &obs, "/p/export/x.fbx", Fmt::Fbx).unwrap_or_default();
         assert_eq!(jobs.len(), 2);
@@ -994,10 +995,11 @@ mod tests {
         assert_eq!(jobs[0].members, vec!["A".to_owned(), "A_child".to_owned()]);
         assert_eq!(jobs[0].root.as_deref(), Some("A"));
         assert_eq!(jobs[1].members, vec!["B".to_owned()]);
+        Ok(())
     }
 
     #[test]
-    fn foreign_actions_disable_single_armature_and_warn() {
+    fn foreign_actions_disable_single_armature_and_warn() -> anyhow::Result<()> {
         let scene = inspect(json!({
             "filepath": "/p/a.blend",
             "objects": [rec("Hero", "ARMATURE", None, &[])],
@@ -1007,7 +1009,7 @@ mod tests {
                 {"name": "Walk", "users": ["Hero"]},
                 {"name": "RigCtl", "users": ["Control"]},
             ],
-        }));
+        }))?;
         let (fmt, mut kwargs) = preset(Preset::Godot);
         let warn = warnings(&scene, fmt, &mut kwargs, &["Hero".to_owned()]).unwrap_or_default();
         assert_eq!(
@@ -1016,6 +1018,7 @@ mod tests {
         );
         assert_eq!(warn.len(), 1);
         assert!(warn[0].contains("['RigCtl']"));
+        Ok(())
     }
 
     #[test]

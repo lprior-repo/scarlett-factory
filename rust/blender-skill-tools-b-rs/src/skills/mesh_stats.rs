@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::blender::{self, emit_result};
 use crate::helpers;
-use crate::py::{Block, Expr, call, comp, dict, int, list, name, pos, s, ternary};
+use crate::py::{Block, call, comp, dict, int, list, name, pos, s, ternary};
 use crate::pyrepr::list_repr;
 
 /// Per-asset guidance, not hard engine limits.
@@ -317,10 +317,10 @@ pub fn report(facts: &Facts, budget_name: Option<&str>) -> Result<Value> {
         if !big.is_empty() {
             over.push(format!("textures > {}px: {}", b.tex, list_repr(&big)));
         }
-        if let Some(max_bones) = b.bones {
-            if bones > max_bones {
-                over.push(format!("bones {bones} > {max_bones}"));
-            }
+        if let Some(max_bones) = b.bones
+            && bones > max_bones
+        {
+            over.push(format!("bones {bones} > {max_bones}"));
         }
         let limits = json!({
             "char_tris": b.char_tris,
@@ -368,20 +368,21 @@ mod tests {
     }
 
     #[test]
-    fn character_over_mobile_budget_reports_tris_and_bones() {
+    fn character_over_mobile_budget_reports_tris_and_bones() -> anyhow::Result<()> {
         let facts = Facts {
             objects: vec![obj("Hero", 20000, &["skin"], &[80])],
             images: vec![],
         };
-        let rep = report(&facts, Some("mobile")).unwrap();
+        let rep = report(&facts, Some("mobile"))?;
         assert_eq!(rep["kind"], "character");
         assert_eq!(rep["budget"]["pass"], false);
         assert_eq!(rep["budget"]["over"][0], "tris 20000 > 15000");
         assert_eq!(rep["budget"]["over"][1], "bones 80 > 75");
+        Ok(())
     }
 
     #[test]
-    fn oversize_texture_is_listed_by_name() {
+    fn oversize_texture_is_listed_by_name() -> anyhow::Result<()> {
         let facts = Facts {
             objects: vec![obj("Crate", 100, &["m"], &[])],
             images: vec![ImageFacts {
@@ -390,21 +391,23 @@ mod tests {
                 float: false,
             }],
         };
-        let rep = report(&facts, Some("mobile")).unwrap();
+        let rep = report(&facts, Some("mobile"))?;
         assert_eq!(rep["budget"]["over"][0], "textures > 1024px: ['wood']");
         // 2048*2048*4*4/3 bytes = 21.33 MiB
         assert_eq!(rep["texture_vram_mb_uncompressed"], 21.3);
+        Ok(())
     }
 
     #[test]
-    fn materials_are_counted_unique_across_objects() {
+    fn materials_are_counted_unique_across_objects() -> anyhow::Result<()> {
         let facts = Facts {
             objects: vec![obj("A", 10, &["m1", "m2"], &[]), obj("B", 10, &["m2"], &[])],
             images: vec![],
         };
-        let rep = report(&facts, None).unwrap();
+        let rep = report(&facts, None)?;
         assert_eq!(rep["unique_materials"], 2);
         assert_eq!(rep["draw_calls_est"], 3);
         assert!(rep.get("budget").is_none());
+        Ok(())
     }
 }
