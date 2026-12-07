@@ -1,0 +1,81 @@
+//! Phase lookups of a defined board (`boards/define-board.js`): the role a working phase runs
+//! under, and whether a phase starts on its own for a card.
+
+use serde_json::{Map, Value};
+
+/// The rule evaluator (`evaluateRuleGroup` in `@mastra/factory`'s factory-contract). Not ported
+/// here: callers supply the verdict for a group of conditions against a card's facts.
+pub trait RuleEvaluator {
+    /// Whether `group` matches `facts`. Only called with a group that is present.
+    fn matches(&self, group: &Value, facts: &Map<String, Value>) -> bool;
+}
+
+/// `evaluateRuleGroup(group, facts)`: an absent or null group matches everything.
+pub fn group_matches<R: RuleEvaluator>(
+    group: Option<&Value>,
+    facts: &Map<String, Value>,
+    rules: &R,
+) -> bool {
+    match group {
+        None | Some(Value::Null) => true,
+        Some(group) => rules.matches(group, facts),
+    }
+}
+
+/// The phase definitions of one board, keyed by phase id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Board {
+    phases: Map<String, Value>,
+}
+
+/// Boards by id, as `boards.get(...)` reads them.
+pub type Boards = std::collections::BTreeMap<String, Board>;
+
+impl Board {
+    pub fn new(phases: Map<String, Value>) -> Self {
+        Self { phases }
+    }
+
+    pub fn phases(&self) -> &Map<String, Value> {
+        &self.phases
+    }
+
+    fn kind(&self, phase: &str) -> Option<&str> {
+        self.phases.get(phase)?.get("kind")?.as_str()
+    }
+
+    /// The role a working phase runs under: its runner's context. Other phases have none.
+    pub fn role_for_phase(&self, phase: &str) -> Option<&str> {
+        if self.kind(phase)? != "working" {
+            return None;
+        }
+        self.phases
+            .get(phase)?
+            .get("runner")?
+            .get("context")?
+            .as_str()
+    }
+
+    /// Whether a working phase with `autoStart` starts on its own for these facts. An
+    /// `autoStartWhen` group, when present, must match; without facts it never does.
+    pub fn starts_automatically<R: RuleEvaluator>(
+        &self,
+        phase: &str,
+        facts: Option<&Map<String, Value>>,
+        rules: &R,
+    ) -> bool {
+        let Some(definition) = self.phases.get(phase) else {
+            return false;
+        };
+        if self.kind(phase) != Some("working")
+            || definition.get("autoStart") != Some(&Value::Bool(true))
+        {
+            return false;
+        }
+        match (definition.get("autoStartWhen"), facts) {
+            (None | Some(Value::Null), _) => true,
+            (Some(group), Some(facts)) => rules.matches(group, facts),
+            (Some(_), None) => false,
+        }
+    }
+}
