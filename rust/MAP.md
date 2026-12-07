@@ -377,4 +377,17 @@ Oracle: `factory-reconcile/tests/fixtures/intake_discovery_capture.json`, captur
 
 Divergences (representation-only): JS maps thrown values to messages at the boundary (`error instanceof Error ? message : String(error)`); Rust trait methods return `String` errors, and the fixture's `{raw}` marks a thrown non-Error value.
 
-Not ported yet: the reconcile worker and linked-repository fanout (slice 16 remainder).
+### issue reconcile worker (`issue-reconcile-worker.js`)
+
+Ported in `src/issue_reconcile_worker.rs`: the interval and lease rules (`DEFAULT_ISSUE_RECONCILE_INTERVAL_MS` 300000, `MIN_LEASE_TTL_MS` 30000, TTL = max(30000, 3 × interval), the positive-finite interval check and its message), the lease key `<id>:issue-reconcile`, the worker name `<id>-issue-reconcile`, the timer state machine (`LoopState`: start schedules now, a finished sweep schedules one interval later or immediately when `request_run` arrived mid-sweep, stop cancels the pending timer and returns whether a sweep is in flight), and one lease-gated tick (`tick`: acquire, renew every max(1000, floor(TTL / 3)) while the sweep runs, release afterwards; acquire errors count as not acquired; sweep and renewal errors are reported in the outcome and do not stop the loop).
+
+Oracle: none captured. This unit is tested with a virtual clock and fake lease provider and reconcile in `tests/issue_reconcile_worker.rs` (17 tests). The JS is timer-based with real `setTimeout`/`setInterval`, so no byte-level replay was attempted; expected schedules were derived from reading `dist/integrations/issue-reconcile-worker.js`.
+
+Divergences and gaps:
+- The owner id is injected (`owner` argument). The JS generates `randomUUID()`.
+- The JS unwraps the lease provider from pubsub (`getLeaseProvider`, `isLeaseProvider`, `lease`); here the caller supplies a `LeaseProvider`. No pubsub wiring is ported.
+- The JS logs debug, warn and completion lines. None are emitted; `tick` returns a `TickOutcome` instead.
+- `stop()` is synchronous: it returns whether a sweep is in flight, and the caller awaits the `run` future. The JS `stop()` also clears the timer at once. Here a `stop()` called outside `run` takes effect at the next wake-up, because `run` only observes its stop future. Callers must pair `stop()` with resolving the stop future. Not fixed.
+- No `init()` step: the JS throws `IssueReconcileWorker: call init() before start()`; that check is not ported.
+
+Not ported yet: `linked-repositories-changed.js` (linked-repository fanout, slice 16 remainder).

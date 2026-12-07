@@ -8,6 +8,7 @@
 pub mod card;
 pub mod config;
 pub mod intake_discovery;
+pub mod issue_reconcile_worker;
 pub mod issue_reconciler;
 pub mod kept_cards;
 pub mod summary;
