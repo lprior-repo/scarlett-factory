@@ -7,8 +7,7 @@ use std::error::Error;
 use factory_gitlab::api::{
     CommitStatus, CommitStatusState, CreateDiscussion, CreateMergeRequest, GitLabApiClient,
     GitLabClientError, HttpRequest, HttpResponse, HttpTransport, IssueStateEvent, MergeOptions,
-    MergeRequestListState, MergeRequestStateEvent, PlatformProxy, ProxyError, ProxyRequest,
-    UpdateMergeRequest,
+    MergeRequestStateEvent, PlatformProxy, ProxyError, ProxyRequest, UpdateMergeRequest,
 };
 use serde_json::{Map, Value, json};
 
@@ -121,16 +120,6 @@ fn unknown(what: &str, value: &str) -> GitLabClientError {
     GitLabClientError::Config(format!("fixture has unknown {what} {value}"))
 }
 
-fn list_state(value: &str) -> Result<MergeRequestListState, GitLabClientError> {
-    match value {
-        "opened" => Ok(MergeRequestListState::Opened),
-        "closed" => Ok(MergeRequestListState::Closed),
-        "merged" => Ok(MergeRequestListState::Merged),
-        "all" => Ok(MergeRequestListState::All),
-        other => Err(unknown("state", other)),
-    }
-}
-
 fn issue_event(value: &str) -> Result<IssueStateEvent, GitLabClientError> {
     match value {
         "close" => Ok(IssueStateEvent::Close),
@@ -223,8 +212,7 @@ fn dispatch_merge_request(
     let mr = int_arg(args, "mergeRequestIid");
     Ok(Some(match op {
         "listMergeRequests" => {
-            let state = opt_str(args, "state").map(list_state).transpose()?;
-            client.list_merge_requests(project, page_arg(args), state)?
+            client.list_merge_requests(project, args["page"].as_u64(), opt_str(args, "state"))?
         }
         "getMergeRequest" => client.get_merge_request(project, mr)?,
         "createMergeRequest" => {

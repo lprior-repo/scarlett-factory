@@ -27,25 +27,6 @@ pub enum MergeRequestStateEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeRequestListState {
-    Opened,
-    Closed,
-    Merged,
-    All,
-}
-
-impl MergeRequestListState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Opened => "opened",
-            Self::Closed => "closed",
-            Self::Merged => "merged",
-            Self::All => "all",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitStatusState {
     Pending,
     Running,
@@ -295,15 +276,12 @@ impl GitLabApiClient<'_> {
     pub fn list_merge_requests(
         &self,
         project_id: &str,
-        page: Option<u32>,
-        state: Option<MergeRequestListState>,
+        page: Option<u64>,
+        state: Option<&str>,
     ) -> Result<Option<Value>, GitLabClientError> {
         let path = format!("{}/merge_requests", project_path(project_id));
         let query = [
-            (
-                "state",
-                some(state.unwrap_or(MergeRequestListState::Opened).as_str()),
-            ),
+            ("state", some(state.unwrap_or("opened"))),
             ("order_by", some("updated_at")),
             ("sort", some("desc")),
             ("page", some(page.unwrap_or(1).to_string())),

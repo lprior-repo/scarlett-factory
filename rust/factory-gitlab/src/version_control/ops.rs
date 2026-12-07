@@ -16,22 +16,20 @@ use super::{
     InstallationUpsert, RepositoryUpsert, StoredInstallation, StoredRepository, VcContext, VcError,
     VersionControlContexts, VersionControlStore,
 };
-use crate::api::{GitLabClientError, MergeRequestListState};
+use crate::api::GitLabClientError;
 
 /// GitLab's merge-request page size; a full page means another page may exist.
 const MERGE_REQUEST_PAGE_SIZE: usize = 30;
 
-/// Port of the JS state mapping. `closed` lists everything and keeps closed or merged requests.
-fn list_state(state: Option<&str>) -> Result<(MergeRequestListState, bool), VcError> {
-    match state.unwrap_or("opened") {
-        "open" | "opened" => Ok((MergeRequestListState::Opened, false)),
-        "closed" => Ok((MergeRequestListState::All, true)),
-        "merged" => Ok((MergeRequestListState::Merged, false)),
-        "all" => Ok((MergeRequestListState::All, false)),
-        _ => Err(VcError::with_status(
-            400,
-            "GitLab pull request state is invalid.",
-        )),
+/// Port of the JS state mapping: `open` and `closed` are aliases, `null` or absent means `opened`,
+/// and any other value is forwarded to GitLab unchanged. `closed` also keeps only closed or merged
+/// requests from the page.
+fn gitlab_state(state: Option<&str>) -> &str {
+    match state {
+        None => "opened",
+        Some("open") => "opened",
+        Some("closed") => "all",
+        Some(other) => other,
     }
 }
 
@@ -87,11 +85,11 @@ impl<'a> VersionControl<'a> {
     pub fn list_pull_requests(&self, input: &ListPullRequestsInput) -> Result<Value, VcError> {
         let context = self.contexts.context_for(&input.connection, None)?;
         let page = page_cursor(input.cursor.as_ref())?;
-        let (state, closed_only) = list_state(input.state.as_deref())?;
+        let closed_only = input.state.as_deref() == Some("closed");
         let listed = merge_request_array(context.api.list_merge_requests(
             &input.source_id,
             Some(page),
-            Some(state),
+            Some(gitlab_state(input.state.as_deref())),
         )?)?;
         let next_cursor = (listed.len() == MERGE_REQUEST_PAGE_SIZE).then(|| (page + 1).to_string());
         let drop_drafts = input.include_drafts == Some(Value::Bool(false));

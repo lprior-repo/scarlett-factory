@@ -10,7 +10,7 @@ mod url;
 
 pub use endpoints::{
     CommitStatus, CommitStatusState, CreateDiscussion, CreateMergeRequest, IssueStateEvent,
-    MergeOptions, MergeRequestListState, MergeRequestStateEvent, UpdateMergeRequest,
+    MergeOptions, MergeRequestStateEvent, UpdateMergeRequest,
 };
 
 use std::fmt;

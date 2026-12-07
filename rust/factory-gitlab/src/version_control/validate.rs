@@ -36,14 +36,12 @@ pub fn positive_integer(value: &Value) -> Option<u64> {
     (parsed > 0 && parsed <= MAX_SAFE_INTEGER).then_some(parsed)
 }
 
-/// Port of `parsePositiveCursor`. Absent means page 1. A page beyond `u32` is rejected with the
-/// same message (documented divergence: GitLab pages never reach that range).
-pub fn page_cursor(cursor: Option<&Value>) -> Result<u32, VcError> {
+/// Port of `parsePositiveCursor`. Absent means page 1. Any positive safe integer is accepted, as in JS.
+pub fn page_cursor(cursor: Option<&Value>) -> Result<u64, VcError> {
     let Some(cursor) = cursor else {
         return Ok(1);
     };
     positive_integer(cursor)
-        .and_then(|page| u32::try_from(page).ok())
         .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))
 }
 

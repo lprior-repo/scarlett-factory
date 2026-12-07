@@ -454,7 +454,7 @@ Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796
 
 Pinned source: `@mastra/factory/dist/integrations/gitlab/version-control.js` (664 lines; builder 3-391, `webBaseUrl` 466-478, helpers 558-663). Crate: `rust/factory-gitlab`, module `src/version_control/` (`inputs`, `validate`, `mapping`, `ops`, `mod`). Replay `tests/version_control_replay.rs`, fixture `tests/fixtures/version_control.json`, which records requests, context resolutions, storage calls and outcomes per case.
 
-Narrowed surface, only: list and get pull requests, register installation and repositories, get repository target and access. Other operations are not ported. Divergences from the JS, all deliberate: an unknown `state` value is a 400; a page above `u32::MAX` is a 400; `get_pull_request` with an empty GitLab body returns a plain error rather than a value.
+Narrowed surface, only: list and get pull requests, register installation and repositories, get repository target and access. Other operations are not ported. The one divergence from the JS is deliberate: `get_pull_request` with an empty GitLab body returns a plain error rather than a value. Unknown `state` values and pages beyond `u32::MAX` follow the JS (forwarded and sent as-is); the list replay covers both.
 
 Capture method: throwaway Node 26 script in `/tmp/gl-capture/vc/` (not committed) imports the real `version-control.js` built in `/tmp/gl-dist`, drives each op against a fake GitLab transport and recording store/context stubs, and writes `version-control-replay.json`, which was copied to the fixture.
 

@@ -1508,6 +1508,770 @@
         "message": "boom",
         "status": 500
       }
+    },
+    {
+      "name": "listUnknownStateForwarded",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "state": "nonsense"
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": []
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=nonsense&order_by=updated_at&sort=desc&page=1&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "name": "listEmptyStateForwarded",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "state": ""
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": []
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=&order_by=updated_at&sort=desc&page=1&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "name": "listStateEncodedAsForm",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "state": "a b&c"
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": []
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=a+b%26c&order_by=updated_at&sort=desc&page=1&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "name": "listCursorPastU32",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "cursor": "4294967296"
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": []
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=opened&order_by=updated_at&sort=desc&page=4294967296&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [],
+          "nextCursor": null
+        }
+      }
+    },
+    {
+      "name": "listCursorPastU32NextPage",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "cursor": "4294967295"
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": [
+          {
+            "iid": 1,
+            "title": "t1",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 2,
+            "title": "t2",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 3,
+            "title": "t3",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 4,
+            "title": "t4",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 5,
+            "title": "t5",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 6,
+            "title": "t6",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 7,
+            "title": "t7",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 8,
+            "title": "t8",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 9,
+            "title": "t9",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 10,
+            "title": "t10",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 11,
+            "title": "t11",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 12,
+            "title": "t12",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 13,
+            "title": "t13",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 14,
+            "title": "t14",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 15,
+            "title": "t15",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 16,
+            "title": "t16",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 17,
+            "title": "t17",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 18,
+            "title": "t18",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 19,
+            "title": "t19",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 20,
+            "title": "t20",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 21,
+            "title": "t21",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 22,
+            "title": "t22",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 23,
+            "title": "t23",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 24,
+            "title": "t24",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 25,
+            "title": "t25",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 26,
+            "title": "t26",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 27,
+            "title": "t27",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 28,
+            "title": "t28",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 29,
+            "title": "t29",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          },
+          {
+            "iid": 30,
+            "title": "t30",
+            "state": "opened",
+            "web_url": "https://gitlab.example.com/grp/app/-/merge_requests/1"
+          }
+        ]
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=opened&order_by=updated_at&sort=desc&page=4294967295&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [
+            {
+              "id": "1",
+              "title": "t1",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "2",
+              "title": "t2",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "3",
+              "title": "t3",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "4",
+              "title": "t4",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "5",
+              "title": "t5",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "6",
+              "title": "t6",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "7",
+              "title": "t7",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "8",
+              "title": "t8",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "9",
+              "title": "t9",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "10",
+              "title": "t10",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "11",
+              "title": "t11",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "12",
+              "title": "t12",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "13",
+              "title": "t13",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "14",
+              "title": "t14",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "15",
+              "title": "t15",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "16",
+              "title": "t16",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "17",
+              "title": "t17",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "18",
+              "title": "t18",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "19",
+              "title": "t19",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "20",
+              "title": "t20",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "21",
+              "title": "t21",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "22",
+              "title": "t22",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "23",
+              "title": "t23",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "24",
+              "title": "t24",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "25",
+              "title": "t25",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "26",
+              "title": "t26",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "27",
+              "title": "t27",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "28",
+              "title": "t28",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "29",
+              "title": "t29",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            },
+            {
+              "id": "30",
+              "title": "t30",
+              "url": "https://gitlab.example.com/grp/app/-/merge_requests/1",
+              "author": null,
+              "body": null,
+              "state": "open",
+              "draft": false,
+              "merged": false,
+              "mergeable": null
+            }
+          ],
+          "nextCursor": "4294967296"
+        }
+      }
+    },
+    {
+      "name": "listCursorMaxSafe",
+      "op": "listPullRequests",
+      "input": {
+        "connection": {
+          "type": "oauth",
+          "accessToken": "tok-x"
+        },
+        "sourceId": "42:grp/app",
+        "cursor": "9007199254740991"
+      },
+      "storage": {},
+      "webBaseUrl": null,
+      "repoToken": null,
+      "gitlab": {
+        "status": 200,
+        "body": []
+      },
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://gitlab.example.com/api/v4/projects/42/merge_requests?state=opened&order_by=updated_at&sort=desc&page=9007199254740991&per_page=30"
+        }
+      ],
+      "log": [
+        {
+          "kind": "context",
+          "connection": {
+            "type": "oauth",
+            "accessToken": "tok-x"
+          },
+          "host": null
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "pullRequests": [],
+          "nextCursor": null
+        }
+      }
     }
   ],
   "getPullRequest": [
