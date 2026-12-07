@@ -785,7 +785,7 @@ Covered:
 - Sandbox env allow-list (`SANDBOX_ENV_KEYS`) and per-session `TMPDIR`: `rust/mastra-sandbox/src/local_sandbox.rs` (`scarlett_session_env`). No caller in `rust/app` yet, so it is not wired.
 - `PgFactoryStorage`, `PgVector`: `rust/mastra-pg` (covered there, not re-derived here).
 - `contextModels.review` `openai/gpt-6-luna`: passed through by `dist/factory.js` L1513; the id is in `rust/mastra-agent/src/model_catalog.rs` (replay, round 6).
-- `dispatcher.maxInFlight` `8`: the JS option at `dist/rules/dispatcher.js` L481 overrides its default. MISMATCH: `rust/mastra-contracts/src/factory_dispatch_policy.rs` has `MAX_IN_FLIGHT = 10` as a constant with no configuration path, so the Rust scheduler would run 10 where this entry runs 8.
+- `dispatcher.maxInFlight` `8` (`src/mastra/index.ts` L146): ported as configuration. `mastra-contracts/src/factory_dispatch_policy.rs` `max_in_flight(Option<f64>)` gives the JS normalization (`dist/rules/dispatcher.js` L480-481: absent, non-finite or non-positive falls back to the default, otherwise floored), and `plan_claims(in_use, max_in_flight)` takes the cap. Default `DEFAULT_MAX_IN_FLIGHT` = 10 is pinned to `FACTORY_DISPATCH_CONSTANTS.maxInFlight` (`parity/dispatch_constants.json`, captured by importing `dist/rules/dispatcher.js` under Node 20; `tests/dispatch_constants_replay.rs`). The normalization itself is read from source, not replayed: the `#maxInFlight` field is private, so no observation of it from outside. Not wired: no Rust dispatcher loop in `rust/app` calls `plan_claims` yet, so the `8` from index.ts has no caller to pass it.
 
 Gaps (no Rust counterpart found by grep):
 
