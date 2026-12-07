@@ -89,7 +89,7 @@ fn expected_revision_number(number: f64) -> Result<i64, String> {
 }
 
 /// JavaScript `Number(text)` for the query value. Absent is `NaN`, as `Number(undefined)` is.
-fn js_number(raw: Option<&str>) -> f64 {
+pub(super) fn js_number(raw: Option<&str>) -> f64 {
     let Some(raw) = raw else {
         return f64::NAN;
     };

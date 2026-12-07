@@ -14,7 +14,8 @@ use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::native_json;
+use super::factory_js_text;
+use super::{native_json, native_raw_json};
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -41,46 +42,19 @@ fn missing_query_issue(name: &str) -> Value {
 }
 
 fn number_query_issue(name: &str, value: &str) -> Value {
-    let received = match query_number_value(value) {
-        Some(number) if number.is_infinite() && number.is_sign_negative() => "-Infinity",
-        Some(number) if number.is_infinite() => "Infinity",
-        _ => "NaN",
+    let number = factory_js_text::js_number(Some(value));
+    let received = if number.is_nan() {
+        "NaN"
+    } else if number.is_sign_negative() {
+        "-Infinity"
+    } else {
+        "Infinity"
     };
     json!({"field": name, "message": format!("Invalid input: expected number, received {received}")})
 }
 
-fn query_number_value(value: &str) -> Option<f64> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Some(0.0);
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
-        if let Some(digits) = value.strip_prefix(prefix) {
-            if digits.is_empty() {
-                return None;
-            }
-            let mut number = 0.0_f64;
-            for digit in digits.chars() {
-                number = number * f64::from(radix) + f64::from(digit.to_digit(radix)?);
-                if !number.is_finite() {
-                    return Some(number);
-                }
-            }
-            return Some(number);
-        }
-    }
-    value.parse::<f64>().ok()
-}
-
 fn valid_query_number(value: &str) -> bool {
-    query_number_value(value).is_some_and(f64::is_finite)
+    factory_js_text::js_number(Some(value)).is_finite()
 }
 fn invalid_body(parts: &axum::http::request::Parts, issues: Vec<Value>) -> Response {
     native_json(
@@ -363,7 +337,7 @@ async fn skills_sh_search(request: Request) -> Response {
         js_number_string(number_param(&request, "limit", 10.0))
     );
     skills_sh_get(&url, request, |data| {
-        Ok(search_body(&search, skill_list(data)?, data))
+        Ok(search_body(&search, skill_list(data)?, data).to_string())
     })
     .await
 }
@@ -459,14 +433,13 @@ enum UpstreamError {
     Failed(String),
 }
 
-/// Node's `fetch` followed by `response.json()`.
+/// Node's `fetch` followed by `response.json()`. The timeout covers the request until headers
+/// arrive: the shipped route clears its timer once `fetch` resolves, so the body read is unbounded.
 async fn fetch_skills_sh(url: &str) -> Result<Value, UpstreamError> {
-    let response = SKILLS_SH_CLIENT
-        .get(url)
-        .timeout(SKILLS_SH_TIMEOUT)
-        .send()
+    let sent = tokio::time::timeout(SKILLS_SH_TIMEOUT, SKILLS_SH_CLIENT.get(url).send())
         .await
-        .map_err(|error| UpstreamError::Failed(transport_message(&error).to_owned()))?;
+        .map_err(|_| UpstreamError::Failed("This operation was aborted".to_owned()))?;
+    let response = sent.map_err(|_| UpstreamError::Failed("fetch failed".to_owned()))?;
     let status = response.status();
     if !status.is_success() {
         return Err(UpstreamError::Status(status));
@@ -474,17 +447,8 @@ async fn fetch_skills_sh(url: &str) -> Result<Value, UpstreamError> {
     let bytes = response
         .bytes()
         .await
-        .map_err(|error| UpstreamError::Failed(transport_message(&error).to_owned()))?;
+        .map_err(|_| UpstreamError::Failed("fetch failed".to_owned()))?;
     serde_json::from_slice(&bytes).map_err(|error| UpstreamError::Failed(error.to_string()))
-}
-
-/// The message undici's `fetch` rejects with: an aborted timeout or a failed connection.
-fn transport_message(error: &reqwest::Error) -> &'static str {
-    if error.is_timeout() {
-        "This operation was aborted"
-    } else {
-        "fetch failed"
-    }
 }
 
 fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
@@ -509,44 +473,65 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
 async fn skills_sh_get(
     url: &str,
     request: Request,
-    body: impl FnOnce(&Value) -> Result<Value, String>,
+    body: impl FnOnce(&Value) -> Result<String, String>,
 ) -> Response {
     let data = match fetch_skills_sh(url).await {
         Ok(data) => data,
         Err(failure) => return upstream_error(failure, &request),
     };
     match body(&data) {
-        Ok(value) => ok(value, &request),
+        Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
         Err(message) => error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
     }
 }
 
 fn number_param(request: &Request, name: &str, default: f64) -> f64 {
-    query(request, name)
-        .and_then(|value| query_number_value(&value))
-        .unwrap_or(default)
+    query(request, name).map_or(default, |value| {
+        factory_js_text::js_number(Some(value.as_str()))
+    })
 }
 
-/// JavaScript's `String(number)` for the integers and infinities these routes produce.
+/// JavaScript's `String(number)`: the shortest round-trip digits, laid out as `Number::toString` does.
 fn js_number_string(value: f64) -> String {
-    if value == f64::INFINITY {
-        "Infinity".to_owned()
-    } else if value == f64::NEG_INFINITY {
-        "-Infinity".to_owned()
-    } else if value.fract() == 0.0 {
-        (value as i64).to_string()
-    } else {
-        value.to_string()
+    if value.is_nan() {
+        return "NaN".to_owned();
     }
-}
-
-/// A JSON number that serialises integral values without a fraction, as JavaScript does.
-fn js_number(value: f64) -> Value {
-    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
-        json!(value as i64)
-    } else {
-        json!(value)
+    if value.is_infinite() {
+        return String::from(if value > 0.0 { "Infinity" } else { "-Infinity" });
     }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    // `{:e}` prints the shortest round-trip digits as `d[.ddd]e<exponent>`.
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("`{:e}` always prints an exponent");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = digits.len() as i64;
+    let n = exponent
+        .parse::<i64>()
+        .expect("`{:e}` exponent is an integer")
+        + 1;
+    let body = if (k..=21).contains(&n) {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if (1..=21).contains(&n) {
+        let (int, frac) = digits.split_at(n as usize);
+        format!("{int}.{frac}")
+    } else if (-5..=0).contains(&n) {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let exp = n - 1;
+        let exp_sign = if exp < 0 { '-' } else { '+' };
+        let (head, tail) = digits.split_at(1);
+        if tail.is_empty() {
+            format!("{head}e{exp_sign}{}", exp.abs())
+        } else {
+            format!("{head}.{tail}e{exp_sign}{}", exp.abs())
+        }
+    };
+    format!("{sign}{body}")
 }
 
 /// `encodeURIComponent`: escapes every byte outside its unreserved set.
@@ -614,13 +599,21 @@ fn search_body(search: &str, skills: Vec<Value>, data: &Value) -> Value {
     Value::Object(body)
 }
 
-fn popular_body(skills: Vec<Value>, data: &Value, limit: f64, offset: f64) -> Value {
+fn popular_body(skills: Vec<Value>, data: &Value, limit: f64, offset: f64) -> String {
     let mut body = Map::new();
     body.insert("skills".to_owned(), Value::Array(skills));
     copy_present(&mut body, data, &[("count", "total")]);
-    body.insert("limit".to_owned(), js_number(limit));
-    body.insert("offset".to_owned(), js_number(offset));
-    Value::Object(body)
+    // `limit` and `offset` are written as JavaScript number text: serde_json prints integers past
+    // 2^53 in exponent form, which `JSON.stringify` does not. `skills` is always present, so the
+    // object always ends with a closing brace to replace.
+    let mut text = Value::Object(body).to_string();
+    text.pop();
+    text.push_str(&format!(
+        r#","limit":{},"offset":{}}}"#,
+        js_number_string(limit),
+        js_number_string(offset)
+    ));
+    text
 }
 
 /// `data.instructions || data.raw`: the first truthy candidate, `None` when none is truthy.
@@ -642,5 +635,31 @@ fn is_truthy(value: &Value) -> bool {
         Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn js_number_string_matches_number_to_string() {
+        assert_eq!(js_number_string(10.0), "10");
+        assert_eq!(js_number_string(-0.0), "0");
+        assert_eq!(js_number_string(1e20), "100000000000000000000");
+        assert_eq!(js_number_string(1e21), "1e+21");
+        assert_eq!(js_number_string(1.5e-7), "1.5e-7");
+        assert_eq!(js_number_string(0.000001), "0.000001");
+        assert_eq!(js_number_string(123.456), "123.456");
+        assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
+    }
+
+    #[test]
+    fn popular_body_writes_limit_and_offset_as_js_numbers() {
+        let text = popular_body(Vec::new(), &json!({}), 1e20, 0.0);
+        assert_eq!(
+            text,
+            r#"{"skills":[],"limit":100000000000000000000,"offset":0}"#
+        );
     }
 }
