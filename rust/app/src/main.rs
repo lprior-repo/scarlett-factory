@@ -32,6 +32,14 @@ use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::{Notify, watch};
 
+/// Test-only trust root for the GitHub API client (the lab's fixture certificate).
+fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
+    let Some(path) = std::env::var_os("SCARLETT_PARITY_GITHUB_CA_FILE") else {
+        return Ok(None);
+    };
+    Ok(Some(reqwest::Certificate::from_pem(&std::fs::read(path)?)?))
+}
+
 fn disposable_database_url() -> Result<String, Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes") {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
@@ -342,6 +350,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     app_id.clone(),
                     private_key.clone(),
                     slug.clone(),
+                    github_test_root()?,
                 )?)),
                 _ => None,
             },

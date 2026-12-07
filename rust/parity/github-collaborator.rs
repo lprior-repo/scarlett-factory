@@ -41,10 +41,13 @@ impl GithubAppAuth {
         app_id: String,
         private_key: String,
         slug: String,
+        extra_root: Option<reqwest::Certificate>,
     ) -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()?;
+        let mut builder = reqwest::Client::builder().timeout(REQUEST_TIMEOUT);
+        if let Some(root) = extra_root {
+            builder = builder.add_root_certificate(root);
+        }
+        let client = builder.build()?;
         Ok(Self {
             app_id,
             private_key,
