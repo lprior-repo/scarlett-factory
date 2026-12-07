@@ -232,6 +232,7 @@ for mode in original native; do
             DELETE FROM factory_rule_evaluations WHERE ingress_id IN (SELECT id::text FROM factory_rule_ingress WHERE factory_project_id='$project');
             DELETE FROM factory_rule_ingress WHERE factory_project_id='$project';
             DELETE FROM work_items WHERE id='${ids}6';
+            DELETE FROM factory_work_item_split_state;
             DELETE FROM factory_board_items WHERE factory_project_id='$project'; DELETE FROM factory_work_items WHERE factory_project_id='$project';"
         cards
         start "$mode" "$native"
