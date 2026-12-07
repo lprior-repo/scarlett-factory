@@ -253,17 +253,20 @@ Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.
 Source: `@mastra/factory/dist/integrations/linear/graphql.js` (installed under `scarlett-VelvetIntegrate-lab/node_modules`).
 Fixtures: `rust/factory-linear/tests/fixtures/linear-replay.json`, captured by running the original JS in `/tmp` under Node 20 with a stubbed `fetch` that records each request (url, headers, query, variables) and returns scripted responses. The capture script is not committed (zero-JS repo).
 
-Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`):
+Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`, `tests/intake_replay.rs`):
 - `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
 - Source-set cursors, dedupe, and error model (`linear_replay.rs`).
 
-Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issues` (the `list_issues_*` fixtures), `list_issue_comments`, `collect_issue_comments`.
+Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issue_comments`, `collect_issue_comments`.
+
+Intake (`src/intake.rs`, `tests/intake_replay.rs`, fixtures `intake_list_sources` and `list_issues_*`): `list_sources`, `list_intake_issues` (cursor resume, dedupe, labels, project and team routing), and `list_items`. Ported from `integration.js` `listIntakeIssues`/`listActiveIssues` and `intake.listItems`/`intake.listSources`.
+- Caller-owned: the JS returns an empty result before any request when there is no Linear connection, and fetches a fresh access token first. The crate takes an already-authorized `Client`; the host must reproduce the no-connection short-circuit and token refresh.
 
 Deviations from the JS:
 - Results are `serde_json::Value` mirroring the JS shapes. Fields the JS read as `undefined` come back as `null`.
 - Replay compares query text with whitespace collapsed; indentation is not part of the contract.
 - A missing `commentCreate`/`issueUpdate` payload maps to `DidNotAcceptComment`/`DidNotAcceptIssueUpdate`. The JS threw a `TypeError` there.
-- Fixture anomaly: `list_issues_garbage_cursor` records one request but the JS makes zero. Not yet resolved.
+- Fixture `list_issues_garbage_cursor`: the recording has zero requests, matching the JS, which rejects the malformed cursor before any request (re-captured via `/tmp/linear-capture/garbage_iso.out`).
 - Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
 
 OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/linear-oauth.json`):
@@ -274,4 +277,4 @@ OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/l
 - Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
 - Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
 
-Not ported (open): the intake integration (`integration.js`, fixture `intake_list_sources`).
+Not ported (open): `intake.getIssue`, `intake.createComment`, `intake.updateIssue` (see the integration-level note below once ported).
