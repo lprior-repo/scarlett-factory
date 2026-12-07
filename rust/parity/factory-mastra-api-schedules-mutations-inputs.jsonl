@@ -49,6 +49,21 @@
 {"name":"cron-err-nth-resume","method":"POST","path":"/api/schedules/cron-err-nth/resume"}
 {"name":"cron-err-weekday-range-resume","method":"POST","path":"/api/schedules/cron-err-weekday-range/resume"}
 {"name":"cron-err-w-range-resume","method":"POST","path":"/api/schedules/cron-err-w-range/resume"}
+{"name":"cron-next-last-day-resume","method":"POST","path":"/api/schedules/cron-next-last-day/resume"}
+{"name":"cron-next-nearest-weekday-resume","method":"POST","path":"/api/schedules/cron-next-nearest-weekday/resume"}
+{"name":"cron-next-last-weekday-resume","method":"POST","path":"/api/schedules/cron-next-last-weekday/resume"}
+{"name":"cron-next-nth-weekday-resume","method":"POST","path":"/api/schedules/cron-next-nth-weekday/resume"}
+{"name":"cron-next-last-weekday-of-month-resume","method":"POST","path":"/api/schedules/cron-next-last-weekday-of-month/resume"}
+{"name":"cron-next-last-minus-three-resume","method":"POST","path":"/api/schedules/cron-next-last-minus-three/resume"}
+{"name":"cron-next-sydney-dst-resume","method":"POST","path":"/api/schedules/cron-next-sydney-dst/resume"}
+{"name":"cron-next-spring-gap-resume","method":"POST","path":"/api/schedules/cron-next-spring-gap/resume"}
+{"name":"cron-next-fall-overlap-resume","method":"POST","path":"/api/schedules/cron-next-fall-overlap/resume"}
+{"name":"cron-next-legacy-and-range-resume","method":"POST","path":"/api/schedules/cron-next-legacy-and-range/resume"}
+{"name":"cron-next-legacy-or-list-resume","method":"POST","path":"/api/schedules/cron-next-legacy-or-list/resume"}
+{"name":"cron-next-sunday-zero-resume","method":"POST","path":"/api/schedules/cron-next-sunday-zero/resume"}
+{"name":"cron-next-london-year-resume","method":"POST","path":"/api/schedules/cron-next-london-year/resume"}
+{"name":"cron-next-step-dom-resume","method":"POST","path":"/api/schedules/cron-next-step-dom/resume"}
+{"name":"cron-next-leap-february-resume","method":"POST","path":"/api/schedules/cron-next-leap-february/resume"}
 {"name":"cron-create-builtin-bad-field-count","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
 {"name":"cron-create-builtin-valid","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 9 * * *\"}"}
 {"name":"schedule-workflow-builder-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-workflow-builder-thread-run-fixture/run"}

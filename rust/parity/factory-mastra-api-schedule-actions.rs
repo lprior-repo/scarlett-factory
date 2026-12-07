@@ -1,20 +1,17 @@
 //! Native schedule pause, resume, and run dispatch.
 
-use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
 use sqlx::PgPool;
 
-use super::super::original;
 use super::{
-    Original, database_error, ensure_schedule_storage, fetch_schedule, native_json, schedule_cron,
+    database_error, ensure_schedule_storage, fetch_schedule, native_json, schedule_cron,
     schedule_cron_errors, schedule_not_found, schedule_response,
 };
 
 pub(super) async fn schedule_action(
     pool: &PgPool,
-    original: State<Original>,
     path: &str,
     request: axum::extract::Request,
 ) -> Response {
@@ -87,7 +84,13 @@ pub(super) async fn schedule_action(
                     ("active", next)
                 }
                 Ok(_) => ("completed", row.next_fire_at),
-                Err(()) => return original::proxy(original, request).await,
+                Err(message) => {
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error": message}),
+                        &headers,
+                    );
+                }
             };
         if sqlx::query(
             "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use axum::body::to_bytes;
-use axum::extract::{Extension, State};
+use axum::extract::Extension;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate};
@@ -20,17 +20,16 @@ mod schedule_actions;
 mod schedule_cron;
 #[path = "factory-mastra-api-schedule-cron-errors.rs"]
 mod schedule_cron_errors;
+#[path = "factory-mastra-api-schedule-pattern.rs"]
+mod schedule_pattern;
 #[path = "factory-mastra-api-schedules-run.rs"]
 mod schedule_run;
-use super::{
-    Original, ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json,
-};
+use super::{ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json};
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
 const PACKAGES: &str = include_str!("factory-mastra-packages-response.json");
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(projects): Extension<ProjectReads>,
     request: axum::extract::Request,
 ) -> Response {
@@ -74,13 +73,7 @@ pub(super) async fn handle(
             delete_schedule(&projects.pool, schedule_path, &headers).await
         }
         (Method::POST, schedule_path) if schedule_path.starts_with("/api/schedules/") => {
-            schedule_actions::schedule_action(
-                &projects.pool,
-                State(original),
-                schedule_path,
-                request,
-            )
-            .await
+            schedule_actions::schedule_action(&projects.pool, schedule_path, request).await
         }
         (Method::PUT | Method::PATCH | Method::DELETE, "/api/schedules") => {
             plain_not_found(&headers)

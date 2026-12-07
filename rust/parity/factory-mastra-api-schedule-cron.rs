@@ -1,41 +1,163 @@
 //! Croner-compatible next-run calculation for native schedule resume.
 //!
-//! Mastra's installed `@mastra/core/dist/schedules-Cc2ek_6p.js:69-70` uses
-//! Croner 10 (`new Cron(expression, { timezone }).nextRun(reference)`). The
-//! supported common cron forms below are differential-tested against that
-//! implementation at fixed instants and IANA timezones.
+//! Mirrors Croner 10 (`new Cron(expression, { timezone }).nextRun(reference)`) as installed
+//! under Mastra's `@mastra/core/dist/schedules-*.js`. The search walks wall-clock time from
+//! the reference's next whole second in the schedule's timezone, returns the first wall time
+//! whose fields match, and resolves it to an instant with Croner's DST rules.
 
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, LocalResult, NaiveDateTime, Offset, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset,
+    TimeZone, Timelike, Utc,
+};
 use chrono_tz::Tz;
-use cron::Schedule;
+
+use super::schedule_pattern::Pattern;
+
 pub(super) fn next_fire_at(
     expression: &str,
     timezone: Option<&str>,
     after_ms: i64,
-) -> Result<Option<i64>, ()> {
-    let after = DateTime::<Utc>::from_timestamp_millis(after_ms).ok_or(())?;
+) -> Result<Option<i64>, String> {
+    let after = DateTime::<Utc>::from_timestamp_millis(after_ms)
+        .ok_or_else(|| format!("Invalid time value: {after_ms}"))?;
     let timezone = timezone.unwrap_or("UTC");
-    next_in_timezone(expression, timezone, after)
+    let zone =
+        Tz::from_str(timezone).map_err(|_| format!("Invalid time zone specified: {timezone}"))?;
+    let pattern = Pattern::parse(expression)?;
+    let wall = after.with_timezone(&zone).naive_local();
+    let mut start = wall
+        .with_nanosecond(0)
+        .and_then(|floor| floor.checked_add_signed(Duration::seconds(1)))
+        .ok_or_else(|| format!("Invalid time value: {after_ms}"))?;
+    loop {
+        let Some(local) = next_wall(&pattern, start) else {
+            return Ok(None);
+        };
+        if let Some(next) =
+            resolve_local(&zone, local).filter(|next| next.timestamp_millis() > after_ms)
+        {
+            return Ok(Some(next.timestamp_millis()));
+        }
+        start = local
+            .checked_add_signed(Duration::seconds(1))
+            .ok_or_else(|| format!("Invalid time value: {after_ms}"))?;
+    }
 }
 
-fn next_in_timezone(
-    expression: &str,
-    timezone: &str,
-    after: DateTime<Utc>,
-) -> Result<Option<i64>, ()> {
-    let zone = Tz::from_str(timezone).map_err(|_| ())?;
-    let fields = normalized_fields(expression)?;
-    let schedule = Schedule::from_str(&fields.join(" ")).map_err(|_| ())?;
-    let after_local = after.with_timezone(&zone).naive_local().and_utc();
-    Ok(schedule.after(&after_local).find_map(|candidate| {
-        let local = candidate.naive_utc();
-        let next = resolve_local(&zone, local)?;
-        (next.timestamp_millis() > after.timestamp_millis()).then_some(next.timestamp_millis())
-    }))
+/// The earliest wall-clock time at or after `start` that matches every field.
+fn next_wall(pattern: &Pattern, start: NaiveDateTime) -> Option<NaiveDateTime> {
+    let start_date = start.date();
+    let start_seconds = start.time().num_seconds_from_midnight();
+    let mut date = start_date;
+    while date.year() <= 9999 {
+        if year_matches(pattern, date)
+            && has(pattern.months, date.month())
+            && day_matches(pattern, date)
+        {
+            let from = if date == start_date { start_seconds } else { 0 };
+            if let Some(time) = first_time_of_day(pattern, from) {
+                return Some(date.and_time(time));
+            }
+        }
+        date = date.succ_opt()?;
+    }
+    None
 }
 
+fn first_time_of_day(pattern: &Pattern, from: u32) -> Option<NaiveTime> {
+    (0..24)
+        .filter(|hour| has(pattern.hours, *hour))
+        .find_map(|hour| {
+            (0..60)
+                .filter(|minute| has(pattern.minutes, *minute))
+                .find_map(|minute| {
+                    (0..60)
+                        .filter(|second| has(pattern.seconds, *second))
+                        .filter(|second| hour * 3600 + minute * 60 + second >= from)
+                        .find_map(|second| NaiveTime::from_hms_opt(hour, minute, second))
+                })
+        })
+}
+
+fn year_matches(pattern: &Pattern, date: NaiveDate) -> bool {
+    pattern
+        .years
+        .as_ref()
+        .is_none_or(|years| u32::try_from(date.year()).is_ok_and(|year| years.contains(&year)))
+}
+
+/// Croner's day-of-month and day-of-week matching (`legacyMode`: OR unless the day-of-month
+/// is `*`, AND when `+` is used, and day-of-week ignored when it is `*`).
+fn day_matches(pattern: &Pattern, date: NaiveDate) -> bool {
+    let day = date.day();
+    let last = last_day_of_month(date.year(), date.month());
+    let day_of_month = has(pattern.days, day)
+        || (pattern.last_day && day == last)
+        || (pattern.last_weekday && day == last_weekday(date.year(), date.month(), last))
+        || (1..=31).any(|target| {
+            has(pattern.nearest_weekdays, target)
+                && nearest_weekday(date.year(), date.month(), target, last) == Some(day)
+        });
+    if pattern.star_dow {
+        return day_of_month;
+    }
+    let weekday = date.weekday().num_days_from_sunday() as usize;
+    let day_of_week = nth_matches(pattern.weekdays[weekday], day, last);
+    if pattern.and_logic || pattern.star_dom {
+        day_of_month && day_of_week
+    } else {
+        day_of_month || day_of_week
+    }
+}
+
+fn nth_matches(bits: u8, day: u32, last: u32) -> bool {
+    let occurrence = (day - 1) / 7;
+    (bits & (1 << occurrence) != 0) || (bits & 32 != 0 && day + 7 > last)
+}
+
+fn last_day_of_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if NaiveDate::from_ymd_opt(year, 2, 29).is_some() => 29,
+        _ => 28,
+    }
+}
+
+fn last_weekday(year: i32, month: u32, last: u32) -> u32 {
+    match NaiveDate::from_ymd_opt(year, month, last).map(sunday_index) {
+        Some(0) => last - 2,
+        Some(6) => last - 1,
+        _ => last,
+    }
+}
+
+/// Croner's `getNearestWeekday`: `None` when the month is shorter than `target`.
+fn nearest_weekday(year: i32, month: u32, target: u32, last: u32) -> Option<u32> {
+    if target > last {
+        return None;
+    }
+    match sunday_index(NaiveDate::from_ymd_opt(year, month, target)?) {
+        0 if target == last => Some(target - 2),
+        0 => Some(target + 1),
+        6 if target == 1 => Some(target + 2),
+        6 => Some(target - 1),
+        _ => Some(target),
+    }
+}
+
+fn sunday_index(date: NaiveDate) -> u32 {
+    date.weekday().num_days_from_sunday()
+}
+
+fn has<T: Into<u64>>(bits: T, value: u32) -> bool {
+    (bits.into() >> value) & 1 == 1
+}
+
+/// Croner's wall-clock → instant mapping: ambiguous times take the earlier instant, and
+/// times in a DST gap shift forward by the gap length.
 fn resolve_local(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz>> {
     match zone.from_local_datetime(&local) {
         LocalResult::Single(value) => Some(value),
@@ -79,68 +201,6 @@ fn resolve_existing_local(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Tz
             })
         }
         LocalResult::None => None,
-    }
-}
-
-fn normalized_fields(expression: &str) -> Result<Vec<String>, ()> {
-    let mut fields = expression
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    if fields.len() == 5 {
-        fields.insert(0, "0".to_owned());
-    }
-    if !matches!(fields.len(), 6 | 7) {
-        return Err(());
-    }
-    let weekday = fields.get_mut(5).ok_or(())?;
-    *weekday = normalize_weekdays(weekday)?;
-    Ok(fields)
-}
-
-fn normalize_weekdays(field: &str) -> Result<String, ()> {
-    field
-        .split(',')
-        .map(normalize_weekday_segment)
-        .collect::<Result<Vec<_>, _>>()
-        .map(|segments| segments.join(","))
-}
-
-fn normalize_weekday_segment(segment: &str) -> Result<String, ()> {
-    let (range, step) = segment
-        .split_once('/')
-        .map_or((segment, None), |(range, step)| (range, Some(step)));
-    if range == "*" || range == "?" {
-        return Ok(segment.to_owned());
-    }
-    let mapped = match range.split_once('-') {
-        Some((start, end)) => match (start.parse::<u8>(), end.parse::<u8>()) {
-            (Ok(start), Ok(end)) if end < 7 && start <= end => {
-                format!("{}-{}", weekday_number(start)?, weekday_number(end)?)
-            }
-            (Ok(start), Ok(7)) if start <= 6 && step.is_none() => {
-                format!("{}-7,1", weekday_number(start)?)
-            }
-            (Ok(_), Ok(_)) => return Err(()),
-            _ => range.to_owned(),
-        },
-        None => match range.parse::<u8>() {
-            Ok(number) => weekday_number(number)?.to_string(),
-            Err(_) => range.to_owned(),
-        },
-    };
-    match step {
-        Some(_) if mapped.contains(',') => Err(()),
-        Some(value) => Ok(format!("{mapped}/{value}")),
-        None => Ok(mapped),
-    }
-}
-
-fn weekday_number(number: u8) -> Result<u8, ()> {
-    match number {
-        0 | 7 => Ok(1),
-        1..=6 => number.checked_add(1).ok_or(()),
-        _ => Err(()),
     }
 }
 
