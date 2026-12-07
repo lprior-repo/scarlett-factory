@@ -45,7 +45,7 @@ pub trait GitLabMemberAccess: Send + Sync {
     fn member_access_level(
         &self,
         connection_id: &str,
-        project_id: i64,
+        project_id: &str,
         username: &str,
     ) -> Result<Option<i64>, Failure>;
 }
@@ -55,7 +55,7 @@ pub trait GitLabMemberAccess: Send + Sync {
 pub struct GitLabSubscription<'a> {
     pub installation_external_id: &'a str,
     pub host: &'a str,
-    pub project_id: i64,
+    pub project_id: &'a str,
 }
 
 /// Whether a notification of `kind` from `sender` may dispatch on
@@ -87,10 +87,10 @@ pub fn is_trusted_gitlab_sender(
     // at the timeout, the way the JS race abandons its pending promise.
     let (sender_channel, answer) = mpsc::channel();
     let worker = Arc::clone(gitlab);
-    let project_id = subscription.project_id;
+    let project_id = subscription.project_id.to_owned();
     let username = sender.to_owned();
     thread::spawn(move || {
-        let _ = sender_channel.send(worker.member_access_level(&connection, project_id, &username));
+        let _ = sender_channel.send(worker.member_access_level(&connection, &project_id, &username));
     });
     matches!(
         answer.recv_timeout(PERMISSION_CHECK_TIMEOUT),
