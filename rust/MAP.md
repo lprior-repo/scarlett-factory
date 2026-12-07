@@ -250,10 +250,11 @@ Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.
 
 ## Slice 13: factory-jira (Jira adapter), partial
 
-Ported in `rust/factory-jira` (pure mapping, no network, no env):
+Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
 - `src/adf.rs` from `integrations/jira/adf.js`: `adf_to_text`, `text_to_adf`.
 - `src/jql.rs` from `integrations/jira/intake-jql.js`: `build_intake_jql`, `unfiltered_scopes`.
-- Fixture method: `/tmp/jira-capture/capture.mjs` (throwaway, not committed) imports the installed `@mastra/factory` dist under Node 20 and writes `tests/fixtures/*.json`. Replay test `tests/replay_adf_jql.rs` asserts equality with those captures (3 passing; clippy `-D warnings` clean).
-- Divergences: ADF child nodes that are not objects render as "" (JS throws); numbers use Rust formatting.
+- `src/api.rs` from `integrations/jira/api.js`: `JiraApiClient` (config validation, bearer/Basic auth, project header, URL building, `search/jql`, issues, comments, transitions, error detail chain). Wire is the `JiraTransport` trait (`src/transport.rs`); errors in `src/error.rs`.
+- Fixture method: `/tmp/jira-capture/capture.mjs` (throwaway, not committed) imports the installed `@mastra/factory` dist under Node 20, drives each case with a recording `fetchImpl`, and writes `tests/fixtures/*.json`. Replay tests `tests/replay_adf_jql.rs` and `tests/replay_api.rs` (23 api cases: every request URL/header/body and every outcome) pass; clippy `-D warnings` clean.
+- Divergences: ADF child nodes that are not objects render as "" (JS throws); numbers use Rust formatting. API: `MASTRA_PROJECT_ID` env fallback is not read (project comes from config only); non-array `errorMessages` and non-object `errors` are ignored (JS string/array indexing would pick characters or values); error-detail stringification of objects/arrays approximates JS; the 15 s timeout is a constant, not replayed; `listTransitions` returns `[]` for non-object bodies as JS does, but a non-array `transitions` is `Malformed`.
 
-Not ported (open): `integrations/jira/api.js` (HTTP client, error detail chain), `binding-scope.js` and the binding label slice, `platform/jira/intake.js` (connections, sources, items, issue reads), `integration.js` (OAuth/config/status), webhook/poll normalization, `routes/oauth.js` and `routes/surface.js` Jira parts. Fixtures for `api`, `binding_scope`, `intake` are captured but not yet replayed.
+Not ported (open): `binding-scope.js` and the binding label slice, `platform/jira/intake.js` (connections, sources, items, issue reads), `integration.js` (OAuth/config/status), webhook/poll normalization, `routes/oauth.js` and `routes/surface.js` Jira parts. Fixtures for `binding_scope` and `intake` are captured but not yet replayed.
