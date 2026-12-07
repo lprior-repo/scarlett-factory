@@ -20,3 +20,4 @@ pub mod slack_routing;
 pub mod slack_threads;
 pub mod subagent_model;
 pub mod tool_settings;
+pub mod voice_clips;
