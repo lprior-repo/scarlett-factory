@@ -1,10 +1,21 @@
-//! `new Date(string)` for the ISO-8601 forms V8 accepts: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, optionally
-//! followed by `T` (or a space) and `HH:mm[:ss[.fff]]` with a `Z` or `±HH:mm` zone. Date-only forms are
-//! UTC, date-time forms without a zone are local time, days up to 31 and hour 24 roll over like V8.
-//! Not replicated: extended (six-digit) years and V8's non-ISO legacy fallback.
+//! `new Date(string)` for the ISO-8601 forms V8 accepts, replayed against node 20 by the corpus test
+//! (`tests/fixtures/js_date_corpus.json`, captured by `tests/fixtures/js_date_capture.mjs`).
+//!
+//! Grammar, matched to V8's ISO parser:
+//! - date: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or a six-digit signed year `±YYYYYY` (`-000000` is invalid
+//!   when a time follows); days up to 31 roll over like V8.
+//! - date-only forms accept a `Z`/`z` designator and are UTC.
+//! - time: `T`, `t` or space, then `HH:mm[:ss[.f…]]`; hour 24 is only midnight.
+//! - zone: `Z`/`z`, `±HH:mm` or `±HHmm`; without a zone the time is local, with a DST gap taking the
+//!   offset in force before the transition.
+//! - the whole input must be consumed; trailing text after a zone makes the date invalid.
+//!
+//! Not replicated: V8's non-ISO legacy fallback (`2024/01/01`, `2024-1-1`, `2024-01-01 junk`, …), and
+//! years beyond chrono's ±262143 range, which `DateTime<Utc>` cannot hold (V8 allows up to ±275760).
 
 use chrono::{
-    DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Utc,
+    DateTime, Days, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone,
+    Utc,
 };
 
 struct Cursor<'a> {
@@ -48,7 +59,20 @@ pub fn parse_js_date(value: &str) -> Option<DateTime<Utc>> {
         bytes: value.as_bytes(),
         at: 0,
     };
-    let year = i32::try_from(cursor.digits(4)?).ok()?;
+    let midnight = parse_date(&mut cursor)?.and_time(NaiveTime::MIN);
+    let instant = if cursor.at == cursor.bytes.len() || cursor.eat_one_of(b"Zz").is_some() {
+        midnight.and_utc()
+    } else {
+        let millis = parse_time(&mut cursor)?;
+        let local = midnight.checked_add_signed(TimeDelta::milliseconds(millis))?;
+        parse_zone(&mut cursor, local)?
+    };
+    (cursor.at == cursor.bytes.len()).then_some(instant)
+}
+
+/// `YYYY[-MM[-DD]]` or `±YYYYYY[-MM[-DD]]`, with out-of-month days rolled over.
+fn parse_date(cursor: &mut Cursor<'_>) -> Option<NaiveDate> {
+    let year = parse_year(cursor)?;
     let (month, day) = if cursor.eat(b"-") {
         let month = cursor.digits(2)?;
         let day = if cursor.eat(b"-") {
@@ -60,23 +84,26 @@ pub fn parse_js_date(value: &str) -> Option<DateTime<Utc>> {
     } else {
         (1, 1)
     };
-    let date_only = cursor.peek().is_none();
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let date =
-        NaiveDate::from_ymd_opt(year, month, 1)?.checked_add_days(Days::new(u64::from(day - 1)))?;
-    if date_only {
-        return Some(date.and_time(NaiveTime::MIN).and_utc());
-    }
-    let millis = parse_time(&mut cursor)?;
-    let local = date
-        .and_time(NaiveTime::MIN)
-        .checked_add_signed(TimeDelta::milliseconds(millis))?;
-    parse_zone(&mut cursor, local)
+    NaiveDate::from_ymd_opt(year, month, 1)?.checked_add_days(Days::new(u64::from(day - 1)))
 }
 
-/// `[T| ]HH:mm[:ss[.fff…]]`, returned as milliseconds from midnight (hour 24 only at midnight).
+/// Four digits, or a sign and six digits; `-000000` is rejected (V8 has no negative zero year).
+fn parse_year(cursor: &mut Cursor<'_>) -> Option<i32> {
+    let Some(sign) = cursor.eat_one_of(b"+-") else {
+        return i32::try_from(cursor.digits(4)?).ok();
+    };
+    let magnitude = cursor.digits(6)?;
+    if sign == b'-' && magnitude == 0 {
+        return None;
+    }
+    let year = i32::try_from(magnitude).ok()?;
+    Some(if sign == b'-' { -year } else { year })
+}
+
+/// `[T|t| ]HH:mm[:ss[.fff…]]`, returned as milliseconds from midnight (hour 24 only at midnight).
 fn parse_time(cursor: &mut Cursor<'_>) -> Option<i64> {
     cursor.eat_one_of(b"Tt ")?;
     let hour = cursor.digits(2)?;
@@ -120,29 +147,78 @@ fn fraction_millis(cursor: &mut Cursor<'_>) -> Option<u32> {
     padded.parse().ok()
 }
 
-/// `Z`, `±HH:mm`, or nothing (local time, which is `local` interpreted in the process zone).
+/// `Z`, `±HH:mm`, `±HHmm`, or nothing (local time). Anything after the zone is left for the caller to reject.
 fn parse_zone(cursor: &mut Cursor<'_>, local: NaiveDateTime) -> Option<DateTime<Utc>> {
     if cursor.eat_one_of(b"Zz").is_some() {
         return Some(local.and_utc());
     }
-    if let Some(sign) = cursor.eat_one_of(b"+-") {
-        let hours = cursor.digits(2)?;
-        if !cursor.eat(b":") {
-            return None;
-        }
-        let minutes = cursor.digits(2)?;
-        if hours > 23 || minutes > 59 || cursor.peek().is_some() {
-            return None;
-        }
-        let offset = TimeDelta::minutes(i64::from(hours * 60 + minutes));
-        let signed = if sign == b'+' { offset } else { -offset };
-        return Some((local - signed).and_utc());
+    if cursor.peek().is_none() {
+        return local_to_utc(local);
     }
-    if cursor.peek().is_some() {
+    let sign = cursor.eat_one_of(b"+-")?;
+    let hours = cursor.digits(2)?;
+    cursor.eat(b":");
+    let minutes = cursor.digits(2)?;
+    if hours > 23 || minutes > 59 {
         return None;
     }
-    Local
-        .from_local_datetime(&local)
-        .earliest()
-        .map(|t| t.with_timezone(&Utc))
+    let offset = TimeDelta::minutes(i64::from(hours * 60 + minutes));
+    let signed = if sign == b'+' { offset } else { -offset };
+    local.checked_sub_signed(signed).map(|t| t.and_utc())
+}
+
+/// Local wall-clock time to UTC. Ambiguous times take the earlier instant; a time in a DST gap takes
+/// the offset in force before the transition, as V8 does.
+fn local_to_utc(local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    match Local.from_local_datetime(&local) {
+        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t.to_utc()),
+        LocalResult::None => {
+            let day_before = local.checked_sub_signed(TimeDelta::days(1))?;
+            let before = Local.offset_from_utc_datetime(&day_before);
+            let seconds = TimeDelta::seconds(i64::from(before.local_minus_utc()));
+            local.checked_sub_signed(seconds).map(|t| t.and_utc())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    const CORPUS: &str = include_str!("../tests/fixtures/js_date_corpus.json");
+
+    /// Every corpus entry must match node 20. Zone-dependent entries (`local: true`) are stored as
+    /// wall-clock-as-UTC, so the expected instant subtracts the machine offset at that wall-clock time.
+    #[test]
+    fn matches_node_20_on_corpus() {
+        let corpus: Value = serde_json::from_str(CORPUS).unwrap_or_default();
+        let entries = corpus["entries"].as_array().cloned().unwrap_or_default();
+        assert!(!entries.is_empty(), "corpus has no entries");
+        let mut mismatches = Vec::new();
+        for entry in &entries {
+            let Some(input) = entry["s"].as_str() else {
+                continue;
+            };
+            let expected = entry["ms"].as_i64().map(|ms| {
+                if entry["local"].as_bool() == Some(true) {
+                    ms - machine_offset_ms(ms)
+                } else {
+                    ms
+                }
+            });
+            let actual = parse_js_date(input).map(|t| t.timestamp_millis());
+            if actual != expected {
+                mismatches.push(format!("{input:?}: node {expected:?}, rust {actual:?}"));
+            }
+        }
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    }
+
+    fn machine_offset_ms(wall_clock_ms: i64) -> i64 {
+        DateTime::from_timestamp_millis(wall_clock_ms).map_or(0, |t| {
+            let offset = Local.offset_from_utc_datetime(&t.naive_utc());
+            i64::from(offset.local_minus_utc()) * 1000
+        })
+    }
 }
