@@ -84,50 +84,8 @@ pub struct SlotsInUse {
     pub bookkeeping: usize,
 }
 
-/// What one claim cycle may take. `None` means that lane is not claimed this cycle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClaimPlan {
-    /// Pending kickoffs claimed into the run lane.
-    pub pending_starts: Option<usize>,
-    /// Interactive claims. The first `interactive_reserve` claimed go to the interactive lane,
-    /// the rest into the run lane.
-    pub interactive: Option<usize>,
-    pub interactive_reserve: usize,
-    pub automated: Option<usize>,
-    pub bookkeeping: Option<usize>,
-}
-
-/// Computes the claim limits from the slots in use (`#claimAndStart` capacity arithmetic).
-pub fn plan_claims(in_use: SlotsInUse) -> ClaimPlan {
-    let run_free = MAX_IN_FLIGHT.saturating_sub(in_use.run);
-    let reserve = MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive);
-    let bookkeeping_free = BOOKKEEPING_MAX_IN_FLIGHT.saturating_sub(in_use.bookkeeping);
-    let limit = |capacity: usize| (capacity > 0).then(|| capacity.min(BATCH_SIZE));
-    ClaimPlan {
-        pending_starts: limit(run_free),
-        interactive: limit(reserve + run_free),
-        interactive_reserve: reserve,
-        automated: limit(run_free),
-        bookkeeping: limit(bookkeeping_free),
-    }
-}
-
-/// Routes an interactive claim (by its index in the claimed batch) to the lane that holds it.
-pub fn interactive_claim_lane(index: usize, plan: &ClaimPlan) -> DecisionLane {
-    if index < plan.interactive_reserve {
-        DecisionLane::Interactive
-    } else {
-        DecisionLane::Automated
-    }
-}
-
-/// `full` in `#claimAndStart`: a claim returned its whole limit, so more work may be waiting.
-pub fn batch_is_full(claimed: usize, limit: usize) -> bool {
-    claimed >= limit
-}
-
-/// Delay until the next cycle, from `#cycle`. `busy` is true when a claim came back full or any
-/// slot is in use; otherwise the next due time, bounded to `[POLL_MS, IDLE_RECHECK_MS]`.
+/// Delay until the next cycle, from `#cycle`. `busy` is true when any slot is in use; otherwise the
+/// next due time, bounded to `[POLL_MS, IDLE_RECHECK_MS]`.
 pub fn next_cycle_delay_ms(now_ms: i64, busy: bool, due_at_ms: &[i64]) -> i64 {
     if busy {
         return POLL_MS;
@@ -228,49 +186,6 @@ mod tests {
             decision_lane("transition", None, &human_reply()),
             DecisionLane::Bookkeeping
         );
-    }
-
-    #[test]
-    fn claim_plan_reserves_interactive_slots_and_caps_batches() {
-        let idle = plan_claims(SlotsInUse::default());
-        assert_eq!(idle.pending_starts, Some(BATCH_SIZE));
-        assert_eq!(idle.interactive, Some(BATCH_SIZE));
-        assert_eq!(idle.interactive_reserve, 2);
-        assert_eq!(idle.bookkeeping, Some(BOOKKEEPING_MAX_IN_FLIGHT));
-
-        let full_run = plan_claims(SlotsInUse {
-            run: MAX_IN_FLIGHT,
-            interactive: 0,
-            bookkeeping: 0,
-        });
-        assert_eq!(full_run.pending_starts, None);
-        assert_eq!(full_run.automated, None);
-        assert_eq!(full_run.interactive, Some(2));
-
-        let reserve_busy = plan_claims(SlotsInUse {
-            run: 3,
-            interactive: 2,
-            bookkeeping: 4,
-        });
-        assert_eq!(reserve_busy.interactive_reserve, 0);
-        assert_eq!(reserve_busy.interactive, Some(7));
-        assert_eq!(reserve_busy.bookkeeping, None);
-        assert_eq!(
-            interactive_claim_lane(0, &reserve_busy),
-            DecisionLane::Automated
-        );
-    }
-
-    #[test]
-    fn first_claims_fill_the_interactive_reserve() {
-        let plan = plan_claims(SlotsInUse {
-            run: 0,
-            interactive: 1,
-            bookkeeping: 0,
-        });
-        assert_eq!(plan.interactive_reserve, 1);
-        assert_eq!(interactive_claim_lane(0, &plan), DecisionLane::Interactive);
-        assert_eq!(interactive_claim_lane(1, &plan), DecisionLane::Automated);
     }
 
     #[test]

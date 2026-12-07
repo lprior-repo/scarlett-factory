@@ -13,6 +13,7 @@ pub mod durable_resume_args;
 pub mod durable_tool_concurrency;
 pub mod factory;
 pub mod factory_board_run;
+pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_errors;
 pub mod factory_dispatch_policy;
 pub mod factory_dispatch_wake;
