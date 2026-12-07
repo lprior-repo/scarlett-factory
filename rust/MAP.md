@@ -463,3 +463,5 @@ Not ported:
 - Pubsub and any event emission.
 
 Tests: `tests/decision_replay.rs`, `tests/consent_replay.rs`, `tests/automation_replay.rs` (11 tests). Shared board builder in `tests/common/`.
+
+`new Date(string)` parsing (`src/js_date.rs`, submodules `es5`, `legacy`, `token`, `compose`) reproduces V8's ISO reader and legacy fallback. The corpus test replays 4010 Node 20 `Date.parse` results (`tests/fixtures/js_date_corpus.json`) under TZ=UTC and TZ=Asia/Kolkata with zero mismatches. Years beyond chrono's ±262143 range are not represented.
