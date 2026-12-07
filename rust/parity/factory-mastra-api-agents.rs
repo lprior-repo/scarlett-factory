@@ -130,7 +130,7 @@ pub(super) fn agent_is_registered(agent_id: &str) -> bool {
 }
 
 /// Whether the original's `getMemory()` throws for this agent when the schedule worker calls it
-/// with no tenant, recorded by `factory-mastra-registry.extract.mjs`.
+/// with no tenant, recorded and checked in as `factory-mastra-registry.json`.
 pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
     registry().is_some_and(|r| {
         r.get("memoryResolution")

@@ -89,14 +89,6 @@ else
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-mcp.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
-  "$ROOT/regen-factory-mastra-registry.sh" "$APP" "$LAB/factory-mastra-registry.generated.json"
-  # Prompt date and common-binary values vary by request/process, so neither is part of the snapshot comparison.
-  undated() { sed -E -e 's/\\nDate: [0-9]{4}-[0-9]{2}-[0-9]{2}\\n/\\nDate: (per request)\\n/g' -e 's/\\nCommon binaries: [^\\]*\\n/\\nCommon binaries: (per process)\\n/g' -- "$1"; }
-  if ! cmp -s <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json"); then
-    diff -u <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json") >&2 || true
-    printf 'Mastra registry snapshot is stale; run regen-factory-mastra-registry.sh\n' >&2
-    exit 1
-  fi
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \

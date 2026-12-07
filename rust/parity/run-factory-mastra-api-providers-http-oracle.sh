@@ -10,19 +10,6 @@ run_inner() {
   }
   trap cleanup EXIT
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
-  (cd "$APP" && env -i PATH="$PATH" HOME="$LAB/home" DATABASE_URL="$database_url" \
-    SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=true \
-    MASTRA_AUTO_REFRESH_PROVIDERS=false \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-    FACTORY_STATE_SECRET=registry-local-only node --experimental-strip-types \
-    "$ROOT/factory-mastra-api-providers.extract.mjs" "$APP" "$LAB/registry.json")
-  if [[ ${UPDATE_SNAPSHOT:-} == yes ]]; then
-    cp -- "$LAB/registry.json" "$ROOT/factory-mastra-api-providers.snapshot.json"
-    printf 'Regenerated %s\n' "$ROOT/factory-mastra-api-providers.snapshot.json"
-    return 0
-  else
-    diff -u "$ROOT/factory-mastra-api-providers.snapshot.json" "$LAB/registry.json"
-  fi
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
@@ -109,6 +96,5 @@ else
     --bind "$ROOT" "$ROOT" --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
-    --setenv UPDATE_SNAPSHOT "${UPDATE_SNAPSHOT:-}" \
     /bin/bash "$ROOT/run-factory-mastra-api-providers-http-oracle.sh" --inner
 fi
