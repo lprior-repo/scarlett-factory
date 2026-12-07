@@ -27,7 +27,6 @@ use super::factory_intake_order_store::{
 use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
 use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
-use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, native_json, original};
 
@@ -319,15 +318,14 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
+/// Delegates only in the dry-run mode, which native does not serve. Pending is not checked: the
+/// boot pass finishes the whole-table split before the server listens.
 pub(super) async fn split_pending(
-    pool: &PgPool,
-    org: &str,
-    project: &str,
+    _pool: &PgPool,
+    _org: &str,
+    _project: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(
-        std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-            || split_migration_pending(pool, org, project).await?,
-    )
+    Ok(std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run"))
 }
 
 async fn plan_reroute(

@@ -149,9 +149,17 @@ pub(super) async fn copy_legacy_card(
         return Ok(false);
     }
     drop(connection);
+    copy_legacy_row(pool, org_id, &row).await
+}
 
+/// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
+pub(super) async fn copy_legacy_row(
+    pool: &PgPool,
+    org_id: &str,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    match copy_legacy_row_on(&mut transaction, org_id, &row).await {
+    match copy_legacy_row_on(&mut transaction, org_id, row).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)
@@ -169,7 +177,7 @@ pub(super) async fn copy_legacy_card(
 
 /// Mirrors split-migration.js:263-291: skip invalid/conflicting rows, preserve caller order,
 /// and write each card's work/source/board rows in the caller's one transaction.
-async fn copy_legacy_row_on(
+pub(super) async fn copy_legacy_row_on(
     connection: &mut PgConnection,
     org_id: &str,
     row: &Value,
@@ -187,28 +195,39 @@ async fn copy_legacy_row_on(
         .bind(card_id)
         .fetch_one(&mut *connection)
         .await?;
-    if done {
-        return Ok(false);
-    }
-    let work_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-        .fetch_one(&mut *connection)
-        .await?;
-    let Some(card) = split_legacy_work_item(row, &work_id) else {
-        return Ok(false);
-    };
-    if let Some(source) = &card.source {
-        let conflict: bool = sqlx::query_scalar(SOURCE_CONFLICT_SQL)
-            .bind(&card.org_id)
-            .bind(&card.project)
-            .bind(&source.provider)
-            .bind(&source.external_id)
+    let card = if done {
+        None
+    } else {
+        let work_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&mut *connection)
             .await?;
-        if conflict {
-            return Ok(false);
+        split_legacy_work_item(row, &work_id)
+    };
+    let source_conflict: bool = match card
+        .as_ref()
+        .and_then(|card| card.source.as_ref().map(|source| (card, source)))
+    {
+        Some((card, source)) => {
+            sqlx::query_scalar(SOURCE_CONFLICT_SQL)
+                .bind(&card.org_id)
+                .bind(&card.project)
+                .bind(&source.provider)
+                .bind(&source.external_id)
+                .fetch_one(&mut *connection)
+                .await?
         }
+        None => false,
+    };
+    match plan_card(done, card, source_conflict) {
+        Some(card) => write_card(connection, &card).await,
+        None => Ok(false),
     }
-    write_card(connection, &card).await
+}
+
+/// The copy decision for one legacy row: an already-split card (board item or tombstone), a
+/// malformed projection, or a source owned by another card is skipped (split-migration.js:263-291).
+pub(super) fn plan_card<T>(done: bool, card: Option<T>, source_conflict: bool) -> Option<T> {
+    if done || source_conflict { None } else { card }
 }
 
 /// Projection and hash mirror split-migration.js:39-124; malformed legacy rows are skipped as
