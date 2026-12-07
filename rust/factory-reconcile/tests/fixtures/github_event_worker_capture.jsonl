@@ -1,0 +1,50 @@
+{"fn":"parseEvent","name":"valid issues","input":{"id":"evt-1","deliveryId":"del-1","event":"issues","payload":{"action":"opened"}},"expected":{"event":"issues","deliveryId":"del-1","payload":{"action":"opened"}},"actual":{"event":"issues","deliveryId":"del-1","payload":{"action":"opened"}}}
+{"fn":"parseEvent","name":"valid pull_request","input":{"id":"evt-2","deliveryId":"del-2","event":"pull_request","payload":{"action":"closed"}},"expected":{"event":"pull_request","deliveryId":"del-2","payload":{"action":"closed"}},"actual":{"event":"pull_request","deliveryId":"del-2","payload":{"action":"closed"}}}
+{"fn":"parseEvent","name":"valid push","input":{"id":"evt-3","deliveryId":"del-3","event":"push","payload":{}},"expected":{"event":"push","deliveryId":"del-3","payload":{}},"actual":{"event":"push","deliveryId":"del-3","payload":{}}}
+{"fn":"parseEvent","name":"missing id","input":{"deliveryId":"del-4","event":"issues","payload":{"action":"opened"}},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"missing deliveryId","input":{"id":"evt-5","event":"issues","payload":{"action":"opened"}},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"missing event","input":{"id":"evt-6","deliveryId":"del-6","payload":{"action":"opened"}},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"unsupported event","input":{"id":"evt-7","deliveryId":"del-7","event":"star","payload":{}},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"missing payload","input":{"id":"evt-8","deliveryId":"del-8","event":"issues"},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"payload is array","input":{"id":"evt-9","deliveryId":"del-9","event":"issues","payload":[]},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"payload is string","input":{"id":"evt-10","deliveryId":"del-10","event":"issues","payload":"not an object"},"expected":null,"actual":null}
+{"fn":"parseEvent","name":"issue_comment","input":{"id":"evt-11","deliveryId":"del-11","event":"issue_comment","payload":{"action":"created"}},"expected":{"event":"issue_comment","deliveryId":"del-11","payload":{"action":"created"}},"actual":{"event":"issue_comment","deliveryId":"del-11","payload":{"action":"created"}}}
+{"fn":"parseEvent","name":"pull_request_review","input":{"id":"evt-12","deliveryId":"del-12","event":"pull_request_review","payload":{"action":"submitted"}},"expected":{"event":"pull_request_review","deliveryId":"del-12","payload":{"action":"submitted"}},"actual":{"event":"pull_request_review","deliveryId":"del-12","payload":{"action":"submitted"}}}
+{"fn":"parseEvent","name":"pull_request_review_comment","input":{"id":"evt-13","deliveryId":"del-13","event":"pull_request_review_comment","payload":{"action":"created"}},"expected":{"event":"pull_request_review_comment","deliveryId":"del-13","payload":{"action":"created"}},"actual":{"event":"pull_request_review_comment","deliveryId":"del-13","payload":{"action":"created"}}}
+{"fn":"isFactoryIngestedEvent","name":"issues closed","input":{"event":"issues","payload":{"action":"closed"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues opened","input":{"event":"issues","payload":{"action":"opened"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues reopened","input":{"event":"issues","payload":{"action":"reopened"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues edited","input":{"event":"issues","payload":{"action":"edited"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues labeled","input":{"event":"issues","payload":{"action":"labeled"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues unlabeled","input":{"event":"issues","payload":{"action":"unlabeled"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues assigned","input":{"event":"issues","payload":{"action":"assigned"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues unassigned","input":{"event":"issues","payload":{"action":"unassigned"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issues other action","input":{"event":"issues","payload":{"action":"locked"}},"expected":false,"actual":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request closed","input":{"event":"pull_request","payload":{"action":"closed"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request opened","input":{"event":"pull_request","payload":{"action":"opened"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request synchronize","input":{"event":"pull_request","payload":{"action":"synchronize"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request review_requested","input":{"event":"pull_request","payload":{"action":"review_requested"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request reopened","input":{"event":"pull_request","payload":{"action":"reopened"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request labeled","input":{"event":"pull_request","payload":{"action":"labeled"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request other action","input":{"event":"pull_request","payload":{"action":"edited"}},"expected":false,"actual":false}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review submitted","input":{"event":"pull_request_review","payload":{"action":"submitted"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review edited","input":{"event":"pull_request_review","payload":{"action":"edited"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review dismissed","input":{"event":"pull_request_review","payload":{"action":"dismissed"}},"expected":false,"actual":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment created","input":{"event":"issue_comment","payload":{"action":"created"}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited with PR issue","input":{"event":"issue_comment","payload":{"action":"edited","issue":{"pull_request":{"url":"https://api.github.com/repos/owner/repo/pulls/1"}}}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited without PR issue","input":{"event":"issue_comment","payload":{"action":"edited","issue":{}}},"expected":false,"actual":false}
+{"fn":"isFactoryIngestedEvent","name":"issue_comment edited null issue","input":{"event":"issue_comment","payload":{"action":"edited"}},"expected":false,"actual":false}
+{"fn":"isFactoryIngestedEvent","name":"push","input":{"event":"push","payload":{}},"expected":true,"actual":true}
+{"fn":"isFactoryIngestedEvent","name":"pull_request_review_comment","input":{"event":"pull_request_review_comment","payload":{"action":"created"}},"expected":false,"actual":false}
+{"fn":"normalizeSettings","name":"valid settings","input":{"version":1,"repositories":{"123":{"afterTimestamp":100}}},"expected":{"version":1,"repositories":{"123":{"afterTimestamp":100}}},"actual":{"version":1,"repositories":{"123":{"afterTimestamp":100}}}}
+{"fn":"normalizeSettings","name":"null","input":null,"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"undefined","expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"wrong version","input":{"version":2,"repositories":{}},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"missing repositories","input":{"version":1},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"repositories not object","input":{"version":1,"repositories":[]},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"empty repositories","input":{"version":1,"repositories":{}},"expected":{"version":1,"repositories":{}},"actual":{"version":1,"repositories":{}}}
+{"fn":"normalizeSettings","name":"deep copy","input":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}},"expected":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}},"actual":{"version":1,"repositories":{"456":{"afterEventId":"evt-999"}}}}
+{"fn":"getLeaseProvider","name":"pubsub with provider function","expected":"RealLeaseProvider","actual":"RealLeaseProvider"}
+{"fn":"getLeaseProvider","name":"pubsub provider function returns null","expected":"NoopLeaseProvider","actual":"NoopLeaseProvider"}
+{"fn":"getLeaseProvider","name":"pubsub is lease provider","expected":"object","actual":"object"}
+{"fn":"getLeaseProvider","name":"plain object","expected":"NoopLeaseProvider","actual":"NoopLeaseProvider"}
