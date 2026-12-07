@@ -9,6 +9,7 @@ if (($# != 4)); then
     exit 2
 fi
 expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The native HTTP replay requires the isolated Scarlett parity database.\n' >&2
     exit 2
