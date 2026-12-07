@@ -1,0 +1,8 @@
+//! Port of the GitLab integration adapter from `@mastra/factory`.
+//!
+//! Pinned source: `dist/integrations/gitlab/*.js`. See `rust/MAP.md`.
+
+pub mod api;
+pub mod subscriptions;
+pub mod webhook;
+pub mod webhook_classify;
