@@ -533,7 +533,7 @@ Divergences and not ported:
 - Request path and `Authorization` header are not checked by the replay; only the JSON bodies are compared. There is no HTTP adapter.
 - No step limit; a turn loops until the provider stops calling tools.
 - No thread history: each turn sends only the system instructions and the user text. Prior messages are not loaded.
-- Tool approval is always granted (`tool_approval_required` is emitted and the tool runs). No approval gate, no `ask_user` handling.
+- Tool approval: `send` takes an `ApprovalGate` trait (`decide(call_id, name, args)`). `Approved` runs the tool and emits `tool_end`; `Denied` emits an `output-denied` part with the approval reason, emits `tool_end` with `denied: true`, and does not call the `ToolRunner`. Replay covers both paths: `deny` is a captured case where the user declines, and every case asserts the `ToolRunner` call count equals the captured non-denied `tool_end` count. The gate's real implementation is the approval slice's work and is not ported; no `ask_user` handling.
 - Tool runner is a trait; the replay uses an `echo` tool returning `{echoed: text}`. Tool errors end the turn with that error (no `isError` result path).
 - A streamed step mixing text and tool calls is refused (`text and tool calls in one streamed step are not ported`). Abort during tool-call argument streaming is refused.
 - Abort persists the partial text as a row under a fresh id with no metadata, and ends with `agent_end reason: aborted`. The JS abort path is only captured for the text-only case.
