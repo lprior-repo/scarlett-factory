@@ -1,0 +1,38 @@
+[package]
+name = "skill-tools"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+description = "Native replacements for the Factory skill helper scripts (skill-writer, verus, verus-reviewer, disk-cleanup)."
+
+[[bin]]
+name = "skill-tools"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+fancy-regex = "0.20"
+mime_guess = "2"
+regex = "1"
+serde = "1"
+serde-saphyr = "0.0.25"
+serde_json = { version = "1", features = ["preserve_order"] }
+time = { version = "0.3", features = ["formatting", "local-offset"] }
+walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

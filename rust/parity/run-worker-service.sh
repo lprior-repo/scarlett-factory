@@ -2,27 +2,40 @@
 set -euo pipefail
 
 usage() {
-  printf 'usage: %s <node-bin> <native-merge-bin> <native-feeder-bin>\n' "$0" >&2
+  printf 'usage: %s <node-bin> <native-merge-bin> <native-feeder-bin> <worker-service-parity-bin>\n' "$0" >&2
   exit 2
 }
-(( $# == 3 )) || usage
+(( $# == 4 )) || usage
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 node=$(realpath "$1")
 merge_bin=$(realpath "$2")
 feeder_bin=$(realpath "$3")
-for executable in "$node" "$merge_bin" "$feeder_bin"; do
+harness_bin=$(realpath "$4")
+for executable in "$node" "$merge_bin" "$feeder_bin" "$harness_bin"; do
   [[ -x $executable ]] || { printf 'Not executable: %s\n' "$executable" >&2; exit 2; }
 done
 command -v bwrap >/dev/null || { echo 'bwrap is required' >&2; exit 2; }
 lab=$(mktemp -d "${TMPDIR:-/tmp}/scarlett-worker-service.XXXXXX")
 trap 'rm -rf "$lab"' EXIT
 mkdir -p "$lab/source" "$lab/homes" "$lab/work"
-install -D "$root/scripts/velvet-merge.ts" "$lab/source/scripts/velvet-merge.ts"
-install -D "$root/scripts/velvet-factory.ts" "$lab/source/scripts/velvet-factory.ts"
-if [[ -f $root/src/mastra/work-models.ts ]]; then
-  install -D "$root/src/mastra/work-models.ts" "$lab/source/src/mastra/work-models.ts"
-fi
-install -D "$root/scripts/review-approval/eligibility.ts" "$lab/source/scripts/review-approval/eligibility.ts"
+# The TypeScript workers were removed in the Rust cutover; stage them from the last commit that had them.
+oracle_rev=${PARITY_ORACLE_REV:-049d691^}
+stage_oracle() {
+  local path=$1 optional=${2:-}
+  if [[ -f $root/$path ]]; then
+    install -D "$root/$path" "$lab/source/$path"
+  elif git -C "$root" cat-file -e "$oracle_rev:$path" 2>/dev/null; then
+    mkdir -p "$(dirname -- "$lab/source/$path")"
+    git -C "$root" show "$oracle_rev:$path" > "$lab/source/$path"
+  elif [[ -z $optional ]]; then
+    printf 'Missing oracle source %s in the checkout and at %s\n' "$path" "$oracle_rev" >&2
+    exit 2
+  fi
+}
+stage_oracle scripts/velvet-merge.ts
+stage_oracle scripts/velvet-factory.ts
+stage_oracle src/mastra/work-models.ts optional
+stage_oracle scripts/review-approval/eligibility.ts
 printf 'merge source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-merge.ts" | cut -d' ' -f1)"
 printf 'feeder source sha256=%s\n' "$(sha256sum "$lab/source/scripts/velvet-factory.ts" | cut -d' ' -f1)"
 printf 'merge binary sha256=%s\n' "$(sha256sum "$merge_bin" | cut -d' ' -f1)"
@@ -44,7 +57,7 @@ run_case() {
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
     --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home --dir /lab --dir /runtime \
     --ro-bind "$lab/source" /lab/source \
-    --ro-bind "$root/rust/parity/worker-service-parity.py" /lab/worker-service-parity.py \
+    --ro-bind "$harness_bin" /lab/worker-service-parity \
     --bind "$home" /lab/home --bind "$lab/work" /lab/work \
     "${runtime[@]}" --chdir /lab/home \
     --setenv PATH /usr/bin:/bin --setenv HOME /lab/home \
@@ -60,7 +73,7 @@ run_case() {
         ! command -v node >/dev/null 2>&1
         ! command -v nodejs >/dev/null 2>&1
       fi
-      exec /usr/bin/python3 /lab/worker-service-parity.py "$PARITY_MODE" "$PARITY_FLAVOR"
+      exec /lab/worker-service-parity "$PARITY_MODE" "$PARITY_FLAVOR"
     '
 }
 

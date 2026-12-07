@@ -1,0 +1,47 @@
+//! Usage text printed by `skill-tools planner` without a subcommand.
+
+pub fn print_usage() {
+    for line in [
+        "Planner: Deterministic Bead Decomposition Engine with Quality Gates",
+        "",
+        "Session Management:",
+        "  init          - Initialize new planning session",
+        "  list          - List all sessions",
+        "  reset         - Reset/clear session",
+        "  status        - Show session status",
+        "  report        - Show session report",
+        "",
+        "Task Management:",
+        "  add-task      - Add task to session",
+        "  show-tasks    - Show tasks in session",
+        "",
+        "Quality Reviews (Contract-Driven Testing):",
+        "  review-task   - Run comprehensive quality review on a task",
+        "  quality-gate  - Run quality gate on all tasks in session",
+        "",
+        "Bead Generation:",
+        "  generate-bead - Generate bead YAML from task",
+        "  validate      - Validate bead against the bead schema",
+        "  create        - Create bead in bd database",
+        "  process       - Generate, validate, and create all beads",
+        "",
+        "Inspection:",
+        "  show-bead     - Show generated bead YAML",
+        "  show-errors   - Show validation errors",
+        "  show-created  - Show created bead IDs",
+        "",
+        "Example Workflow (Contract-Driven):",
+        "  1. skill-tools planner init --session-id my-feature --description 'Add auth'",
+        "  2. echo '{...}' | skill-tools planner add-task my-feature --task-json -",
+        "  3. skill-tools planner review-task my-feature task-001  # Review before generating",
+        "  4. skill-tools planner quality-gate my-feature  # Check all tasks meet standards",
+        "  5. skill-tools planner process my-feature  # Generate validated beads",
+        "",
+        "Quality Reviews:",
+        "  • Contract Review: Design by Contract (preconditions/postconditions/invariants)",
+        "  • Test Design Review: Martin Fowler principles (no mocks, real data, coverage)",
+        "  • Adversarial Review: Red Queen skepticism (find holes, attack assumptions)",
+    ] {
+        println!("{line}");
+    }
+}

@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    ErrorNotice,
-    Route,
+    ErrorNotice, Route,
     api::{self, ApiError},
 };
 
@@ -195,8 +194,13 @@ async fn reset_board(
 
 /// Deletes a stored board at the revision it was read at. Factory answers 204 with no body.
 async fn delete_board(project: &str, board: &str, expected_revision: i64) -> Result<(), SaveError> {
-    let url = format!("{}?expectedRevision={expected_revision}", board_url(project, board));
-    let request = Request::delete(&url).header("accept", "application/json").build();
+    let url = format!(
+        "{}?expectedRevision={expected_revision}",
+        board_url(project, board)
+    );
+    let request = Request::delete(&url)
+        .header("accept", "application/json")
+        .build();
     checked(request).await.map(drop)
 }
 

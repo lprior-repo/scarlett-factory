@@ -54,7 +54,8 @@ cargo build --locked --manifest-path rust/velvet-feeder-rs/Cargo.toml
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin feeder-worker-replay
 bash rust/parity/run-worker.sh feeder /path/to/node /path/to/rust-anything \
   rust/browser-parity/target/debug/feeder-worker-replay \
-  rust/velvet-feeder-rs/target/debug/velvet-feeder
+  rust/velvet-feeder-rs/target/debug/velvet-feeder \
+  rust/parity-harness-rs/target/debug/worker-service-parity
 ```
 
 Omit the final argument to replay only the original. The lab uses disposable loopback Factory endpoints, a fixture `bd`, and a fresh home. No real bead tracker, Dolt remote, or Factory project is accessed. The transcript records HTTP methods, paths, bodies and response statuses, the ordered bead commands, the resulting beads and the feeder's saved state. Transition IDs are compared as unique UUID v4 values rather than literal random strings; Rust Anything normalizes timestamps.
@@ -67,15 +68,16 @@ This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. Li
 
 ## Bounded worker service loops
 
-Build the unmodified Rust workers as shown above and pass their binaries and the real Node executable:
+Build the unmodified Rust workers as shown above and pass their binaries, the Rust `worker-service-parity` harness from `rust/parity-harness-rs`, and the real Node executable:
 
 ```sh
 bash rust/parity/run-worker-service.sh /path/to/node \
   rust/velvet-merge-rs/target/debug/velvet-merge \
-  rust/velvet-feeder-rs/target/debug/velvet-feeder
+  rust/velvet-feeder-rs/target/debug/velvet-feeder \
+  rust/parity-harness-rs/target/debug/worker-service-parity
 ```
 
-This checks immediate execution and idle SIGTERM with both shipped TypeScript and Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
+The removed TypeScript workers are staged from git history (`049d691^`; set `PARITY_ORACLE_REV` to use another commit). This checks immediate execution and idle SIGTERM with both the original TypeScript and the Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
 
 Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. This does not exercise real systemd units, the full two- or five-minute cadence, or live providers.
 
@@ -311,7 +313,8 @@ Local human moves between allowed resting phases on one custom board can use the
 With `project-storage-fixtures.sql` loaded and the original stopped, run inside the isolated lab:
 
 ```bash
-bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate"
+bash rust/parity/replay-factory-work-item-patch.sh "$lab" /path/to/native-rust-anything "$candidate" \
+  rust/parity-harness-rs/target/debug/factory-feed-checks
 ```
 
 The native-only candidate serves loopback `PATCH /web/factory/work-items/:id` for split cards. The replay compares PostgreSQL effects and audits for refusals, title edits, description clearing, session merging, and metadata updates. Source cases cover GitHub and GitLab issues and pull requests, Jira, Linear, incident.io, Slack threads, and custom providers. They verify that edits preserve attached sources and unchanged source fields, and that a failed board write rolls back work and source updates. The replay also checks scoped parent links and cycle prevention, first assignment to Work and a custom board, stage history, and assignment conflicts. The feed checks compare live notifications and refreshed board validators, including silence for other projects, no-ops, and rollbacks. Nonlocal authorization, legacy placements, and feed delivery from other writers or processes are outside this replay.

@@ -16,6 +16,7 @@ mod intake_test_result;
 mod knowledge;
 mod models;
 mod overview;
+mod rule_decisions;
 mod sessions;
 mod settings;
 
@@ -58,6 +59,24 @@ enum Route {
         rule: Option<String>,
         fragment: String,
     },
+    #[route("/factories/:project_id/work/config")]
+    WorkConfig { project_id: String },
+    #[route("/factories/:project_id/work/config/:phase_key")]
+    WorkConfigPhase {
+        project_id: String,
+        phase_key: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config")]
+    BoardConfig {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config/:phase_key")]
+    BoardConfigPhase {
+        project_id: String,
+        board_id: String,
+        phase_key: String,
+    },
     #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
     BoardSettings {
         project_id: String,
@@ -66,12 +85,79 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
+    #[route("/factories/:project_id/rules?:group")]
+    RuleDecisions {
+        project_id: String,
+        group: Option<String>,
+    },
+    #[route("/factories/:project_id/activity")]
+    Activity { project_id: String },
+    #[route("/factories/:project_id/metrics")]
+    Metrics { project_id: String },
+    #[route("/factories/:project_id/audit")]
+    Audit { project_id: String },
+    #[route("/factories/:project_id/work/rules?:into")]
+    WorkRules {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/work/moves?:into")]
+    WorkMoves {
+        project_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/rules?:into")]
+    BoardRules {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
+    #[route("/factories/:project_id/boards/:board_id/moves?:into")]
+    BoardMoves {
+        project_id: String,
+        board_id: String,
+        into: Option<String>,
+    },
     #[route("/factories/:project_id/overview")]
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/factories/:project_id/settings")]
+    SettingsIndex { project_id: String },
+    #[route("/factories/:project_id/settings/board?:new&:board")]
+    SettingsBoard {
+        project_id: String,
+        new: Option<String>,
+        board: Option<String>,
+    },
+    #[route("/factories/:project_id/settings/connections/slack")]
+    SettingsSlack { project_id: String },
+    #[route("/factories/:project_id/settings/skills/:name")]
+    SettingsSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/work/skills")]
+    WorkSkills { project_id: String },
+    #[route("/factories/:project_id/work/skills/:name")]
+    WorkSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/boards/:board_id/skills")]
+    BoardSkills {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/skills/:name")]
+    BoardSkill {
+        project_id: String,
+        board_id: String,
+        name: String,
+    },
+    #[route("/factories/:project_id/work/new-skill")]
+    WorkNewSkill { project_id: String },
+    #[route("/factories/:project_id/boards/:board_id/new-skill")]
+    BoardNewSkill {
+        project_id: String,
+        board_id: String,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
@@ -85,6 +171,10 @@ enum Route {
         project_id: String,
         thread_id: String,
     },
+    #[route("/settings/connections")]
+    FirstFactoryConnections {},
+    #[route("/threads/:thread_id")]
+    ChannelThread { thread_id: String },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -303,6 +393,194 @@ fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
+fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
+    let child =
+        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+/// The shipped client lands these pages on the factory home.
+#[component]
+fn Activity(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+#[component]
+fn Metrics(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+#[component]
+fn Audit(project_id: String) -> Element {
+    rsx! { FactoryHome { project_id } }
+}
+
+/// Legacy `rules` and `moves` pages open the board's configuration, at `?into=` when given.
+fn config_route(project_id: String, board_id: &str, into: Option<String>) -> Route {
+    match (board_id == "work", into) {
+        (true, None) => Route::WorkConfig { project_id },
+        (true, Some(phase_key)) => Route::WorkConfigPhase {
+            project_id,
+            phase_key,
+        },
+        (false, None) => Route::BoardConfig {
+            project_id,
+            board_id: board_id.into(),
+        },
+        (false, Some(phase_key)) => Route::BoardConfigPhase {
+            project_id,
+            board_id: board_id.into(),
+            phase_key,
+        },
+    }
+}
+
+#[component]
+fn WorkRules(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+fn WorkMoves(project_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, "work", into) } }
+}
+
+#[component]
+fn BoardRules(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
+#[component]
+fn BoardMoves(project_id: String, board_id: String, into: Option<String>) -> Element {
+    rsx! { Redirect { to: config_route(project_id, &board_id, into) } }
+}
+
+#[component]
+fn WorkConfig(project_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: None } }
+}
+
+#[component]
+fn WorkConfigPhase(project_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: Some(phase_key) } }
+}
+
+#[component]
+fn BoardConfig(project_id: String, board_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: None } }
+}
+
+#[component]
+fn BoardConfigPhase(project_id: String, board_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: Some(phase_key) } }
+}
+
+#[component]
+fn SettingsSkill(project_id: String, name: String) -> Element {
+    rsx! { settings::SkillSettingsPage { project_id, name } }
+}
+
+/// Board-scoped skill addresses open the factory's skills settings.
+fn skills_route(project_id: String, name: Option<String>) -> Route {
+    match name {
+        Some(name) => Route::SettingsSkill { project_id, name },
+        None => Route::Settings {
+            project_id,
+            section: "skills".into(),
+        },
+    }
+}
+
+#[component]
+fn WorkSkills(project_id: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+fn WorkSkill(project_id: String, name: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+fn BoardSkills(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+fn BoardSkill(project_id: String, board_id: String, name: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+fn WorkNewSkill(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+#[component]
+fn BoardNewSkill(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+#[component]
+fn SettingsSlack(project_id: String) -> Element {
+    rsx! { settings::SlackSettingsPage { project_id } }
+}
+
+#[component]
+fn SettingsIndex(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
+}
+
+/// `settings/board` sends `?new` to the board creator and anything else to the named board (default `work`).
+#[component]
+fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>) -> Element {
+    let to = if new.is_some() {
+        Route::CreateBoard { project_id }
+    } else {
+        board_route(&project_id, board.as_deref().unwrap_or("work"), None)
+    };
+    rsx! { Redirect { to } }
+}
+
+/// A bare `/settings/connections` opens the first factory's connections.
+#[component]
+fn FirstFactoryConnections() -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::Settings {
+                project_id: project.id.clone(),
+                section: "connections".into(),
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+/// A bare `/threads/:id` link opens the thread in the first factory's channel workspace.
+#[component]
+fn ChannelThread(thread_id: String) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::WorkspaceSession {
+                project_id: project.id.clone(),
+                workspace_id: "channel".into(),
+                thread_id,
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
 fn Settings(project_id: String, section: String) -> Element {
     rsx! { settings::SettingsPage { project_id, section } }
 }
@@ -403,9 +681,76 @@ fn form_text(event: &FormEvent, name: &str) -> Option<String> {
 
 #[component]
 fn NotFound(segments: Vec<String>) -> Element {
-    rsx! { main { class: "center",
-        h1 { "Page not found" }
-        p { "No Scarlett page at /{segments.join(\"/\")}" }
-        Link { to: Route::Home {}, "Scarlett home" }
-    } }
+    // Unknown addresses open Scarlett home, as the shipped client does.
+    let _ = segments;
+    rsx! { Redirect { to: Route::Home {} } }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::Route;
+
+    fn route(path: &str) -> Route {
+        Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
+    }
+
+    #[test]
+    fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/factories/f1/settings"),
+            Route::SettingsIndex { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?new=1"),
+            Route::SettingsBoard { new: Some(_), .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?board=ops"),
+            Route::SettingsBoard { board: Some(board), .. } if board == "ops"
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/models"),
+            Route::Settings { section, .. } if section == "models"
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config"),
+            Route::WorkConfig { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config/build"),
+            Route::WorkConfigPhase { phase_key, .. } if phase_key == "build"
+        ));
+        assert!(matches!(
+            route("/factories/f1/boards/ops/config/review"),
+            Route::BoardConfigPhase { board_id, phase_key, .. } if board_id == "ops" && phase_key == "review"
+        ));
+        assert!(matches!(
+            route("/threads/abc"),
+            Route::ChannelThread { thread_id } if thread_id == "abc"
+        ));
+        for page in ["activity", "metrics", "audit"] {
+            assert!(
+                !matches!(
+                    route(&format!("/factories/f1/{page}")),
+                    Route::NotFound { .. }
+                ),
+                "{page}"
+            );
+        }
+        assert!(matches!(
+            route("/factories/f1/boards/ops/moves?into=build"),
+            Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"
+        ));
+        assert_eq!(
+            super::config_route("f1".into(), "work", Some("build".into())),
+            route("/factories/f1/work/config/build")
+        );
+        assert_eq!(
+            super::config_route("f1".into(), "ops", None),
+            route("/factories/f1/boards/ops/config")
+        );
+        assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
 }

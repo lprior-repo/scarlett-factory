@@ -124,8 +124,8 @@ The scripts in this skill are host agnostic. They never assume a fixed assistant
 
 Command template environment variables:
 
-- `SKILL_WRITER_RUNNER`: host command used by `scripts/run_eval.py` and `scripts/run_loop.py` to execute a user prompt.
-- `SKILL_WRITER_MODEL_CMD`: model command used by `scripts/improve_description.py` and `scripts/run_loop.py` to propose a revised trigger description from evidence.
+- `SKILL_WRITER_RUNNER`: host command used by `skill-tools run-eval` and `skill-tools run-loop` to execute a user prompt.
+- `SKILL_WRITER_MODEL_CMD`: model command used by `skill-tools improve-description` and `skill-tools run-loop` to propose a revised trigger description from evidence.
 
 Common placeholders available to runner templates:
 
@@ -149,13 +149,13 @@ The template is executed through the local shell with placeholder values quoted.
 
 Script entry points:
 
-- `scripts/quick_validate.py <skill_path>`: validate `SKILL.md` frontmatter and portable structure.
-- `scripts/run_eval.py <skill_path> --evals evals/evals.json --command-template '<template>'`: run with-skill and baseline evals.
-- `scripts/aggregate_benchmark.py <workspace>`: write `benchmark.json` and `benchmark.md` from `grading.json` artifacts.
-- `scripts/improve_description.py <skill_path> --results results.json --command-template '<template>'`: propose a new description from evidence.
-- `scripts/run_loop.py <skill_path> trigger-evals.json --trigger-regex '<regex>'`: iterate trigger-description optimization with explicit runner and improver adapters.
-- `scripts/package_skill.py <skill_path> -o dist`: create a `.skill` archive after validation.
-- `eval-viewer/generate_review.py <workspace> --static`: generate a portable human review page.
+- `skill-tools validate <skill_path>`: validate `SKILL.md` frontmatter and portable structure.
+- `skill-tools run-eval <skill_path> --evals evals/evals.json --command-template '<template>'`: run with-skill and baseline evals.
+- `skill-tools aggregate-benchmark <workspace>`: write `benchmark.json` and `benchmark.md` from `grading.json` artifacts.
+- `skill-tools improve-description <skill_path> --results results.json --command-template '<template>'`: propose a new description from evidence.
+- `skill-tools run-loop <skill_path> trigger-evals.json --trigger-regex '<regex>'`: iterate trigger-description optimization with explicit runner and improver adapters.
+- `skill-tools package <skill_path> -o dist`: create a `.skill` archive after validation.
+- `skill-tools generate-review <workspace> --static`: generate a portable human review page.
 
 No script should fabricate trigger decisions. `run_eval.py` only writes `grading.json` for trigger cases when `--trigger-regex` is supplied and the eval item has `should_trigger`.
 
