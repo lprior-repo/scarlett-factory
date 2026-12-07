@@ -454,11 +454,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         )
         .chain(stored.iter().map(|board| (board, CatalogSource::Stored)))
         .map(|(board, source)| catalog_entry(board, source, &skill_env, &mut problems))
-        .collect::<Result<Vec<_>, _>>();
-    let boards = match boards {
-        Ok(boards) => boards,
-        Err(reason) => return Ok(delegate(reason)),
-    };
+        .collect::<Vec<_>>();
     body.insert("boards".to_owned(), Value::Array(boards));
     problems.extend(refused);
     if !problems.is_empty() {
@@ -541,14 +537,11 @@ fn catalog_entry(
     source: CatalogSource,
     skills: &SkillEnv<'_>,
     project_problems: &mut Vec<String>,
-) -> Result<Value, DelegateReason> {
-    let initial = board
-        .phases
-        .first()
-        .ok_or_else(|| unsupported("the board has no phases"))?;
+) -> Value {
+    let initial = board.phases.first().map_or("", |phase| phase.key.as_str());
     let ordered = ordered_phases(board);
     let declared = declared_moves(board, &ordered);
-    let flow_phases = flow_phases(&ordered, &declared)?;
+    let flow_phases = flow_phases(&ordered, &declared);
     let flow = board_flow(&flow_phases);
     let closed = source == CatalogSource::Work
         && [WORK_COMPLETED, WORK_CANCELED].iter().all(|key| {
@@ -561,7 +554,7 @@ fn catalog_entry(
         .iter()
         .zip(&flow_phases)
         .map(|(phase, flow_phase)| phase_entry(phase, flow_phase, &board.phases))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
 
     let mut entry = Map::new();
     entry.insert("id".to_owned(), json!(board.key));
@@ -592,10 +585,10 @@ fn catalog_entry(
     if let Some(description) = &board.description {
         entry.insert("description".to_owned(), json!(description));
     }
-    entry.insert("initialPhase".to_owned(), json!(initial.key));
+    entry.insert("initialPhase".to_owned(), json!(initial));
     entry.insert("flow".to_owned(), flow_json);
     entry.insert("phases".to_owned(), Value::Array(phase_entries));
-    Ok(Value::Object(entry))
+    Value::Object(entry)
 }
 
 pub(super) fn work_starter_counts(
@@ -608,7 +601,7 @@ pub(super) fn work_starter_counts(
     let initial = &board.phases.first()?.key;
     let ordered = ordered_phases(&board);
     let declared = declared_moves(&board, &ordered);
-    let flow_phases = flow_phases(&ordered, &declared).ok()?;
+    let flow_phases = flow_phases(&ordered, &declared);
     let flow = board_flow(&flow_phases);
     let phases = ordered
         .iter()
@@ -658,7 +651,7 @@ fn declared_moves<'a>(
 fn flow_phases<'a>(
     ordered: &[&'a PhaseProjection],
     declared: &'a [Vec<&'a str>],
-) -> Result<Vec<FlowPhase<'a>>, DelegateReason> {
+) -> Vec<FlowPhase<'a>> {
     ordered
         .iter()
         .zip(declared)
@@ -677,7 +670,7 @@ struct FlowPhase<'a> {
 }
 
 impl<'a> FlowPhase<'a> {
-    fn new(phase: &'a PhaseProjection, next: &'a [&'a str]) -> Result<Self, DelegateReason> {
+    fn new(phase: &'a PhaseProjection, next: &'a [&'a str]) -> Self {
         let working = phase.kind == "working";
         let context = if working {
             phase
@@ -688,32 +681,19 @@ impl<'a> FlowPhase<'a> {
         } else {
             ""
         };
-        let mut tools = match &phase.tools {
-            Value::Null => Vec::new(),
-            Value::Array(items) => items
-                .iter()
-                .map(|tool| {
-                    tool.as_str().ok_or_else(|| {
-                        unsupported(format!("phase `{}` has a non-string tool", phase.key))
-                    })
-                })
-                .collect::<Result<_, _>>()?,
-            _ => {
-                return Err(unsupported(format!(
-                    "phase `{}` tools are not a list",
-                    phase.key
-                )));
-            }
+        let mut tools: Vec<&'a str> = match &phase.tools {
+            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
         };
         let mut seen = BTreeSet::new();
         tools.retain(|tool| seen.insert(*tool));
-        Ok(Self {
+        Self {
             key: phase.key.as_str(),
             working,
             context,
             tools,
             next,
-        })
+        }
     }
 
     /// The vendor's `grants`: a working review phase that holds `tool`.
@@ -805,11 +785,7 @@ fn flow_json(phases: &[&PhaseProjection], flow: &Flow, closed: bool) -> Value {
     Value::Object(out)
 }
 
-fn phase_entry(
-    phase: &PhaseProjection,
-    flow: &FlowPhase<'_>,
-    phases: &[PhaseProjection],
-) -> Result<Value, DelegateReason> {
+fn phase_entry(phase: &PhaseProjection, flow: &FlowPhase<'_>, phases: &[PhaseProjection]) -> Value {
     let mut entry = Map::new();
     entry.insert("id".to_owned(), json!(phase.key));
     entry.insert("name".to_owned(), json!(phase.name));
@@ -820,10 +796,10 @@ fn phase_entry(
     entry.insert("kind".to_owned(), json!(phase.kind));
     entry.insert("nextPhases".to_owned(), json!(flow.next));
     if flow.working {
-        working_fields(phase, flow, phases, &mut entry)?;
+        working_fields(phase, flow, phases, &mut entry);
     }
     entry.insert("transitions".to_owned(), transitions(flow.next));
-    Ok(Value::Object(entry))
+    Value::Object(entry)
 }
 
 /// The fields the vendor adds only to working phases. Each is emitted when its stored value is
@@ -834,57 +810,27 @@ fn working_fields(
     flow: &FlowPhase<'_>,
     phases: &[PhaseProjection],
     entry: &mut Map<String, Value>,
-) -> Result<(), DelegateReason> {
+) {
     entry.insert("role".to_owned(), json!(flow.context));
     entry.insert("context".to_owned(), json!(flow.context));
     let runner = &phase.runner;
-    let agent_id = match runner.get("agentId") {
-        None | Some(Value::Null) => json!(CODE_AGENT_ID),
-        Some(agent @ Value::String(_)) => agent.clone(),
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` agentId is not a string",
-                phase.key
-            )));
-        }
-    };
+    let agent_id = runner
+        .get("agentId")
+        .filter(|agent| !agent.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!(CODE_AGENT_ID));
     entry.insert("agentId".to_owned(), agent_id);
-    match runner.get("skill") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(skill)) if skill.is_empty() => {}
-        Some(skill @ Value::String(_)) => {
-            entry.insert("skill".to_owned(), skill.clone());
-        }
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` skill is not a string",
-                phase.key
-            )));
-        }
+    if let Some(skill) = runner.get("skill") {
+        entry.insert("skill".to_owned(), skill.clone());
     }
-    match runner.get("goal") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(goal)) => {
-            // The compiler rebuilds this object in declaration order, unlike PostgreSQL jsonb.
-            let Some(objective) = goal.get("objective").and_then(Value::as_str) else {
-                return Err(unsupported(format!(
-                    "phase `{}` goal has no objective",
-                    phase.key
-                )));
-            };
-            let mut compiled = Map::new();
-            compiled.insert("objective".to_owned(), json!(objective));
-            if let Some(max_runs) = goal.get("maxRuns") {
-                compiled.insert("maxRuns".to_owned(), max_runs.clone());
-            }
-            entry.insert("goal".to_owned(), Value::Object(compiled));
+    if let Some(goal) = runner.get("goal") {
+        // The compiler rebuilds this object in declaration order, unlike PostgreSQL jsonb.
+        let mut compiled = Map::new();
+        compiled.insert("objective".to_owned(), goal["objective"].clone());
+        if let Some(max_runs) = goal.get("maxRuns") {
+            compiled.insert("maxRuns".to_owned(), max_runs.clone());
         }
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` goal is not an object",
-                phase.key
-            )));
-        }
+        entry.insert("goal".to_owned(), Value::Object(compiled));
     }
     entry.insert("autoStart".to_owned(), json!(phase.auto_start));
     if !phase.auto_start_when.is_null() {
@@ -913,22 +859,14 @@ fn working_fields(
             }
             entry.insert("exitTool".to_owned(), Value::Object(exit));
         }
-        _ => {
-            return Err(unsupported(format!(
-                "phase `{}` exit tool is not an object",
-                phase.key
-            )));
-        }
+        _ => {}
     }
     if !flow.tools.is_empty() {
         entry.insert("tools".to_owned(), json!(flow.tools));
     }
-    let outcomes = match &phase.outcomes {
-        Value::Array(items) if !items.is_empty() => items
-            .iter()
-            .map(stored_outcome)
-            .collect::<Result<Vec<_>, _>>()?,
-        Value::Null | Value::Array(_) => flow
+    let outcomes: Vec<Value> = match &phase.outcomes {
+        Value::Array(items) if !items.is_empty() => items.iter().map(stored_outcome).collect(),
+        _ => flow
             .next
             .iter()
             .filter(|to| **to != flow.key)
@@ -940,15 +878,8 @@ fn working_fields(
                 json!({ "key": to, "label": label, "to": to })
             })
             .collect(),
-        _ => {
-            return Err(unsupported(format!(
-                "phase `{}` outcomes are not a list",
-                phase.key
-            )));
-        }
     };
     entry.insert("outcomes".to_owned(), Value::Array(outcomes));
-    Ok(())
 }
 
 /// The catalog emits compiled rules in schema order; detail keeps the stored JSON order.
@@ -967,15 +898,8 @@ fn compiled_rule_json(rule: &Value) -> Value {
 }
 
 /// A stored outcome, projected to the three fields the vendor returns.
-fn stored_outcome(item: &Value) -> Result<Value, DelegateReason> {
-    let (Some(key), Some(label), Some(to)) = (
-        item.get("key").and_then(Value::as_str),
-        item.get("label").and_then(Value::as_str),
-        item.get("to").and_then(Value::as_str),
-    ) else {
-        return Err(unsupported("a stored outcome is missing key, label or to"));
-    };
-    Ok(json!({ "key": key, "label": label, "to": to }))
+fn stored_outcome(item: &Value) -> Value {
+    json!({ "key": item["key"], "label": item["label"], "to": item["to"] })
 }
 
 /// Moves are already deduplicated when the declared phase list is built.
