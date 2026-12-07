@@ -3,6 +3,7 @@
 //! `routes/feed-events.js` in the original `@mastra/factory` package).
 //! Capture method and the not-ported list: rust/MAP.md ("factory-feed").
 
+pub mod board_changes;
 pub mod broker;
 pub mod event;
 pub mod feed;
