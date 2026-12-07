@@ -176,6 +176,10 @@ pub(super) enum DecryptError {
     Key,
     #[error("[FactorySecretEncryption] Unable to decrypt encrypted value.")]
     Decode,
+    #[error(
+        "[FactorySecretEncryption] Value is encrypted, but this instance has no secret encryption key configured. Configure 'secretEncryption' with the same key on every Factory instance."
+    )]
+    MissingKey,
 }
 
 impl SecretKey {

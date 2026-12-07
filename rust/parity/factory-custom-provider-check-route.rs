@@ -13,7 +13,7 @@ use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
 use super::{
-    BODY_LIMIT, Original, ProjectReads, ProviderRow, SecretKey, mutation_key, native_json,
+    BODY_LIMIT, Original, ProjectReads, ProviderRow, SecretKey, native_json, native_mutation,
     original, save_error,
 };
 
@@ -91,7 +91,7 @@ pub(in super::super) async fn check(
 async fn run_check(
     client: &Client,
     pool: &PgPool,
-    key: &SecretKey,
+    key: Option<&SecretKey>,
     parsed: CheckRequest<'_>,
 ) -> Result<Value, CheckError> {
     let row = requested_row(pool, parsed.personal, parsed.previous_id).await?;
@@ -137,7 +137,7 @@ async fn test_model(
 pub(super) async fn verify_save(
     client: &Client,
     pool: &PgPool,
-    key: &SecretKey,
+    key: Option<&SecretKey>,
     draft: &Draft<'_>,
 ) -> Result<VerifiedSave, CheckError> {
     if draft.previous_id != Some(draft.id.as_str())
@@ -178,7 +178,7 @@ async fn requested_row(
 
 fn decode<'a>(
     row: Option<&'a ProviderRow>,
-    key: &SecretKey,
+    key: Option<&SecretKey>,
 ) -> Result<Option<super::Decoded<'a>>, CheckError> {
     row.map(|row| row.decode(key))
         .transpose()
