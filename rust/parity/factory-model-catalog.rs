@@ -60,9 +60,7 @@ async fn native_session_catalog(
     if !storage.cold_model_catalog && !default_catalog_available(storage) {
         return unavailable(headers);
     }
-    let Some(key) = storage.sandbox_env_key.as_ref() else {
-        return unavailable(headers);
-    };
+    let key = &storage.sandbox_env_key;
     match catalog(&storage.pool, key, query, storage.integrations).await {
         Ok(Some((status, body))) => native_json(status, body, headers),
         Ok(None) => unavailable(headers),
@@ -96,9 +94,10 @@ pub(super) async fn provider_inventory(
     if !storage.cold_model_catalog && !default_catalog_available(&storage) {
         return unavailable(request.headers());
     }
-    let (Some(key), Some(collation)) = (storage.sandbox_env_key.as_ref(), collation()) else {
+    let Some(collation) = collation() else {
         return unavailable(request.headers());
     };
+    let key = &storage.sandbox_env_key;
     match has_visible_credentials(&storage.pool, OWNER).await {
         Ok(false) => {
             let providers = inventory(&storage.pool, key, collation).await;
