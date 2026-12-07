@@ -16,6 +16,7 @@
 //! - Timestamps are epoch milliseconds, floored (JS `Date` precision).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
@@ -272,18 +273,20 @@ pub(super) async fn legacy_split_pending(
     Ok(!finished)
 }
 
-/// The split window memo. Set once at boot from `legacy_split_pending`, the original's init rule,
-/// and cleared when the boot backfill finishes. Native boot finishes the backfill before the
-/// listener opens, so requests see the settled split tables, as the original does for a pending
-/// flag decided at init. Copy-on-lookup helpers read it; nothing re-queries per request.
-static SPLIT_PENDING: AtomicBool = AtomicBool::new(false);
+/// The split window memo, owned by the storage instance. Set once at boot from
+/// `legacy_split_pending`, the original's init rule, and cleared when the boot backfill finishes.
+/// Copy-on-lookup helpers read it; nothing re-queries per request.
+#[derive(Clone, Default)]
+pub(crate) struct SplitWindow(Arc<AtomicBool>);
 
-pub(super) fn split_pending() -> bool {
-    SPLIT_PENDING.load(Ordering::Acquire)
-}
+impl SplitWindow {
+    pub(super) fn pending(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 
-pub(super) fn set_split_pending(pending: bool) {
-    SPLIT_PENDING.store(pending, Ordering::Release);
+    pub(super) fn set(&self, pending: bool) {
+        self.0.store(pending, Ordering::Release);
+    }
 }
 
 const CARDS_SQL: &str = "SELECT b.id::text AS id, b.work_item_id, b.board, b.stages, \

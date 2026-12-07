@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
-use super::factory_metrics_storage::split_pending;
+use super::factory_metrics_storage::SplitWindow;
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
@@ -100,6 +100,7 @@ struct SplitCard {
 /// Pending remains sourced from factory-metrics-storage.rs:251-285.
 pub(super) async fn copy_legacy_card_on(
     connection: &mut PgConnection,
+    window: &SplitWindow,
     org_id: &str,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
@@ -117,13 +118,14 @@ pub(super) async fn copy_legacy_card_on(
     else {
         return Ok(false);
     };
-    copy_legacy_row_on(connection, &row).await
+    copy_legacy_row_on(connection, window, &row).await
 }
 
 /// The non-transactional card lookup opens one transaction for all split rows, like
 /// cards.js:143-164 and base.js:1005-1017. A unique race is the original's benign no-op.
 pub(super) async fn copy_legacy_card(
     pool: &PgPool,
+    window: &SplitWindow,
     org_id: &str,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
@@ -142,17 +144,21 @@ pub(super) async fn copy_legacy_card(
     else {
         return Ok(false);
     };
-    if !split_pending() {
+    if !window.pending() {
         return Ok(false);
     }
     drop(connection);
-    copy_legacy_row(pool, &row).await
+    copy_legacy_row(pool, window, &row).await
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
-pub(super) async fn copy_legacy_row(pool: &PgPool, row: &Value) -> Result<bool, sqlx::Error> {
+pub(super) async fn copy_legacy_row(
+    pool: &PgPool,
+    window: &SplitWindow,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    match copy_legacy_row_on(&mut transaction, row).await {
+    match copy_legacy_row_on(&mut transaction, window, row).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)
@@ -172,9 +178,10 @@ pub(super) async fn copy_legacy_row(pool: &PgPool, row: &Value) -> Result<bool, 
 /// and write each card's work/source/board rows in the caller's one transaction.
 pub(super) async fn copy_legacy_row_on(
     connection: &mut PgConnection,
+    window: &SplitWindow,
     row: &Value,
 ) -> Result<bool, sqlx::Error> {
-    if !split_pending() {
+    if !window.pending() {
         return Ok(false);
     }
     let Some(card_id) = text(row, "id") else {

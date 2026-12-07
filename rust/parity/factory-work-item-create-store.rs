@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, types::Json};
 use thiserror::Error;
 
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_create_source::{IDENTITY_CONSTRAINT, Issue};
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_split_migration::copy_legacy_card_on;
@@ -31,18 +32,19 @@ pub(super) enum Filing {
 
 pub(super) async fn file_work_card(
     pool: &PgPool,
+    window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
     mut input: Map<String, Value>,
 ) -> Result<Placement, Error> {
-    match file_once(pool, org, user, project, &mut input).await {
+    match file_once(pool, window, org, user, project, &mut input).await {
         Err(Error::Database(ref error))
             if error.as_database_error().and_then(|db| db.constraint())
                 == Some(IDENTITY_CONSTRAINT) =>
         {
             // The original retries the whole upsert when another request inserts its source first.
-            file_once(pool, org, user, project, &mut input).await
+            file_once(pool, window, org, user, project, &mut input).await
         }
         result => result,
     }
@@ -50,6 +52,7 @@ pub(super) async fn file_work_card(
 
 async fn file_once(
     pool: &PgPool,
+    window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
@@ -115,7 +118,7 @@ async fn file_once(
             Relation::Legacy => {
                 // The shipped parent lookup copies lazily in the caller transaction
                 // (base.js:1020-1025; cards.js:143-164; split-migration.js:263-291).
-                copy_legacy_card_on(&mut tx, org, parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, project, &id, parent).await?
                 {
                     Relation::Valid => {}

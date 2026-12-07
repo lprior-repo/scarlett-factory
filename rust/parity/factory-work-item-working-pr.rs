@@ -13,6 +13,7 @@ use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_patch_source::json_changed;
 use super::factory_work_item_split_migration::copy_legacy_card;
@@ -124,7 +125,15 @@ pub(super) async fn handle(
             &parts.headers,
         );
     };
-    match select_working_pr(&storage.pool, &project, &work_item, selection).await {
+    match select_working_pr(
+        &storage.pool,
+        &storage.split_window,
+        &project,
+        &work_item,
+        selection,
+    )
+    .await
+    {
         Ok(Decision::Updated { item, changed }) => {
             if changed {
                 feed.touch(&project);
@@ -203,13 +212,14 @@ fn parse_selection(value: &Value) -> Option<Selection> {
 
 async fn select_working_pr(
     pool: &PgPool,
+    window: &SplitWindow,
     project: &str,
     work_item: &str,
     selection: Selection,
 ) -> Result<Decision, WriteError> {
     // base.js:1020-1025 copies a missed card on lookup while split is pending; a card that is
     // already split is a no-op there, so this runs before every select, as factory-work-item-patch-store.rs does.
-    copy_legacy_card(pool, LOCAL, work_item).await?;
+    copy_legacy_card(pool, window, LOCAL, work_item).await?;
     let mut conn = pool.acquire().await?;
     let Some(initial) = read_card(&mut conn, CARD, project, work_item).await? else {
         return Ok(Decision::NotFound);

@@ -354,8 +354,9 @@ mod factory_work_item_split_migration;
 #[path = "factory-work-item-split-pass.rs"]
 mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
+pub(crate) use factory_metrics_storage::SplitWindow;
 pub(crate) use factory_work_item_split_pass::{
-    backfill_legacy_cards, begin_split_window, migrate_open_legacy_cards,
+    begin_split_window, migrate_open_legacy_cards, run_split_backfill,
 };
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
@@ -418,6 +419,7 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub(crate) split_window: SplitWindow,
     pub integrations: &'static [&'static str],
     pub native_features: bool,
     pub(crate) mcp_configuration: Option<Arc<mcp_metadata::Configuration>>,

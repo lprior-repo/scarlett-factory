@@ -228,16 +228,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     drop(connection);
+    let split_window = units::SplitWindow::default();
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
-        units::begin_split_window(&pool).await?;
-        let opened = units::migrate_open_legacy_cards(&pool).await?;
+        units::begin_split_window(&pool, &split_window).await?;
+        let opened = units::migrate_open_legacy_cards(&pool, &split_window).await?;
         eprintln!("work item split open pass copied {opened} legacy card(s)");
     }
     units::run_boot_source_migrations(&pool).await;
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
-        let copied = units::backfill_legacy_cards(&pool).await?;
-        eprintln!("work item split backfill copied {copied} legacy card(s)");
-    }
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?
         .tap_io(|connection| {
@@ -245,6 +242,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("Could not enable TCP_NODELAY on parity connection: {error}");
             }
         });
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
+        let (pool, window) = (pool.clone(), split_window.clone());
+        tokio::spawn(async move { units::run_split_backfill(&pool, &window).await });
+    }
     original::report_fallbacks();
     let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
@@ -323,6 +324,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
+            split_window,
             integrations,
             native_features,
             mcp_configuration: mcp_configuration.clone(),
