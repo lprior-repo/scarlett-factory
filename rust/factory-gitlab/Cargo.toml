@@ -19,3 +19,6 @@ unsafe_code = "forbid"
 expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+[dev-dependencies]
+mastra-memory = { path = "../mastra-memory" }

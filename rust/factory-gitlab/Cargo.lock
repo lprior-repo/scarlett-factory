@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "factory-integration-core",
  "mastra-contracts",
+ "mastra-memory",
  "serde",
  "serde_json",
  "url",

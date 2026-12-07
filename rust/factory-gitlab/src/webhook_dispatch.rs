@@ -1,14 +1,18 @@
 //! Port of `dispatchGitLabWebhook` in `integrations/gitlab/webhook-dispatch.js`.
 //!
-//! Session resolution (`resolveSubscriptionSession`) is not ported; it is a
-//! narrow trait here. See `rust/MAP.md`.
+//! Session resolution is `factory_integration_core::session_resolve`; the
+//! session controller is a parameter, so the host supplies the real runtime.
+//! See `rust/MAP.md`.
 
 use std::cell::OnceCell;
 use std::sync::Arc;
 
 use factory_integration_core::Failure;
 use factory_integration_core::member_access::{
-    AUTHOR_GATED_KINDS, GitLabMemberAccess, GitLabSubscription, is_trusted_gitlab_sender,
+    GitLabMemberAccess, GitLabSubscription, is_trusted_gitlab_sender,
+};
+use factory_integration_core::session_resolve::{
+    SessionController, SubscriptionBinding, resolve_subscription_session,
 };
 use factory_integration_core::subscription_session::{
     RequestUser, SessionLookup, SubscriptionRef, TenantCredentialPrimer, subscription_run_context,
@@ -25,39 +29,30 @@ use crate::webhook_classify::{
 };
 use crate::webhook_signal::{build_signal, kind_wire};
 
-/// A live notification session for one subscription (`resolveSubscriptionSession`'s result).
-pub trait NotificationSession {
-    /// `sendNotificationSignal(signal, { requestContext })`. Implementations
-    /// await the JavaScript `persisted`/`accepted` promises and report their rejection here.
+/// `sendNotificationSignal(signal, { requestContext })` on a resolved session.
+/// The implementation awaits the JavaScript `persisted` and `accepted` promises
+/// (`Promise.all`) and reports a rejection of either as an error.
+pub trait NotificationSender {
     fn send_notification_signal(&self, signal: &Value, user: &RequestUser) -> Result<(), Failure>;
 }
 
-/// Port of `resolveSubscriptionSession`. `Ok(None)` means the subscription has no
-/// session to wake. `run_context` is the JS `runContext` option: calling it runs
-/// `subscriptionRunContext` once, memoised by the dispatch loop.
-pub trait SubscriptionSessionResolver {
-    fn resolve<'s>(
-        &'s self,
-        subscription: &Subscription,
-        run_context: &dyn Fn() -> Result<Option<RequestUser>, Failure>,
-    ) -> Result<Option<Box<dyn NotificationSession + 's>>, Failure>;
-}
-
-/// The JS `on*` callbacks in `dependencies`.
+/// The JS `on*` callbacks in `dependencies`, plus the `console.warn` the
+/// session resolver writes.
 pub trait DispatchObserver {
     fn connection_mismatch(&self, subscription: &Subscription);
     fn target_skipped(&self, subscription: &Subscription);
     fn target_error(&self, subscription: &Subscription, error: &Failure);
     fn sender_rejected(&self, notification: &GitLabNotification);
+    fn warn(&self, message: &str);
 }
 
 /// The dependencies `dispatchGitLabWebhook` reads when a GitLab integration is present.
-pub struct Ports<'a, S: SubscriptionStore<Error = Failure>> {
+pub struct Ports<'a, S, C> {
     pub store: &'a S,
     pub member_access: Arc<dyn GitLabMemberAccess>,
     pub sessions: &'a dyn SessionLookup,
     pub primer: &'a dyn TenantCredentialPrimer,
-    pub resolver: &'a dyn SubscriptionSessionResolver,
+    pub controller: &'a C,
 }
 
 /// The `{delivered, failed, skipped, ignored}` result.
@@ -85,12 +80,17 @@ enum Step {
 }
 
 /// Port of `dispatchGitLabWebhook`.
-pub fn dispatch_gitlab_webhook<S: SubscriptionStore<Error = Failure>>(
+pub fn dispatch_gitlab_webhook<S, C>(
     parsed: &ParsedGitLabWebhook,
-    ports: Option<&Ports<'_, S>>,
+    ports: Option<&Ports<'_, S, C>>,
     source_connection_id: Option<&str>,
     observer: &dyn DispatchObserver,
-) -> Result<Outcome, DispatchError> {
+) -> Result<Outcome, DispatchError>
+where
+    S: SubscriptionStore<Error = Failure>,
+    C: SessionController,
+    C::Session: NotificationSender,
+{
     let Some(notification) = classify_gitlab_webhook(parsed) else {
         return Ok(Outcome {
             ignored: true,
@@ -118,7 +118,13 @@ pub fn dispatch_gitlab_webhook<S: SubscriptionStore<Error = Failure>>(
             observer.connection_mismatch(subscription);
             continue;
         }
-        match deliver_one(ports, &notification, &parsed.delivery_id, subscription) {
+        match deliver_one(
+            ports,
+            observer,
+            &notification,
+            &parsed.delivery_id,
+            subscription,
+        ) {
             Ok(Step::Delivered) => outcome.delivered += 1,
             Ok(Step::Skipped) => {
                 outcome.skipped += 1;
@@ -138,12 +144,18 @@ pub fn dispatch_gitlab_webhook<S: SubscriptionStore<Error = Failure>>(
 }
 
 /// The per-subscription body of the JS `try` block.
-fn deliver_one<S: SubscriptionStore<Error = Failure>>(
-    ports: &Ports<'_, S>,
+fn deliver_one<S, C>(
+    ports: &Ports<'_, S, C>,
+    observer: &dyn DispatchObserver,
     notification: &GitLabNotification,
     delivery_id: &str,
     subscription: &Subscription,
-) -> Result<Step, Failure> {
+) -> Result<Step, Failure>
+where
+    S: SubscriptionStore<Error = Failure>,
+    C: SessionController,
+    C::Session: NotificationSender,
+{
     if !sender_authorized(ports, notification, subscription) {
         return Ok(Step::Rejected);
     }
@@ -153,7 +165,22 @@ fn deliver_one<S: SubscriptionStore<Error = Failure>>(
             .get_or_init(|| run_context_for(ports, subscription))
             .clone()
     };
-    let Some(session) = ports.resolver.resolve(subscription, &run_context)? else {
+    let fields = &subscription.fields;
+    let binding = SubscriptionBinding {
+        id: &subscription.id,
+        session_id: fields.session_id.as_deref(),
+        resource_id: Some(fields.resource_id.as_str()),
+        thread_id: Some(fields.thread_id.as_str()),
+    };
+    let Some(session) = resolve_subscription_session(
+        ports.controller,
+        &binding,
+        "GitLab",
+        Some(ports.sessions),
+        &run_context,
+        &|message: &str| observer.warn(message),
+    )?
+    else {
         return Ok(Step::Skipped);
     };
     let user = run_context()?.ok_or_else(|| {
@@ -190,8 +217,8 @@ fn retire_after_delivery<S: SubscriptionStore<Error = Failure>>(
     }
 }
 
-fn run_context_for<S: SubscriptionStore<Error = Failure>>(
-    ports: &Ports<'_, S>,
+fn run_context_for<S, C>(
+    ports: &Ports<'_, S, C>,
     subscription: &Subscription,
 ) -> Result<Option<RequestUser>, Failure> {
     let fields = &subscription.fields;
@@ -205,34 +232,23 @@ fn run_context_for<S: SubscriptionStore<Error = Failure>>(
         .map_err(|error| Failure(error.to_string()))
 }
 
-/// `isTrustedGitLabSender`. A gated kind on a project id that is not an integer
-/// is refused without a provider call (the JS would send it through unchecked).
-fn sender_authorized<S: SubscriptionStore<Error = Failure>>(
-    ports: &Ports<'_, S>,
+/// `isTrustedGitLabSender`. The stored project id is passed to the lookup as
+/// its text, as the JS passes `subscription.data.projectId`.
+fn sender_authorized<S, C>(
+    ports: &Ports<'_, S, C>,
     notification: &GitLabNotification,
     subscription: &Subscription,
 ) -> bool {
-    let kind = kind_wire(notification.kind);
-    let project = gitlab_integer(&subscription.fields.data.project_id);
-    if project.is_none() && AUTHOR_GATED_KINDS.contains(&kind) {
-        return false;
-    }
     let data = &subscription.fields.data;
+    let project_id = data.project_id.to_string();
     is_trusted_gitlab_sender(
         Some(&ports.member_access),
-        kind,
+        kind_wire(notification.kind),
         notification.metadata.sender.as_deref(),
         &GitLabSubscription {
             installation_external_id: &data.installation_external_id,
             host: &data.host,
-            project_id: project.unwrap_or(0),
+            project_id: &project_id,
         },
     )
-}
-
-fn gitlab_integer(id: &GitLabId) -> Option<i64> {
-    match id {
-        GitLabId::Number(number) => i64::try_from(*number).ok(),
-        GitLabId::Text(text) => text.parse().ok(),
-    }
 }
