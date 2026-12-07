@@ -202,7 +202,8 @@ run_inner() {
           '{"name":"models-invalid-scope","method":"GET","path":"/web/config/models?scope=bogus","headers":{"Origin":"http://localhost:4173"}}' \
           '{"name":"models-missing-project","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000000","headers":{"Origin":"http://localhost:4173"}}' \
           '{"name":"models-untrusted-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"https://untrusted.invalid"}}' \
-          '{"name":"models-post-method","method":"POST","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}'
+          '{"name":"models-post-method","method":"POST","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-foreign-host","method":"GET","path":"/web/config/models","headers":{"Host":"factory.example.test:4127"}}'
         jq -nc --arg id "$user_project" \
           '{name:"models-project-user",method:"GET",path:("/web/config/models?factoryId="+$id),headers:{Origin:"http://localhost:4173"}}'
         jq -nc --arg id "$org_project" \
