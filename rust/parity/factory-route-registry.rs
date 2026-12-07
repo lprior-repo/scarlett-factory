@@ -38,13 +38,8 @@ fn registered_in(
         })
 }
 
-// MCP-owned paths the native router does not answer. The original router is non-strict about a
-// trailing slash, so the metadata form with one is owned too.
 fn mcp_path(path: &str) -> bool {
-    let path = path.strip_suffix('/').unwrap_or(path);
-    path == "/mcp"
-        || path.starts_with("/mcp/")
-        || path == "/.well-known/oauth-protected-resource/mcp"
+    path == "/mcp" || path.starts_with("/mcp/")
 }
 
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {

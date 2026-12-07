@@ -81,10 +81,16 @@ pub(crate) fn mount(
     original: Original,
 ) -> Router {
     match configuration.and_then(|config| Some((config.metadata.clone()?, config))) {
-        Some((metadata, config)) => router.route(
-            METADATA_PATH,
-            any(handle).with_state((metadata, config, original)),
-        ),
+        Some((metadata, config)) => router
+            .route(
+                METADATA_PATH,
+                any(handle).with_state((metadata, config, original.clone())),
+            )
+            // The original router is non-strict about a trailing slash; native delegates that form.
+            .route(
+                &format!("{METADATA_PATH}/"),
+                any(original::proxy).with_state(original),
+            ),
         None => router,
     }
 }
