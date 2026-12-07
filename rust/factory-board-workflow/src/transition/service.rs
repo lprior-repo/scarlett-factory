@@ -6,6 +6,7 @@ use super::consent::{ConsentEffect, consent_effect};
 use super::evaluation::Evaluation;
 use super::pipeline::{self, BUSY_CARD_MOVE_REFUSAL, Refusal, refuse};
 use super::policy::TransitionPolicy;
+use super::pr_rejection::{CardShape, pull_request_card_rejection};
 use super::rejection::{
     CurrentPosition, Rejection, is_revision_conflict, rejection, stale_rejection,
 };
@@ -119,6 +120,16 @@ impl<'s> TransitionService<'s> {
             Ok(route) => route,
             Err(refusal) => return self.refused(call, transition_id, refusal),
         };
+        let card_shape = CardShape {
+            standalone_pull_request: false,
+            has_pull_request: false,
+        };
+        if let Some(reason) =
+            pull_request_card_rejection(route.board, card_shape, &call.request.stage)
+        {
+            let refusal = refuse("invalid_transition", reason);
+            return self.refused(call, transition_id, refusal);
+        }
         if pipeline::busy_check_applies(call, &route) && self.store.card_busy(&call.work_item_id) {
             let refusal = refuse("card_busy", BUSY_CARD_MOVE_REFUSAL);
             return self.refused(call, transition_id, refusal);
