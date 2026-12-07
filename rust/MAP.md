@@ -342,3 +342,27 @@ Open dependencies (not ported, no behavior stubbed):
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
 - Tool annotations table (18 names): owned by the tool-definition slice.
+
+## factory-slack: Slack channel and session integration (slice 15)
+
+Ported from `@mastra/factory/dist/integrations/slack/{js,event,association,channel-thread-announcements,links,tool-settings,connect-route}.js`: the JS-compatible string and object helpers (`js.rs`), Slack event verification and normalization (`event.rs`), thread and session association with the trait boundary (`association.rs`), announcement text and the link and tool-setting rules (`announce.rs`, `links.rs`, `tool_settings.rs`), and the OIDC connect route decisions (`connect.rs`).
+
+Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect}.jsonl`, one JSON object per case with `input` and `expected`. Captured from the installed JS by a throwaway harness in `/tmp/slack-capture/capture.mjs` (not committed) run under Node 20 (mise). The harness imports the `dist/integrations/slack` modules, substitutes in-memory stores and a stub `fetch` and clock (`Date.now()` pinned), feeds each case's steps through the handler, and writes the observable results: replies, store saves and defaults, and token fetches. `undefined` keys are omitted. `cargo test -p factory-slack` replays all four files (`events_replay`, `association_replay`, `announce_replay`, `connect_replay`); each case is checked for success and refusal paths.
+
+Deviations from the JS (recorded, not hidden):
+- Connect: a non-string truthy body field is rejected with 400; the JS accepted it and coerced it.
+- Connect: the JWT payload decode is a lenient base64url parse; it accepts the inputs the fixtures cover, but it is not a byte-for-byte copy of the JS `Buffer` path.
+- Connect: the token-response `ok` check uses truthiness, as the JS does, on a parsed `bool`.
+- Connect: the projects listing is reduced to ids only, because the route reads only ids.
+
+Open dependencies (narrow traits defined in the crate; implementations are other slices' work):
+- `RequestAuth`, `TenantStateSigner`, `AccountLinkStore`, `ProjectDirectory`, `TokenEndpoint`: the caller supplies the verified tenant, the signed-state verifier, the persistence layer, the project directory and the HTTP client.
+- `SessionStore`, `ThreadStore`, `RunBindings` (association): the session and thread persistence and the run binding table.
+
+Not ported (no behavior is stubbed here):
+- `slack.js` dispatch and the message handlers: depend on the Chat SDK, the sessions and runs slices, and the event fan-out.
+- `resolveFactoryForLink`: needs the account-link and project traits wired in by the caller; the lookup order is not reimplemented here.
+- `createChannelResourceIdResolver`: owned by the source-control slice.
+- The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
+- The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
+- The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
