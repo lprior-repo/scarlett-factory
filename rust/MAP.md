@@ -448,7 +448,7 @@ Ported: `reconciliation-config.js` (`gitlabReconciliationInterval`) in `factory-
 
 Capture method for that fixture: throwaway `/tmp/gl-capture-rc/capture.mjs` (not committed) imports `dist/integrations/gitlab/reconciliation-config.js`, sets `process.env` per case, and prints `{name, env, result}`. The 9 unicode cases were appended to the fixture by the throwaway `/tmp/gl-recon/capture-recon.mjs` (not committed), which imports the same module, sets the env per case and writes `result` as the JS return value (`null` when undefined).
 
-Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `version-control.js` 664; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `issue-reconciler.js` 122; `discovery.js` 105; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
+Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `version-control.js` 664; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `issue-reconciler.js` 122; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). `discovery.js` ported (see the discovery section). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
 
 ## factory-gitlab (slice 12): intake lookup (`intake-lookup.js`)
 
