@@ -60,3 +60,5 @@
 {"name":"version-delete-unknown-agent","method":"DELETE","path":"/api/stored/agents/no-such-agent/versions/no-such-version"}
 {"name":"version-compare-unknown-agent","method":"GET","path":"/api/stored/agents/no-such-agent/versions/compare?from=no-such-version&to=other-missing"}
 {"name":"version-compare-missing-from","method":"GET","path":"/api/stored/agents/oracle-agent/versions/compare?from=no-such-version&to=no-such-version"}
+{"name":"export-code-agent-empty","method":"POST","path":"/api/stored/agents/code-agent/export","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"export-code-agent-override","method":"POST","path":"/api/stored/agents/code-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Override text\",\"modelList\":[],\"tools\":{},\"integrationTools\":{},\"mcpClients\":{},\"requestContextSchema\":{},\"name\":\"Overridden\"}"}

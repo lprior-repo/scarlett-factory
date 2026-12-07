@@ -801,6 +801,16 @@ async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) ->
     )
 }
 
+/// Original `CODE_AGENT_OVERRIDE_FIELDS` filtered by the code agent's default ownership
+/// (`ownsInstructions` and `ownsTools` true, `ownsModel` false): `modelList` is never exported.
+const CODE_AGENT_EXPORT_FIELDS: [&str; 5] = [
+    "instructions",
+    "tools",
+    "integrationTools",
+    "mcpClients",
+    "requestContextSchema",
+];
+
 /// Original `AGENT_SNAPSHOT_CONFIG_FIELDS`: the snapshot fields an export keeps.
 const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
     "name",
@@ -892,8 +902,10 @@ async fn export(
             headers,
         );
     }
+    let code_agent = id == "code-agent";
     let stored = match get_resolved(pool, id, "draft").await {
         Ok(Some(stored)) => stored,
+        Ok(None) if code_agent => Value::Object(serde_json::Map::new()),
         Ok(None) => {
             return response(
                 StatusCode::NOT_FOUND,
@@ -909,8 +921,13 @@ async fn export(
             );
         }
     };
+    let fields: &[&str] = if code_agent {
+        &CODE_AGENT_EXPORT_FIELDS
+    } else {
+        &SNAPSHOT_CONFIG_FIELDS
+    };
     let config = sort_for_stable_json(Value::Object(
-        SNAPSHOT_CONFIG_FIELDS
+        fields
             .iter()
             .filter_map(|field| {
                 body.get(*field)
