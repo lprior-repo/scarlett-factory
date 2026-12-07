@@ -247,3 +247,17 @@ Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py
 
 Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
 - `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
+
+## factory-gitlab (slice 12): direct webhook ingress (partial)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`, `handleGitLabWebhook` (192-197) and `processGitLabWebhook` (155-191, no-controller branch). Crate: `rust/factory-gitlab`.
+
+Ported: `webhook::handle_gitlab_webhook`. Authentication and header/body parsing delegate to `mastra-contracts::gitlab_webhook_request::parse_gitlab_webhook` (already ported and replayed there). Supported event gating: Issue, Note, Merge Request, Push hooks. Unsupported events return 202 `{ok, ignored}` without ingesting. Refusals return the pinned status and body. Ingest failures propagate.
+
+Open dependencies (narrow ports, not implemented here):
+- `FactoryEventIngest` trait: stands in for `options.ingestFactoryEvent`. The original is async; this port is sync.
+- Controller branch (`dispatchGitLabWebhook`, `dispatch.js`): not ported. Callers with a controller must dispatch themselves. Dispatch needs the subscription store, GitLab member-access lookup, and the subscription-session trait (out of slice).
+
+Not yet ported in this crate: `api.js` (GitLab REST client), `subscriptions.js`, `webhook-dispatch.js`, and `dispatch` replay.
+
+Fixtures: `rust/factory-gitlab/tests/fixtures/webhook_handle.json` (15 cases, JSON only). Capture method: a throwaway Node script in `/tmp` (not committed) imported `dist/integrations/gitlab/webhook.js` and drove `handleGitLabWebhook` with a fake Hono-style context (`req.header(name)` lowercased lookup, `req.text()`), with a recording ingest stub. The `ingested` count per case is the count for that case alone. The original harness accumulated it across cases.
