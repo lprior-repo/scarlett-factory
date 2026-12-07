@@ -159,7 +159,8 @@ pub(super) async fn remove(
     let Ok(Path(id)) = path else {
         return original::proxy(State(original), request).await;
     };
-    if mutation_key(&original, &storage, &request).is_none() {
+    // Comparison mode keeps the original's in-memory custom-provider cache coherent.
+    if !matches!(original, Original::Disabled) {
         return original::proxy(State(original), request).await;
     }
     let scope = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
