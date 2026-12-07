@@ -1,6 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
+mod environment;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
