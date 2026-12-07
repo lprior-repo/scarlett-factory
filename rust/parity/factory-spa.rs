@@ -292,9 +292,9 @@ fn is_mcp_segment(path: &str) -> bool {
 }
 
 fn is_server_owned(path: &str, discovery_mounted: bool) -> bool {
-    // The metadata route is registered only while discovery is mounted; its trailing-slash form
-    // reaches the same delegation (replay-mcp-metadata.sh).
-    if discovery_mounted && path.strip_suffix('/').unwrap_or(path) == MCP_DISCOVERY_PATH {
+    // The metadata route is registered only while discovery is mounted. Its trailing-slash form is
+    // not server-owned: the original serves the SPA shell for HTML navigation there.
+    if discovery_mounted && path == MCP_DISCOVERY_PATH {
         return true;
     }
     path.strip_prefix('/')
@@ -462,7 +462,7 @@ mod tests {
         assert!(is_server_owned("/health", false));
         assert!(is_server_owned("/mcp", false));
         assert!(is_server_owned(MCP_DISCOVERY_PATH, true));
-        assert!(is_server_owned(
+        assert!(!is_server_owned(
             "/.well-known/oauth-protected-resource/mcp/",
             true
         ));

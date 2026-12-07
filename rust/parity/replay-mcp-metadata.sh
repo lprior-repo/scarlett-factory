@@ -20,7 +20,7 @@ done
 root=$(mktemp -d "$lab/mcp-metadata.XXXXXX")
 printf 'MCP metadata replay: %s\n' "$root"
 mkdir -p "$root/home" "$root/ui"
-printf '<title>SPA fixture</title>\n' >"$root/ui/index.html"
+cp -- "$lab/src/mastra/public/factory/index.html" "$root/ui/index.html"
 inputs=$source_dir/mcp-metadata-inputs.jsonl
 count=$(jq -s length "$inputs")
 port=4162; base=http://127.0.0.1:$port
