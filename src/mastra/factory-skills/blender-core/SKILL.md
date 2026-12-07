@@ -78,7 +78,7 @@ Raw form: `blender -b in.blend --factory-startup --python-exit-code 1 -P x.py --
 ## Verify (required before saying "done")
 1. Numbers, not adjectives: report tris, objects, materials, dimensions (`ob.dimensions`) and the output files written.
 2. Geometry changed → run `blender-asset-qa` `qa_check.py` (z-fighting, detached parts, non-manifold, flipped normals, scale).
-3. Look at it: MCP `look` (`mode="angles"`, shading `material`/`wireframe`). Headless: `blender-asset-qa/scripts/review_shots.py` renders contact sheets.
+3. Look at it: MCP `look` (`mode="angles"`, shading `material`/`wireframe`). Headless: `blender-tools --blend f.blend review-shots` renders contact sheets.
 4. Re-read your own output: confirm that exported files exist and that their size is non-zero.
 
 ## References

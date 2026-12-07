@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -49,6 +49,8 @@ enum Cmd {
     QaCheck(QaArgs),
     /// Retarget an animated source rig onto a target rig as a new constraint-free action.
     Retarget(RetargetArgs),
+    /// Render multi-angle Workbench views (solid, random, wire, material) into one contact sheet.
+    ReviewShots(ReviewArgs),
 }
 
 fn main() -> ExitCode {
@@ -90,6 +92,10 @@ fn dispatch(cli: &Cli) -> Result<bool> {
             emit(qa::run(&exe, blend, cli.user_prefs, args)?)
         }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::ReviewShots(args) => {
+            args.validate()?;
+            emit(review::run(&exe, blend, cli.user_prefs, args)?)
+        }
     }
 }
 

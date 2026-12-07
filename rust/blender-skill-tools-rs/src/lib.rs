@@ -10,6 +10,7 @@ pub mod kit;
 pub mod loop_check;
 pub mod qa;
 pub mod retarget;
+pub mod review;
 pub mod runner;
 
 /// Round to `n` decimal places (for compact report numbers).
