@@ -65,9 +65,10 @@ for ((attempt=0; attempt<100; attempt++)); do
     sleep .1
 done
 
-clean=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}" LANG=C.UTF-8 TZ=UTC
+mkdir -p -- "$proof/home" "$proof/tmp"
+clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 TZ=UTC
     "DATABASE_URL=$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
+    PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY"
     FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" HOST=127.0.0.1 PORT="$port"
     GITLAB_ACCESS_TOKEN="$GITLAB_ACCESS_TOKEN" GITLAB_BASE_URL="$GITLAB_BASE_URL"
@@ -160,7 +161,7 @@ jq -e '. == {error:"gitlab_fetch_failed"}' "$store_body" >/dev/null || { echo 'R
 sql -c "BEGIN;"
 sql -c "DROP TABLE intake_source_subscriptions;"
 sql -c "CREATE TABLE intake_source_subscriptions (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, integration_id TEXT NOT NULL, source_id TEXT NOT NULL, factory_project_id TEXT NOT NULL, labels JSONB, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);"
-sql -c "INSERT INTO intake_source_subscriptions (id, org_id, integration_id, source_id, factory_project_id, labels, created_at, updated_at) VALUES ($binding_id, 'local', 'gitlab', $source_id, $project, '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');" -v binding="$binding_id" -v source_id="$source_id" -v project="$project"
+sql -c "INSERT INTO intake_source_subscriptions (id, org_id, integration_id, source_id, factory_project_id, labels, created_at, updated_at) VALUES ('$binding_id', 'local', 'gitlab', '$source_id', '$project', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');"
 sql -c "COMMIT;"
 
 cases=$recording/rust/app-cases/http
