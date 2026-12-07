@@ -1,28 +1,32 @@
 //! Port of the orchestration in `session/session-unloader.js`: sweeping idle loaded
 //! sessions, unloading released ones, and the unload steps (settle, invalidate, delete)
 //! each followed by an idle re-check. The bookkeeping (idle stamps, watch counts, the
-//! unloading flag) is `mastra_sessions::unloader::UnloadLedger`; effects go through
-//! [`UnloadHost`].
+//! unloading flag, the load generation) is `mastra_sessions::unloader::UnloadLedger`;
+//! effects go through [`UnloadHost`], which is async, so an unload may be paused at any
+//! step while the host runs other requests. Every await is followed by the same re-check
+//! the JS makes, and the ledger lock is never held across an await.
 //!
-//! Differences from the JS: the identity check `byId.get(id) !== tracked` compares ids
-//! (a reloaded session reuses its id); due sessions are judged in id order, not insertion
-//! order; the sweep promise coalescing, the interval timer and the HTTP activity middleware
-//! are host-owned; a session deleted by the host calls [`SessionUnloader::on_session_deleted`]
-//! once, and an unload that deletes the session untracks it itself.
+//! Differences from the JS: due sessions are judged in id order, not insertion order; the
+//! sweep promise coalescing and the interval timer are host-owned; the activity middleware
+//! is host-owned. A load is identified by its generation rather than object identity, so a
+//! session deleted and loaded again under the same id is never mistaken for the old one.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use mastra_sessions::unloader::{Due, ReleaseOutcome, UnloadLedger, UnloadTiming};
 
 /// Effects the unloader performs. An `Err` carries the message of the JS error it replaces.
-pub trait UnloadHost {
+pub trait UnloadHost: Sync {
     /// `stream.isActive() || suspensions.hasPending() || run.isRunning()`.
     fn has_work(&self, session_id: &str) -> bool;
     /// `hasRunningProcess`; `Err` when the sandbox cannot be asked.
-    fn runs_process(&mut self, session_id: &str) -> Result<bool, String>;
-    fn settle(&mut self, session_id: &str) -> Result<(), String>;
-    fn invalidate(&mut self, session_id: &str) -> Result<(), String>;
+    fn runs_process(&self, session_id: &str) -> impl Future<Output = Result<bool, String>> + Send;
+    fn settle(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn invalidate(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
     /// `controller.deleteSession`: `Ok(true)` when the session was deleted.
-    fn delete_session(&mut self, session_id: &str) -> Result<bool, String>;
-    fn warn(&mut self, message: &str, session_id: &str, error: &str);
+    fn delete_session(&self, session_id: &str)
+    -> impl Future<Output = Result<bool, String>> + Send;
+    fn warn(&self, message: &str, session_id: &str, error: &str);
 }
 
 /// Outcome of [`SessionUnloader::unload_released`], as the JS result strings.
@@ -31,6 +35,14 @@ pub enum ReleaseResult {
     NotLoaded,
     Unloaded,
     Deferred,
+}
+
+/// Handle for one open event stream, returned by [`SessionUnloader::watch`]. Releasing it
+/// twice is a no-op, as the JS release closure is.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WatchToken {
+    session_id: String,
+    released: bool,
 }
 
 /// Whether a sandbox runs a process its process manager tracks (`hasRunningProcess`).
@@ -52,165 +64,223 @@ fn busy(ledger: &UnloadLedger, host: &impl UnloadHost, session_id: &str) -> bool
     ledger.watchers(session_id) > 0 || host.has_work(session_id)
 }
 
-/// `#runsProcess`: a sandbox that cannot be asked counts as running one.
-fn runs_process(host: &mut impl UnloadHost, session_id: &str) -> bool {
-    match host.runs_process(session_id) {
-        Ok(running) => running,
-        Err(error) => {
-            host.warn(
-                "Factory session kept loaded: its sandbox processes could not be listed",
-                session_id,
-                &error,
-            );
-            true
-        }
-    }
-}
-
 pub struct SessionUnloader {
-    ledger: UnloadLedger,
+    ledger: Mutex<UnloadLedger>,
     timing: UnloadTiming,
 }
 
 impl SessionUnloader {
     pub fn new(timing: UnloadTiming) -> Self {
         Self {
-            ledger: UnloadLedger::new(),
+            ledger: Mutex::new(UnloadLedger::new()),
             timing,
         }
     }
 
+    fn ledger(&self) -> MutexGuard<'_, UnloadLedger> {
+        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `onSessionCreated`.
-    pub fn on_session_created(&mut self, session_id: &str, now_ms: u64) {
-        self.ledger.track(session_id, now_ms);
+    pub fn on_session_created(&self, session_id: &str, now_ms: u64) {
+        self.ledger().track(session_id, now_ms);
     }
 
     /// `onSessionDeleted`.
-    pub fn on_session_deleted(&mut self, session_id: &str) {
-        self.ledger.untrack(session_id);
+    pub fn on_session_deleted(&self, session_id: &str) {
+        self.ledger().untrack(session_id);
     }
 
     /// A session event is activity; `agent_start` also cancels a pending release.
-    pub fn on_event(&mut self, session_id: &str, event_type: &str, now_ms: u64) {
+    pub fn on_event(&self, session_id: &str, event_type: &str, now_ms: u64) {
+        let mut ledger = self.ledger();
         if event_type == "agent_start" {
-            self.ledger.agent_started(session_id, now_ms);
+            ledger.agent_started(session_id, now_ms);
         } else {
-            self.ledger.touch(session_id, now_ms);
+            ledger.touch(session_id, now_ms);
         }
     }
 
     pub fn is_loaded(&self, session_id: &str) -> bool {
-        self.ledger.is_loaded(session_id)
+        self.ledger().is_loaded(session_id)
     }
 
     /// Activity that reaches the session without an event.
-    pub fn touch(&mut self, session_id: &str, now_ms: u64) {
-        self.ledger.touch(session_id, now_ms);
+    pub fn touch(&self, session_id: &str, now_ms: u64) {
+        self.ledger().touch(session_id, now_ms);
     }
 
-    /// `watch`: count an open event stream until its matching [`Self::unwatch`].
-    pub fn watch(&mut self, session_id: &str) {
-        self.ledger.watch(session_id);
-    }
-
-    pub fn unwatch(&mut self, session_id: &str, now_ms: u64) {
-        self.ledger.unwatch(session_id, now_ms);
-    }
-
-    /// `unloadReleased`: unload now when idle, otherwise on the first sweep after idle.
-    pub fn unload_released(
-        &mut self,
-        host: &mut impl UnloadHost,
-        session_id: &str,
-    ) -> ReleaseResult {
-        match self.ledger.release(session_id) {
-            ReleaseOutcome::NotLoaded => ReleaseResult::NotLoaded,
-            ReleaseOutcome::Marked { idle_since_ms } => {
-                if !busy(&self.ledger, &*host, session_id) {
-                    if self.unload(host, session_id, idle_since_ms) {
-                        return ReleaseResult::Unloaded;
-                    }
-                    if !self.ledger.is_loaded(session_id) {
-                        return ReleaseResult::NotLoaded;
-                    }
-                }
-                ReleaseResult::Deferred
-            }
+    /// `watch`: count an open event stream until the returned token is released.
+    pub fn watch(&self, session_id: &str) -> WatchToken {
+        self.ledger().watch(session_id);
+        WatchToken {
+            session_id: session_id.to_owned(),
+            released: false,
         }
     }
 
+    /// Release a [`WatchToken`]. Only the first release counts.
+    pub fn unwatch(&self, token: &mut WatchToken, now_ms: u64) {
+        if !token.released {
+            token.released = true;
+            self.ledger().unwatch(&token.session_id, now_ms);
+        }
+    }
+
+    /// `unloadReleased`: unload now when idle, otherwise on the first sweep after idle.
+    pub async fn unload_released(&self, host: &impl UnloadHost, session_id: &str) -> ReleaseResult {
+        let outcome = self.ledger().release(session_id);
+        let ReleaseOutcome::Marked {
+            generation,
+            idle_since_ms,
+        } = outcome
+        else {
+            return ReleaseResult::NotLoaded;
+        };
+        let in_use = busy(&self.ledger(), host, session_id);
+        if !in_use {
+            if self
+                .unload(host, session_id, generation, idle_since_ms)
+                .await
+            {
+                return ReleaseResult::Unloaded;
+            }
+            if self.ledger().generation(session_id) != Some(generation) {
+                return ReleaseResult::NotLoaded;
+            }
+        }
+        ReleaseResult::Deferred
+    }
+
     /// `sweep`: unloads every released session now idle and every session idle past the
-    /// timeout. Returns how many were unloaded.
-    pub fn sweep(&mut self, host: &mut impl UnloadHost, now_ms: u64) -> usize {
+    /// timeout. Returns how many were unloaded. `clock` is read at the start and again after
+    /// each process probe, as the JS reads `now()` there.
+    pub async fn sweep(&self, host: &impl UnloadHost, clock: &impl Fn() -> u64) -> usize {
+        let now = clock();
         let due = self
-            .ledger
-            .plan_sweep(now_ms, self.timing.idle_ms, |id| host.has_work(id));
+            .ledger()
+            .plan_sweep(now, self.timing.idle_ms, |id| host.has_work(id));
         let mut unloaded = 0;
-        for session in &due {
-            if self.unload_due(host, session, now_ms) {
+        for entry in &due {
+            if self.unload_due(host, clock, entry).await {
                 unloaded += 1;
             }
         }
         unloaded
     }
 
+    /// Whether a due session is marked for unload, read at the time of the call. A load that
+    /// was replaced since the sweep judged it keeps the flag it had then.
+    fn release_pending(&self, due: &Due) -> bool {
+        let ledger = self.ledger();
+        if ledger.generation(&due.session_id) == Some(due.generation) {
+            ledger.unload_when_idle(&due.session_id, due.generation)
+        } else {
+            due.unload_when_idle
+        }
+    }
+
     /// A due session whose sandbox runs a process stays loaded, its idle stamp refreshed.
     /// A released session is unloaded regardless of processes.
-    fn unload_due(&mut self, host: &mut impl UnloadHost, due: &Due, now_ms: u64) -> bool {
-        if !due.unload_when_idle && runs_process(host, &due.session_id) {
-            self.ledger
-                .defer_running(&due.session_id, due.idle_since_ms, now_ms);
+    async fn unload_due(
+        &self,
+        host: &impl UnloadHost,
+        clock: &impl Fn() -> u64,
+        due: &Due,
+    ) -> bool {
+        if !self.release_pending(due) && self.runs_process(host, &due.session_id).await {
+            self.ledger().defer_running(
+                &due.session_id,
+                due.generation,
+                due.idle_since_ms,
+                clock(),
+            );
             return false;
         }
-        self.unload(host, &due.session_id, due.idle_since_ms)
+        self.unload(host, &due.session_id, due.generation, due.idle_since_ms)
+            .await
+    }
+
+    /// `#runsProcess`: a sandbox that cannot be asked counts as running one.
+    async fn runs_process(&self, host: &impl UnloadHost, session_id: &str) -> bool {
+        match host.runs_process(session_id).await {
+            Ok(running) => running,
+            Err(error) => {
+                host.warn(
+                    "Factory session kept loaded: its sandbox processes could not be listed",
+                    session_id,
+                    &error,
+                );
+                true
+            }
+        }
     }
 
     /// `#unload`: begin only while idle, then settle, invalidate and delete with an idle
     /// re-check before each. Returns whether the session was deleted.
-    fn unload(&mut self, host: &mut impl UnloadHost, session_id: &str, idle_since_ms: u64) -> bool {
-        let in_use = busy(&self.ledger, &*host, session_id);
-        if !self.ledger.begin_unload(session_id, idle_since_ms, in_use) {
+    async fn unload(
+        &self,
+        host: &impl UnloadHost,
+        session_id: &str,
+        generation: u64,
+        idle_since_ms: u64,
+    ) -> bool {
+        let began = {
+            let mut ledger = self.ledger();
+            let in_use = busy(&ledger, host, session_id);
+            ledger.begin_unload(session_id, generation, idle_since_ms, in_use)
+        };
+        if !began {
             return false;
         }
-        let outcome = self.run_unload(host, session_id, idle_since_ms);
-        self.ledger.end_unload(session_id);
+        let outcome = self
+            .run_unload(host, session_id, generation, idle_since_ms)
+            .await;
+        let mut ledger = self.ledger();
+        ledger.end_unload(session_id, generation);
         match outcome {
             Ok(deleted) => {
                 if deleted {
-                    self.ledger.untrack(session_id);
+                    ledger.untrack_generation(session_id, generation);
                 }
                 deleted
             }
             Err(error) => {
+                drop(ledger);
                 host.warn("Factory session unload failed", session_id, &error);
                 false
             }
         }
     }
 
-    fn run_unload(
+    async fn run_unload(
         &self,
-        host: &mut impl UnloadHost,
+        host: &impl UnloadHost,
         session_id: &str,
+        generation: u64,
         idle_since_ms: u64,
     ) -> Result<bool, String> {
-        host.settle(session_id)?;
-        if !self.still_idle(&*host, session_id, idle_since_ms) {
+        host.settle(session_id).await?;
+        if !self.still_idle(host, session_id, generation, idle_since_ms) {
             return Ok(false);
         }
-        host.invalidate(session_id)?;
-        if !self.still_idle(&*host, session_id, idle_since_ms) {
+        host.invalidate(session_id).await?;
+        if !self.still_idle(host, session_id, generation, idle_since_ms) {
             return Ok(false);
         }
-        host.delete_session(session_id)
+        host.delete_session(session_id).await
     }
 
-    /// The `stillIdle` re-check of `#unload`: loaded, not in use, and unchanged since judged
-    /// idle. The ledger's `still_idle` refuses a session already marked unloading, which an
-    /// unload in progress always is, so the same facts are read here.
-    fn still_idle(&self, host: &impl UnloadHost, session_id: &str, idle_since_ms: u64) -> bool {
-        self.ledger.is_loaded(session_id)
-            && !busy(&self.ledger, host, session_id)
-            && self.ledger.last_active_ms(session_id) == Some(idle_since_ms)
+    /// The `stillIdle` re-check of `#unload`: this load is still current, unchanged since
+    /// judged idle, and not in use.
+    fn still_idle(
+        &self,
+        host: &impl UnloadHost,
+        session_id: &str,
+        generation: u64,
+        idle_since_ms: u64,
+    ) -> bool {
+        let ledger = self.ledger();
+        ledger.is_current(session_id, generation, idle_since_ms) && !busy(&ledger, host, session_id)
     }
 }

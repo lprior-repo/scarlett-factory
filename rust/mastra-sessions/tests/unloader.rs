@@ -100,11 +100,14 @@ fn idle_session_is_due_only_after_idle_window() {
 #[test]
 fn zero_idle_window_unloads_only_released_sessions() {
     let mut ledger = UnloadLedger::new();
-    ledger.track("s", 0);
+    let generation = ledger.track("s", 0);
     assert!(ledger.plan_sweep(10 * IDLE, 0.0, |_| false).is_empty());
     assert_eq!(
         ledger.release("s"),
-        ReleaseOutcome::Marked { idle_since_ms: 0 }
+        ReleaseOutcome::Marked {
+            generation,
+            idle_since_ms: 0
+        }
     );
     let due = ledger.plan_sweep(10 * IDLE, 0.0, |_| false);
     assert_eq!(due.len(), 1);
@@ -178,16 +181,16 @@ fn untracked_session_ignores_touch_and_is_not_loaded() {
 #[test]
 fn unload_refused_when_session_became_active_or_in_use() {
     let mut ledger = UnloadLedger::new();
-    ledger.track("s", 0);
+    let generation = ledger.track("s", 0);
     let due = ledger.plan_sweep(IDLE, IDLE_MS, |_| false);
     let idle_since = due[0].idle_since_ms;
     assert!(
-        !ledger.begin_unload("s", idle_since, true),
+        !ledger.begin_unload("s", generation, idle_since, true),
         "in use refuses"
     );
     ledger.touch("s", IDLE + 1);
     assert!(
-        !ledger.begin_unload("s", idle_since, false),
+        !ledger.begin_unload("s", generation, idle_since, false),
         "activity since judgement refuses"
     );
 }
@@ -195,23 +198,57 @@ fn unload_refused_when_session_became_active_or_in_use() {
 #[test]
 fn begin_unload_is_exclusive_until_end() {
     let mut ledger = UnloadLedger::new();
-    ledger.track("s", 0);
-    assert!(ledger.begin_unload("s", 0, false));
-    assert!(!ledger.begin_unload("s", 0, false), "already unloading");
+    let generation = ledger.track("s", 0);
+    assert!(ledger.begin_unload("s", generation, 0, false));
+    assert!(
+        !ledger.begin_unload("s", generation, 0, false),
+        "already unloading"
+    );
     assert!(
         ledger.plan_sweep(10 * IDLE, IDLE_MS, |_| false).is_empty(),
         "unloading session is not swept again"
     );
-    ledger.end_unload("s");
-    assert!(ledger.begin_unload("s", 0, false));
+    ledger.end_unload("s", generation);
+    assert!(ledger.begin_unload("s", generation, 0, false));
+}
+
+#[test]
+fn reloaded_session_under_same_id_is_a_new_generation() {
+    let mut ledger = UnloadLedger::new();
+    let old = ledger.track("s", 10);
+    ledger.untrack("s");
+    let new = ledger.track("s", 10);
+    assert_ne!(old, new);
+    assert!(
+        !ledger.is_current("s", old, 10),
+        "a check judged on the old load cannot pass for the reloaded one"
+    );
+    assert!(!ledger.begin_unload("s", old, 10, false));
+    ledger.untrack_generation("s", old);
+    assert!(
+        ledger.is_loaded("s"),
+        "stale untrack leaves the reload alone"
+    );
+    ledger.untrack_generation("s", new);
+    assert!(!ledger.is_loaded("s"));
+}
+
+#[test]
+fn unload_when_idle_is_read_per_generation() {
+    let mut ledger = UnloadLedger::new();
+    let generation = ledger.track("s", 0);
+    assert!(!ledger.unload_when_idle("s", generation));
+    ledger.release("s");
+    assert!(ledger.unload_when_idle("s", generation));
+    assert!(!ledger.unload_when_idle("s", generation + 1));
 }
 
 #[test]
 fn defer_running_refreshes_only_an_unchanged_stamp() {
     let mut ledger = UnloadLedger::new();
-    ledger.track("s", 0);
+    let generation = ledger.track("s", 0);
     // stamp unchanged since judged idle at 0: deferral refreshes it to 2*IDLE
-    ledger.defer_running("s", 0, 2 * IDLE);
+    ledger.defer_running("s", generation, 0, 2 * IDLE);
     assert!(
         ledger
             .plan_sweep(2 * IDLE + IDLE - 1, IDLE_MS, |_| false)
@@ -219,7 +256,7 @@ fn defer_running_refreshes_only_an_unchanged_stamp() {
     );
     // stamp moved on since judged: deferral must not overwrite the newer activity
     ledger.touch("s", 3 * IDLE);
-    ledger.defer_running("s", 2 * IDLE, 9 * IDLE);
+    ledger.defer_running("s", generation, 2 * IDLE, 9 * IDLE);
     assert!(
         ledger
             .plan_sweep(4 * IDLE - 1, IDLE_MS, |_| false)

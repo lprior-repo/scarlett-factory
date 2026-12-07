@@ -1,15 +1,24 @@
 //! Replays `parity/session_unloader.json`, captured from `@mastra/factory`
 //! `SessionUnloader` with a fake controller and fake sessions (node 20, the capture script
 //! kept in `/tmp/unloader-capture`). Every scenario uses a 1000 ms idle timeout and a 60 ms
-//! sweep interval. Each step's clock, its settle/invalidate/delete/warn calls, and its
-//! result must match the capture exactly.
+//! sweep interval.
+//!
+//! The capture gates settle, invalidateSession, deleteSession and the process listing. Each
+//! gate is a pause: the replay's host futures return `Pending` once at the same points, and
+//! the driver applies the captured group of ops at each pause before resuming. Each step's
+//! clock, its host calls, its pause count, its recorded groups and its result must match the
+//! capture exactly.
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
+use std::pin::{Pin, pin};
+use std::sync::{Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use factory_live_sessions::session_unloader::{
-    ReleaseResult, SessionUnloader, UnloadHost, holds_running_process,
+    ReleaseResult, SessionUnloader, UnloadHost, WatchToken, holds_running_process,
 };
 use mastra_sessions::unloader::UnloadTiming;
 use serde_json::{Value, json};
@@ -82,80 +91,148 @@ impl FakeState {
     }
 }
 
-/// The controller and sessions the capture faked, recording the same call log entries.
+/// The capture's controller: fake sessions and the call log they write to.
 #[derive(Default)]
-struct FakeHost {
+struct HostState {
     sessions: BTreeMap<String, FakeState>,
     log: Vec<Value>,
+}
+
+struct FakeHost {
+    state: Mutex<HostState>,
     settle_throws: bool,
     invalidate_throws: bool,
     delete_throws: bool,
     refuse_delete: bool,
 }
 
+/// One await of the original JS: pending on its first poll, ready on the next.
+#[derive(Default)]
+struct Pause {
+    passed: bool,
+}
+
+impl Future for Pause {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+        if self.passed {
+            Poll::Ready(())
+        } else {
+            self.passed = true;
+            Poll::Pending
+        }
+    }
+}
+
 impl FakeHost {
     fn from_options(options: &Value) -> Self {
         let flag_of = |key: &str| options.get(key).and_then(Value::as_bool).unwrap_or(false);
         Self {
+            state: Mutex::new(HostState::default()),
             settle_throws: flag_of("settleThrows"),
             invalidate_throws: flag_of("invalidateThrows"),
             delete_throws: flag_of("deleteThrows"),
             refuse_delete: options.get("deleteResult") == Some(&Value::Bool(false)),
-            ..Self::default()
         }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut HostState) -> T) -> T {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut guard)
+    }
+
+    fn log(&self, entry: Value) {
+        self.with(|s| s.log.push(entry));
+    }
+
+    fn log_len(&self) -> usize {
+        self.with(|s| s.log.len())
+    }
+
+    fn log_since(&self, start: usize) -> Vec<Value> {
+        self.with(|s| s.log[start..].to_vec())
+    }
+
+    /// `controller.deleteSession` without the gate: removes the session unless refused.
+    fn remove_session(&self, session_id: &str) -> bool {
+        if self.refuse_delete {
+            return false;
+        }
+        self.with(|s| s.sessions.remove(session_id));
+        true
+    }
+
+    /// The capture's `deleteNow`: an external deletion, logged like a controller delete.
+    fn delete_now(&self, session_id: &str) -> bool {
+        self.log(json!({"call": "deleteSession", "sessionId": session_id}));
+        self.remove_session(session_id)
     }
 }
 
 impl UnloadHost for FakeHost {
     fn has_work(&self, session_id: &str) -> bool {
-        self.sessions
-            .get(session_id)
-            .is_some_and(|s| s.stream_active || s.pending || s.running)
-    }
-
-    fn runs_process(&mut self, session_id: &str) -> Result<bool, String> {
-        let Some(state) = self.sessions.get(session_id) else {
-            return Ok(false);
-        };
-        holds_running_process(&state.sandbox_status, true, || {
-            if state.probe_throws {
-                Err("probe boom".to_owned())
-            } else {
-                Ok(vec![state.process_running])
-            }
+        self.with(|s| {
+            s.sessions
+                .get(session_id)
+                .is_some_and(|f| f.stream_active || f.pending || f.running)
         })
     }
 
-    fn settle(&mut self, session_id: &str) -> Result<(), String> {
-        self.log
-            .push(json!({"call": "settle", "sessionId": session_id}));
+    async fn runs_process(&self, session_id: &str) -> Result<bool, String> {
+        let Some(status) =
+            self.with(|s| s.sessions.get(session_id).map(|f| f.sandbox_status.clone()))
+        else {
+            return Ok(false);
+        };
+        if status != "running" {
+            return Ok(false);
+        }
+        Pause::default().await;
+        let Some((process_running, probe_throws)) = self.with(|s| {
+            s.sessions
+                .get(session_id)
+                .map(|f| (f.process_running, f.probe_throws))
+        }) else {
+            return Ok(false);
+        };
+        let listed = if probe_throws {
+            Err("probe boom".to_owned())
+        } else {
+            Ok(vec![process_running])
+        };
+        holds_running_process(&status, true, || listed)
+    }
+
+    async fn settle(&self, session_id: &str) -> Result<(), String> {
+        self.log(json!({"call": "settle", "sessionId": session_id}));
+        Pause::default().await;
         if self.settle_throws {
             return Err("settle boom".to_owned());
         }
         Ok(())
     }
 
-    fn invalidate(&mut self, session_id: &str) -> Result<(), String> {
-        self.log
-            .push(json!({"call": "invalidate", "sessionId": session_id}));
+    async fn invalidate(&self, session_id: &str) -> Result<(), String> {
+        self.log(json!({"call": "invalidate", "sessionId": session_id}));
+        Pause::default().await;
         if self.invalidate_throws {
             return Err("invalidate boom".to_owned());
         }
         Ok(())
     }
 
-    fn delete_session(&mut self, session_id: &str) -> Result<bool, String> {
-        self.log
-            .push(json!({"call": "deleteSession", "sessionId": session_id}));
+    async fn delete_session(&self, session_id: &str) -> Result<bool, String> {
+        self.log(json!({"call": "deleteSession", "sessionId": session_id}));
+        Pause::default().await;
         if self.delete_throws {
             return Err("delete boom".to_owned());
         }
-        Ok(!self.refuse_delete)
+        Ok(self.remove_session(session_id))
     }
 
-    fn warn(&mut self, message: &str, session_id: &str, error: &str) {
-        self.log
-            .push(json!({"warn": message, "sessionId": session_id, "error": error}));
+    fn warn(&self, message: &str, session_id: &str, error: &str) {
+        self.log(json!({"warn": message, "sessionId": session_id, "error": error}));
     }
 }
 
@@ -167,109 +244,224 @@ fn release_name(outcome: ReleaseResult) -> &'static str {
     }
 }
 
-/// One scenario's world: the fake host, the unloader under test, and the fake clock.
+/// A top-level op's result, pause count and recorded groups (`None` for plain ops).
+type TopRun = (Option<Value>, usize, Option<Vec<Value>>);
+
+/// What a driven unload or sweep returned, with the groups applied at its pauses.
+struct Driven<T> {
+    value: T,
+    pauses: usize,
+    during: Vec<Value>,
+}
+
+/// The unloader under test, the fake host, the fake clock, and the watch tokens by name.
 struct Replay {
     host: FakeHost,
     unloader: SessionUnloader,
-    clock: u64,
+    clock: Cell<u64>,
+    tokens: RefCell<BTreeMap<String, (String, WatchToken)>>,
+}
+
+/// The captured groups of a driven op; an op without any has none.
+fn groups_of(op: &Value) -> &[Value] {
+    match op.get("during").and_then(Value::as_array) {
+        Some(groups) => groups.as_slice(),
+        None => &[],
+    }
+}
+
+/// The op with its recorded `result`, if any; a stale result is dropped first.
+fn with_result(op: &Value, result: Option<Value>) -> Value {
+    let mut entry = op.clone();
+    if let Some(map) = entry.as_object_mut() {
+        map.remove("result");
+        if let Some(result) = result {
+            map.insert("result".to_owned(), result);
+        }
+    }
+    entry
 }
 
 impl Replay {
-    /// Applies one captured op; returns the op's `result` when it has one.
-    fn apply(&mut self, op: &Value) -> Result<Option<Value>, Box<dyn Error>> {
-        let kind = str_field(op, "op")?;
-        if kind == "advance" {
-            self.clock += u64_field(op, "ms")?;
-            return Ok(None);
-        }
-        if kind == "sweep" {
-            let unloaded = self.unloader.sweep(&mut self.host, self.clock);
-            return Ok(Some(json!(unloaded)));
-        }
+    fn create(&self, op: &Value) -> Result<(), Box<dyn Error>> {
         let id = str_field(op, "id")?;
-        match kind {
-            "create" => {
-                let mut state = FakeState::fresh();
-                if let Some(fields) = op.get("state").and_then(Value::as_object) {
-                    for (field, value) in fields {
-                        state.set(field, value)?;
-                    }
-                }
-                self.host.sessions.insert(id.to_owned(), state);
-                self.unloader.on_session_created(id, self.clock);
-                Ok(None)
-            }
-            "set" => {
-                let field = str_field(op, "field")?;
-                let value = op.get("value").ok_or("set value")?;
-                let state = self
-                    .host
-                    .sessions
-                    .get_mut(id)
-                    .ok_or("set on unknown session")?;
+        let mut state = FakeState::fresh();
+        if let Some(fields) = op.get("state").and_then(Value::as_object) {
+            for (field, value) in fields {
                 state.set(field, value)?;
+            }
+        }
+        self.host.with(|s| s.sessions.insert(id.to_owned(), state));
+        self.unloader.on_session_created(id, self.clock.get());
+        Ok(())
+    }
+
+    fn set(&self, op: &Value) -> Result<(), Box<dyn Error>> {
+        let id = str_field(op, "id")?;
+        let field = str_field(op, "field")?;
+        let value = op.get("value").ok_or("set value")?;
+        self.host.with(|s| -> Result<(), Box<dyn Error>> {
+            s.sessions
+                .get_mut(id)
+                .ok_or("set on unknown session")?
+                .set(field, value)
+        })
+    }
+
+    fn watch(&self, op: &Value) -> Result<(), Box<dyn Error>> {
+        let id = str_field(op, "id")?;
+        let token = str_field(op, "token")?;
+        let handle = self.unloader.watch(id);
+        self.tokens
+            .borrow_mut()
+            .insert(token.to_owned(), (id.to_owned(), handle));
+        Ok(())
+    }
+
+    fn unwatch(&self, op: &Value) -> Result<(), Box<dyn Error>> {
+        let token = str_field(op, "token")?;
+        let mut tokens = self.tokens.borrow_mut();
+        let (_, handle) = tokens.get_mut(token).ok_or("unwatch of unknown token")?;
+        self.unloader.unwatch(handle, self.clock.get());
+        Ok(())
+    }
+
+    fn token_session(&self, token: &str) -> Result<String, Box<dyn Error>> {
+        let tokens = self.tokens.borrow();
+        let (id, _) = tokens.get(token).ok_or("unwatch of unknown token")?;
+        Ok(id.clone())
+    }
+
+    fn external_delete(&self, id: &str) -> bool {
+        let deleted = self.host.delete_now(id);
+        if deleted {
+            self.unloader.on_session_deleted(id);
+        }
+        deleted
+    }
+
+    /// Applies one op that runs without a pause; returns its result when it has one.
+    fn apply(&self, op: &Value) -> Result<Option<Value>, Box<dyn Error>> {
+        let now = self.clock.get();
+        match str_field(op, "op")? {
+            "advance" => {
+                self.clock.set(now + u64_field(op, "ms")?);
                 Ok(None)
             }
+            "create" => self.create(op).map(|()| None),
+            "set" => self.set(op).map(|()| None),
             "event" => {
                 self.unloader
-                    .on_event(id, str_field(op, "type")?, self.clock);
+                    .on_event(str_field(op, "id")?, str_field(op, "type")?, now);
                 Ok(None)
             }
             "touch" => {
-                self.unloader.touch(id, self.clock);
+                self.unloader.touch(str_field(op, "id")?, now);
                 Ok(None)
             }
-            "watch" => {
-                self.unloader.watch(id);
-                Ok(None)
-            }
-            "unwatch" => {
-                self.unloader.unwatch(id, self.clock);
-                Ok(None)
-            }
-            "release" => {
-                let outcome = self.unloader.unload_released(&mut self.host, id);
-                Ok(Some(json!(release_name(outcome))))
-            }
-            "loaded" => Ok(Some(json!(self.unloader.is_loaded(id)))),
-            "external_delete" => {
-                let deleted = self.host.delete_session(id)?;
-                if deleted {
-                    self.unloader.on_session_deleted(id);
-                }
-                Ok(Some(json!(deleted)))
-            }
+            "watch" => self.watch(op).map(|()| None),
+            "unwatch" => self.unwatch(op).map(|()| None),
+            "loaded" => Ok(Some(json!(self.unloader.is_loaded(str_field(op, "id")?)))),
+            "external_delete" => Ok(Some(json!(self.external_delete(str_field(op, "id")?)))),
             other => Err(format!("unknown op {other}").into()),
         }
+    }
+
+    /// Polls a pending unload or sweep. Each pause applies the next captured group, then
+    /// resumes; a group past the captured ones is empty, as in the capture's `drive`.
+    fn drive<F: Future>(
+        &self,
+        fut: F,
+        groups: &[Value],
+    ) -> Result<Driven<F::Output>, Box<dyn Error>> {
+        let mut fut = pin!(fut);
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut during: Vec<Value> = Vec::new();
+        loop {
+            if let Poll::Ready(value) = fut.as_mut().poll(&mut cx) {
+                return Ok(Driven {
+                    value,
+                    pauses: during.len(),
+                    during,
+                });
+            }
+            let ops: &[Value] = match groups.get(during.len()) {
+                Some(group) => group.as_array().ok_or("during group must be an array")?,
+                None => &[],
+            };
+            let mut applied = Vec::with_capacity(ops.len());
+            for op in ops {
+                let result = self.apply(op)?;
+                applied.push(with_result(op, result));
+            }
+            during.push(json!(applied));
+        }
+    }
+
+    /// Runs one top-level op: returns its result, its pause count and its recorded groups.
+    fn run_top(&self, op: &Value) -> Result<TopRun, Box<dyn Error>> {
+        match str_field(op, "op")? {
+            "release" => {
+                let id = str_field(op, "id")?;
+                let driven =
+                    self.drive(self.unloader.unload_released(&self.host, id), groups_of(op))?;
+                Ok((
+                    Some(json!(release_name(driven.value))),
+                    driven.pauses,
+                    Some(driven.during),
+                ))
+            }
+            "sweep" => {
+                let clock = || self.clock.get();
+                let driven = self.drive(self.unloader.sweep(&self.host, &clock), groups_of(op))?;
+                Ok((
+                    Some(json!(driven.value)),
+                    driven.pauses,
+                    Some(driven.during),
+                ))
+            }
+            _ => Ok((self.apply(op)?, 0, None)),
+        }
+    }
+
+    /// One captured step, rebuilt from the op: `now`, `pauses`, `calls` and the recorded
+    /// groups or result are recomputed, and an unwatch records its token's session id.
+    fn run_step(&self, op: &Value) -> Result<Value, Box<dyn Error>> {
+        let before = self.host.log_len();
+        let (result, pauses, during) = self.run_top(op)?;
+        let mut step = with_result(op, result);
+        let map = step.as_object_mut().ok_or("step must be an object")?;
+        map.insert("now".to_owned(), json!(self.clock.get()));
+        map.insert("pauses".to_owned(), json!(pauses));
+        map.insert("calls".to_owned(), json!(self.host.log_since(before)));
+        if let Some(during) = during {
+            map.insert("during".to_owned(), json!(during));
+        }
+        if str_field(op, "op")? == "unwatch" {
+            let session = self.token_session(str_field(op, "token")?)?;
+            map.insert("id".to_owned(), json!(session));
+        }
+        Ok(step)
     }
 }
 
 fn replay_scenario(scenario: &Value) -> TestResult {
     let name = str_field(scenario, "name")?;
     let options = scenario.get("options").ok_or("scenario options")?;
-    let timing = UnloadTiming::new(IDLE_MS, SWEEP_INTERVAL_MS)?;
-    let mut replay = Replay {
-        host: FakeHost::from_options(options),
-        unloader: SessionUnloader::new(timing),
-        clock: 0,
-    };
     let steps = scenario
         .get("steps")
         .and_then(Value::as_array)
         .ok_or("scenario steps")?;
-    for (index, step) in steps.iter().enumerate() {
-        let result = replay.apply(step)?;
-        let calls = Value::Array(std::mem::take(&mut replay.host.log));
-        let expected_now = u64_field(step, "now")?;
-        let expected_calls = step.get("calls").ok_or("step calls")?;
-        let expected_result = step.get("result").cloned();
-        if replay.clock != expected_now || &calls != expected_calls || result != expected_result {
-            return Err(format!(
-                "{name} step {index}: expected now {expected_now}, calls {expected_calls}, \
-                 result {expected_result:?}; got now {}, calls {calls}, result {result:?}",
-                replay.clock
-            )
-            .into());
+    let replay = Replay {
+        host: FakeHost::from_options(options),
+        unloader: SessionUnloader::new(UnloadTiming::new(IDLE_MS, SWEEP_INTERVAL_MS)?),
+        clock: Cell::new(0),
+        tokens: RefCell::new(BTreeMap::new()),
+    };
+    for (index, expected) in steps.iter().enumerate() {
+        let step = replay.run_step(expected)?;
+        if &step != expected {
+            return Err(format!("{name} step {index}: expected {expected}; got {step}").into());
         }
     }
     Ok(())
