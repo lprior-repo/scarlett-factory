@@ -14,6 +14,9 @@
 {"name":"dependents-of-oracle-agent","method":"GET","path":"/api/stored/agents/oracle-agent/dependents"}
 {"name":"dependents-of-dependent-agent","method":"GET","path":"/api/stored/agents/dependent-agent/dependents"}
 {"name":"dependents-unknown-agent","method":"GET","path":"/api/stored/agents/no-such-stored-agent/dependents"}
+{"name":"favorite-agent-put-no-caller","method":"PUT","path":"/api/stored/agents/oracle-agent/favorite"}
+{"name":"favorite-agent-delete-no-caller","method":"DELETE","path":"/api/stored/agents/oracle-agent/favorite"}
+{"name":"favorite-agent-put-unknown","method":"PUT","path":"/api/stored/agents/no-such-stored-agent/favorite"}
 {"name":"delete-active-version","method":"DELETE","path":"/api/stored/agents/oracle-agent/versions/@latest"}
 {"name":"delete-agent","method":"DELETE","path":"/api/stored/agents/oracle-agent"}
 {"name":"read-deleted","method":"GET","path":"/api/stored/agents/oracle-agent"}
