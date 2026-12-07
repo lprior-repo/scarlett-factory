@@ -214,24 +214,6 @@ impl ListedIngest for Ports {
     }
 }
 
-/// JavaScript has one number type: whole values compare as integers, as `JSON.stringify` writes
-/// them. `mastra_contracts` keeps `js_number` results as floats, so both sides are normalized.
-fn js_json(value: &Value) -> Value {
-    match value {
-        Value::Number(number) => match number.as_f64() {
-            Some(float) if float.fract() == 0.0 && float.abs() < 9_007_199_254_740_992.0 => {
-                Value::from(float as i64)
-            }
-            _ => value.clone(),
-        },
-        Value::Array(items) => Value::Array(items.iter().map(js_json).collect()),
-        Value::Object(map) => {
-            Value::Object(map.iter().map(|(k, v)| (k.clone(), js_json(v))).collect())
-        }
-        _ => value.clone(),
-    }
-}
-
 fn summary_json(summary: &Summary) -> Value {
     let errors: Vec<Value> = summary
         .errors
@@ -294,10 +276,6 @@ fn discovery_matches_captured_cases() {
     assert_eq!(cases.len(), 16);
     for case in &cases {
         let name = case["name"].as_str().unwrap_or_default();
-        assert_eq!(
-            js_json(&replay(case)),
-            js_json(&expected(case)),
-            "case {name}"
-        );
+        assert_eq!(replay(case), expected(case), "case {name}");
     }
 }
