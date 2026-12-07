@@ -1,0 +1,505 @@
+//! Replays `fixtures/routed_model_defaults.json`, captured from the original
+//! `routed-model-defaults.js` and `credential-policy.js`, against
+//! `routed_model_defaults` and `credential_policy`. The scenario inputs below
+//! mirror the capture script; the fixture holds the outputs and the ordered
+//! dependency reads the original made.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::error::Error;
+
+use factory_turn::FactoryError;
+use factory_turn::model_packs::{ModelPack, ModelPackSet, PackModel};
+use factory_turn::ports::{
+    CredentialScope, Deps, ModelDefaults, PersonalDefaults, Project, Projects, RunBinding,
+    SourceControl, SourceSession, ThreadRef, WorkItems,
+};
+use factory_turn::request::{Controller, RequestContext};
+use factory_turn::routed_model_defaults::{
+    resolve_routed_model_defaults, resolve_session_model_route,
+};
+use serde_json::{Value, json};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const FIXTURE: &str = include_str!("fixtures/routed_model_defaults.json");
+const PROJECT_ID: &str = "7c1d2e3f-4a5b-4c6d-8e7f-901234567890";
+
+/// The fake storage every scenario reads through; records reads in order.
+#[derive(Default)]
+struct Fake {
+    sessions: HashMap<String, SourceSession>,
+    projects: HashMap<String, Project>,
+    personal: Option<PersonalDefaults>,
+    personal_throws: bool,
+    binding: Option<RunBinding>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl SourceControl for Fake {
+    fn get_by_session_id(&self, session_id: &str) -> Result<Option<SourceSession>, FactoryError> {
+        self.calls
+            .borrow_mut()
+            .push(format!("session:{session_id}"));
+        Ok(self.sessions.get(session_id).cloned())
+    }
+}
+
+impl Projects for Fake {
+    fn get_by_id(&self, id: &str) -> Result<Option<Project>, FactoryError> {
+        self.calls.borrow_mut().push(format!("project:{id}"));
+        Ok(self.projects.get(id).cloned())
+    }
+}
+
+impl WorkItems for Fake {
+    fn find_run_binding_by_thread(
+        &self,
+        _thread: &ThreadRef,
+    ) -> Result<Option<RunBinding>, FactoryError> {
+        Ok(self.binding.clone())
+    }
+}
+
+impl ModelDefaults for Fake {
+    fn ensure_ready(&self) -> Result<(), FactoryError> {
+        Ok(())
+    }
+
+    fn get(&self, org_id: &str, user_id: &str) -> Result<Option<PersonalDefaults>, FactoryError> {
+        self.calls
+            .borrow_mut()
+            .push(format!("personal:{org_id}:{user_id}"));
+        if self.personal_throws {
+            return Err(FactoryError::new("db down"));
+        }
+        Ok(self.personal.clone())
+    }
+}
+
+/// The controller a scenario runs under; records thread-setting writes.
+struct Ctrl {
+    session_id: Option<String>,
+    resource_id: Option<String>,
+    state_project: Option<String>,
+    stored: Option<Value>,
+    sets: RefCell<Vec<(String, Value)>>,
+}
+
+impl Controller for Ctrl {
+    fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+    fn resource_id(&self) -> Option<&str> {
+        self.resource_id.as_deref()
+    }
+    fn thread_id(&self) -> Option<&str> {
+        Some("t1")
+    }
+    fn state_factory_project_id(&self) -> Option<&str> {
+        self.state_project.as_deref()
+    }
+    fn session_model_id(&self) -> Option<&str> {
+        Some("anthropic/a-1")
+    }
+    fn thread_setting(&self, _key: &str) -> Result<Option<Value>, FactoryError> {
+        Ok(self.stored.clone())
+    }
+    fn set_thread_setting(&self, key: &str, value: Value) -> Result<(), FactoryError> {
+        self.sets.borrow_mut().push((key.to_owned(), value));
+        Ok(())
+    }
+}
+
+fn ctrl() -> Ctrl {
+    Ctrl {
+        session_id: Some("s1".into()),
+        resource_id: Some("r1".into()),
+        state_project: None,
+        stored: None,
+        sets: RefCell::new(Vec::new()),
+    }
+}
+
+fn pack_p1() -> ModelPack {
+    ModelPack {
+        id: "p1".into(),
+        name: "P1".into(),
+        models: vec![PackModel {
+            model_id: "anthropic/a-1".into(),
+            thinking_level: Some("high".into()),
+        }],
+    }
+}
+
+fn project(scope: CredentialScope) -> Project {
+    Project {
+        id: PROJECT_ID.into(),
+        org_id: Some("org_1".into()),
+        default_model_id: Some("anthropic/a-1".into()),
+        model_scope: scope,
+        default_thinking_level: "low".into(),
+        model_packs: vec![pack_p1()],
+        default_model_pack_id: Some("p1".into()),
+    }
+}
+
+fn session_row() -> SourceSession {
+    SourceSession {
+        org_id: Some("org_1".into()),
+        user_id: "u1".into(),
+        is_private: false,
+        factory_project_id: Some(PROJECT_ID.into()),
+    }
+}
+
+fn personal(
+    thinking: Option<&str>,
+    packs: Vec<ModelPack>,
+    default: Option<&str>,
+) -> PersonalDefaults {
+    PersonalDefaults {
+        thinking_level: thinking.map(str::to_owned),
+        model_packs: packs,
+        default_model_pack_id: default.map(str::to_owned),
+    }
+}
+
+fn user_principal() -> Value {
+    json!({ "id": "u1", "organizationId": "org_1" })
+}
+
+/// One scenario's inputs. `context` is false for the absent request context.
+struct Case {
+    context: bool,
+    user: Option<Value>,
+    ctrl: Option<Ctrl>,
+    fake: Fake,
+}
+
+fn with_sessions(sessions: &[(&str, SourceSession)]) -> HashMap<String, SourceSession> {
+    sessions
+        .iter()
+        .map(|(id, row)| ((*id).to_owned(), row.clone()))
+        .collect()
+}
+
+fn with_projects(projects: Vec<Project>) -> HashMap<String, Project> {
+    projects.into_iter().map(|p| (p.id.clone(), p)).collect()
+}
+
+fn scenario(name: &str) -> Result<Case, String> {
+    let user = Some(user_principal());
+    let s1 = || with_sessions(&[("s1", session_row())]);
+    let p = || with_projects(vec![project(CredentialScope::User)]);
+    let case = match name {
+        "no-request-context" => Case {
+            context: false,
+            user: None,
+            ctrl: None,
+            fake: Fake::default(),
+        },
+        "no-controller" => Case {
+            context: true,
+            user: None,
+            ctrl: None,
+            fake: Fake::default(),
+        },
+        "anonymous-session-project" => Case {
+            context: true,
+            user: None,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: p(),
+                ..Fake::default()
+            },
+        },
+        "anonymous-state-project-no-session" => Case {
+            context: true,
+            user: None,
+            ctrl: Some(Ctrl {
+                state_project: Some(PROJECT_ID.into()),
+                ..ctrl()
+            }),
+            fake: Fake {
+                projects: p(),
+                ..Fake::default()
+            },
+        },
+        "anonymous-resource-uuid-no-session" => Case {
+            context: true,
+            user: None,
+            ctrl: Some(Ctrl {
+                session_id: None,
+                resource_id: Some(PROJECT_ID.into()),
+                ..ctrl()
+            }),
+            fake: Fake {
+                projects: p(),
+                ..Fake::default()
+            },
+        },
+        "anonymous-session-missing-project" => Case {
+            context: true,
+            user: None,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                ..Fake::default()
+            },
+        },
+        "user-personal-defaults" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: p(),
+                personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
+                ..Fake::default()
+            },
+        },
+        "user-personal-null" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: p(),
+                personal: None,
+                ..Fake::default()
+            },
+        },
+        "user-personal-throws" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: p(),
+                personal_throws: true,
+                ..Fake::default()
+            },
+        },
+        "user-factory-scope-project" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: with_projects(vec![project(CredentialScope::Factory)]),
+                personal: Some(personal(Some("high"), vec![], None)),
+                ..Fake::default()
+            },
+        },
+        "user-hybrid-session-personal" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                projects: with_projects(vec![project(CredentialScope::Hybrid)]),
+                personal: Some(personal(Some("xhigh"), vec![], None)),
+                ..Fake::default()
+            },
+        },
+        "private-other-owner-refused" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: with_sessions(&[(
+                    "s1",
+                    SourceSession {
+                        is_private: true,
+                        user_id: "u2".into(),
+                        ..session_row()
+                    },
+                )]),
+                projects: p(),
+                ..Fake::default()
+            },
+        },
+        "org-mismatch-refused" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: with_sessions(&[(
+                    "s1",
+                    SourceSession {
+                        org_id: Some("org_9".into()),
+                        ..session_row()
+                    },
+                )]),
+                projects: p(),
+                ..Fake::default()
+            },
+        },
+        "principal-no-session-user-resource" => Case {
+            context: true,
+            user,
+            ctrl: Some(Ctrl {
+                session_id: Some("s9".into()),
+                resource_id: Some("u1".into()),
+                ..ctrl()
+            }),
+            fake: Fake {
+                personal: Some(personal(Some("low"), vec![], None)),
+                ..Fake::default()
+            },
+        },
+        "principal-missing-project-refused" => Case {
+            context: true,
+            user,
+            ctrl: Some(ctrl()),
+            fake: Fake {
+                sessions: s1(),
+                ..Fake::default()
+            },
+        },
+        other => return Err(format!("no scenario named {other}")),
+    };
+    Ok(case)
+}
+
+fn pack_set_json(set: &ModelPackSet) -> Value {
+    let packs: Vec<Value> = set
+        .model_packs
+        .iter()
+        .map(|pack| {
+            let models: Vec<Value> = pack
+                .models
+                .iter()
+                .map(|m| json!({ "modelId": m.model_id, "thinkingLevel": m.thinking_level }))
+                .collect();
+            json!({ "id": pack.id, "name": pack.name, "models": models })
+        })
+        .collect();
+    json!({ "modelPacks": packs, "defaultModelPackId": set.default_model_pack_id })
+}
+
+fn str_array(value: &Value) -> Result<Vec<String>, String> {
+    value
+        .as_array()
+        .ok_or("calls is not an array")?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "call is not a string".to_owned())
+        })
+        .collect()
+}
+
+fn model_pack_json(models: &[PackModel]) -> Value {
+    Value::Array(
+        models
+            .iter()
+            .map(|m| json!({ "modelId": m.model_id, "thinkingLevel": m.thinking_level }))
+            .collect(),
+    )
+}
+
+#[test]
+fn routed_defaults_match_the_original() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let cases = fixture["resolveRoutedModelDefaults"]
+        .as_array()
+        .ok_or("missing resolveRoutedModelDefaults")?;
+    assert_eq!(cases.len(), 15, "fixture case count");
+    for entry in cases {
+        let name = entry["name"].as_str().ok_or("case name")?;
+        let case = scenario(name)?;
+        let user = case.user.clone();
+        let ctrl = case.ctrl;
+        let ctx = RequestContext {
+            user: user.as_ref(),
+            controller: ctrl.as_ref().map(|c| c as &dyn Controller),
+        };
+        let deps = Deps {
+            source_control: &case.fake,
+            projects: &case.fake,
+            work_items: &case.fake,
+            model_defaults: &case.fake,
+        };
+        let routed = resolve_routed_model_defaults(case.context.then_some(&ctx), &deps);
+        let actual = json!({
+            "thinkingLevel": routed.thinking_level,
+            "modelPackSet": pack_set_json(&routed.model_pack_set),
+        });
+        assert_eq!(actual, entry["output"], "output for {name}");
+        assert_eq!(
+            case.fake.calls.borrow().clone(),
+            str_array(&entry["calls"])?,
+            "dependency reads for {name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn session_route_matches_the_original() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let routes = fixture["resolveSessionModelRoute"]
+        .as_array()
+        .ok_or("missing resolveSessionModelRoute")?;
+    assert_eq!(routes.len(), 4, "fixture route count");
+    for entry in routes {
+        let name = entry["name"].as_str().ok_or("route name")?;
+        let (user, ctrl, fake, context) = match name {
+            "stored-default"
+            | "unstored-matching-model-stamps-default"
+            | "stored-model-no-pack" => {
+                let stored = match name {
+                    "stored-default" => Some(json!({ "kind": "default" })),
+                    "stored-model-no-pack" => Some(json!({ "kind": "model" })),
+                    _ => None,
+                };
+                let fake = Fake {
+                    sessions: with_sessions(&[("s1", session_row())]),
+                    projects: with_projects(vec![project(CredentialScope::User)]),
+                    personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
+                    ..Fake::default()
+                };
+                (
+                    Some(user_principal()),
+                    Some(Ctrl { stored, ..ctrl() }),
+                    fake,
+                    true,
+                )
+            }
+            "no-controller" => (None, None, Fake::default(), false),
+            other => return Err(format!("no route scenario named {other}").into()),
+        };
+        let ctx = RequestContext {
+            user: user.as_ref(),
+            controller: ctrl.as_ref().map(|c| c as &dyn Controller),
+        };
+        let deps = Deps {
+            source_control: &fake,
+            projects: &fake,
+            work_items: &fake,
+            model_defaults: &fake,
+        };
+        let models = resolve_session_model_route(context.then_some(&ctx), &deps)?;
+        assert_eq!(
+            model_pack_json(&models),
+            entry["output"],
+            "route output for {name}"
+        );
+        let stamped: Vec<Value> = ctrl
+            .as_ref()
+            .map(|c| {
+                c.sets
+                    .borrow()
+                    .iter()
+                    .map(|(key, value)| json!({ "key": key, "value": value }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(Value::Array(stamped), entry["stamped"], "stamps for {name}");
+    }
+    Ok(())
+}

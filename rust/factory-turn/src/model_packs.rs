@@ -71,7 +71,7 @@ impl ModelPackSet {
 }
 
 impl ModelPack {
-    fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> Value {
         json!({
             "id": self.id,
             "name": self.name,
@@ -81,7 +81,7 @@ impl ModelPack {
 }
 
 impl PackModel {
-    fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> Value {
         let mut map = Map::new();
         map.insert("modelId".into(), Value::String(self.model_id.clone()));
         if let Some(level) = &self.thinking_level {

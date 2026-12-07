@@ -1,0 +1,304 @@
+{
+ "resolveRoutedModelDefaults": [
+  {
+   "name": "no-request-context",
+   "calls": [],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "no-controller",
+   "calls": [],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "anonymous-session-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   }
+  },
+  {
+   "name": "anonymous-state-project-no-session",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   }
+  },
+  {
+   "name": "anonymous-resource-uuid-no-session",
+   "calls": [
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   }
+  },
+  {
+   "name": "anonymous-session-missing-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "user-personal-defaults",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "high",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   }
+  },
+  {
+   "name": "user-personal-null",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "user-personal-throws",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "user-factory-scope-project",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [
+      {
+       "id": "p1",
+       "name": "P1",
+       "models": [
+        {
+         "modelId": "anthropic/a-1",
+         "thinkingLevel": "high"
+        }
+       ]
+      }
+     ],
+     "defaultModelPackId": "p1"
+    }
+   }
+  },
+  {
+   "name": "user-hybrid-session-personal",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "xhigh",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "private-other-owner-refused",
+   "calls": [
+    "session:s1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "org-mismatch-refused",
+   "calls": [
+    "session:s1"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "principal-no-session-user-resource",
+   "calls": [
+    "session:s9",
+    "personal:org_1:u1"
+   ],
+   "output": {
+    "thinkingLevel": "low",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  },
+  {
+   "name": "principal-missing-project-refused",
+   "calls": [
+    "session:s1",
+    "project:7c1d2e3f-4a5b-4c6d-8e7f-901234567890"
+   ],
+   "output": {
+    "thinkingLevel": "medium",
+    "modelPackSet": {
+     "modelPacks": [],
+     "defaultModelPackId": null
+    }
+   }
+  }
+ ],
+ "resolveSessionModelRoute": [
+  {
+   "name": "stored-default",
+   "output": [
+    {
+     "modelId": "anthropic/a-1",
+     "thinkingLevel": "high"
+    }
+   ],
+   "stamped": []
+  },
+  {
+   "name": "unstored-matching-model-stamps-default",
+   "output": [
+    {
+     "modelId": "anthropic/a-1",
+     "thinkingLevel": "high"
+    }
+   ],
+   "stamped": [
+    {
+     "key": "factoryModelSelection",
+     "value": {
+      "kind": "default"
+     }
+    }
+   ]
+  },
+  {
+   "name": "stored-model-no-pack",
+   "output": [],
+   "stamped": []
+  },
+  {
+   "name": "no-controller",
+   "output": [],
+   "stamped": []
+  }
+ ]
+}
