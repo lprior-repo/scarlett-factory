@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 pub enum Arg {
     Pos(Expr),
     Kw(String, Expr),
+    Star(Expr),
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +91,9 @@ pub fn pos(e: Expr) -> Arg {
 }
 pub fn kw(k: &str, e: Expr) -> Arg {
     Arg::Kw(k.to_owned(), e)
+}
+pub fn star(e: Expr) -> Arg {
+    Arg::Star(e)
 }
 
 impl Expr {
@@ -254,6 +258,7 @@ fn render_expr(e: &Expr) -> String {
                 .map(|a| match a {
                     Arg::Pos(e) => render_expr(e),
                     Arg::Kw(k, e) => format!("{k}={}", render_expr(e)),
+                    Arg::Star(e) => format!("*{}", render_expr(e)),
                 })
                 .collect();
             format!("{}({})", render_atom(func), rendered.join(", "))
@@ -320,6 +325,8 @@ pub enum Stmt {
     While(Expr, Block),
     With(Expr, Option<Expr>, Block),
     Try(Block, String, Block),
+    TryExc(Block, String, String, Block),
+    TryFinally(Block, Block),
     Def(String, Vec<String>, Block),
     Import(String, Option<String>),
     ImportFrom(String, Vec<String>),
@@ -360,6 +367,9 @@ impl Block {
     }
     pub fn pass(&mut self) -> &mut Self {
         self.push(Stmt::Pass)
+    }
+    pub fn brk(&mut self) -> &mut Self {
+        self.push(Stmt::Break)
     }
     pub fn raise(&mut self, e: Expr) -> &mut Self {
         self.push(Stmt::Raise(e))
@@ -425,6 +435,32 @@ impl Block {
         let mut b = Block::new();
         handler(&mut b);
         self.push(Stmt::Try(a, var.to_owned(), b))
+    }
+    /// `try: ... except <exc> as <var>: ...`
+    pub fn try_exc(
+        &mut self,
+        exc: &str,
+        var: &str,
+        body: impl FnOnce(&mut Block),
+        handler: impl FnOnce(&mut Block),
+    ) -> &mut Self {
+        let mut a = Block::new();
+        body(&mut a);
+        let mut b = Block::new();
+        handler(&mut b);
+        self.push(Stmt::TryExc(a, exc.to_owned(), var.to_owned(), b))
+    }
+    /// `try: ... finally: ...`
+    pub fn try_finally(
+        &mut self,
+        body: impl FnOnce(&mut Block),
+        fin: impl FnOnce(&mut Block),
+    ) -> &mut Self {
+        let mut a = Block::new();
+        body(&mut a);
+        let mut f = Block::new();
+        fin(&mut f);
+        self.push(Stmt::TryFinally(a, f))
     }
     pub fn def(&mut self, fname: &str, params: &[&str], body: impl FnOnce(&mut Block)) -> &mut Self {
         let mut blk = Block::new();
@@ -494,6 +530,18 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
             render_block(out, body, d + 1);
             line(out, d, &format!("except Exception as {var}:"));
             render_block(out, handler, d + 1);
+        }
+        Stmt::TryExc(body, exc, var, handler) => {
+            line(out, d, "try:");
+            render_block(out, body, d + 1);
+            line(out, d, &format!("except {exc} as {var}:"));
+            render_block(out, handler, d + 1);
+        }
+        Stmt::TryFinally(body, fin) => {
+            line(out, d, "try:");
+            render_block(out, body, d + 1);
+            line(out, d, "finally:");
+            render_block(out, fin, d + 1);
         }
         Stmt::Def(fname, params, body) => {
             line(out, d, &format!("def {fname}({}):", params.join(", ")));
