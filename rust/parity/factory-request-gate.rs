@@ -10,6 +10,8 @@
 //! of auth; skill catalog, session reads, and session-title use route-specific denials
 //! (`routes/skills.js:166-171`; `routes/source-control-sessions.js:359-364,443-450,130-136`).
 
+use std::borrow::Cow;
+
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -416,7 +418,10 @@ fn ipv4_loopback(host: &str) -> bool {
 
 fn route_matches(pattern: &str, path: &str) -> bool {
     let mut patterns = pattern.split('/');
-    let mut paths = path.split('/');
+    // Hono matches decoded path segments; a segment that does not decode stays raw.
+    let mut paths = path.split('/').map(|segment| {
+        crate::factory_spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment))
+    });
     loop {
         match (patterns.next(), paths.next()) {
             (None, None) => return true,

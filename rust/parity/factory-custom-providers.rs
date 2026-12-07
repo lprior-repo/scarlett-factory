@@ -77,10 +77,22 @@ fn hosted_on_platform() -> bool {
     std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
 }
 
+/// No Factory user exists for a non-loopback request, so the original's context lookup answers 401.
+pub(super) fn unauthorized(request: &Request) -> Response {
+    native_json(
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "unauthorized"}),
+        request.headers(),
+    )
+}
+
 pub(super) async fn save(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    if !super::factory_request_gate::local_request(&request) {
+        return unauthorized(&request);
+    }
     let key = storage.sandbox_env_key.as_ref();
     let (parts, body) = request.into_parts();
     let reply = |status, value| native_json(status, value, &parts.headers);
@@ -172,6 +184,9 @@ pub(super) async fn remove(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
+    if !super::factory_request_gate::local_request(&request) {
+        return unauthorized(&request);
+    }
     // Hono keeps a parameter that is not valid percent-encoded UTF-8 as its raw text.
     let id = match path {
         Ok(Path(id)) => id,

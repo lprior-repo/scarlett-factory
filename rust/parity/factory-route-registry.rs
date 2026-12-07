@@ -1,5 +1,6 @@
 //! Exact route-registration view captured from Scarlett's shipped Hono app.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use crate::original::{self, Original};
@@ -150,7 +151,13 @@ fn explicitly_accepts_html(request_headers: &HeaderMap) -> bool {
 
 fn path_matches(template: &str, path: &str) -> bool {
     let mut template_segments = template.split('/').peekable();
-    let mut path_segments = path.split('/').peekable();
+    // Hono matches decoded path segments; a segment that does not decode stays raw.
+    let mut path_segments = path
+        .split('/')
+        .map(|segment| {
+            crate::factory_spa::percent_decode(segment).unwrap_or(Cow::Borrowed(segment))
+        })
+        .peekable();
     loop {
         let (t, p) = (template_segments.next(), path_segments.next());
         match (t, p) {
