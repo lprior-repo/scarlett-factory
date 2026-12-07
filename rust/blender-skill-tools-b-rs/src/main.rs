@@ -1,0 +1,211 @@
+//! `blender-tools-b`: native entry points for the group-B Blender skill helpers.
+//!
+//! Blender-side work is emitted as Python at runtime by [`py`] and run headless by [`blender`];
+//! no Python source is stored on disk.
+
+mod blender;
+mod helpers;
+mod py;
+mod pyrepr;
+mod skills;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use skills::export_asset::{self, Preset, Request};
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
+use skills::shapekeys;
+
+#[derive(Parser)]
+#[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Export objects/collections with an engine preset, then verify the files.
+    ExportAsset(ExportAssetArgs),
+    /// Budget report: tris/verts, materials, textures and VRAM against a platform budget.
+    MeshStats(MeshStatsArgs),
+    /// LOD chain `<name>_LOD1..N` via Decimate, optionally after a merge-by-distance cleanup.
+    MakeLods(MakeLodsArgs),
+    /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
+    ShapeKeys(ShapeKeysArgs),
+}
+
+#[derive(clap::Args)]
+struct ExportAssetArgs {
+    /// Open .blend to export from (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Engine preset.
+    #[arg(long, value_enum, default_value = "gltf")]
+    preset: Preset,
+    /// Object names (children included); default: selected, else visible meshes/armatures.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Export this collection instead of --objects.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Output file; default `<blend folder>/export/<first object><ext>`.
+    #[arg(long, default_value = "")]
+    out: String,
+    /// One file per top-level object, at the world origin.
+    #[arg(long)]
+    batch: bool,
+    /// Skip animation.
+    #[arg(long)]
+    no_anim: bool,
+    /// Draco mesh compression (glTF presets).
+    #[arg(long)]
+    draco: bool,
+    /// Extra exporter kwargs as key=value.
+    #[arg(long, num_args = 0..)]
+    set: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct MakeLodsArgs {
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Decimate ratios per LOD level (default: 0.5 0.25 0.125).
+    #[arg(long, num_args = 0..)]
+    ratios: Vec<f64>,
+    /// Decimate symmetry.
+    #[arg(long)]
+    symmetry: bool,
+    /// Merge by distance, dissolve degenerate, delete loose before decimating.
+    #[arg(long)]
+    cleanup: bool,
+    /// Rename the source to `<base>_LOD0`.
+    #[arg(long)]
+    rename: bool,
+    /// Link LODs into this collection.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Save the .blend to this path after the run.
+    #[arg(long)]
+    save: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct MeshStatsArgs {
+    /// Open .blend to inspect (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Platform budget.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(mesh_stats::BUDGET_NAMES))]
+    budget: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ShapeKeysArgs {
+    /// Object with the shape keys (a Basis key is created if it has none).
+    #[arg(long)]
+    mesh: String,
+    /// Create the full key set.
+    #[arg(long, value_enum)]
+    create: Option<shapekeys::Create>,
+    /// Split a symmetric key into its left and right halves.
+    #[arg(long)]
+    split: Option<String>,
+    /// Mirror a sided key across the X axis.
+    #[arg(long)]
+    mirror: Option<String>,
+    /// Report unsculpted keys and missing ARKit names (default when no action is given).
+    #[arg(long)]
+    report: bool,
+    /// Wire a controller object's custom properties to drive the keys.
+    #[arg(long)]
+    drivers: Option<String>,
+    /// Blend width for `--split`.
+    #[arg(long, default_value_t = 0.02)]
+    falloff: f64,
+    /// Side naming style for `--split`.
+    #[arg(long, value_enum, default_value = "arkit")]
+    style: shapekeys::Style,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
+fn print_result(result: Result<Value>) -> ExitCode {
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::ExportAsset(a) => {
+            let req = Request {
+                preset: a.preset,
+                objects: a.objects,
+                collection: a.collection,
+                out: a.out,
+                batch: a.batch,
+                no_anim: a.no_anim,
+                draco: a.draco,
+                set: a.set,
+            };
+            print_result(export_asset::run(&req, a.blend.as_deref()))
+        }
+        Cmd::MakeLods(a) => {
+            let opts = LodOptions {
+                objects: a.objects,
+                ratios: a.ratios,
+                symmetry: a.symmetry,
+                cleanup: a.cleanup,
+                rename: a.rename,
+                collection: a.collection,
+                save: a.save,
+            };
+            print_result(make_lods::run(&opts, a.blend.as_deref()))
+        }
+        Cmd::MeshStats(a) => print_result(mesh_stats::run(
+            &a.objects,
+            a.budget.as_deref(),
+            a.blend.as_deref(),
+        )),
+        Cmd::ShapeKeys(a) => print_result(shapekeys::run(
+            &shapekeys::Options {
+                mesh: a.mesh,
+                create: a.create,
+                split: a.split,
+                mirror: a.mirror,
+                report: a.report,
+                drivers: a.drivers,
+                falloff: a.falloff,
+                style: a.style,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+    }
+}

@@ -186,3 +186,16 @@ The planner no longer shells out to `cue`: the `#Task` contract from `task-schem
 - `src/addon.rs`: four `r#` raw strings (28 + 24 + 32 + 29 lines) are Python text written into a generated add-on, not executed by Rust; they are output templates, not residual execution.
 
 Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 = 617 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
+
+## Blender skill tools (group B): residual embedded Blender-side Python
+
+Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, budget math, glTF/JSON analysis, report shaping and the Blender subprocess launch are native Rust. The `bpy`/`bmesh` operations themselves are emitted at runtime from typed builders in `src/py.rs` and executed by a headless Blender. Those emitted programs are **residual: bpy is Python-only, not natively ported**. Line counts are the Rust source that builds the Blender-side program, not the output size.
+
+- `src/helpers.rs`: 145 lines total; shared emitted prelude (`_emit`, object mode, selection, tri counts, save). Residual.
+- `src/skills/make_lods.rs`: 239 lines total; emitted decimate/cleanup programme. Residual.
+- `src/skills/mesh_stats.rs`: 314 lines total; emitted mesh/material/texture inspection programme. Residual.
+- `src/skills/export_asset.rs`: 944 lines total; emitted export and scene-prep programme. Residual.
+- `src/skills/shapekeys.rs`: 429 lines total; emitted face shape-key programme (create, split, mirror, report, drivers). Residual.
+- `src/py.rs`: 561 lines; the typed Python emitter itself (native Rust, not residual).
+
+Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`), `blender-facial-shapekeys` (`shape-keys`; its `shapekeys.py` and `_bpyx.py` removed). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.
