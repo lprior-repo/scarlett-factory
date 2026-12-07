@@ -122,7 +122,10 @@ jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unb
       {name:"issue-source-selected-but-unbound",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$unbound)},
       {name:"issue-source-not-selected",method:"GET",path:("/web/gitlab/issues/"+$unselected+"?factoryProjectId="+$project)},
       {name:"issue-positive-canonical-opaque-extension",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$project)},
-      {name:"issue-upstream-404",method:"GET",path:("/web/gitlab/issues/"+$issue18+"?factoryProjectId="+$project)}
+      {name:"issue-upstream-404",method:"GET",path:("/web/gitlab/issues/"+$issue18+"?factoryProjectId="+$project)},
+      {name:"issue-malformed-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%ZZ?factoryProjectId="+$project)},
+      {name:"issue-invalid-utf8-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%FF?factoryProjectId="+$project)},
+      {name:"issue-head-positive-canonical",method:"HEAD",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$project)}
     ][]' > "$inputs"
 : > "$wire_log"
 recording=$proof/recording
@@ -133,7 +136,7 @@ mkdir "$recording"
 cat "$proof/record.json"
 count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.cases == $count and (.recorded | length == $count)' "$proof/record.json" >/dev/null
-expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
+expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
 expected_record="$expected"$'\n'"$expected"
 [[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
 
