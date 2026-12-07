@@ -180,6 +180,10 @@ fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
     }))
 }
 
+fn optional_string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
+    value.and_then(|_| string_schema_issue(field, value))
+}
+
 fn json_type_name(value: Option<&Value>) -> &'static str {
     match value {
         None => "undefined",
@@ -692,42 +696,102 @@ pub(super) fn validate_agent_legacy_memory_pair(
     })
 }
 
-pub(super) async fn list_agents(State(original): State<Original>, request: Request) -> Response {
+/// `normalizeQueryParams`: a repeated key becomes the array of its values, and `key[child]=v`
+/// pairs without a plain `key` become that key's JSON object.
+fn normalized_query(request: &Request) -> serde_json::Map<String, Value> {
+    let mut plain: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    let mut bracketed: std::collections::BTreeMap<String, serde_json::Map<String, Value>> =
+        std::collections::BTreeMap::new();
+    let raw = request.uri().query().unwrap_or_default();
+    for (key, value) in form_urlencoded::parse(raw.as_bytes()) {
+        match bracket_key(&key) {
+            Some((parent, child)) => {
+                bracketed
+                    .entry(parent.to_owned())
+                    .or_default()
+                    .entry(child.to_owned())
+                    .or_insert_with(|| Value::String(value.into_owned()));
+            }
+            None => plain
+                .entry(key.into_owned())
+                .or_default()
+                .push(value.into_owned()),
+        }
+    }
+    let mut query: serde_json::Map<String, Value> = plain
+        .into_iter()
+        .map(|(key, values)| {
+            let value = match <[String; 1]>::try_from(values) {
+                Ok([single]) => Value::String(single),
+                Err(values) => Value::Array(values.into_iter().map(Value::String).collect()),
+            };
+            (key, value)
+        })
+        .collect();
+    for (parent, children) in bracketed {
+        query
+            .entry(parent)
+            .or_insert_with(|| Value::String(Value::Object(children).to_string()));
+    }
+    query
+}
+
+/// `^([^[]+)\[([^\]]+)\]$`: the parent and child of a bracketed query key.
+fn bracket_key(key: &str) -> Option<(&str, &str)> {
+    let (parent, rest) = key.split_once('[')?;
+    let child = rest.strip_suffix(']')?;
+    (!parent.is_empty() && !child.is_empty() && !child.contains(']')).then_some((parent, child))
+}
+
+/// The 400 for query parameters that fail the original's schema, or `None` when they pass.
+fn invalid_query(issues: Vec<Value>, request: &Request) -> Option<Response> {
+    (!issues.is_empty()).then(|| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid query parameters", "issues": issues}),
+            request.headers(),
+        )
+    })
+}
+
+/// Answers when a compiled-in registry snapshot fails to parse.
+fn snapshot_unavailable(request: &Request) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "Internal server error."}),
+        request.headers(),
+    )
+}
+
+pub(super) async fn list_agents(request: Request) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
+    let query = normalized_query(&request);
+    let issues = optional_string_schema_issue("partial", query.get("partial"))
+        .into_iter()
+        .collect();
+    if let Some(response) = invalid_query(issues, &request) {
+        return response;
     }
-    let Some(agents) = registry().and_then(|value| {
-        let key = if request
-            .uri()
-            .query()
-            .is_some_and(|query| query.split('&').any(|item| item == "partial=true"))
-        {
-            "partialAgents"
-        } else {
-            "agents"
-        };
-        value.get(key).cloned()
-    }) else {
-        return original::proxy(State(original), request).await;
+    let key = if query.get("partial").and_then(Value::as_str) == Some("true") {
+        "partialAgents"
+    } else {
+        "agents"
+    };
+    let Some(agents) = registry().and_then(|value| value.get(key).cloned()) else {
+        return snapshot_unavailable(&request);
     };
     native_json(StatusCode::OK, agents, request.headers())
 }
 /// Mirrors `agents-BahA1CGQ.js:1476-1511` using the shipped provider registry.
-pub(super) async fn list_agent_providers(
-    State(original): State<Original>,
-    request: Request,
-) -> Response {
+pub(super) async fn list_agent_providers(request: Request) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Some(providers_response) = provider_listing() else {
-        return original::proxy(State(original), request).await;
+        return snapshot_unavailable(&request);
     };
     native_json(StatusCode::OK, providers_response, request.headers())
 }
@@ -957,80 +1021,77 @@ pub(super) async fn execute_tool(
     native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
 }
 
-pub(super) async fn get_agent(
-    State(original): State<Original>,
-    Path(agent_id): Path<String>,
-    request: Request,
-) -> Response {
+pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
+    let query = normalized_query(&request);
+    let issues =
+        optional_execution_enum_issue("status", query.get("status"), &["draft", "published"])
+            .into_iter()
+            .chain(optional_string_schema_issue(
+                "versionId",
+                query.get("versionId"),
+            ))
+            .collect();
+    if let Some(response) = invalid_query(issues, &request) {
+        return response;
     }
-    let Some(agent) = registry().and_then(|value| {
-        value
-            .get("agentDetails")
-            .and_then(|agents| agents.get(&agent_id))
-            .cloned()
-    }) else {
+    let Some(registry) = registry() else {
+        return snapshot_unavailable(&request);
+    };
+    let Some(agent) = registry
+        .get("agentDetails")
+        .and_then(|agents| agents.get(&agent_id))
+        .cloned()
+    else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
     native_json(StatusCode::OK, agent, request.headers())
 }
 
-pub(super) async fn list_tools(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn list_tools(request: Request) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
     let Some(tools) = registry().and_then(|value| value.get("tools").cloned()) else {
-        return original::proxy(State(original), request).await;
+        return snapshot_unavailable(&request);
     };
     native_json(StatusCode::OK, tools, request.headers())
 }
 
-pub(super) async fn get_tool(
-    State(original): State<Original>,
-    Path(tool_id): Path<String>,
-    request: Request,
-) -> Response {
+pub(super) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let Some(tool) = registry().and_then(|value| {
-        value
-            .get("toolDetails")
-            .and_then(|tools| tools.get(&tool_id))
-            .cloned()
-    }) else {
+    let Some(registry) = registry() else {
+        return snapshot_unavailable(&request);
+    };
+    let Some(tool) = registry
+        .get("toolDetails")
+        .and_then(|tools| tools.get(&tool_id))
+        .cloned()
+    else {
         return not_found("Tool not found".to_owned(), &request);
     };
     native_json(StatusCode::OK, tool, request.headers())
 }
 
 pub(super) async fn get_agent_tool(
-    State(original): State<Original>,
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
     if let Some(response) = local_auth_failure(&request) {
         return response;
     }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
-    }
-    let Some(agent) = registry().and_then(|value| {
-        value
-            .get("agentDetails")
-            .and_then(|agents| agents.get(&agent_id))
-            .cloned()
-    }) else {
+    let Some(registry) = registry() else {
+        return snapshot_unavailable(&request);
+    };
+    let Some(agent) = registry
+        .get("agentDetails")
+        .and_then(|agents| agents.get(&agent_id))
+        .cloned()
+    else {
         return not_found(format!("Agent with id {agent_id} not found"), &request);
     };
     let Some(tool) = agent
