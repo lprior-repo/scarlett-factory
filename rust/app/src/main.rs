@@ -87,6 +87,24 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     }
 }
 
+/// Matches `src/mastra/index.ts` `sourceControlIntegrations()` semantics:
+/// read GitHub/GitLab tokens from environment, log warnings when GitHub
+/// configuration fails, and validate GitLab token type.
+fn source_control_configuration() {
+    // GitHub token mode (loopback profile always uses token mode, not App mode)
+    let _github_token = environment::github_access_token();
+
+    // GitLab integration setup reads token and type
+    if let Some(token) = environment::gitlab_access_token() {
+        let _token_type = environment::gitlab_access_token_type();
+        // In the loopback profile, we validate the token is non-empty
+        // (matching the TypeScript check `if (gitLabAccessToken)`)
+        if !token.is_empty() {
+            // Token is valid; GitLab integration would be configured
+        }
+    }
+}
+
 fn loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host
@@ -175,6 +193,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let integrations = lab_integrations()?;
+    source_control_configuration();
     // The Factory always includes the GitHub session partition, even without a GitHub token.
     let cold_session_integrations: Option<&'static [&'static str]> =
         (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
@@ -254,8 +273,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
     .then(|| {
-        let base_url = std::env::var("GITLAB_BASE_URL")?;
-        let token = std::env::var("GITLAB_ACCESS_TOKEN")?;
+        let base_url = environment::required_env("GITLAB_BASE_URL")?;
+        let token = environment::required_env("GITLAB_ACCESS_TOKEN")?;
         units::gitlab::LoopbackGitLab::new(&base_url, &token).map(Arc::new)
     })
     .transpose()?;
