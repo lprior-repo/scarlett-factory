@@ -247,3 +247,13 @@ Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py
 
 Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
 - `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
+
+## Slice 13: factory-jira (Jira adapter), partial
+
+Ported in `rust/factory-jira` (pure mapping, no network, no env):
+- `src/adf.rs` from `integrations/jira/adf.js`: `adf_to_text`, `text_to_adf`.
+- `src/jql.rs` from `integrations/jira/intake-jql.js`: `build_intake_jql`, `unfiltered_scopes`.
+- Fixture method: `/tmp/jira-capture/capture.mjs` (throwaway, not committed) imports the installed `@mastra/factory` dist under Node 20 and writes `tests/fixtures/*.json`. Replay test `tests/replay_adf_jql.rs` asserts equality with those captures (3 passing; clippy `-D warnings` clean).
+- Divergences: ADF child nodes that are not objects render as "" (JS throws); numbers use Rust formatting.
+
+Not ported (open): `integrations/jira/api.js` (HTTP client, error detail chain), `binding-scope.js` and the binding label slice, `platform/jira/intake.js` (connections, sources, items, issue reads), `integration.js` (OAuth/config/status), webhook/poll normalization, `routes/oauth.js` and `routes/surface.js` Jira parts. Fixtures for `api`, `binding_scope`, `intake` are captured but not yet replayed.

@@ -1,0 +1,162 @@
+[
+  {
+    "name": "all_issues_binding_with_label_sibling_excluded",
+    "sourceIds": [
+      "s1"
+    ],
+    "scopes": [
+      {
+        "projectId": "s1",
+        "include": null,
+        "exclude": [
+          "ops"
+        ]
+      }
+    ],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [
+          "ops"
+        ],
+        "takes": false
+      },
+      {
+        "sourceId": "s1",
+        "labels": [
+          "other"
+        ],
+        "takes": true
+      }
+    ]
+  },
+  {
+    "name": "label_binding_takes_when_carries_label",
+    "sourceIds": [
+      "s1"
+    ],
+    "scopes": [
+      {
+        "projectId": "s1",
+        "include": [
+          "Ops",
+          "triage"
+        ],
+        "exclude": []
+      }
+    ],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [
+          "OPS"
+        ],
+        "takes": true
+      },
+      {
+        "sourceId": "s1",
+        "labels": [
+          "nope"
+        ],
+        "takes": false
+      },
+      {
+        "sourceId": "s9",
+        "labels": [
+          "ops"
+        ],
+        "takes": false
+      }
+    ]
+  },
+  {
+    "name": "overlap_older_label_binding_wins",
+    "sourceIds": [
+      "s1"
+    ],
+    "scopes": [
+      {
+        "projectId": "s1",
+        "include": [
+          "x"
+        ],
+        "exclude": [
+          "x",
+          "y"
+        ]
+      }
+    ],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [
+          "x"
+        ],
+        "takes": false
+      },
+      {
+        "sourceId": "s1",
+        "labels": [
+          "y"
+        ],
+        "takes": false
+      }
+    ]
+  },
+  {
+    "name": "older_wins_pb_side",
+    "sourceIds": [
+      "s1"
+    ],
+    "scopes": [
+      {
+        "projectId": "s1",
+        "include": [
+          "x",
+          "y"
+        ],
+        "exclude": []
+      }
+    ],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [
+          "x"
+        ],
+        "takes": true
+      },
+      {
+        "sourceId": "s1",
+        "labels": [
+          "y"
+        ],
+        "takes": true
+      }
+    ]
+  },
+  {
+    "name": "unbound_project_empty",
+    "sourceIds": [],
+    "scopes": [],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [],
+        "takes": false
+      }
+    ]
+  },
+  {
+    "name": "unselected_source_dropped",
+    "sourceIds": [],
+    "scopes": [],
+    "takes": [
+      {
+        "sourceId": "s1",
+        "labels": [],
+        "takes": false
+      }
+    ]
+  }
+]
