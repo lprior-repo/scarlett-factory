@@ -218,7 +218,7 @@ impl Scope<'_> {
             Ok(query) => query,
             Err(error) => return Ok(Read::Invalid(error.code())),
         };
-        if !storage_ready(&mut connection, ORG, self.project).await? {
+        if !storage_ready(&mut connection).await? {
             return Ok(Read::StorageUnavailable);
         }
         drop(connection);

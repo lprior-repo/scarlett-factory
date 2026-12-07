@@ -13,7 +13,6 @@ use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_compare::{ArrivalBoard, PhaseKind};
 use super::factory_intake_order_store::{arrival_kinds, kinds_taken_whole};
 use super::factory_intake_registry::{RegisteredBoard, RegistryError, registry};
-use super::factory_metrics_storage::split_migration_pending;
 use super::factory_sandbox_env_read::project_exists;
 
 pub(super) const DEFAULT_INTAKE_ROUTE_KEYS: &[&str] = &[
@@ -318,9 +317,6 @@ pub(super) async fn list_intake_routes(
     };
     // Registry migrations must not read a partial projection while the original splits cards.
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(IntakeRouteList::Delegate);
-    }
-    if split_migration_pending(pool, org_id, project_id).await? {
         return Ok(IntakeRouteList::Delegate);
     }
 

@@ -356,7 +356,9 @@ mod factory_work_item_split_migration;
 #[path = "factory-work-item-split-pass.rs"]
 mod factory_work_item_split_pass;
 pub(crate) use factory_intake_sources::run_boot_source_migrations;
-pub(crate) use factory_work_item_split_pass::{backfill_legacy_cards, migrate_open_legacy_cards};
+pub(crate) use factory_work_item_split_pass::{
+    backfill_legacy_cards, begin_split_window, migrate_open_legacy_cards,
+};
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-terminal.rs"]
