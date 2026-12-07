@@ -10,6 +10,7 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
+use super::factory_mastra_api_stored_agent_schema::snapshot_config_issues;
 use super::{ProjectReads, local_mutation_request, native_json};
 
 const BODY_LIMIT: usize = 1_048_576;
@@ -837,7 +838,7 @@ const SNAPSHOT_CONFIG_FIELDS: [&str; 21] = [
 ];
 
 /// zod's name for the type of a received value in `Invalid input: expected ..., received ...`.
-fn received(value: &Value) -> &'static str {
+pub(super) fn received(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -894,7 +895,7 @@ async fn export(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let issues = body_type_issues(&body, &[("name", "string"), ("description", "string")]);
+    let issues = snapshot_config_issues(&body);
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -978,14 +979,6 @@ fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
     (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
 }
 
-/// Zod-style type issues for the listed body fields; absent fields are optional.
-fn body_type_issues(body: &serde_json::Map<String, Value>, fields: &[(&str, &str)]) -> Vec<Value> {
-    fields
-        .iter()
-        .filter_map(|(field, kind)| type_issue(field, kind, body.get(*field)?))
-        .collect()
-}
-
 /// `String.prototype.trim` (WhiteSpace + LineTerminator): Rust's `char::is_whitespace`
 /// adds U+0085 and omits U+FEFF.
 fn js_trim(value: &str) -> &str {
@@ -1001,11 +994,9 @@ fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> O
     }
 }
 
-/// Zod issues for the open-change-request body, in schema key order.
-fn change_request_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
-    let fields: [(&str, &str); 5] = [
-        ("name", "string"),
-        ("description", "string"),
+/// Zod issues for the open-change-request fields that follow the snapshot config fields.
+fn change_request_extra_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let fields: [(&str, &str); 3] = [
         ("changeMessage", "string"),
         ("userName", "string"),
         ("inspectOnly", "boolean"),
@@ -1033,7 +1024,8 @@ async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) 
         Ok(body) => body,
         Err(response) => return response,
     };
-    let issues = change_request_issues(&body);
+    let mut issues = snapshot_config_issues(&body);
+    issues.extend(change_request_extra_issues(&body));
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -1053,7 +1045,7 @@ const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
     "Invalid discriminator value. Expected 'text' | 'prompt_block_ref' | 'prompt_block'";
 
 /// zod's name for a value that may be absent: `undefined` when the key is missing.
-fn received_or_undefined(value: Option<&Value>) -> &'static str {
+pub(super) fn received_or_undefined(value: Option<&Value>) -> &'static str {
     value.map_or("undefined", received)
 }
 
