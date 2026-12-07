@@ -13,5 +13,6 @@ pub mod issue_reconcile_worker;
 pub mod issue_reconciler;
 pub mod kept_cards;
 pub mod linked_repositories_changed;
+pub mod pull_request_source;
 pub mod summary;
 pub mod time;
