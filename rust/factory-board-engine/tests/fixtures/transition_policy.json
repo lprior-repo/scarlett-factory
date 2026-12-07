@@ -1,0 +1,456 @@
+{
+  "transitionPolicy": [
+    {
+      "name": "absent policy result",
+      "input": null,
+      "absent": true,
+      "ok": true,
+      "output": null
+    },
+    {
+      "name": "allow",
+      "input": {
+        "type": "allow"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "allow"
+      }
+    },
+    {
+      "name": "allow with triage type",
+      "input": {
+        "type": "allow",
+        "triageType": "bug"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "allow",
+        "triageType": "bug"
+      }
+    },
+    {
+      "name": "allow with accept true",
+      "input": {
+        "type": "allow",
+        "accept": true
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "allow",
+        "accept": true
+      }
+    },
+    {
+      "name": "allow with accept false",
+      "input": {
+        "type": "allow",
+        "accept": false
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "allow with unknown triage",
+      "input": {
+        "type": "allow",
+        "triageType": "nope"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "allow with extra key",
+      "input": {
+        "type": "allow",
+        "extra": 1
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject forbidden",
+      "input": {
+        "type": "reject",
+        "code": "forbidden",
+        "reason": "  no entry  "
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "forbidden",
+        "reason": "no entry"
+      }
+    },
+    {
+      "name": "reject invalid_transition",
+      "input": {
+        "type": "reject",
+        "code": "invalid_transition",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "invalid_transition",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject missing_binding",
+      "input": {
+        "type": "reject",
+        "code": "missing_binding",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "missing_binding",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject stale",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject timeout",
+      "input": {
+        "type": "reject",
+        "code": "timeout",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "timeout",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject rule_error",
+      "input": {
+        "type": "reject",
+        "code": "rule_error",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "rule_error",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject causal_depth_exceeded",
+      "input": {
+        "type": "reject",
+        "code": "causal_depth_exceeded",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "causal_depth_exceeded",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject repeated_transition",
+      "input": {
+        "type": "reject",
+        "code": "repeated_transition",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "repeated_transition",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject approval_required",
+      "input": {
+        "type": "reject",
+        "code": "approval_required",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "approval_required",
+        "reason": "r"
+      }
+    },
+    {
+      "name": "reject unknown code",
+      "input": {
+        "type": "reject",
+        "code": "other",
+        "reason": "r"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject empty reason",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "   "
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject reason 512 chars",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "reject reason 513 chars",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject reason trimmed to 512",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "reject reason non-bmp counts code units",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    {
+      "name": "reject reason 511 bmp then emoji (513 units)",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+      }
+    },
+    {
+      "name": "reject reason with NEL only",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": ""
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": ""
+      }
+    },
+    {
+      "name": "reject reason with BOM and NBSP",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "﻿ x ﻿"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "x"
+      }
+    },
+    {
+      "name": "reject 512 bmp plus emoji is 513 code points",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject 512 emoji is 512 code points",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    {
+      "name": "reject U+FEFF only trims to empty",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "﻿"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject U+2028 and U+3000 trimmed",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": " 　x "
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "x"
+      }
+    },
+    {
+      "name": "reject U+1680 and U+180E trim",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": " x᠎"
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "x᠎"
+      }
+    },
+    {
+      "name": "reject internal whitespace kept",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": " a\tb "
+      },
+      "absent": false,
+      "ok": true,
+      "output": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "a\tb"
+      }
+    },
+    {
+      "name": "reject extra key",
+      "input": {
+        "type": "reject",
+        "code": "stale",
+        "reason": "r",
+        "extra": true
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "reject missing reason",
+      "input": {
+        "type": "reject",
+        "code": "stale"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "null policy result",
+      "input": null,
+      "absent": false,
+      "ok": false,
+      "output": null
+    },
+    {
+      "name": "unknown type",
+      "input": {
+        "type": "maybe"
+      },
+      "absent": false,
+      "ok": false,
+      "output": null
+    }
+  ]
+}

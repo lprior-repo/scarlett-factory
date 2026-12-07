@@ -1,0 +1,1113 @@
+{
+  "boardEvents": [
+    {
+      "name": "combineChanges empty",
+      "fn": "combineChanges",
+      "input": {
+        "changes": []
+      },
+      "expect": {
+        "added": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "combineChanges add then remove cancels",
+      "fn": "combineChanges",
+      "input": {
+        "changes": [
+          {
+            "added": [
+              "Bug"
+            ],
+            "removed": []
+          },
+          {
+            "added": [],
+            "removed": [
+              "bug"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "added": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "combineChanges remove then re-add cancels",
+      "fn": "combineChanges",
+      "input": {
+        "changes": [
+          {
+            "added": [],
+            "removed": [
+              "x"
+            ]
+          },
+          {
+            "added": [
+              "X"
+            ],
+            "removed": []
+          }
+        ]
+      },
+      "expect": {
+        "added": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "combineChanges keeps newer spelling of net add",
+      "fn": "combineChanges",
+      "input": {
+        "changes": [
+          {
+            "added": [
+              "Bug"
+            ],
+            "removed": []
+          },
+          {
+            "added": [
+              "Ops"
+            ],
+            "removed": []
+          }
+        ]
+      },
+      "expect": {
+        "added": [
+          "Bug",
+          "Ops"
+        ],
+        "removed": []
+      }
+    },
+    {
+      "name": "combineChanges duplicate add twice",
+      "fn": "combineChanges",
+      "input": {
+        "changes": [
+          {
+            "added": [
+              "a"
+            ],
+            "removed": []
+          },
+          {
+            "added": [
+              "A"
+            ],
+            "removed": []
+          }
+        ]
+      },
+      "expect": {
+        "added": [
+          "A"
+        ],
+        "removed": []
+      }
+    },
+    {
+      "name": "combineChanges remove then add then remove",
+      "fn": "combineChanges",
+      "input": {
+        "changes": [
+          {
+            "added": [],
+            "removed": [
+              "a"
+            ]
+          },
+          {
+            "added": [
+              "a"
+            ],
+            "removed": []
+          },
+          {
+            "added": [],
+            "removed": [
+              "a"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "added": [],
+        "removed": [
+          "a"
+        ]
+      }
+    },
+    {
+      "name": "listChange case-insensitive",
+      "fn": "listChange",
+      "input": {
+        "before": [
+          "Bug",
+          "ops"
+        ],
+        "after": [
+          "bug",
+          "OPS",
+          "new"
+        ]
+      },
+      "expect": {
+        "added": [
+          "new"
+        ],
+        "removed": []
+      }
+    },
+    {
+      "name": "listChange keeps newer spelling on add",
+      "fn": "listChange",
+      "input": {
+        "before": [
+          "a"
+        ],
+        "after": [
+          "A"
+        ]
+      },
+      "expect": {
+        "added": [],
+        "removed": []
+      }
+    },
+    {
+      "name": "updateEventFacts managed labels only",
+      "fn": "updateEventFacts",
+      "input": {
+        "type": "work_item.updated",
+        "labels": {
+          "added": [
+            "status: needs approval"
+          ],
+          "removed": [
+            "status: auto-triaged"
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "updateEventFacts managed plus real label",
+      "fn": "updateEventFacts",
+      "input": {
+        "type": "pull_request.updated",
+        "labels": {
+          "added": [
+            "status: needs approval",
+            "bug"
+          ],
+          "removed": []
+        }
+      },
+      "expect": {
+        "type": "pull_request.updated",
+        "labels": {
+          "added": [
+            "bug"
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "name": "updateEventFacts assignee change",
+      "fn": "updateEventFacts",
+      "input": {
+        "type": "work_item.updated",
+        "assignees": {
+          "added": [
+            "lewis"
+          ],
+          "removed": []
+        }
+      },
+      "expect": {
+        "type": "work_item.updated",
+        "assignees": {
+          "added": [
+            "lewis"
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "name": "updateEventFacts nothing changed",
+      "fn": "updateEventFacts",
+      "input": {
+        "type": "work_item.updated",
+        "labels": {
+          "added": [],
+          "removed": []
+        },
+        "assignees": {
+          "added": [],
+          "removed": []
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "combineUpdates net zero is undefined",
+      "fn": "combineUpdates",
+      "input": {
+        "events": [
+          {
+            "type": "work_item.updated",
+            "labels": {
+              "added": [
+                "bug"
+              ],
+              "removed": []
+            },
+            "actorTrusted": true
+          },
+          {
+            "type": "work_item.updated",
+            "labels": {
+              "added": [],
+              "removed": [
+                "BUG"
+              ]
+            },
+            "actorTrusted": true
+          }
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "combineUpdates first pull request and actor false wins",
+      "fn": "combineUpdates",
+      "input": {
+        "events": [
+          {
+            "type": "pull_request.updated",
+            "pullRequest": "pr-1",
+            "labels": {
+              "added": [
+                "x"
+              ],
+              "removed": []
+            },
+            "actorTrusted": true,
+            "pullRequestTrusted": true
+          },
+          {
+            "type": "pull_request.updated",
+            "pullRequest": "pr-2",
+            "assignees": {
+              "added": [
+                "lewis"
+              ],
+              "removed": []
+            },
+            "actorTrusted": false,
+            "pullRequestTrusted": true
+          }
+        ]
+      },
+      "expect": {
+        "type": "pull_request.updated",
+        "labels": {
+          "added": [
+            "x"
+          ],
+          "removed": []
+        },
+        "assignees": {
+          "added": [
+            "lewis"
+          ],
+          "removed": []
+        },
+        "pullRequest": "pr-1",
+        "actorTrusted": false,
+        "pullRequestTrusted": true
+      }
+    },
+    {
+      "name": "combineUpdates unknown actor stays unknown",
+      "fn": "combineUpdates",
+      "input": {
+        "events": [
+          {
+            "type": "work_item.updated",
+            "assignees": {
+              "added": [
+                "a"
+              ],
+              "removed": []
+            }
+          },
+          {
+            "type": "work_item.updated",
+            "assignees": {
+              "added": [
+                "b"
+              ],
+              "removed": []
+            },
+            "actorTrusted": true
+          }
+        ]
+      },
+      "expect": {
+        "type": "work_item.updated",
+        "assignees": {
+          "added": [
+            "a",
+            "b"
+          ],
+          "removed": []
+        }
+      }
+    },
+    {
+      "name": "combineUpdates first not update",
+      "fn": "combineUpdates",
+      "input": {
+        "events": [
+          {
+            "type": "work_item.closed",
+            "reason": "completed"
+          },
+          {
+            "type": "work_item.updated",
+            "labels": {
+              "added": [
+                "x"
+              ],
+              "removed": []
+            }
+          }
+        ]
+      },
+      "expect": null
+    },
+    {
+      "name": "combineUpdates empty",
+      "fn": "combineUpdates",
+      "input": {
+        "events": []
+      },
+      "expect": null
+    },
+    {
+      "name": "eventMovesCard work_item.opened finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.opened",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard work_item.opened finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.opened",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard work_item.reopened finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.reopened",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard work_item.reopened finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.reopened",
+        "finished": false
+      },
+      "expect": false
+    },
+    {
+      "name": "eventMovesCard work_item.updated finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.updated",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard work_item.updated finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.updated",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard work_item.closed finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.closed",
+        "finished": true
+      },
+      "expect": false
+    },
+    {
+      "name": "eventMovesCard work_item.closed finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "work_item.closed",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.opened finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.opened",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.opened finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.opened",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.reopened finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.reopened",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.reopened finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.reopened",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.updated finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.updated",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.updated finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.updated",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.synchronized finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.synchronized",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.synchronized finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.synchronized",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.review_requested finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.review_requested",
+        "finished": true
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.review_requested finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.review_requested",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.merged finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.merged",
+        "finished": true
+      },
+      "expect": false
+    },
+    {
+      "name": "eventMovesCard pull_request.merged finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.merged",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "eventMovesCard pull_request.closed finished=true",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.closed",
+        "finished": true
+      },
+      "expect": false
+    },
+    {
+      "name": "eventMovesCard pull_request.closed finished=false",
+      "fn": "eventMovesCard",
+      "input": {
+        "type": "pull_request.closed",
+        "finished": false
+      },
+      "expect": true
+    },
+    {
+      "name": "arrivalKinds work_item.opened",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "work_item.opened"
+        ],
+        "pullRequestOpenedMovesOnly": false
+      },
+      "expect": [
+        "issue"
+      ]
+    },
+    {
+      "name": "arrivalKinds work_item.created",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "work_item.created"
+        ],
+        "pullRequestOpenedMovesOnly": false
+      },
+      "expect": [
+        "issue",
+        "pull_request"
+      ]
+    },
+    {
+      "name": "arrivalKinds pull_request.opened",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "pull_request.opened"
+        ],
+        "pullRequestOpenedMovesOnly": false
+      },
+      "expect": [
+        "pull_request"
+      ]
+    },
+    {
+      "name": "arrivalKinds pull_request.opened+work_item.opened",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "pull_request.opened",
+          "work_item.opened"
+        ],
+        "pullRequestOpenedMovesOnly": false
+      },
+      "expect": [
+        "issue",
+        "pull_request"
+      ]
+    },
+    {
+      "name": "arrivalKinds pr opened moves only",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "pull_request.opened"
+        ],
+        "pullRequestOpenedMovesOnly": true
+      },
+      "expect": []
+    },
+    {
+      "name": "arrivalKinds legacy created with moves-only",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "work_item.created"
+        ],
+        "pullRequestOpenedMovesOnly": true
+      },
+      "expect": [
+        "issue",
+        "pull_request"
+      ]
+    },
+    {
+      "name": "arrivalKinds none",
+      "fn": "arrivalKinds",
+      "input": {
+        "on": [
+          "work_item.closed"
+        ],
+        "pullRequestOpenedMovesOnly": false
+      },
+      "expect": []
+    },
+    {
+      "name": "closeReason true",
+      "fn": "closeReason",
+      "input": {
+        "canceled": true
+      },
+      "expect": "canceled"
+    },
+    {
+      "name": "closeReason false",
+      "fn": "closeReason",
+      "input": {
+        "canceled": false
+      },
+      "expect": "completed"
+    },
+    {
+      "name": "eventRuleFacts close with reason and labels",
+      "fn": "eventRuleFacts",
+      "input": {
+        "event": {
+          "type": "work_item.closed",
+          "reason": "canceled",
+          "labels": {
+            "added": [
+              "x"
+            ],
+            "removed": []
+          }
+        }
+      },
+      "expect": {
+        "event.type": "work_item.closed",
+        "event.reason": "canceled",
+        "event.labels.added": [
+          "x"
+        ],
+        "event.labels.removed": []
+      }
+    },
+    {
+      "name": "routeEventsProblem [[],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [],
+        "when": null
+      },
+      "expect": "`on` must name at least one event."
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.opened\",\"work_item.opened\"],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.opened",
+          "work_item.opened"
+        ],
+        "when": null
+      },
+      "expect": "`on` may name each event only once."
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.commented\"],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.commented"
+        ],
+        "when": null
+      },
+      "expect": "\"work_item.commented\" is activity, not a status change: it notifies the card's session and can't move a card, so a route can't name it."
+    },
+    {
+      "name": "routeEventsProblem [[\"nope\"],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "nope"
+        ],
+        "when": null
+      },
+      "expect": "\"nope\" is not a board event; use one of work_item.opened, work_item.reopened, work_item.updated, work_item.closed, pull_request.opened, pull_request.reopened, pull_request.updated, pull_request.synchronized, pull_request.review_requested, pull_request.merged, pull_request.closed, work_item.created."
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.created\"],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.created"
+        ],
+        "when": null
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.opened\"],{\"operator\":\"AND\",\"conditions\":[{\"field\":\"event.type\",\"ope",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.opened"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "event.type",
+              "operator": "equals",
+              "value": "x"
+            }
+          ]
+        }
+      },
+      "expect": "`event.*` filters only apply to routes that handle an event besides work_item.opened and work_item.created."
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.opened\"],{\"operator\":\"AND\",\"conditions\":[{\"field\":\"card.phase\",\"ope",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.opened"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "card.phase",
+              "operator": "equals",
+              "value": "plan"
+            }
+          ]
+        }
+      },
+      "expect": "`card.phase` only applies to routes that move an existing card: a new item has no card yet."
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.updated\"],{\"operator\":\"AND\",\"conditions\":[{\"field\":\"event.labels.ad",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.updated"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "event.labels.added",
+              "operator": "contains",
+              "value": "x"
+            }
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.closed\"],{\"operator\":\"OR\",\"conditions\":[{\"operator\":\"AND\",\"conditio",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.closed"
+        ],
+        "when": {
+          "operator": "OR",
+          "conditions": [
+            {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "event.reason",
+                  "operator": "equals",
+                  "value": "completed"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"pull_request.merged\"],{\"operator\":\"AND\",\"conditions\":[{\"field\":\"event.reason\"",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "pull_request.merged"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "event.reason",
+              "operator": "equals",
+              "value": "completed"
+            }
+          ]
+        }
+      },
+      "expect": "`event.reason` only applies to routes that handle work_item.closed: no other event carries a reason."
+    },
+    {
+      "name": "routeEventsProblem [[\"pull_request.opened\",\"work_item.opened\"],{\"operator\":\"AND\",\"conditions\":[{\"fi",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "pull_request.opened",
+          "work_item.opened"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "event.type",
+              "operator": "equals",
+              "value": "x"
+            }
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.opened\",\"pull_request.updated\"],{\"operator\":\"AND\",\"conditions\":[{\"f",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.opened",
+          "pull_request.updated"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "event.labels.removed",
+              "operator": "exists"
+            }
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.opened\"],{\"operator\":\"AND\",\"conditions\":[{\"field\":\"item.labels\",\"op",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.opened"
+        ],
+        "when": {
+          "operator": "AND",
+          "conditions": [
+            {
+              "field": "item.labels",
+              "operator": "contains",
+              "value": "x"
+            }
+          ]
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "routeEventsProblem [[\"work_item.updated\"],null]",
+      "fn": "routeEventsProblem",
+      "input": {
+        "on": [
+          "work_item.updated"
+        ],
+        "when": null
+      },
+      "expect": null
+    },
+    {
+      "name": "trusted when list absent",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "source": {
+          "provider": "github",
+          "externalId": "1"
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "untrusted listed",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "metadata": {
+          "untrustedPullRequests": [
+            "github:1"
+          ]
+        },
+        "source": {
+          "provider": "github",
+          "externalId": "1"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "other provider same id trusted",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "metadata": {
+          "untrustedPullRequests": [
+            "github:1"
+          ]
+        },
+        "source": {
+          "provider": "gitlab",
+          "externalId": "1"
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "list not array is trusted",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "metadata": {
+          "untrustedPullRequests": "github:1"
+        },
+        "source": {
+          "provider": "github",
+          "externalId": "1"
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "list with non-string entry",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "metadata": {
+          "untrustedPullRequests": [
+            5,
+            "github:1"
+          ]
+        },
+        "source": {
+          "provider": "github",
+          "externalId": "1"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "numeric external id matches stringified",
+      "fn": "trustedPullRequestSource",
+      "input": {
+        "metadata": {
+          "untrustedPullRequests": [
+            "github:42"
+          ]
+        },
+        "source": {
+          "provider": "github",
+          "externalId": 42
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "authorTrusted authorTrusted true",
+      "fn": "authorTrusted",
+      "input": {
+        "metadata": {
+          "authorTrusted": true
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "authorTrusted authorTrusted string",
+      "fn": "authorTrusted",
+      "input": {
+        "metadata": {
+          "authorTrusted": "true"
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "authorTrusted factoryAuthored true",
+      "fn": "authorTrusted",
+      "input": {
+        "metadata": {
+          "factoryAuthored": true
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "authorTrusted both false",
+      "fn": "authorTrusted",
+      "input": {
+        "metadata": {
+          "authorTrusted": false,
+          "factoryAuthored": false
+        }
+      },
+      "expect": false
+    },
+    {
+      "name": "authorTrusted absent",
+      "fn": "authorTrusted",
+      "input": {},
+      "expect": false
+    },
+    {
+      "name": "authorTrusted null",
+      "fn": "authorTrusted",
+      "input": {
+        "metadata": null
+      },
+      "expect": false
+    }
+  ]
+}
