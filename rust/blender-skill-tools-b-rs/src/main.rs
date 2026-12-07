@@ -20,6 +20,7 @@ use skills::export_asset::{self, Preset, Request};
 use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
 use skills::shapekeys;
+use skills::geometry_nodes;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -38,6 +39,8 @@ enum Cmd {
     MakeLods(MakeLodsArgs),
     /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
     ShapeKeys(ShapeKeysArgs),
+    /// Geometry-nodes trees from a JSON spec; apply as a modifier; describe node sockets.
+    GeometryNodes(GeometryNodesArgs),
 }
 
 #[derive(clap::Args)]
@@ -146,6 +149,28 @@ struct ShapeKeysArgs {
     blend: Option<PathBuf>,
 }
 
+#[derive(clap::Args)]
+struct GeometryNodesArgs {
+    /// JSON tree spec file.
+    #[arg(long)]
+    spec: Option<PathBuf>,
+    /// Object to receive a Geometry Nodes modifier running the built tree.
+    #[arg(long)]
+    apply: Option<String>,
+    /// `Name=value` modifier input (`@attr` reads an attribute); repeatable.
+    #[arg(long = "set", num_args = 1..)]
+    set: Vec<String>,
+    /// Node types to describe (sockets and properties); skips building.
+    #[arg(long, num_args = 1..)]
+    describe: Vec<String>,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -203,6 +228,16 @@ fn main() -> ExitCode {
                 drivers: a.drivers,
                 falloff: a.falloff,
                 style: a.style,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::GeometryNodes(a) => print_result(geometry_nodes::run(
+            &geometry_nodes::Options {
+                spec: a.spec,
+                apply: a.apply,
+                set: a.set,
+                describe: a.describe,
                 save: a.save,
             },
             a.blend.as_deref(),
