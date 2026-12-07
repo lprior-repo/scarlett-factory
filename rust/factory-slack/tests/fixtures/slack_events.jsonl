@@ -1,0 +1,80 @@
+{"fn":"raw_team_id","input":{"raw":{"team_id":"T1"}},"expected":"T1"}
+{"fn":"raw_team_id","input":{"raw":{"team_id":"","team":"T2"}},"expected":"T2"}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":"T3"}}},"expected":"T3"}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":""}}},"expected":null}
+{"fn":"raw_team_id","input":{"raw":{"team":"T4","team_id":5}},"expected":"T4"}
+{"fn":"raw_team_id","input":{"raw":{}},"expected":null}
+{"fn":"raw_team_id","input":{"raw":null},"expected":null}
+{"fn":"raw_team_id","input":{"raw":"string"},"expected":null}
+{"fn":"raw_team_id","input":{"raw":{"team_id":"T5","team":"T6"}},"expected":"T5"}
+{"fn":"raw_team_id","input":{"raw":{"team":{"id":7}}},"expected":null}
+{"fn":"typed_text","input":{"text":"mute","raw_text":"<@U9> mute"},"expected":"mute"}
+{"fn":"mute_command","input":{"text":"mute","raw_text":"<@U9> mute"},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"Mute.","raw_text":"<@U9> Mute."},"expected":"Mute."}
+{"fn":"mute_command","input":{"text":"Mute.","raw_text":"<@U9> Mute."},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"unmute!!","raw_text":"<@U9> unmute!!"},"expected":"unmute!!"}
+{"fn":"mute_command","input":{"text":"unmute!!","raw_text":"<@U9> unmute!!"},"expected":"unmute"}
+{"fn":"typed_text","input":{"text":"<@U123> mute","raw_text":"<@U9> <@U123> mute"},"expected":"mute"}
+{"fn":"mute_command","input":{"text":"<@U123> mute","raw_text":"<@U9> <@U123> mute"},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "},"expected":"UNMUTE"}
+{"fn":"mute_command","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "},"expected":"unmute"}
+{"fn":"typed_text","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"},"expected":"Factory(Caleb) mute"}
+{"fn":"mute_command","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"},"expected":null}
+{"fn":"typed_text","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"},"expected":"hi   there"}
+{"fn":"mute_command","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"},"expected":null}
+{"fn":"typed_text","input":{"text":"email a@b.c mute","raw_text":"<@U9> email a@b.c mute"},"expected":"email a@b.c mute"}
+{"fn":"mute_command","input":{"text":"email a@b.c mute","raw_text":"<@U9> email a@b.c mute"},"expected":null}
+{"fn":"typed_text","input":{"text":"<!here> mute","raw_text":"<@U9> <!here> mute"},"expected":"mute"}
+{"fn":"mute_command","input":{"text":"<!here> mute","raw_text":"<@U9> <!here> mute"},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"<!subteam^S1|dev> mute","raw_text":"<@U9> <!subteam^S1|dev> mute"},"expected":"mute"}
+{"fn":"mute_command","input":{"text":"<!subteam^S1|dev> mute","raw_text":"<@U9> <!subteam^S1|dev> mute"},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"<!channel>","raw_text":"<@U9> <!channel>"},"expected":""}
+{"fn":"mute_command","input":{"text":"<!channel>","raw_text":"<@U9> <!channel>"},"expected":null}
+{"fn":"typed_text","input":{"text":"mute mute","raw_text":"<@U9> mute mute"},"expected":"mute mute"}
+{"fn":"mute_command","input":{"text":"mute mute","raw_text":"<@U9> mute mute"},"expected":null}
+{"fn":"typed_text","input":{"text":"x<@U1>y","raw_text":"<@U9> x<@U1>y"},"expected":"x y"}
+{"fn":"mute_command","input":{"text":"x<@U1>y","raw_text":"<@U9> x<@U1>y"},"expected":null}
+{"fn":"typed_text","input":{"text":"@@x mute","raw_text":"<@U9> @@x mute"},"expected":"@  mute"}
+{"fn":"mute_command","input":{"text":"@@x mute","raw_text":"<@U9> @@x mute"},"expected":null}
+{"fn":"typed_text","input":{"text":"word@x","raw_text":"<@U9> word@x"},"expected":"word@x"}
+{"fn":"mute_command","input":{"text":"word@x","raw_text":"<@U9> word@x"},"expected":null}
+{"fn":"typed_text","input":{"text":"é@x mute","raw_text":"<@U9> é@x mute"},"expected":"é  mute"}
+{"fn":"mute_command","input":{"text":"é@x mute","raw_text":"<@U9> é@x mute"},"expected":null}
+{"fn":"typed_text","input":{"text":"<@U1>@ab-cd.e","raw_text":"<@U9> <@U1>@ab-cd.e"},"expected":""}
+{"fn":"mute_command","input":{"text":"<@U1>@ab-cd.e","raw_text":"<@U9> <@U1>@ab-cd.e"},"expected":null}
+{"fn":"typed_text","input":{"text":"mute!.","raw_text":"<@U9> mute!."},"expected":"mute!."}
+{"fn":"mute_command","input":{"text":"mute!.","raw_text":"<@U9> mute!."},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"mute. ","raw_text":"<@U9> mute. "},"expected":"mute."}
+{"fn":"mute_command","input":{"text":"mute. ","raw_text":"<@U9> mute. "},"expected":"mute"}
+{"fn":"typed_text","input":{"text":"<!everyone> ?","raw_text":"<@U9> <!everyone> ?"},"expected":"?"}
+{"fn":"mute_command","input":{"text":"<!everyone> ?","raw_text":"<@U9> <!everyone> ?"},"expected":null}
+{"fn":"typed_text","input":{"text":"...","raw_text":"<@U9> ..."},"expected":"..."}
+{"fn":"mute_command","input":{"text":"...","raw_text":"<@U9> ..."},"expected":null}
+{"fn":"typed_text","input":{"text":"Mute","raw_text":null},"expected":"Mute"}
+{"fn":"typed_text","input":{"text":"@Name mute","raw_text":null},"expected":"mute"}
+{"fn":"early_typing_status","input":{},"expected":"is thinking..."}
+{"fn":"muted_key","input":{},"expected":"factory_muted"}
+{"fn":"thread_branch","input":{"thread_id":"C1:1700.5"},"expected":"slack/1700-5"}
+{"fn":"thread_branch","input":{"thread_id":"slack:C1:1700.5"},"expected":"slack/1700-5"}
+{"fn":"thread_branch","input":{"thread_id":"C1:"},"expected":"slack/C1"}
+{"fn":"thread_branch","input":{"thread_id":"C1"},"expected":"slack/C1"}
+{"fn":"thread_branch","input":{"thread_id":""},"expected":"slack/"}
+{"fn":"thread_branch","input":{"thread_id":":"},"expected":"slack/-"}
+{"fn":"thread_branch","input":{"thread_id":"a:b:"},"expected":"slack/b"}
+{"fn":"thread_branch","input":{"thread_id":"C1:1.2 3"},"expected":"slack/1-2-3"}
+{"fn":"thread_branch","input":{"thread_id":"C1:ümlaut"},"expected":"slack/-mlaut"}
+{"fn":"thread_branch","input":{"thread_id":"C1:😀x"},"expected":"slack/--x"}
+{"fn":"thread_branch","input":{"thread_id":"x:/ok_-.z/9"},"expected":"slack//ok_--z/9"}
+{"fn":"thread_branch","input":{"thread_id":"C1:::"},"expected":"slack/C1"}
+{"fn":"thread_branch","input":{"thread_id":"dm:D1:"},"expected":"slack/D1"}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"boom"},"expected":{"message":"boom"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":""},"expected":{"message":"Unknown error"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"error","message":"inner"}},"expected":{"message":"outer","cause":{"message":"inner"}}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"string","message":"plain"}},"expected":{"message":"outer","cause":{"message":"plain"}}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"error","message":"outer","cause":{"kind":"error","message":""}},"expected":{"message":"outer"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"string","message":"just text"},"expected":{"message":"just text"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"string","message":""},"expected":{"message":"Unknown error"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"object","message":"obj msg"},"expected":{"message":"obj msg"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"object","message":3},"expected":{"message":"Unknown error"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"null"},"expected":{"message":"Unknown error"}}
+{"fn":"pre_dispatch_error_details","input":{"kind":"number","message":4},"expected":{"message":"Unknown error"}}

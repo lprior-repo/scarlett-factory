@@ -1,0 +1,46 @@
+{"fn":"merged_message","input":{"index":0,"url":"https://github.com/o/r/pull/1"},"expected":"🎉 Merged! https://github.com/o/r/pull/1 is officially in."}
+{"fn":"merged_message","input":{"index":1,"url":"https://github.com/o/r/pull/1"},"expected":"✨ https://github.com/o/r/pull/1 merged. Another one in the books!"}
+{"fn":"merged_message","input":{"index":2,"url":"https://github.com/o/r/pull/1"},"expected":"🙌 That's a wrap. https://github.com/o/r/pull/1 just merged."}
+{"fn":"merged_message","input":{"index":3,"url":"https://github.com/o/r/pull/1"},"expected":"✅ Done and done. https://github.com/o/r/pull/1 is merged."}
+{"fn":"merged_message","input":{"index":4,"url":"https://github.com/o/r/pull/1"},"expected":"🥳 It's in! https://github.com/o/r/pull/1 merged."}
+{"fn":"merged_message","input":{"index":5,"url":"https://github.com/o/r/pull/1"},"expected":"💪 Nice work, everyone. https://github.com/o/r/pull/1 made it in."}
+{"fn":"merged_message","input":{"index":6,"url":"https://github.com/o/r/pull/1"},"expected":"🏁 Crossed the finish line: https://github.com/o/r/pull/1 merged."}
+{"fn":"merged_message","input":{"index":7,"url":"https://github.com/o/r/pull/1"},"expected":"🌟 https://github.com/o/r/pull/1 merged. Great work!"}
+{"fn":"merged_message","input":{"index":8,"url":"https://github.com/o/r/pull/1"},"expected":"👏 And it's in! https://github.com/o/r/pull/1 just merged."}
+{"fn":"merged_message","input":{"index":9,"url":"https://github.com/o/r/pull/1"},"expected":"🚀 https://github.com/o/r/pull/1 merged. Onward!"}
+{"fn":"merged_message","input":{"index":10,"url":"https://github.com/o/r/pull/1"},"expected":"🏆 Another win: https://github.com/o/r/pull/1 is merged."}
+{"fn":"merged_message","input":{"index":11,"url":"https://github.com/o/r/pull/1"},"expected":"🎊 Merged! https://github.com/o/r/pull/1 is part of the codebase now."}
+{"fn":"merged_message","input":{"index":12,"url":"https://github.com/o/r/pull/1"},"expected":"💯 Signed, sealed, merged: https://github.com/o/r/pull/1"}
+{"fn":"merged_message","input":{"index":13,"url":"https://github.com/o/r/pull/1"},"expected":"🎯 Nailed it. https://github.com/o/r/pull/1 merged."}
+{"fn":"merged_message","input":{"index":14,"url":"https://github.com/o/r/pull/1"},"expected":"🌱 https://github.com/o/r/pull/1 merged. The codebase grows!"}
+{"fn":"merged_count","input":{},"expected":15}
+{"fn":"opened_message","input":{"url":"https://x.test/a"},"expected":"Pull request opened: https://x.test/a"}
+{"fn":"opened_message","input":{"url":"u"},"expected":"Pull request opened: u"}
+{"fn":"tool_settings_default","input":{},"expected":{"channels":"session","channelIds":[],"channelAccess":"post","directMessages":"none"}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":[],"channelAccess":"post","directMessages":"none"},"expected":{"ok":true,"value":{"channels":"session","channelIds":[],"channelAccess":"post","directMessages":"none"}}}
+{"fn":"tool_settings_parse","input":{"channels":"selected","channelIds":["C0123456","G9"],"channelAccess":"read","directMessages":"anyone"},"expected":{"ok":true,"value":{"channels":"selected","channelIds":["C0123456","G9"],"channelAccess":"read","directMessages":"anyone"}}}
+{"fn":"tool_settings_parse","input":{"channels":"all","channelIds":[],"channelAccess":"post","directMessages":"none"},"expected":{"ok":true,"value":{"channels":"all","channelIds":[],"channelAccess":"post","directMessages":"none"}}}
+{"fn":"tool_settings_parse","input":{"channels":"selected","channelIds":["c123"],"channelAccess":"post","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"selected","channelIds":["X1"],"channelAccess":"post","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"everyone","channelIds":[],"channelAccess":"post","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":[],"channelAccess":"write","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":[],"channelAccess":"post","directMessages":"some"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":[],"channelAccess":"post"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":["C1"],"channelAccess":"post","directMessages":"none","extra":1},"expected":{"ok":true,"value":{"channels":"session","channelIds":["C1"],"channelAccess":"post","directMessages":"none"}}}
+{"fn":"tool_settings_parse","input":{"channels":"session","channelIds":["C1",2],"channelAccess":"post","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"tool_settings_parse","input":{"channels":"selected","channelIds":["C"],"channelAccess":"read","directMessages":"none"},"expected":{"ok":false}}
+{"fn":"session_link","input":{"origin":"https://factory.test","threadId":"slack:C1:1.5","sessionId":"s 1","resourceId":"p1","factoryProjectId":"p/1"},"expected":"https://factory.test/factories/p%2F1/workspaces/s%201/threads/slack%3AC1%3A1.5"}
+{"fn":"settings_links","input":{"origin":"https://factory.test","threadId":"slack:C1:1.5","sessionId":"s 1","resourceId":"p1","factoryProjectId":"p/1"},"expected":{"models":"https://factory.test/factories/p%2F1/settings/models","memory":"https://factory.test/factories/p%2F1/settings/memory","voice":"https://factory.test/factories/p%2F1/settings/models#voice-input"}}
+{"fn":"session_link","input":{"origin":"https://factory.test","threadId":"t","sessionId":"s1","resourceId":"channel:C1","factoryProjectId":"p1"},"expected":"https://factory.test/factories/p1/workspaces/channel/threads/t?sessionId=s1"}
+{"fn":"settings_links","input":{"origin":"https://factory.test","threadId":"t","sessionId":"s1","resourceId":"channel:C1","factoryProjectId":"p1"},"expected":{"models":"https://factory.test/factories/p1/settings/models","memory":"https://factory.test/factories/p1/settings/memory","voice":"https://factory.test/factories/p1/settings/models#voice-input"}}
+{"fn":"session_link","input":{"origin":"https://factory.test","threadId":"t","sessionId":"s1","resourceId":"p1"},"expected":"https://factory.test/threads/t?sessionId=s1"}
+{"fn":"settings_links","input":{"origin":"https://factory.test","threadId":"t","sessionId":"s1","resourceId":"p1"},"expected":{"models":null,"memory":null,"voice":null}}
+{"fn":"session_link","input":{"origin":"https://factory.test/","threadId":"t/x","sessionId":"s1","resourceId":"channel:C1"},"expected":"https://factory.test/threads/t%2Fx?sessionId=s1"}
+{"fn":"settings_links","input":{"origin":"https://factory.test/","threadId":"t/x","sessionId":"s1","resourceId":"channel:C1"},"expected":{"models":null,"memory":null,"voice":null}}
+{"fn":"session_link","input":{"threadId":"t","sessionId":"s1","resourceId":"p1","factoryProjectId":"p1"},"expected":null}
+{"fn":"settings_links","input":{"threadId":"t","sessionId":"s1","resourceId":"p1","factoryProjectId":"p1"},"expected":{"models":null,"memory":null,"voice":null}}
+{"fn":"session_link","input":{"origin":"   ","threadId":"t","sessionId":"s1","resourceId":"p1","factoryProjectId":"p1"},"expected":null}
+{"fn":"settings_links","input":{"origin":"   ","threadId":"t","sessionId":"s1","resourceId":"p1","factoryProjectId":"p1"},"expected":{"models":null,"memory":null,"voice":null}}
+{"fn":"reply_instructions","input":{"canReply":true},"expected":["When you open a pull request, its link is posted to this thread for you, and again when it merges, so don't post the link yourself.","Agent shorthand includes checkpoint counts and RED → GREEN or STOPPED.","Build GitHub and GitLab links from the repository the reference belongs to, from the repositories listed in your environment or a tool result; with more than one repository, don't assume which one a bare number belongs to. Build Linear links from the workspace URL pattern in the `linear_get_issue` tool description, or from a URL a tool returned.","Link Factory work items and sessions with the `url` the Factory tools return: [#123](<item url>). When something needs a person, ask them for it here and link the item; only send them to the web UI when the channel cannot do it, and then link the exact page."]}
+{"fn":"reply_instructions","input":{"canReply":false},"expected":["Agent shorthand includes checkpoint counts and RED → GREEN or STOPPED.","Build GitHub and GitLab links from the repository the reference belongs to, from the repositories listed in your environment or a tool result; with more than one repository, don't assume which one a bare number belongs to. Build Linear links from the workspace URL pattern in the `linear_get_issue` tool description, or from a URL a tool returned.","Link Factory work items and sessions with the `url` the Factory tools return: [#123](<item url>). When something needs a person, ask them for it here and link the item; only send them to the web UI when the channel cannot do it, and then link the exact page."]}
+{"fn":"session_link_label","input":{},"expected":"Open session ↗"}
