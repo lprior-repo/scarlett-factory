@@ -186,7 +186,7 @@ impl OpenRunLedger for Handle {
         let args = json!({"threadId": thread_id, "runs": runs_json(runs), "now": now});
         self.call("ledger.importLegacy", args, |world| {
             let candidates = runs.iter().filter(|run| {
-                run.thread_id() == thread_id && run.heartbeat_at().is_none_or(|at| at <= now)
+                run.thread_id() == thread_id && run.heartbeat_at().is_none_or(|at| at <= now as f64)
             });
             for run in candidates {
                 let id = run.kickoff_id().to_owned();

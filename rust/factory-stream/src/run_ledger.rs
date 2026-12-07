@@ -51,8 +51,8 @@ impl Run {
         self.0.get("ownerId").and_then(Value::as_str)
     }
 
-    pub fn heartbeat_at(&self) -> Option<i64> {
-        self.0.get("heartbeatAt").and_then(Value::as_i64)
+    pub fn heartbeat_at(&self) -> Option<f64> {
+        self.0.get("heartbeatAt").and_then(Value::as_f64)
     }
 
     /// The run with one field set (`{...run, key: value}`).
@@ -125,7 +125,7 @@ pub trait OpenRunLedger {
 /// `isOpenRunLiveElsewhere`: another owner renewed it within the stale window.
 pub fn is_live_elsewhere(run: &Run, owner_id: &str, now: i64) -> bool {
     match (run.owner_id(), run.heartbeat_at()) {
-        (Some(owner), Some(at)) => owner != owner_id && now - at < STALE_MS,
+        (Some(owner), Some(at)) => owner != owner_id && now as f64 - at < STALE_MS as f64,
         _ => false,
     }
 }

@@ -252,6 +252,48 @@ fn legacy_setting_import_and_known() -> Result<Outcome, Box<dyn Error>> {
     ))
 }
 
+fn legacy_fractional_heartbeat_is_kept() -> Result<Outcome, Box<dyn Error>> {
+    let handle = Handle::new(Some("thread-1"));
+    let legacy = json!([
+        run_value(
+            "k-frac-live",
+            &[
+                ("ownerId", json!("other")),
+                ("heartbeatAt", json!(NOW as f64 - 1000.5))
+            ]
+        ),
+        run_value(
+            "k-frac-stale",
+            &[
+                ("ownerId", json!("gone")),
+                ("heartbeatAt", json!(NOW as f64 - 30000.25))
+            ]
+        ),
+        run_value(
+            "k-frac-future",
+            &[
+                ("ownerId", json!("other")),
+                ("heartbeatAt", json!(NOW as f64 + 10000.5))
+            ]
+        ),
+        run_value(
+            "k-frac-edge",
+            &[
+                ("ownerId", json!("other")),
+                ("heartbeatAt", json!(NOW - 30000))
+            ]
+        ),
+    ]);
+    handle.set_setting("thread-1", "factoryOpenRuns", legacy);
+    let mut audit = audit_over(&handle);
+    let listed = audit.list_session_open_runs()?;
+    Ok(outcome(
+        &handle,
+        &audit,
+        json!({"listed": runs_json(&listed)}),
+    ))
+}
+
 fn invalid_legacy_setting_is_ignored() -> Result<Outcome, Box<dyn Error>> {
     let handle = Handle::new(Some("thread-1"));
     handle.set_setting("thread-1", "factoryOpenRuns", json!([{"kickoffId": "x"}]));
@@ -296,6 +338,7 @@ fn run_scenario(name: &str) -> Result<Outcome, Box<dyn Error>> {
         "takeover_audit_throws_keeps_lost_run_held" => takeover_audit_throws_keeps_lost_run_held(),
         "takeover_conflict_changes_nothing" => takeover_conflict_changes_nothing(),
         "legacy_setting_import_and_known" => legacy_setting_import_and_known(),
+        "legacy_fractional_heartbeat_is_kept" => legacy_fractional_heartbeat_is_kept(),
         "invalid_legacy_setting_is_ignored" => invalid_legacy_setting_is_ignored(),
         "heartbeat_store_error_is_swallowed" => heartbeat_store_error_is_swallowed(),
         other => Err(format!("no replay for scenario {other}").into()),
@@ -305,7 +348,7 @@ fn run_scenario(name: &str) -> Result<Outcome, Box<dyn Error>> {
 #[test]
 fn replays_every_captured_scenario() -> TestResult {
     let records = load_fixture("run-ledger.jsonl")?;
-    ensure_eq("scenario count", &records.len(), &14)?;
+    ensure_eq("scenario count", &records.len(), &15)?;
     for record in &records {
         let name = record["scenario"].as_str().ok_or("scenario name")?;
         let actual = run_scenario(name)?;

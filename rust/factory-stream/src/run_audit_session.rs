@@ -291,16 +291,18 @@ impl RunAudit {
         let entries: Vec<Run> = parsed
             .into_iter()
             .filter(|run| {
-                run.thread_id() == thread && run.heartbeat_at().unwrap_or(0) <= now + STALE_MS
+                run.thread_id() == thread
+                    && run.heartbeat_at().unwrap_or(0.0) <= now as f64 + STALE_MS as f64
             })
             .map(|run| match run.heartbeat_at() {
-                Some(at) if at > now => run.with("heartbeatAt", now.into()),
+                Some(at) if at > now as f64 => run.with("heartbeatAt", now.into()),
                 _ => run,
             })
             .collect();
-        let (live, stale): (Vec<Run>, Vec<Run>) = entries
-            .into_iter()
-            .partition(|run| run.heartbeat_at().is_some_and(|at| now - at < STALE_MS));
+        let (live, stale): (Vec<Run>, Vec<Run>) = entries.into_iter().partition(|run| {
+            run.heartbeat_at()
+                .is_some_and(|at| (now as f64) - at < STALE_MS as f64)
+        });
         self.ledger.import_legacy(thread, &stale, now)?;
         let ids: Vec<String> = live.iter().map(|run| run.kickoff_id().to_owned()).collect();
         let known = self.ledger.known(&ids)?;
