@@ -16,7 +16,7 @@ use factory_turn::ports::{
 };
 use factory_turn::request::{Controller, RequestContext};
 use factory_turn::routed_model_defaults::{
-    resolve_routed_model_defaults, resolve_session_model_route,
+    RoutedWarning, resolve_routed_model_defaults, resolve_session_model_route,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +32,7 @@ struct Fake {
     projects: HashMap<String, Project>,
     personal: Option<PersonalDefaults>,
     personal_throws: bool,
+    projects_throws: bool,
     binding: Option<RunBinding>,
     calls: RefCell<Vec<String>>,
 }
@@ -48,6 +49,9 @@ impl SourceControl for Fake {
 impl Projects for Fake {
     fn get_by_id(&self, id: &str) -> Result<Option<Project>, FactoryError> {
         self.calls.borrow_mut().push(format!("project:{id}"));
+        if self.projects_throws {
+            return Err(FactoryError::new("projects down"));
+        }
         Ok(self.projects.get(id).cloned())
     }
 }
@@ -83,6 +87,7 @@ struct Ctrl {
     resource_id: Option<String>,
     state_project: Option<String>,
     stored: Option<Value>,
+    set_throws: bool,
     sets: RefCell<Vec<(String, Value)>>,
 }
 
@@ -107,6 +112,9 @@ impl Controller for Ctrl {
     }
     fn set_thread_setting(&self, key: &str, value: Value) -> Result<(), FactoryError> {
         self.sets.borrow_mut().push((key.to_owned(), value));
+        if self.set_throws {
+            return Err(FactoryError::new("settings down"));
+        }
         Ok(())
     }
 }
@@ -117,6 +125,7 @@ fn ctrl() -> Ctrl {
         resource_id: Some("r1".into()),
         state_project: None,
         stored: None,
+        set_throws: false,
         sets: RefCell::new(Vec::new()),
     }
 }
@@ -291,6 +300,24 @@ fn personal_scenario(name: &str) -> Option<Case> {
                 ..Fake::default()
             },
         ),
+        "projects-read-throws" => principal_case(
+            Some(ctrl()),
+            Fake {
+                sessions: s1(),
+                projects: p(),
+                projects_throws: true,
+                ..Fake::default()
+            },
+        ),
+        "unsigned-projects-read-throws" => anon_case(
+            Some(ctrl()),
+            Fake {
+                sessions: s1(),
+                projects: p(),
+                projects_throws: true,
+                ..Fake::default()
+            },
+        ),
         "user-personal-throws" => principal_case(
             Some(ctrl()),
             Fake {
@@ -433,16 +460,13 @@ fn routed_defaults_match_the_original() -> TestResult {
     let cases = fixture["resolveRoutedModelDefaults"]
         .as_array()
         .ok_or("missing resolveRoutedModelDefaults")?;
-    assert_eq!(cases.len(), 15, "fixture case count");
+    assert_eq!(cases.len(), 17, "fixture case count");
     for entry in cases {
         let name = entry["name"].as_str().ok_or("case name")?;
         let case = scenario(name)?;
         let user = case.user.clone();
         let ctrl = case.ctrl;
-        let ctx = RequestContext {
-            user: user.as_ref(),
-            controller: ctrl.as_ref().map(|c| c as &dyn Controller),
-        };
+        let ctx = RequestContext::new(user.as_ref(), ctrl.as_ref().map(|c| c as &dyn Controller));
         let deps = Deps {
             source_control: &case.fake,
             projects: &case.fake,
@@ -451,10 +475,15 @@ fn routed_defaults_match_the_original() -> TestResult {
         };
         let routed = resolve_routed_model_defaults(case.context.then_some(&ctx), &deps);
         let actual = json!({
-            "thinkingLevel": routed.thinking_level,
-            "modelPackSet": pack_set_json(&routed.model_pack_set),
+            "thinkingLevel": routed.defaults.thinking_level,
+            "modelPackSet": pack_set_json(&routed.defaults.model_pack_set),
         });
         assert_eq!(actual, entry["output"], "output for {name}");
+        assert_eq!(
+            warnings_json(&routed.warnings),
+            entry["warnings"],
+            "warnings for {name}"
+        );
         assert_eq!(
             case.fake.calls.borrow().clone(),
             str_array(&entry["calls"])?,
@@ -470,25 +499,27 @@ fn session_route_matches_the_original() -> TestResult {
     let routes = fixture["resolveSessionModelRoute"]
         .as_array()
         .ok_or("missing resolveSessionModelRoute")?;
-    assert_eq!(routes.len(), 4, "fixture route count");
+    assert_eq!(routes.len(), 5, "fixture route count");
     for entry in routes {
         let name = entry["name"].as_str().ok_or("route name")?;
         let (user, ctrl, fake, context) = route_case(name)?;
-        let ctx = RequestContext {
-            user: user.as_ref(),
-            controller: ctrl.as_ref().map(|c| c as &dyn Controller),
-        };
+        let ctx = RequestContext::new(user.as_ref(), ctrl.as_ref().map(|c| c as &dyn Controller));
         let deps = Deps {
             source_control: &fake,
             projects: &fake,
             work_items: &fake,
             model_defaults: &fake,
         };
-        let models = resolve_session_model_route(context.then_some(&ctx), &deps)?;
+        let route = resolve_session_model_route(context.then_some(&ctx), &deps)?;
         assert_eq!(
-            model_pack_json(&models),
+            model_pack_json(&route.models),
             entry["output"],
             "route output for {name}"
+        );
+        assert_eq!(
+            warnings_json(&route.warnings),
+            entry["warnings"],
+            "route warnings for {name}"
         );
         assert_eq!(
             Value::Array(stamps(ctrl.as_ref())),
@@ -504,6 +535,20 @@ fn route_case(name: &str) -> Result<(Option<Value>, Option<Ctrl>, Fake, bool), S
     match name {
         "stored-default" => Ok(stored_route(Some(json!({ "kind": "default" })))),
         "stored-model-no-pack" => Ok(stored_route(Some(json!({ "kind": "model" })))),
+        "stamp-throws" => Ok((
+            Some(user_principal()),
+            Some(Ctrl {
+                set_throws: true,
+                ..ctrl()
+            }),
+            Fake {
+                sessions: with_sessions(&[("s1", session_row())]),
+                projects: with_projects(vec![project(CredentialScope::User)]),
+                personal: Some(personal(Some("high"), vec![pack_p1()], Some("p1"))),
+                ..Fake::default()
+            },
+            true,
+        )),
         "unstored-matching-model-stamps-default" => Ok(stored_route(None)),
         "no-controller" => Ok((None, None, Fake::default(), false)),
         other => Err(format!("no route scenario named {other}")),
@@ -523,6 +568,67 @@ fn stored_route(stored: Option<Value>) -> (Option<Value>, Option<Ctrl>, Fake, bo
         fake,
         true,
     )
+}
+
+/// The `{message, error}` warnings a read or route raised, in order.
+fn warnings_json(warnings: &[RoutedWarning]) -> Value {
+    Value::Array(
+        warnings
+            .iter()
+            .map(|w| json!({ "message": w.message, "error": w.error.0 }))
+            .collect(),
+    )
+}
+
+/// The memoized read: two calls on one context read the dependencies once, and
+/// only the performing call reports the warning. Sequential and concurrent
+/// captures are the same here because the Rust read is synchronous.
+#[test]
+fn memoized_reads_match_the_original() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let entries = fixture["memoizedReads"]
+        .as_array()
+        .ok_or("missing memoizedReads")?;
+    assert_eq!(entries.len(), 2, "memo case count");
+    for entry in entries {
+        let name = entry["name"].as_str().ok_or("memo name")?;
+        let case = scenario("user-personal-throws")?;
+        let user = case.user.clone();
+        let ctrl = case.ctrl;
+        let ctx = RequestContext::new(user.as_ref(), ctrl.as_ref().map(|c| c as &dyn Controller));
+        let deps = Deps {
+            source_control: &case.fake,
+            projects: &case.fake,
+            work_items: &case.fake,
+            model_defaults: &case.fake,
+        };
+        let mut outputs = Vec::new();
+        let mut warnings = Vec::new();
+        for _ in 0..2 {
+            let routed = resolve_routed_model_defaults(Some(&ctx), &deps);
+            outputs.push(json!({
+                "thinkingLevel": routed.defaults.thinking_level,
+                "modelPackSet": pack_set_json(&routed.defaults.model_pack_set),
+            }));
+            warnings.push(warnings_json(&routed.warnings));
+        }
+        assert_eq!(
+            Value::Array(outputs),
+            entry["outputs"],
+            "outputs for {name}"
+        );
+        assert_eq!(
+            Value::Array(warnings),
+            entry["warnings"],
+            "warnings for {name}"
+        );
+        assert_eq!(
+            case.fake.calls.borrow().clone(),
+            str_array(&entry["calls"])?,
+            "dependency reads for {name}"
+        );
+    }
+    Ok(())
 }
 
 /// The `(key, value)` writes the route stamped on the controller, as captured.

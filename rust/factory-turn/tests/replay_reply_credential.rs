@@ -131,10 +131,7 @@ fn run_credential_matches_capture() -> TestResult {
         let provider = row["provider"].as_str().ok_or("row provider")?;
         let (authority, user) =
             credential_scenario(name).ok_or_else(|| format!("no scenario for {name}"))?;
-        let ctx = RequestContext {
-            user: user.as_ref(),
-            controller: None,
-        };
+        let ctx = RequestContext::new(user.as_ref(), None);
         let actual = run_credential(&authority, &ctx, provider)
             .map_or(Value::Null, |credential| run_credential_json(&credential));
         assert_eq!(actual, row["output"].clone(), "runCredential {name}");
@@ -152,10 +149,7 @@ fn processor_stamps_capture_messages() -> TestResult {
         let name = row["name"].as_str().ok_or("row name")?;
         let (authority, user) =
             credential_scenario(name).ok_or_else(|| format!("no scenario for {name}"))?;
-        let ctx = RequestContext {
-            user: user.as_ref(),
-            controller: None,
-        };
+        let ctx = RequestContext::new(user.as_ref(), None);
         let mut messages = sample_messages();
         stamp_reply_credentials(&authority, &ctx, &mut messages);
         assert_eq!(

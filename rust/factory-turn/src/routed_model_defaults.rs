@@ -14,11 +14,32 @@ use crate::model_packs::{
 use crate::ports::{CredentialScope, Deps};
 use crate::request::{Controller, RequestContext};
 
+const PERSONAL_DEFAULTS_READ_FAILED: &str =
+    "[factory] Could not read the personal model defaults; using medium and no model packs.";
+const MODEL_DEFAULTS_READ_FAILED: &str =
+    "[factory] Could not read the model defaults; using medium and no model packs.";
+const SELECTION_RECORD_FAILED: &str = "[factory] Could not record the session model selection.";
+
 /// The thinking level and model packs a turn's model picker runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutedModelDefaults {
     pub thinking_level: String,
     pub model_pack_set: ModelPackSet,
+}
+
+/// A failure the original logs with `console.warn(message, error)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutedWarning {
+    pub message: &'static str,
+    pub error: FactoryError,
+}
+
+/// The outcome of one routed-defaults read. `warnings` holds only the failures
+/// of the read that performed it; a later caller sharing the memo sees none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutedRead {
+    pub defaults: RoutedModelDefaults,
+    pub warnings: Vec<RoutedWarning>,
 }
 
 /// `UNROUTED_DEFAULTS`: the turn has no Factory project or personal defaults.
@@ -59,25 +80,63 @@ fn unsigned_factory_project_id(
 }
 
 /// `resolveRoutedModelDefaults`. An absent request context or controller yields
-/// the unrouted defaults. A failed read also falls back to them, as the original
-/// does after logging the error.
+/// the unrouted defaults. The read is memoized on the request context; a failed
+/// read falls back to the unrouted defaults and reports its warning.
 pub fn resolve_routed_model_defaults(
     ctx: Option<&RequestContext<'_>>,
     deps: &Deps<'_>,
-) -> RoutedModelDefaults {
+) -> RoutedRead {
+    let unrouted = || RoutedRead {
+        defaults: unrouted_defaults(),
+        warnings: Vec::new(),
+    };
     let Some(ctx) = ctx else {
-        return unrouted_defaults();
+        return unrouted();
     };
     let Some(controller) = ctx.controller else {
-        return unrouted_defaults();
+        return unrouted();
     };
-    read_routed_model_defaults(ctx, controller, deps).unwrap_or_else(|_| unrouted_defaults())
+    let mut performed = false;
+    let memo = ctx.routed_read.get_or_init(|| {
+        performed = true;
+        read_routed_model_defaults(ctx, controller, deps)
+    });
+    RoutedRead {
+        defaults: memo.defaults.clone(),
+        warnings: if performed {
+            memo.warnings.clone()
+        } else {
+            Vec::new()
+        },
+    }
 }
 
 fn read_routed_model_defaults(
     ctx: &RequestContext<'_>,
     controller: &dyn Controller,
     deps: &Deps<'_>,
+) -> RoutedRead {
+    let mut warnings = Vec::new();
+    match read_policy_defaults(ctx, controller, deps, &mut warnings) {
+        Ok(defaults) => RoutedRead { defaults, warnings },
+        Err(error) => {
+            warnings.push(RoutedWarning {
+                message: MODEL_DEFAULTS_READ_FAILED,
+                error,
+            });
+            RoutedRead {
+                defaults: unrouted_defaults(),
+                warnings,
+            }
+        }
+    }
+}
+
+fn read_policy_defaults(
+    ctx: &RequestContext<'_>,
+    controller: &dyn Controller,
+    deps: &Deps<'_>,
+    warnings: &mut Vec<RoutedWarning>,
 ) -> Result<RoutedModelDefaults, FactoryError> {
     let policy = resolve_factory_model_policy(ctx, deps)?;
     if let Some(policy) = policy
@@ -85,9 +144,16 @@ fn read_routed_model_defaults(
         .filter(|p| p.tenant.credential_scope != CredentialScope::Factory)
     {
         // A failed personal-defaults read falls back to medium and no packs.
-        let personal = routed_personal_defaults(&policy.tenant, deps)
-            .ok()
-            .flatten();
+        let personal = match routed_personal_defaults(&policy.tenant, deps) {
+            Ok(found) => found,
+            Err(error) => {
+                warnings.push(RoutedWarning {
+                    message: PERSONAL_DEFAULTS_READ_FAILED,
+                    error,
+                });
+                None
+            }
+        };
         return Ok(match personal {
             Some(personal) => RoutedModelDefaults {
                 thinking_level: personal
@@ -98,10 +164,7 @@ fn read_routed_model_defaults(
                     default_model_pack_id: personal.default_model_pack_id,
                 },
             },
-            None => RoutedModelDefaults {
-                thinking_level: DEFAULT_THINKING_LEVEL.to_owned(),
-                model_pack_set: ModelPackSet::empty(),
-            },
+            None => unrouted_defaults(),
         });
     }
     let factory_project_id = match &policy {
@@ -128,20 +191,24 @@ fn read_routed_model_defaults(
 }
 
 /// `resolveSessionModelRoute`: the models of the pack a session's next request
-/// runs on. With no stored selection and a pack set present, the selection is
-/// stamped as `default` or `model`, best-effort, as the original does.
+/// runs on, with the warnings of every read and stamp it made in order. With no
+/// stored selection and a pack set present, the selection is stamped as
+/// `default` or `model`, best-effort, as the original does.
 pub fn resolve_session_model_route(
     ctx: Option<&RequestContext<'_>>,
     deps: &Deps<'_>,
-) -> Result<Vec<PackModel>, FactoryError> {
+) -> Result<SessionModelRoute, FactoryError> {
     let Some(controller) = ctx.and_then(|ctx| ctx.controller) else {
-        return Ok(Vec::new());
+        return Ok(SessionModelRoute::default());
     };
     let stored = controller
         .thread_setting(FACTORY_MODEL_SELECTION_SETTING)?
         .as_ref()
         .and_then(parse_stored_model_selection);
-    let defaults = resolve_routed_model_defaults(ctx, deps);
+    let RoutedRead {
+        defaults,
+        mut warnings,
+    } = resolve_routed_model_defaults(ctx, deps);
     let pack = resolve_model_selection(
         &defaults.model_pack_set,
         stored.as_ref(),
@@ -153,8 +220,22 @@ pub fn resolve_session_model_route(
         } else {
             json!({ "kind": "model" })
         };
-        // The original logs and drops a failed stamp; the route is still served.
-        let _ = controller.set_thread_setting(FACTORY_MODEL_SELECTION_SETTING, value);
+        if let Err(error) = controller.set_thread_setting(FACTORY_MODEL_SELECTION_SETTING, value) {
+            warnings.push(RoutedWarning {
+                message: SELECTION_RECORD_FAILED,
+                error,
+            });
+        }
     }
-    Ok(pack.map(|pack| pack.models.clone()).unwrap_or_default())
+    Ok(SessionModelRoute {
+        models: pack.map(|pack| pack.models.clone()).unwrap_or_default(),
+        warnings,
+    })
+}
+
+/// The models a session route serves and the warnings its reads raised.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionModelRoute {
+    pub models: Vec<PackModel>,
+    pub warnings: Vec<RoutedWarning>,
 }

@@ -401,10 +401,10 @@ fn policy_result(name: &str) -> Result<Value, Box<dyn Error>> {
         work_items: &case.fake,
         model_defaults: &case.fake,
     };
-    let ctx = RequestContext {
-        user: case.user.as_ref(),
-        controller: case.controller.as_ref().map(|c| c as &dyn Controller),
-    };
+    let ctx = RequestContext::new(
+        case.user.as_ref(),
+        case.controller.as_ref().map(|c| c as &dyn Controller),
+    );
     let result = resolve_factory_model_policy(&ctx, &deps);
     let calls = case.fake.calls.borrow().clone();
     let outcome = match result {
