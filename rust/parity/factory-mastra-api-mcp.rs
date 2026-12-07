@@ -14,8 +14,6 @@
 //! `@mastra/mcp/dist/index.js:24283-24287,25275-25289,25430-25444`
 //! lists request-context-authorized tools, serves HTTP transport, and executes live tools.
 
-use std::sync::LazyLock;
-
 use axum::{
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, header},
@@ -24,9 +22,6 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{Original, factory_health, local_auth_host, native_json, original};
-const REGISTRY_SNAPSHOT: &str = include_str!("factory-mastra-registry.json");
-static REGISTRY: LazyLock<Result<Value, String>> =
-    LazyLock::new(|| serde_json::from_str(REGISTRY_SNAPSHOT).map_err(|error| error.to_string()));
 
 fn a2a_agent_id(path: &str) -> Option<&str> {
     path.strip_prefix("/api/.well-known/")?
@@ -167,16 +162,13 @@ fn a2a_response(status: StatusCode, body: Value, headers: &axum::http::HeaderMap
 }
 
 fn serve_agent_card(id: &str, request: &Request, version_one: bool) -> Response {
-    let registry = match &*REGISTRY {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("Mastra registry snapshot invalid: {error}");
-            return a2a_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Agent registry unavailable"}),
-                request.headers(),
-            );
-        }
+    let Some(registry) = super::factory_mastra_api_agents::registry() else {
+        eprintln!("Mastra registry snapshot invalid");
+        return a2a_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"Agent registry unavailable"}),
+            request.headers(),
+        );
     };
     let agent = registry.get("agents").and_then(|agents| agents.get(id));
     let Some(agent) = agent else {

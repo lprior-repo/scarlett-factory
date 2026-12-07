@@ -19,3 +19,10 @@
 {"name":"schedule-fixture-delete","method":"DELETE","path":"/api/schedules/schedule-fixture"}
 {"name":"schedule-fixture-read-after-delete","method":"GET","path":"/api/schedules/schedule-fixture"}
 {"name":"schedule-fixture-triggers-after-delete","method":"GET","path":"/api/schedules/schedule-fixture/triggers"}
+{"name":"schedule-code-agent-options-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-options-run-fixture/run"}
+{"name":"schedule-code-agent-options-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-options-run-fixture/triggers"}
+{"name":"schedule-code-agent-thread-no-resource-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-thread-no-resource-run-fixture/run"}
+{"name":"schedule-code-agent-thread-no-resource-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-thread-no-resource-run-fixture/triggers"}
+{"name":"schedule-invalid-cron-fixture-read","method":"GET","path":"/api/schedules/schedule-invalid-cron-fixture"}
+{"name":"schedule-invalid-cron-fixture-resume","method":"POST","path":"/api/schedules/schedule-invalid-cron-fixture/resume"}
+{"name":"schedule-invalid-cron-fixture-read-after-resume","method":"GET","path":"/api/schedules/schedule-invalid-cron-fixture"}
