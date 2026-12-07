@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::{
-    Original, ProjectReads, factory_intake_bindings, factory_intake_config, factory_js_text,
-    original, plain_loopback_request,
+    Original, ProjectReads, factory_intake_config, factory_js_text, original,
+    plain_loopback_request,
 };
 use super::result::{StatusResponse, fetch_failure};
 use super::{
@@ -77,8 +77,8 @@ pub(in crate::units) async fn handle(
         );
     };
     match routed(&storage.pool, &factory_project_id, &source_id).await {
-        Ok(Some(true)) => {}
-        Ok(Some(false)) | Ok(None) => {
+        Ok(true) => {}
+        Ok(false) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "gitlab_issue_not_routed"),
                 request.headers(),
@@ -148,13 +148,10 @@ async fn routed(
     pool: &PgPool,
     factory_project_id: &str,
     source_id: &str,
-) -> Result<Option<bool>, sqlx::Error> {
-    if !factory_intake_bindings::schema_ready(pool).await? {
-        return Ok(None);
-    }
+) -> Result<bool, sqlx::Error> {
     let Some(config) = factory_intake_config::get_config(pool, LOCAL, &[GITLAB], true).await?
     else {
-        return Ok(None);
+        return Ok(false);
     };
     let selected = config.get(GITLAB).is_some_and(|selection| {
         selection.get("enabled").and_then(Value::as_bool) == Some(true)
@@ -164,7 +161,7 @@ async fn routed(
                 .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(source_id)))
     });
     if !selected {
-        return Ok(Some(false));
+        return Ok(false);
     }
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM intake_source_subscriptions WHERE org_id = $1 AND integration_id = $2 AND source_id = $3 AND factory_project_id::text = $4)",
@@ -175,7 +172,6 @@ async fn routed(
     .bind(factory_project_id)
     .fetch_one(pool)
     .await
-    .map(Some)
 }
 
 async fn read_issue(
