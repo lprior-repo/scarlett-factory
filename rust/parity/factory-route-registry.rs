@@ -75,6 +75,7 @@ pub(super) fn should_serve_spa_fallback(
     request_headers: &HeaderMap,
 ) -> bool {
     let web_path = path == "/web" || path.starts_with("/web/");
+    let mcp_path = path == "/mcp" || path.starts_with("/mcp/");
     let is_api = path == "/api" || path.starts_with("/api/");
     let is_docs = path.starts_with("/swagger-ui") || path.starts_with("/openapi.json");
     let is_registered = is_registered(method, path)
@@ -84,6 +85,7 @@ pub(super) fn should_serve_spa_fallback(
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
         && !(web_path && explicitly_accepts_json(request_headers))
+        && !mcp_path
         && !is_registered
 }
 
@@ -96,7 +98,12 @@ pub(super) fn should_serve_vite_html_fallback(
     let server_owned = path
         .strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
-        .is_some_and(|prefix| matches!(prefix, "api" | "web" | "auth" | "connect" | "health"));
+        .is_some_and(|prefix| {
+            matches!(
+                prefix,
+                "api" | "web" | "auth" | "connect" | "health" | "mcp"
+            )
+        });
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
     is_get_or_head
