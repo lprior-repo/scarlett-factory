@@ -15,3 +15,5 @@ pub mod retopo_uv;
 pub mod sculpt_ops;
 pub mod scene_audit;
 pub mod sim_setup;
+pub mod track_camera;
+pub mod vse_edit;

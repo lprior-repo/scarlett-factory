@@ -30,6 +30,8 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+use skills::track_camera;
+use skills::vse_edit;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -75,6 +77,10 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+    TrackCamera(TrackCameraArgs),
+    /// Assemble a video edit in the Video Sequencer: clips with crossfades, title, music bed with
+    /// fade-out; renders H.264 MP4 or PNG frames. Builds into its own scene.
+    VseEdit(VseEditArgs),
 }
 
 #[derive(clap::Args)]
@@ -552,6 +558,90 @@ struct SimSetupArgs {
     blend: Option<PathBuf>,
 }
 
+/// Automatic camera solve from footage in a live Blender session (blender-mcp or the UI): features
+/// tracked from both ends, low-quality tracks dropped, solved, then the 3D scene is set up.
+#[derive(clap::Args)]
+struct TrackCameraArgs {
+    /// Footage path; `//` is relative to the open .blend.
+    #[arg(long)]
+    clip: String,
+    /// Focal length in mm; default: refined by the solver.
+    #[arg(long)]
+    focal: Option<f64>,
+    /// Sensor width in mm.
+    #[arg(long)]
+    sensor: Option<f64>,
+    /// Feature detection threshold.
+    #[arg(long, default_value_t = 0.3)]
+    threshold: f64,
+    /// Minimum feature distance in px.
+    #[arg(long, default_value_t = 60)]
+    min_distance: i64,
+    /// Drop tracks shorter than this many frames.
+    #[arg(long, default_value_t = 10)]
+    min_frames: i64,
+    /// Second-pass track error limit in px.
+    #[arg(long, default_value_t = 2.0)]
+    max_error: f64,
+    /// Rotation-only solve for nodal pans.
+    #[arg(long)]
+    tripod: bool,
+    /// Skip the 3D scene setup.
+    #[arg(long)]
+    no_scene: bool,
+    /// Print the Blender-side program for a live session (blender-mcp) instead of running it.
+    #[arg(long)]
+    print_program: bool,
+}
+
+/// Video Sequencer edit: movies, image sequences and stills in order, crossfades, a title card, a
+/// music bed with fade-out; `--out` with `.mp4`/`.mov`/`.mkv` sets H.264/AAC, else PNG frames.
+#[derive(clap::Args)]
+struct VseEditArgs {
+    /// Clips in order: movie, image, folder of frames, or a `#` frame pattern.
+    #[arg(long, required = true, num_args = 1..)]
+    clips: Vec<String>,
+    /// Frames per second.
+    #[arg(long, default_value_t = 30)]
+    fps: i64,
+    /// Render width and height in px.
+    #[arg(long, num_args = 2, value_names = ["W", "H"], default_values_t = [1920_i64, 1080])]
+    resolution: Vec<i64>,
+    /// Crossfade length in frames (0 = hard cuts).
+    #[arg(long, default_value_t = 12)]
+    crossfade: i64,
+    /// Seconds a still image is held.
+    #[arg(long, default_value_t = 3.0)]
+    still_seconds: f64,
+    /// Title card text (lower third).
+    #[arg(long)]
+    title: Option<String>,
+    /// Title card length in seconds.
+    #[arg(long, default_value_t = 3.0)]
+    title_seconds: f64,
+    /// Music file laid under the edit.
+    #[arg(long)]
+    audio: Option<String>,
+    /// Music fade-out length in seconds.
+    #[arg(long, default_value_t = 1.0)]
+    audio_fade: f64,
+    /// Output path: .mp4/.mov/.mkv = H.264 video, else PNG frames path.
+    #[arg(long)]
+    out: Option<String>,
+    /// Render the animation to `--out`.
+    #[arg(long)]
+    render: bool,
+    /// Scene that holds the edit.
+    #[arg(long, default_value = "Edit")]
+    scene: String,
+    /// Save the .blend after building the edit.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to add the edit to (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -831,6 +921,48 @@ fn main() -> ExitCode {
                 a.blend.as_deref(),
             )
         })),
+        Cmd::TrackCamera(a) => {
+            let opts = track_camera::Options {
+                clip: a.clip,
+                focal: a.focal,
+                sensor: a.sensor,
+                threshold: a.threshold,
+                min_distance: a.min_distance,
+                min_frames: a.min_frames,
+                max_error: a.max_error,
+                tripod: a.tripod,
+                setup_scene: !a.no_scene,
+            };
+            if a.print_program {
+                match track_camera::live_source(&opts) {
+                    Ok(src) => {
+                        println!("{src}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => print_result(Err(e)),
+                }
+            } else {
+                print_result(track_camera::run(&opts))
+            }
+        }
+        Cmd::VseEdit(a) => print_result(vse_edit::run(
+            &vse_edit::Options {
+                clips: a.clips,
+                fps: a.fps,
+                resolution: (a.resolution[0], a.resolution[1]),
+                crossfade: a.crossfade,
+                still_seconds: a.still_seconds,
+                title: a.title,
+                title_seconds: a.title_seconds,
+                audio: a.audio,
+                audio_fade: a.audio_fade,
+                out: a.out,
+                render: a.render,
+                scene: a.scene,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
