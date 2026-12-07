@@ -127,10 +127,8 @@ pub(super) async fn handle(
             headers,
         );
     }
-    match split_requires_original(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return fallback(parts, bytes).await,
-        Err(error) => return internal(error, headers),
+    if split_requires_original() {
+        return fallback(parts, bytes).await;
     }
     match registry_snapshot(pool, LOCAL, &project).await {
         Ok(snapshot) if snapshot.prepared => {}

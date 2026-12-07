@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
-use super::factory_metrics_storage::legacy_split_pending;
+use super::factory_metrics_storage::{legacy_split_pending, set_split_pending, split_pending};
 use super::factory_work_item_split_migration::copy_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
@@ -34,19 +34,27 @@ const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at, \
     legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
 
+/// Decides the split window once at boot from the original's init rule (base.js:905-955).
+pub(crate) async fn begin_split_window(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    set_split_pending(legacy_split_pending(&mut connection).await?);
+    Ok(())
+}
+
 /// Copies every legacy card still pending, then records the watermark read before the pass.
 /// A no-op once the marker names the newest legacy row.
 pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::Error> {
     sqlx::query(STATE_DDL).execute(pool).await?;
-    let mut connection = pool.acquire().await?;
-    if !legacy_split_pending(&mut connection).await? {
+    if !split_pending() {
         return Ok(0);
     }
+    let mut connection = pool.acquire().await?;
     let Some((watermark_at, watermark_id)): Option<(String, String)> =
         sqlx::query_as(LATEST_LEGACY_SQL)
             .fetch_optional(&mut *connection)
             .await?
     else {
+        set_split_pending(false);
         return Ok(0);
     };
     drop(connection);
@@ -66,7 +74,7 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
             ) else {
                 continue;
             };
-            if copy_legacy_row(pool, org, row).await? {
+            if copy_legacy_row(pool, row).await? {
                 copied += 1;
                 written.insert((org.to_owned(), project.to_owned()));
             }
@@ -84,6 +92,7 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
         .bind(watermark_id)
         .execute(pool)
         .await?;
+    set_split_pending(false);
     Ok(copied)
 }
 
@@ -96,11 +105,9 @@ const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects 
 /// for the full backfill. Writes no marker, so the full backfill still runs after it.
 pub(crate) async fn migrate_open_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::Error> {
     sqlx::query(STATE_DDL).execute(pool).await?;
-    let mut connection = pool.acquire().await?;
-    if !legacy_split_pending(&mut connection).await? {
+    if !split_pending() {
         return Ok(0);
     }
-    drop(connection);
     let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
     let mut copied = 0;
     let mut written = BTreeSet::new();
@@ -133,7 +140,7 @@ pub(crate) async fn migrate_open_legacy_cards(pool: &PgPool) -> Result<usize, sq
             if terminal {
                 continue;
             }
-            if copy_legacy_row(pool, org, row).await? {
+            if copy_legacy_row(pool, row).await? {
                 copied += 1;
                 written.insert(key);
             }

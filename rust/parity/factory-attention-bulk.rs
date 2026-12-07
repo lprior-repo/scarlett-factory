@@ -136,7 +136,7 @@ async fn mark_all(
     };
     // attention.js:177-195 reads the parked provider from live sessions. The native
     // runtime has no parked sessions, so this persisted path handles the other providers.
-    if !storage_ready(&mut conn, ORG, project).await? {
+    if !storage_ready(&mut conn).await? {
         return Ok(BulkReply::StorageUnavailable);
     }
     drop(conn);

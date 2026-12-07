@@ -15,7 +15,6 @@ use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
     REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot, work_definition_ready,
 };
-use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_skill_originals::resolve_local_root;
@@ -112,9 +111,6 @@ async fn work_detail(
             return Ok(delegate(unsupported("the Work board key was refused")));
         }
     };
-    if split_migration_pending(pool, org_id, project_id).await? {
-        return Ok(delegate(DelegateReason::SplitMigrationPending));
-    }
     if !work_definition_ready(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::WorkNotReady));
     }
@@ -149,7 +145,7 @@ async fn custom_detail(
             "the Review definition may be retired",
         )));
     }
-    if split_requires_original(pool, org_id, project_id).await? {
+    if split_requires_original() {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
@@ -200,15 +196,9 @@ pub(super) async fn stored_skill_problems<'c>(
     Ok(skill_problems(&board.key, ordered, &skills.env(&exists)))
 }
 
-pub(super) async fn split_requires_original(
-    pool: &PgPool,
-    org: &str,
-    project: &str,
-) -> Result<bool, sqlx::Error> {
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(true);
-    }
-    split_migration_pending(pool, org, project).await
+/// The dry-run split mode keeps legacy rows and is served only by the original (base.js:905-922).
+pub(super) fn split_requires_original() -> bool {
+    std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
 }
 
 #[derive(Default)]
@@ -287,7 +277,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
     }
-    if split_requires_original(pool, org, project).await? {
+    if split_requires_original() {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org, project).await?;

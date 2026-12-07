@@ -13,7 +13,6 @@ use sqlx::{Acquire, PgConnection, PgPool, types::Json};
 use crate::original::{self, Original};
 
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_patch_source::json_changed;
 use super::factory_work_item_split_migration::copy_legacy_card;
@@ -151,7 +150,6 @@ pub(super) async fn handle(
             json!({"error":"stale"}),
             &parts.headers,
         ),
-        // Preserve Node fallback only for migration-era legacy rows: base.js:1020-1025.
         // Retired Review cards still use the legacy projection in routes/work-items.js:289-324.
         Ok(Decision::Legacy) => {
             original::proxy(
@@ -258,13 +256,7 @@ async fn select_working_pr(
     .fetch_optional(&mut *tx)
     .await?
     else {
-        return Ok(
-            if split_migration_pending_on(&mut tx, LOCAL, project).await? {
-                Decision::Legacy
-            } else {
-                Decision::NotFound
-            },
-        );
+        return Ok(Decision::NotFound);
     };
     let patch = json!({
         "openPullRequestNumber": selection.number,

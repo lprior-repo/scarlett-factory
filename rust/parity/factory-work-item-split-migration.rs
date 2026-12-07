@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
-use super::factory_metrics_storage::{split_migration_pending, split_migration_pending_on};
+use super::factory_metrics_storage::split_pending;
 
 const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
@@ -117,7 +117,7 @@ pub(super) async fn copy_legacy_card_on(
     else {
         return Ok(false);
     };
-    copy_legacy_row_on(connection, org_id, &row).await
+    copy_legacy_row_on(connection, &row).await
 }
 
 /// The non-transactional card lookup opens one transaction for all split rows, like
@@ -142,24 +142,17 @@ pub(super) async fn copy_legacy_card(
     else {
         return Ok(false);
     };
-    let Some(project) = text(&row, "factory_project_id") else {
-        return Ok(false);
-    };
-    if !split_migration_pending(pool, org_id, project).await? {
+    if !split_pending() {
         return Ok(false);
     }
     drop(connection);
-    copy_legacy_row(pool, org_id, &row).await
+    copy_legacy_row(pool, &row).await
 }
 
 /// Copies one legacy row in its own transaction: a unique race is the original's benign no-op.
-pub(super) async fn copy_legacy_row(
-    pool: &PgPool,
-    org_id: &str,
-    row: &Value,
-) -> Result<bool, sqlx::Error> {
+pub(super) async fn copy_legacy_row(pool: &PgPool, row: &Value) -> Result<bool, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    match copy_legacy_row_on(&mut transaction, org_id, row).await {
+    match copy_legacy_row_on(&mut transaction, row).await {
         Ok(copied) => {
             transaction.commit().await?;
             Ok(copied)
@@ -179,13 +172,9 @@ pub(super) async fn copy_legacy_row(
 /// and write each card's work/source/board rows in the caller's one transaction.
 pub(super) async fn copy_legacy_row_on(
     connection: &mut PgConnection,
-    org_id: &str,
     row: &Value,
 ) -> Result<bool, sqlx::Error> {
-    let Some(project) = text(row, "factory_project_id") else {
-        return Ok(false);
-    };
-    if !split_migration_pending_on(connection, org_id, project).await? {
+    if !split_pending() {
         return Ok(false);
     }
     let Some(card_id) = text(row, "id") else {
