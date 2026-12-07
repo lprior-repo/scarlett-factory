@@ -119,18 +119,9 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     if is_stream {
         provider_body["stream"] = Value::Bool(true);
     }
-    let base_url = std::env::var("OPENAI_BASE_URL").unwrap_or_default();
-    let Some(provider_url) = provider_url(&base_url) else {
+    let Some(result) = post_responses(&provider_body).await else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
-    let result = reqwest::Client::new()
-        .post(provider_url)
-        .bearer_auth(api_key)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(&provider_body).unwrap_or_default())
-        .send()
-        .await;
     let response = match result {
         Ok(response) if response.status().is_success() => response,
         Ok(response) => {
@@ -218,6 +209,23 @@ async fn proxy_with_body(
     original::proxy(State(original), Request::from_parts(parts, body)).await
 }
 
+pub(super) async fn post_responses(
+    provider_body: &Value,
+) -> Option<reqwest::Result<reqwest::Response>> {
+    let base_url = std::env::var("OPENAI_BASE_URL").unwrap_or_default();
+    let provider_url = provider_url(&base_url)?;
+    let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_default();
+    Some(
+        reqwest::Client::new()
+            .post(provider_url)
+            .bearer_auth(api_key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(provider_body).unwrap_or_default())
+            .send()
+            .await,
+    )
+}
+
 fn provider_url(base: &str) -> Option<String> {
     let url = reqwest::Url::parse(base).ok()?;
     let host = url.host_str()?;
@@ -266,7 +274,7 @@ fn usage(response: &Value) -> Value {
     })
 }
 
-fn output_text(response: &Value) -> Option<&str> {
+pub(super) fn output_text(response: &Value) -> Option<&str> {
     response["output"].as_array()?.iter().find_map(|item| {
         item["content"].as_array()?.iter().find_map(|part| {
             (part["type"] == "output_text")

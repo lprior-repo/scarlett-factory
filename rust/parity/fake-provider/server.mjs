@@ -18,6 +18,44 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+// Deterministic structured output: a json_schema text format yields a JSON value
+// that satisfies the schema (one element per array, strings name their path).
+// A `[schema-invalid]` marker in the prompt keeps the plain oracle text instead.
+function schemaValue(schema, path) {
+  if (schema?.type === 'object') {
+    const value = {};
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      value[key] = schemaValue(child, path ? `${path}.${key}` : key);
+    }
+    return value;
+  }
+  if (schema?.type === 'array') {
+    return [schemaValue(schema.items ?? {}, `${path}[0]`)];
+  }
+  if (schema?.type === 'number' || schema?.type === 'integer') return 1;
+  if (schema?.type === 'boolean') return true;
+  return `oracle:${path}`;
+}
+
+// Raw model text per marker, so the oracle can exercise the structured-output text parser.
+const RAW_OUTPUTS = [
+  ['[raw-prose]', 'Here are the items:\n{"items":[{"input":"refund a duplicate charge","groundTruth":"refunded"}]}\nLet me know if you need more.'],
+  ['[raw-fenced]', '```json\n{"items":[{"input":"fenced input"}]}\n```'],
+  ['[raw-two-objects]', '{"items":[]} then {"items":[{"input":"second object"}]}'],
+  ['[raw-truncated]', '{"items":[{"input":"cut off mid'],
+  ['[raw-wrong-type]', '{"items":"not an array"}'],
+  ['[raw-nested]', '{"items":[{"input":5}]}'],
+  ['[raw-extra-keys]', '{"items":[{"input":"extra keys","unexpected":true}],"note":"ignored"}'],
+];
+
+function structuredText(request, text) {
+  if (request.text?.format?.type !== 'json_schema') return null;
+  const raw = RAW_OUTPUTS.find(([marker]) => text.includes(marker));
+  if (raw) return raw[1];
+  if (text.includes('[schema-invalid]')) return null;
+  return JSON.stringify(schemaValue(request.text.format.schema, ''));
+}
+
 function responseText(request) {
   const input = request.input;
   const messages = Array.isArray(input) ? input : [];
@@ -180,7 +218,7 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
   const requestId = digest(`${path}\n${canonicalJson(body)}`);
   if (LOG) appendFileSync(LOG, `${JSON.stringify({ method: request.method, path, headers: request.headers, body })}\n`);
-  const text = responseText(body);
+  const text = structuredText(body, responseText(body)) ?? responseText(body);
   const call = toolCall(body, requestId, text);
   if (path.endsWith('/responses')) {
     if (body.stream === true) {

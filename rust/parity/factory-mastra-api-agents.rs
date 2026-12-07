@@ -725,6 +725,15 @@ pub(super) async fn list_agent_providers(
 static PROVIDERS: std::sync::LazyLock<Option<Value>> =
     std::sync::LazyLock::new(|| serde_json::from_str::<Value>(PROVIDER_REGISTRY).ok());
 
+/// The `models.dev` gateway's provider config for `provider`, as mastra's `ModelsDevGateway` keeps it.
+pub(super) fn models_dev_provider(provider: &str) -> Option<&'static Value> {
+    PROVIDERS
+        .as_ref()?
+        .get("providers")?
+        .get(provider)
+        .filter(|config| config.get("gateway").and_then(Value::as_str) == Some("models.dev"))
+}
+
 fn provider_listing() -> Option<Value> {
     let providers = PROVIDERS.as_ref()?.get("providers")?.as_object()?;
     if matches!(
