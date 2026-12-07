@@ -501,3 +501,23 @@ Not ported (no behavior is stubbed here):
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
 - The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
 - The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
+
+## factory-reconcile: integration reconciliation (slice 16)
+
+Ported so far from `@mastra/factory/dist/integrations/`: `reconciliation-config.js` (`optionalPositiveInteger`), `startup-summary.js` (`describeIntegrations`), and `kept-cards.js` (`createKeptCards`, the per-board and per-scope caches).
+
+Oracle: `factory-reconcile/tests/fixtures/config_capture.jsonl`, captured from the installed JS under Node 20.20.2 (`mise exec node@20`) by a throwaway script outside the repo. The script imports the two dist modules, calls `optionalPositiveInteger` on each input string (JS `undefined`/`null` for absent), and calls `describeIntegrations` on fake integrations whose `hasActiveConnections` resolves true/false or rejects, or is absent. `null` output means `undefined`. Only the JSONL fixture is committed. `cargo test -p factory-reconcile` replays it.
+
+### kept-cards cache (`kept-cards.js`)
+
+`KeptCards<S: KeptStorage>` in `src/kept_cards.rs`. The `KeptStorage` trait (`list_projects`, `list_shared_cards(scope)`) is the narrow storage dependency; `Scope` (`org_id`, `factory_project_id`) and `Project` (`org_id`, `id`) are the only storage shapes the cache reads. Each read is shared while in flight and cached once settled, so concurrent callers receive the same `Arc` (identity is the cache-hit signal). Failures are not cached: a rejected read is evicted and the next call retries.
+
+Caching is gated: nothing is kept until the caller invokes `trust_announcements()`, which asserts every replica's board changes reach `changed(scope)`. `changed` drops that board's cards, bumps its change counter and the project-change counter, and forces the project list to be re-read. A read that finishes after a change it raced with is returned but not kept (generation check). A settled project list prunes cached boards for projects no longer listed. `KeptCards` has no timed re-read, matching the JS.
+
+Oracle: `factory-reconcile/tests/fixtures/kept_cards_capture.json`, captured from the installed JS under Node 20.20.2 by a throwaway script outside the repo. Ten scenarios drive the real `createKeptCards` against a fake storage whose reads are gated, so promise settlement order is controlled. Each step is `await` (settles a named call), `identical` (same cached array), `pending`, `reads` (storage call counts) or `release`. Outputs are compared exactly. `cargo test -p factory-reconcile` replays it.
+
+Divergences from the JS (behavior-equivalent, representation-only):
+- JS keys the cache by a NUL-joined string of scope fields; Rust keys by the `Scope` struct.
+- JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
+
+Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
