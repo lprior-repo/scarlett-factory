@@ -99,6 +99,20 @@ pub struct ChannelResource {
     pub started_session: Option<String>,
 }
 
+/// `createChannelThreadIdResolver`: the started session id when the resolver
+/// found or created one, else the default thread id. JS `??` skips only
+/// null and undefined, so an empty started id still wins.
+#[must_use]
+pub fn resolve_channel_thread_id<'a>(
+    resource: &'a ChannelResource,
+    default_thread_id: &'a str,
+) -> &'a str {
+    resource
+        .started_session
+        .as_deref()
+        .unwrap_or(default_thread_id)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelError {
     /// `ChannelSessionRejectedError`: the sender cannot be placed.

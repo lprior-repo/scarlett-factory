@@ -364,8 +364,11 @@ Caller contracts (not checked by the oracle):
 - `memory_resource.jsonl` (6 cases, `tests/association_replay.rs`) captures `memoryResourceOf` from `session/session-threads.js` (`/tmp/slack-capture/gate/memory.mjs`). Empty `originSessionId` and empty own resource are not truthy, as in the JS.
 - The empty-org stamp fix (`sender_has_org`) is pinned by the `slack_gate.jsonl` case `empty org with existing default does not stamp`.
 
+- `slack_thread_id.jsonl` (4 cases, `tests/thread_id_replay.rs`) captures `createChannelThreadIdResolver` (`/tmp/slack-capture/thread/threadid.mjs`, installed dist). `resolve_channel_thread_id` is `started ?? default`; an empty started id still wins.
+- `threadBranch` is ported as `event::thread_branch`; `rawTeamId` as `slack_dispatch::raw_team_id`.
+
 Residual deviations:
-- The projects listing is reduced to ids only, because the route reads only ids.
+
 - The channel resolver takes the new session id from the caller (`new_session_id`) instead of generating a uuid, and returns the started session id instead of the JS `startedSessions` WeakMap. The JS `console.error` calls for store failures are not ported.
 
 Oracle note: the connect fixtures were captured with the same harness (`/tmp/slack-capture/capture.mjs`, Node 20 via mise). The JWT decode is pinned by the captured `jwt ...` cases (both alphabets, padding, trailing sextet, junk characters, invalid UTF-8, `exp` as `1e400`), not by an exhaustive comparison against Node's decoder over all inputs.
