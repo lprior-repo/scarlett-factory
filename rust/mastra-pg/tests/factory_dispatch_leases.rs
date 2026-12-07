@@ -421,149 +421,81 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     drop_schema(pool, &schema).await
 }
 
-struct LaneFixture {
-    n: u64,
-    decision_type: &'static str,
-    idle: Option<&'static str>,
-    actor: Option<Value>,
-    causal: Value,
-    expected: DecisionLane,
+/// Lane cases captured by executing the original `dispatcher.js` predicates; see
+/// `mastra-contracts/parity/dispatch_lanes.json`.
+fn captured_lane_cases() -> Result<Vec<Value>, Box<dyn Error>> {
+    let capture: Value = serde_json::from_str(include_str!(
+        "../../mastra-contracts/parity/dispatch_lanes.json"
+    ))?;
+    let cases = capture["cases"]
+        .as_array()
+        .ok_or("capture has no cases")?
+        .clone();
+    if Some(cases.len() as u64) != capture["case_count"].as_u64() {
+        return Err("captured case_count does not match its cases".into());
+    }
+    Ok(cases)
 }
 
-fn lane_fixtures() -> Vec<LaneFixture> {
-    let root = || Some(root_actor());
-    let with_actor = |field: &str, value: Value| {
-        let mut actor = root_actor();
-        if let Some(object) = actor.as_object_mut() {
-            object.insert(field.to_owned(), value);
-        }
-        Some(actor)
-    };
-    vec![
-        LaneFixture {
-            n: 1,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: root(),
-            causal: json!([]),
-            expected: DecisionLane::Interactive,
-        },
-        LaneFixture {
-            n: 2,
-            decision_type: "signalActivity",
-            idle: Some("wake"),
-            actor: root(),
-            causal: json!([]),
-            expected: DecisionLane::Interactive,
-        },
-        LaneFixture {
-            n: 3,
-            decision_type: "sendMessage",
-            idle: Some("persist"),
-            actor: root(),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 4,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: root(),
-            causal: json!(["parent"]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 5,
-            decision_type: "invokeSkill",
-            idle: None,
-            actor: root(),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 6,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: with_actor("trusted", json!(false)),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 7,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: with_actor("factoryAuthored", json!(true)),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 8,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: with_actor("human", json!(false)),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 9,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: Some(json!({"type": "system", "human": true, "trusted": true, "factoryAuthored": false})),
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 10,
-            decision_type: "sendMessage",
-            idle: None,
-            actor: None,
-            causal: json!([]),
-            expected: DecisionLane::Automated,
-        },
-        LaneFixture {
-            n: 11,
-            decision_type: "moveCard",
-            idle: None,
-            actor: root(),
-            causal: json!([]),
-            expected: DecisionLane::Bookkeeping,
-        },
-    ]
+fn captured_lane(name: &str) -> Result<DecisionLane, String> {
+    match name {
+        "interactive" => Ok(DecisionLane::Interactive),
+        "automated" => Ok(DecisionLane::Automated),
+        "bookkeeping" => Ok(DecisionLane::Bookkeeping),
+        other => Err(format!("unknown captured lane {other}")),
+    }
 }
 
-fn provenance(fixture: &LaneFixture) -> DecisionProvenance {
-    let field = |name: &str| fixture.actor.as_ref().and_then(|actor| actor.get(name));
+/// Provenance as the storage layer hands it to the original filter: `actor` is an object or null,
+/// `causalChain` an array.
+fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvenance {
+    let field = |name: &str| actor.and_then(|actor| actor.get(name));
     DecisionProvenance {
         github_actor: field("type") == Some(&json!("github")),
         human: field("human") == Some(&json!(true)),
         trusted: field("trusted") == Some(&json!(true)),
         factory_authored: field("factoryAuthored") != Some(&json!(false)),
-        root_event: fixture.causal.as_array().is_some_and(Vec::is_empty),
+        root_event: causal.as_array().is_some_and(Vec::is_empty),
     }
 }
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
-async fn lane_predicates_agree_with_contract_classification() -> TestResult {
+async fn lane_predicates_agree_with_captured_original_lanes() -> TestResult {
     let Some((pool, schema)) = fresh_pool("lanes").await? else {
         return Ok(());
     };
-    let fixtures = lane_fixtures();
-    for fixture in &fixtures {
-        let idle = fixture.idle;
-        let contract = decision_lane(fixture.decision_type, idle, &provenance(fixture));
-        assert_eq!(contract, fixture.expected, "contract lane for fixture {}", fixture.n);
-        let mut decision = json!({"type": fixture.decision_type});
-        if let (Some(object), Some(idle)) = (decision.as_object_mut(), idle) {
-            object.insert("idleBehavior".to_owned(), json!(idle));
-        }
+    let cases = captured_lane_cases()?;
+    let mut expected_by_lane: Vec<(DecisionLane, Vec<String>)> = vec![
+        (DecisionLane::Interactive, Vec::new()),
+        (DecisionLane::Automated, Vec::new()),
+        (DecisionLane::Bookkeeping, Vec::new()),
+    ];
+    for (index, case) in cases.iter().enumerate() {
+        let n = index as u64 + 1;
+        let decision = &case["decision"];
+        let actor = Some(&case["actor"]).filter(|actor| !actor.is_null());
+        let causal = &case["causalChain"];
+        let expected = captured_lane(case["lane"].as_str().ok_or("case has no lane")?)?;
+        let contract = decision_lane(
+            decision["type"].as_str().ok_or("decision has no type")?,
+            decision["idleBehavior"].as_str(),
+            &captured_provenance(actor, causal),
+        );
+        assert_eq!(contract, expected, "contract lane for captured case {n}");
+        expected_by_lane
+            .iter_mut()
+            .find(|(lane, _)| *lane == expected)
+            .ok_or("lane missing from table")?
+            .1
+            .push(uuid(n));
         seed_decision(
             &pool,
             Seed {
-                n: fixture.n,
-                decision,
-                causal_chain: fixture.causal.clone(),
-                actor: fixture.actor.clone(),
+                n,
+                decision: decision.clone(),
+                causal_chain: causal.clone(),
+                actor: actor.cloned(),
                 status: "pending",
                 available_ms: T0,
             },
@@ -571,28 +503,22 @@ async fn lane_predicates_agree_with_contract_classification() -> TestResult {
         .await?;
     }
 
-    for lane in [
-        DecisionLane::Interactive,
-        DecisionLane::Automated,
-        DecisionLane::Bookkeeping,
-    ] {
+    for (lane, mut want) in expected_by_lane {
         let claimed = claim_deferred_decisions(
             &pool,
             DecisionClaim {
-                lease: claim("owner-a", T0, 100),
+                lease: claim("owner-a", T0, cases.len() as i64),
                 lane: Some(lane),
             },
         )
         .await?;
         let mut got = ids(&claimed);
         got.sort();
-        let mut want: Vec<String> = fixtures
-            .iter()
-            .filter(|fixture| fixture.expected == lane)
-            .map(|fixture| uuid(fixture.n))
-            .collect();
         want.sort();
-        assert_eq!(got, want, "SQL lane {lane:?} must match the contract");
+        assert_eq!(
+            got, want,
+            "SQL lane {lane:?} must match the captured original"
+        );
         for row in &claimed {
             supersede_leased_decision(&pool, identity(&row.id, "owner-a"), T0 + 1)
                 .await?
