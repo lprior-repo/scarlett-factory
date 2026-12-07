@@ -81,14 +81,21 @@ impl SessionUnloader {
         self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `onSessionCreated`.
-    pub fn on_session_created(&self, session_id: &str, now_ms: u64) {
-        self.ledger().track(session_id, now_ms);
+    /// `onSessionCreated`. Returns the generation of the load, which the deletion callback
+    /// names so a late callback for a replaced session cannot untrack its successor.
+    pub fn on_session_created(&self, session_id: &str, now_ms: u64) -> u64 {
+        self.ledger().track(session_id, now_ms)
     }
 
-    /// `onSessionDeleted`.
-    pub fn on_session_deleted(&self, session_id: &str) {
-        self.ledger().untrack(session_id);
+    /// `onSessionDeleted` for the load `generation` (`#untrack`: only the tracked session is
+    /// removed; a reloaded session under the same id is left loaded).
+    pub fn on_session_deleted(&self, session_id: &str, generation: u64) {
+        self.ledger().untrack_generation(session_id, generation);
+    }
+
+    /// The generation of the load currently tracked for `session_id`.
+    pub fn generation(&self, session_id: &str) -> Option<u64> {
+        self.ledger().generation(session_id)
     }
 
     /// A session event is activity; `agent_start` also cancels a pending release.

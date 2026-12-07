@@ -260,6 +260,8 @@ struct Replay {
     unloader: SessionUnloader,
     clock: Cell<u64>,
     tokens: RefCell<BTreeMap<String, (String, WatchToken)>>,
+    /// Created sessions by their captured `ref`: the id and the load generation they got.
+    refs: RefCell<BTreeMap<String, (String, u64)>>,
 }
 
 /// The captured groups of a driven op; an op without any has none.
@@ -292,7 +294,12 @@ impl Replay {
             }
         }
         self.host.with(|s| s.sessions.insert(id.to_owned(), state));
-        self.unloader.on_session_created(id, self.clock.get());
+        let generation = self.unloader.on_session_created(id, self.clock.get());
+        if let Some(name) = op.get("ref").and_then(Value::as_str) {
+            self.refs
+                .borrow_mut()
+                .insert(name.to_owned(), (id.to_owned(), generation));
+        }
         Ok(())
     }
 
@@ -333,11 +340,21 @@ impl Replay {
     }
 
     fn external_delete(&self, id: &str) -> bool {
+        let generation = self.unloader.generation(id);
         let deleted = self.host.delete_now(id);
-        if deleted {
-            self.unloader.on_session_deleted(id);
+        if let (true, Some(generation)) = (deleted, generation) {
+            self.unloader.on_session_deleted(id, generation);
         }
         deleted
+    }
+
+    /// A deletion callback for the session created under `ref`, delivered after its id was
+    /// reloaded: the callback names the old load's generation.
+    fn delete_callback(&self, name: &str) -> Result<(), Box<dyn Error>> {
+        let refs = self.refs.borrow();
+        let (id, generation) = refs.get(name).ok_or("delete_callback of unknown ref")?;
+        self.unloader.on_session_deleted(id, *generation);
+        Ok(())
     }
 
     /// Applies one op that runs without a pause; returns its result when it has one.
@@ -363,6 +380,7 @@ impl Replay {
             "unwatch" => self.unwatch(op).map(|()| None),
             "loaded" => Ok(Some(json!(self.unloader.is_loaded(str_field(op, "id")?)))),
             "external_delete" => Ok(Some(json!(self.external_delete(str_field(op, "id")?)))),
+            "delete_callback" => self.delete_callback(str_field(op, "ref")?).map(|()| None),
             other => Err(format!("unknown op {other}").into()),
         }
     }
@@ -457,6 +475,7 @@ fn replay_scenario(scenario: &Value) -> TestResult {
         unloader: SessionUnloader::new(UnloadTiming::new(IDLE_MS, SWEEP_INTERVAL_MS)?),
         clock: Cell::new(0),
         tokens: RefCell::new(BTreeMap::new()),
+        refs: RefCell::new(BTreeMap::new()),
     };
     for (index, expected) in steps.iter().enumerate() {
         let step = replay.run_step(expected)?;

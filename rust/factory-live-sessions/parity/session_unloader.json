@@ -1812,6 +1812,95 @@
      "calls": []
     }
    ]
+  },
+  {
+   "name": "stale_delete_after_reload_keeps_new_session",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "ref": "old",
+     "now": 0,
+     "pauses": 0,
+     "calls": []
+    },
+    {
+     "op": "external_delete",
+     "id": "s1",
+     "now": 0,
+     "result": true,
+     "pauses": 0,
+     "calls": [
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "pauses": 0,
+     "calls": []
+    },
+    {
+     "op": "delete_callback",
+     "ref": "old",
+     "now": 0,
+     "pauses": 0,
+     "calls": []
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 0,
+     "result": true,
+     "pauses": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 2000,
+     "now": 2000,
+     "pauses": 0,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 1,
+     "pauses": 3,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ],
+     "during": [
+      [],
+      [],
+      []
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 2000,
+     "result": false,
+     "pauses": 0,
+     "calls": []
+    }
+   ]
   }
  ]
 }
