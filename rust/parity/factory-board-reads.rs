@@ -13,7 +13,8 @@ use super::factory_boards::{
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
-    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot, work_definition_ready,
+    REVIEW_PHASES, RegistryError, StoredBoard, hidden_review_board, registry_snapshot,
+    work_definition_ready,
 };
 use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
@@ -146,14 +147,17 @@ async fn custom_detail(
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
+    let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
         .stored
         .into_iter()
         .find(|board| board.key == board_key)
     else {
-        if board_key == REVIEW_BOARD_KEY && review_row_stored(pool, org_id, project_id).await? {
+        if board_key == REVIEW_BOARD_KEY {
             // The registry hides an untouched Review seed; the original still returns its stored row.
-            return Ok(delegate(unsupported("the untouched Review seed")));
+            if let Some(hidden) = hidden_review_board(pool, org_id, project_id).await? {
+                return hidden_review_detail(hidden, review_in_use);
+            }
         }
         return Ok(BoardRead::BoardNotFound(json!({
             "error": "board_not_found",
@@ -176,6 +180,36 @@ async fn custom_detail(
             source: BoardSource::Stored,
             code_behaviour: None,
             problems,
+        },
+        true,
+    )))
+}
+
+/// The untouched Review seed the registry hides. The original's detail returns its stored row with
+/// no problems: its definition is builtin while the retired Review board is in use.
+fn hidden_review_detail(
+    stored: StoredBoard,
+    review_in_use: bool,
+) -> Result<BoardRead, BoardCatalogError> {
+    let revision = stored.revision;
+    let board = match BoardDefinition::from_stored(stored) {
+        Ok(board) => board,
+        Err(reason) => return Ok(delegate(reason)),
+    };
+    Ok(BoardRead::Native(detail_response(
+        &BoardProjection {
+            key: board.key,
+            name: board.name,
+            description: board.description,
+            phases: board.phases,
+            revision,
+            source: if review_in_use {
+                BoardSource::Builtin
+            } else {
+                BoardSource::Stored
+            },
+            code_behaviour: None,
+            problems: Vec::new(),
         },
         true,
     )))
@@ -274,23 +308,6 @@ pub(super) async fn review_board_in_use<'c>(
         .bind(project_id)
         .bind(REVIEW_BOARD_KEY)
         .fetch_one(executor)
-        .await
-}
-
-const REVIEW_ROW_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_boards \
-     WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3)";
-
-/// Whether the project has any stored Review row, including the untouched seed the registry hides.
-async fn review_row_stored(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(REVIEW_ROW_SQL)
-        .bind(org_id)
-        .bind(project_id)
-        .bind(REVIEW_BOARD_KEY)
-        .fetch_one(pool)
         .await
 }
 
