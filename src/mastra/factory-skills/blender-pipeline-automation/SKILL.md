@@ -1,6 +1,6 @@
 ---
 name: blender-pipeline-automation
-description: Automate Blender 5.3 at scale - headless CLI flags, batch convert/inventory/run-any-skill-script over folders of .blend/.fbx/.glb/.obj/.usd, sharding, bpy pip module, library linking, path management, render-farm and CI patterns. Use for batch jobs, format conversion, library maintenance and pipeline tooling.
+description: Automate Blender 5.3 at scale - headless CLI flags, batch convert/inventory/run-a-subcommand over folders of .blend/.fbx/.glb/.obj/.usd, sharding, bpy pip module, library linking, path management, render-farm and CI patterns. Use for batch jobs, format conversion, library maintenance and pipeline tooling.
 license: MIT
 metadata:
   author: blender-agent-skills
@@ -13,14 +13,13 @@ The execution model is in `blender-core` (`run_in_blender.py` finds Blender and 
 
 ## Batch one-liners
 ```
-blender -b -P scripts/batch_process.py -- --in "assets/**/*.fbx" --op convert --to glb --out export/
-blender -b -P scripts/batch_process.py -- --in library/ --op report                      # inventory JSON lines
-blender -b -P scripts/batch_process.py -- --in "src/*.blend" --op script \
-    --script ../blender-asset-qa/scripts/qa_check.py --kwargs '{"profile":"game"}'       # QA a whole library
-blender -b -P scripts/batch_process.py -- --in src/ --op script --script ../blender-game-optimization/scripts/make_lods.py \
-    --kwargs '{"rename":true}' --save-to processed/                                      # LODs for every file
+blender-tools-b batch-process --in "assets/**/*.fbx" --op convert --to glb --out export/
+blender-tools-b batch-process --in library/ --op report                      # inventory JSON
+blender-tools-b batch-process --in "src/*.blend" --op run -- mesh-stats      # budget report for a whole library
+blender-tools-b batch-process --in src/ --op run -- make-lods --cleanup --rename
 ```
-Each file is streamed as one JSON line with `ok`, timing and results. Failures don't stop the batch, and the summary lists them. **Parallel**: start N processes with `--shard 0/N` … `--shard N-1/N` (Blender uses one core for Python, so processes scale with CPU/GPU count).
+`report` and `convert` run in one Blender process and print one JSON object with a `results` entry per file. `run` starts a fresh Blender for each `.blend` and streams one JSON line per file, then a summary; everything after `--` is the subcommand, and each file is appended as `--blend <file>`. `run` passes the same arguments to every file, so a fixed `--save` path would overwrite each output. Leave `--save` out in batch runs. Failures don't stop the batch, and the summary lists them. **Parallel**: start N processes with `--shard 0/N` … `--shard N-1/N` (Blender uses one core for Python, so processes scale with CPU/GPU count).
+
 
 ## Headless CLI essentials
 | Flag | Meaning |
@@ -48,8 +47,8 @@ Environment variables: `BLENDER_USER_SCRIPTS`, `BLENDER_USER_EXTENSIONS`, `BLEND
 - **Iterate every ID**: `bpy.data.all_ids` (5.2; order isn't stable in 5.3, so sort by name if output must be deterministic), and `bpy.data.orphans_purge(do_recursive=True)` for cleanup.
 
 ## Robustness rules
-- One task per process where possible. Long Blender sessions leak (images, undo). `batch_process.py` reuses the process but resets with `read_factory_settings(use_empty=True)` / `open_mainfile`.
-- Never write into the source folder by default. Use separate `--out`/`--save-to`, and write with `copy=True`.
+- One task per process where possible. Long Blender sessions leak (images, undo). `run` gives each file its own process; `report`/`convert` share one process across files.
+- Never write into the source folder by default. Use a separate `--out` and write with `copy=True`.
 - Make scripts idempotent: re-running replaces their own outputs (named prefixes, `exist_ok`).
 - Log JSON, not prose: one object per file/job, so agents and CI can parse it cheaply.
 - Pin the Blender version (5.2 LTS, or 5.3) for a project. Record `bpy.app.version_string` + hash (`bpy.app.build_hash`) in the outputs.

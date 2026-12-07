@@ -25,6 +25,7 @@ use skills::hair_grooming;
 use skills::hardsurface_stack;
 use skills::turntable;
 use skills::pbr_materials;
+use skills::batch_process;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -53,6 +54,8 @@ enum Cmd {
     Turntable(TurntableArgs),
     /// Metal/rough Principled material from texture files or a measured preset.
     PbrMaterial(PbrMaterialArgs),
+    /// Batch over files: inventory, re-export, or run a subcommand once per `.blend`.
+    BatchProcess(BatchProcessArgs),
 }
 
 #[derive(clap::Args)]
@@ -357,6 +360,33 @@ struct ApplyStackArgs {
     blend: Option<PathBuf>,
 }
 
+/// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
+/// runs a subcommand once per `.blend` after `--`.
+#[derive(clap::Args)]
+struct BatchProcessArgs {
+    /// Folders, paths or globs (`*`, `?`, `**`) to process.
+    #[arg(long = "in", required = true, num_args = 1..)]
+    inputs: Vec<String>,
+    /// report | convert | run.
+    #[arg(long, value_enum, default_value_t = batch_process::Op::Report)]
+    op: batch_process::Op,
+    /// convert: target format.
+    #[arg(long, value_enum, default_value_t = batch_process::Target::Glb)]
+    to: batch_process::Target,
+    /// convert: output folder (default: beside each source file).
+    #[arg(long)]
+    out: Option<String>,
+    /// convert: exporter option `key=value`; true/false (any case) become booleans.
+    #[arg(long, num_args = 0..)]
+    set: Vec<String>,
+    /// Process only shard i of n (`i/n`) for parallel runs.
+    #[arg(long)]
+    shard: Option<String>,
+    /// run: the subcommand and its arguments, after `--`; each `.blend` is appended as `--blend`.
+    #[arg(last = true)]
+    child: Vec<String>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -502,5 +532,14 @@ fn main() -> ExitCode {
             },
             a.blend.as_deref(),
         )),
+        Cmd::BatchProcess(a) => print_result(batch_process::run(&batch_process::Options {
+            inputs: a.inputs,
+            op: a.op,
+            to: a.to,
+            out: a.out,
+            set: a.set,
+            shard: a.shard,
+            child: a.child,
+        })),
     }
 }

@@ -9,6 +9,7 @@ pub enum Arg {
     Pos(Expr),
     Kw(String, Expr),
     Star(Expr),
+    DoubleStar(Expr),
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +95,9 @@ pub fn kw(k: &str, e: Expr) -> Arg {
 }
 pub fn star(e: Expr) -> Arg {
     Arg::Star(e)
+}
+pub fn dstar(e: Expr) -> Arg {
+    Arg::DoubleStar(e)
 }
 
 impl Expr {
@@ -259,6 +263,7 @@ fn render_expr(e: &Expr) -> String {
                     Arg::Pos(e) => render_expr(e),
                     Arg::Kw(k, e) => format!("{k}={}", render_expr(e)),
                     Arg::Star(e) => format!("*{}", render_expr(e)),
+                    Arg::DoubleStar(e) => format!("**{}", render_expr(e)),
                 })
                 .collect();
             format!("{}({})", render_atom(func), rendered.join(", "))
