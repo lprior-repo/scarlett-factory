@@ -248,7 +248,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         std::env::var("MASTRA_DEPLOYMENT_ID")
             .is_ok_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
-    let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
+    let native_only = generated_original::native_only();
     let mcp_configuration = units::mcp_metadata::discover(&generated_original::root()).await;
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let catalog_state = if native_features {
