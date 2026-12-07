@@ -290,7 +290,7 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     } else {
         matching.find(|route| allows(route))
     };
-    if let Some(mode) = auth_mode(allowed.unwrap_or(first).path)
+    if let Some(mode) = auth_mode(allowed.unwrap_or(first).path, method)
         && !local_request(request)
     {
         return Some(unauthorized(mode, request.headers()));
@@ -317,13 +317,19 @@ enum AuthMode {
     AuthRequired,
 }
 
-fn auth_mode(path: &str) -> Option<AuthMode> {
+fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
         // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:359-364,443-450.
-        "/web/factory/projects/{id}/sessions"
-        | "/web/user-sessions/{session_id}"
-        | "/web/user-sessions/{session_id}/title" => Some(AuthMode::AuthRequired),
+        "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
+            Some(AuthMode::AuthRequired)
+        }
+        // Source: node_modules/@mastra/factory/dist/routes/source-control-sessions.js:603-630;
+        // its handler calls resolveOrgTenant, so a request without a tenant gets auth_required.
+        "/web/user-sessions/{session_id}" if matches!(method, "GET" | "HEAD" | "DELETE") => {
+            Some(AuthMode::AuthRequired)
+        }
+        "/web/user-sessions/{session_id}" => None,
         "/health"
         | "/web/config/features"
         | "/web/config/default-model"

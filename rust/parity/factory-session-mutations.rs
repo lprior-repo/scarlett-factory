@@ -15,7 +15,7 @@ const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branch, \
     s.origin_session_id, CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility, \
-    jsonb_build_object( \
+    json_build_object( \
       'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
       'factoryProjectId', s.factory_project_id, 'orgId', s.org_id, 'userId', s.user_id, \
       'branch', s.branch, 'title', s.title, \
@@ -295,6 +295,34 @@ async fn read_json(
     Ok((parts, value))
 }
 
+// Retirement without a sandbox: clear the board cards' references (revision bumped, as the
+// original's clearSessionReferences does) and delete the session row, in one transaction.
+async fn retire_local_session(
+    pool: &PgPool,
+    session_id: &str,
+    session: &Session,
+) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET \
+         sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+         FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' <> $2), \
+         revision = revision + 1, updated_at = now() \
+         WHERE org_id = $1 AND EXISTS \
+         (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
+    )
+    .bind(&session.org_id)
+    .bind(session_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM source_control_sessions WHERE session_id = $1 AND org_id = $2")
+        .bind(session_id)
+        .bind(&session.org_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
+}
+
 async fn delete_preflight(
     storage: ProjectReads,
     path: Result<Path<String>, PathRejection>,
@@ -304,9 +332,17 @@ async fn delete_preflight(
         return not_found(request.headers());
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
+        Ok(Some(session)) if session.user_id == LOCAL && session.value["sandboxId"].is_null() => {
+            match retire_local_session(&storage.pool, &session_id, &session).await {
+                Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
+                Err(error) => {
+                    internal_error(request.headers(), "Native session deletion failed", &error)
+                }
+            }
+        }
         Ok(Some(session)) if session.user_id == LOCAL => {
-            // Retirement also tears down/releases the session sandbox and unloads live
-            // controller state; native-only mode has neither provider nor controller handle.
+            // A sandbox teardown and live controller unload need the provider and controller
+            // handle, which native-only mode does not have.
             unavailable(request.headers(), LiveDependencyBlocker::SessionRetirement)
         }
         Ok(_) => not_found(request.headers()),
