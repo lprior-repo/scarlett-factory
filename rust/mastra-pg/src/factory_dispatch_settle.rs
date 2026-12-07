@@ -16,15 +16,26 @@ use serde_json::Value;
 use sqlx::PgPool;
 use std::fmt::Display;
 
-/// What the dispatcher needs to run one claimed decision: who claimed it, the clocks, and the lease.
-#[derive(Clone, Copy, Debug)]
+/// What the dispatcher needs to run one claimed decision: who claimed it, the clock, and the lease.
+#[derive(Clone, Copy)]
 pub struct DispatchAttempt<'a> {
     pub owner_id: &'a str,
     /// The cycle's `now`, which anchors backoff and postponement.
     pub cycle_now_ms: i64,
-    /// The wall clock at which the settle writes are stamped.
-    pub write_now_ms: i64,
+    /// Read once per persistence operation: each JS write takes its own `new Date()`.
+    pub clock: &'a dyn WriteClock,
     pub lease_ms: i64,
+}
+
+/// The wall clock a persistence operation is stamped with, read when that operation is issued.
+pub trait WriteClock: Sync {
+    fn now_ms(&self) -> i64;
+}
+
+impl<F: Fn() -> i64 + Sync> WriteClock for F {
+    fn now_ms(&self) -> i64 {
+        self()
+    }
 }
 
 /// Whether the decision may run now or must wait for a person's approval.
@@ -151,7 +162,7 @@ async fn execute_leased<S: DecisionStore, E: DecisionEffects>(
     attempt: DispatchAttempt<'_>,
     identity: LeaseIdentity<'_>,
 ) -> Result<(), AttemptError> {
-    let renew = |expires_at_ms| store.renew(identity, expires_at_ms, attempt.write_now_ms);
+    let renew = |expires_at_ms| store.renew(identity, expires_at_ms, attempt.clock.now_ms());
     let run = effects.execute(row, attempt.cycle_now_ms);
     match with_lease(attempt.lease_ms, renew, run).await {
         Ok(()) => Ok(()),
@@ -178,7 +189,7 @@ async fn run_attempt<S: DecisionStore, E: DecisionEffects>(
     }
     if needs_approval(effects, row).await? {
         return match store
-            .propose(identity, attempt.write_now_ms)
+            .propose(identity, attempt.clock.now_ms())
             .await
             .map_err(plain)?
         {
@@ -192,7 +203,7 @@ async fn run_attempt<S: DecisionStore, E: DecisionEffects>(
     execute_leased(store, effects, row, attempt, identity).await?;
     *executed = true;
     match store
-        .complete(identity, attempt.write_now_ms)
+        .complete(identity, attempt.clock.now_ms())
         .await
         .map_err(plain)?
     {
@@ -219,7 +230,7 @@ async fn settle<S: DecisionStore>(
         executed,
     )
     .map_err(|error| SettleError::Sanitize(error.to_string()))?;
-    let now = attempt.write_now_ms;
+    let now = attempt.clock.now_ms();
     let written = match &settled {
         Settled::Superseded => store.supersede(identity, now).await,
         Settled::Postponed { available_at_ms } => {

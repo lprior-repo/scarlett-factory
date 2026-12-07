@@ -2,6 +2,7 @@
 //! (`fixtures/dispatch_decision_replay.json`) through `dispatch_decision`, with fake collaborators
 //! that record the calls they receive in the captured shape.
 
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::future::{Future, ready};
 use std::sync::{Mutex, PoisonError};
@@ -9,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use mastra_contracts::factory_dispatch_settle::AttemptError;
 use mastra_pg::factory_dispatch_leases::{DecisionFailure, DeferredDecisionRow, LeaseIdentity};
 use mastra_pg::factory_dispatch_settle::{
-    Admission, DecisionEffects, DecisionStore, DispatchAttempt, dispatch_decision,
+    Admission, DecisionEffects, DecisionStore, DispatchAttempt, WriteClock, dispatch_decision,
 };
 use serde_json::{Map, Value, json};
 
@@ -275,6 +276,19 @@ impl DecisionEffects for FakeEffects<'_> {
     }
 }
 
+/// Hands out the captured write times in the order the JS dispatcher read its clock.
+struct QueueClock(Mutex<VecDeque<i64>>);
+
+impl WriteClock for QueueClock {
+    fn now_ms(&self) -> i64 {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(i64::MIN)
+    }
+}
+
 async fn replay(scenario: &Value) -> Check<Vec<Value>> {
     let log = Log::default();
     let knobs = Knobs::from(scenario)?;
@@ -288,10 +302,16 @@ async fn replay(scenario: &Value) -> Check<Vec<Value>> {
         knobs: &knobs,
     };
     let now = int(&scenario["cycleNowMs"], "cycleNowMs")?;
+    let clock = QueueClock(Mutex::new(
+        required(scenario["clockMs"].as_array(), "clockMs")?
+            .iter()
+            .map(|value| int(value, "clockMs entry"))
+            .collect::<Check<VecDeque<_>>>()?,
+    ));
     let attempt = DispatchAttempt {
         owner_id: OWNER,
         cycle_now_ms: now,
-        write_now_ms: now,
+        clock: &clock,
         lease_ms: int(&scenario["leaseMs"], "leaseMs")?,
     };
     for _ in 0..required(scenario["cycles"].as_u64(), "cycles")? {
