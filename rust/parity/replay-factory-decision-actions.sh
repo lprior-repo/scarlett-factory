@@ -97,7 +97,7 @@ SQL
 native=$root/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"
-sql -f "$source_dir/decision-action-fixtures.sql"
+sql -f <(. "$source_dir/sql/decision-action-fixtures.sh"; decision_action_fixtures_sql)
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name decision-action-refusals --http --no-traps \
     --inputs "$source_dir/decision-action-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
@@ -107,7 +107,7 @@ mkdir "$root/recording"
 jq -e '.total == 11 and .passed == .total and .fallback.names == []' "$root/replay.json"
 
 for mode in original native; do
-    sql -f "$source_dir/decision-action-fixtures.sql"
+    sql -f <(. "$source_dir/sql/decision-action-fixtures.sh"; decision_action_fixtures_sql)
     cd "$root"
     start "$mode"
     local_card_before=$(sql -c "SELECT to_jsonb(b) FROM factory_board_items b WHERE id='78200000-0000-4000-8000-000000000001'")

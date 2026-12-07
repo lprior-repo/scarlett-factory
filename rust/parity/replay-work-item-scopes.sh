@@ -231,13 +231,13 @@ verify_filter_options() {
 source "$source_dir/work-item-cursor-checks.sh"
 
 seed_versioned_board() {
-    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-cursor-fixtures.sql"
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-cursor-fixtures.sh"; work_item_cursor_fixtures_sql)
 }
 
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-scopes-fixtures.sql"
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fixtures.sql"
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-activity-fixtures.sql"
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-filter-options-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-scopes-fixtures.sh"; work_item_scopes_fixtures_sql)
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-session-fixtures.sh"; work_item_session_fixtures_sql)
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-activity-fixtures.sh"; work_item_activity_fixtures_sql)
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-filter-options-fixtures.sh"; work_item_filter_options_fixtures_sql)
 seed_versioned_board
 start_server original 4127 npm --prefix "$lab" run dev
 activity_list=${path/000000000001/000000000041}

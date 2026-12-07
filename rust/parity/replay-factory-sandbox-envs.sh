@@ -84,7 +84,7 @@ chmod +x "$native"
 start original
 stop
 sql -f "$source_dir/project-storage-fixtures.sql"
-sql -f "$source_dir/sandbox-env-read-fixtures.sql"
+sql -f <(. "$source_dir/sql/sandbox-env-read-fixtures.sh"; sandbox_env_read_fixtures_sql)
 cat "$source_dir/sandbox-env-read-inputs.jsonl" "$source_dir/sandbox-env-refusal-inputs.jsonl" > "$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name factory-sandbox-envs --http --no-traps \
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev

@@ -65,7 +65,7 @@ run_inner() {
       return 1
     fi
     replay "$ROOT/factory-mastra-api-memory-inputs.jsonl" >"$LAB/$kind.empty.jsonl"
-    psql "$database_url" -v ON_ERROR_STOP=1 -f "$ROOT/factory-mastra-api-memory-seed.sql" >/dev/null
+    psql "$database_url" -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
     replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
     if ! jq -e -s 'length == 7 and all(.[]; .status == 200)' "$LAB/$kind.mutations.raw.jsonl" >/dev/null; then

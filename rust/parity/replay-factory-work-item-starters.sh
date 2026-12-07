@@ -43,7 +43,7 @@ for ((attempt=0; attempt<100; attempt++)); do
   sleep .2
 done
 [[ $ready == yes ]] || { cat "$root/original.log" >&2; printf 'Original did not become ready.\n' >&2; exit 1; }
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-starters-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/work-item-starters-fixtures.sh"; work_item_starters_fixtures_sql)
 empty="$url/web/factory/projects/d5000000-0000-4000-8000-000000000004/work-items/starters"
 curl -fsS --max-time 5 "$empty" >"$root/empty.json"
 jq -e '. == {failed:0,changesRequested:0,review:{count:0},undecided:0,untriaged:0,unplannedBugs:0,stale:0}' "$root/empty.json" >/dev/null
