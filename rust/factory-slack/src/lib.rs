@@ -10,6 +10,7 @@ pub mod event;
 pub mod internal_thread;
 pub mod js;
 pub mod links;
+pub mod owner_context;
 pub mod slack_channel;
 pub mod slack_dispatch;
 pub mod slack_routing;

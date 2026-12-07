@@ -388,8 +388,10 @@ Not ported (no behavior is stubbed here):
 - `createChannelThreadIdResolver`: not ported.
 - `createChannelResourceIdResolver` I/O: the source-control reads and session store behind the `SourceControl` trait, as listed under Open dependencies.
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
-- The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
+- The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, and the chat tools: other slices.
 - The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
-- `prepareExistingSessionOwnerContext`, `createChannelSessionResolver` composition, `applySubagentModel`, `createSlackChannelsConfig`, and `createChannelSessionStartHook`: not ported in this unit. `findInternalThread`'s lookup filter is not ported; the routing takes the lookup as a closure.
+- `createChannelSessionResolver` composition, `createSlackChannelsConfig`, and `createChannelSessionStartHook`: not ported yet.
 - `transcribeBatch` (voice clips) and `acknowledgeReceipt`'s adapter call: not ported; routing reports only the ack flag.
 - The `sets` (request-context writes) in `slack_handlers.jsonl` are captured but not compared; they are session bookkeeping.
+
+Owner context (`owner_context.rs`, `slack_owner_context.jsonl`, 13 cases, `tests/owner_context_replay.rs`). Captured from `prepareExistingSessionOwnerContext` by a throwaway Node 20 harness in `/tmp/slack-capture/gate/owner.mjs` (not committed) against the installed `slack.js`. The Rust port covers the branch decisions: access denied, organization mismatch and unresolved, the new-thread and session run factories, and the binding project lookup (`resolve_run_project`). The session store, thread store, run bindings, and `SessionRunPreparer` are traits the caller implements. Not ported: `prepareSessionRunContext`'s tenant-credential side effects (`SessionRunPreparer` returns only the organization verdict), the multi-provider duplicate-lookup throw, the ambiguous-binding rejection, and the work-items absence branch.
