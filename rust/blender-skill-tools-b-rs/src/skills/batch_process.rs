@@ -439,12 +439,17 @@ pub fn run(o: &Options) -> Result<Value> {
     }
 }
 
+/// `.blend` extension check, case-insensitive (`.BLEND` and `.Blend` are valid inputs).
+fn is_blend(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("blend"))
+}
+
 /// `--op run`: each `.blend` is passed as `--blend <file>` to this binary's `child` subcommand.
 fn run_children(o: &Options, files: &[PathBuf]) -> Result<Value> {
     if o.child.is_empty() {
         bail!("--op run needs a subcommand after `--`, e.g. `-- scene-audit`");
     }
-    if let Some(bad) = files.iter().find(|f| f.extension().is_none_or(|e| e != "blend")) {
+    if let Some(bad) = files.iter().find(|f| !is_blend(f)) {
         bail!("--op run takes .blend inputs; convert {} first", bad.display());
     }
     let exe = std::env::current_exe().context("locating blender-tools-b")?;
@@ -506,6 +511,15 @@ mod tests {
         assert_eq!(parsed[1], ("b".into(), SetVal::Bool(false)));
         assert_eq!(parsed[2], ("c".into(), SetVal::Text("x=y".into())));
         assert!(parse_set(&["novalue".into()]).is_err());
+    }
+
+    #[test]
+    fn blend_extension_is_matched_case_insensitively() {
+        assert!(is_blend(Path::new("scene.blend")));
+        assert!(is_blend(Path::new("scene.BLEND")));
+        assert!(is_blend(Path::new("scene.Blend")));
+        assert!(!is_blend(Path::new("scene.fbx")));
+        assert!(!is_blend(Path::new("scene")));
     }
 
     #[test]
