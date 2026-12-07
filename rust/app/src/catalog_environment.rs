@@ -17,6 +17,10 @@ pub(crate) enum CatalogState {
     Deployment,
     /// The v2 gateway is selected without a key: every model catalog read fails.
     GatewayV2NoKey,
+    /// Only stored API keys are configured: the offline catalog lists no models, so the unscoped
+    /// catalog is served as uncredentialed. Provider inventory keeps reporting these keys as
+    /// unavailable natively.
+    StoredApiKeysOnly,
     /// The launch configuration is not answered natively.
     Unavailable,
 }
@@ -41,6 +45,7 @@ pub(crate) fn catalog_state() -> CatalogState {
         (false, true, false) => CatalogState::GatewayKey,
         (false, false, true) => CatalogState::GatewayV2NoKey,
         (false, false, false) if no_auth_credentials() => CatalogState::Uncredentialed,
+        (false, false, false) if stored_api_keys_only() => CatalogState::StoredApiKeysOnly,
         _ => CatalogState::Unavailable,
     }
 }
@@ -64,10 +69,38 @@ fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn stored_api_keys_only() -> bool {
+    app_data_dir().is_some_and(|dir| auth_file_holds_only_stored_api_keys(&dir.join("auth.json")))
+}
+
 fn auth_file_holds_no_credentials(path: &Path) -> bool {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
             .is_ok_and(|entries| entries.is_empty()),
         Err(error) => error.kind() == ErrorKind::NotFound,
     }
+}
+
+fn auth_file_holds_only_stored_api_keys(path: &Path) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
+        })
+        .is_some_and(|entries| {
+            !entries.is_empty()
+                && entries
+                    .iter()
+                    .all(|(key, value)| is_stored_api_key_entry(key, value))
+        })
+}
+
+fn is_stored_api_key_entry(key: &str, value: &serde_json::Value) -> bool {
+    key.strip_prefix("apikey:")
+        .is_some_and(|provider| !provider.is_empty())
+        && value.get("type").and_then(serde_json::Value::as_str) == Some("api_key")
+        && value
+            .get("key")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|key| !key.trim().is_empty())
 }
