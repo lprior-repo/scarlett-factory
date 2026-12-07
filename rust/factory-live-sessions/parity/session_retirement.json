@@ -1,0 +1,2834 @@
+{
+  "source": "@mastra/factory dist sandbox/session-retirement.js driven by /tmp/retire-capture/capture.mjs under Node 20 with fakes; no real provider",
+  "scenarios": [
+    {
+      "name": "retire_held_stop_keeps_row",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "ok"
+            },
+            "workdir": "/w/repo"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_env_teardown_then_delete",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true,
+        "withWorkItems": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "ok"
+            },
+            "workdir": "/w/api"
+          }
+        ],
+        "env": {
+          "s-1": [
+            {
+              "slug": "acme/api",
+              "dir": "/w/api",
+              "command": "make clean"
+            },
+            {
+              "slug": "acme/web",
+              "dir": "/w/web",
+              "command": "npm run x"
+            }
+          ]
+        },
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "teardown",
+          "name": "held",
+          "dir": "/w/api",
+          "command": "make clean",
+          "exitCode": 0
+        },
+        {
+          "e": "teardown",
+          "name": "held",
+          "dir": "/w/web",
+          "command": "npm run x",
+          "exitCode": 0
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_env_teardown_fails_warns",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "fail"
+            },
+            "workdir": "/w/api"
+          }
+        ],
+        "env": {
+          "s-1": [
+            {
+              "slug": "acme/api",
+              "dir": "/w/api",
+              "command": "make clean"
+            }
+          ]
+        },
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "teardown",
+          "name": "held",
+          "dir": "/w/api",
+          "command": "make clean",
+          "exitCode": 2
+        },
+        {
+          "e": "warn",
+          "message": "Factory teardown command failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": "p1",
+            "repository": "acme/api",
+            "error": "Teardown command failed (exit 2): teardown exploded"
+          }
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_env_requireexec_missing_warns",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running"
+            },
+            "workdir": "/w/api"
+          }
+        ],
+        "env": {
+          "s-1": [
+            {
+              "slug": "acme/api",
+              "dir": "/w/api",
+              "command": "make clean"
+            }
+          ]
+        },
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "warn",
+          "message": "Factory teardown command failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": null,
+            "repository": "acme/api",
+            "error": "Sandbox provider 'fake' does not support executeCommand, which is required to run git and filesystem operations in a session."
+          }
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_project_teardown_runs_in_workdir",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "ok"
+            },
+            "workdir": "/w/repo"
+          }
+        ],
+        "env": {},
+        "projectRepos": {
+          "p1": {
+            "teardownCommand": "npm run down"
+          }
+        },
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "projectRepoGet",
+          "orgId": "org-1",
+          "id": "p1"
+        },
+        {
+          "e": "teardown",
+          "name": "held",
+          "dir": "/w/repo",
+          "command": "npm run down",
+          "exitCode": 0
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_project_repo_lookup_fails_warns",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "ok"
+            },
+            "workdir": "/w/repo"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": true,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "projectRepoGet",
+          "orgId": "org-1",
+          "id": "p1"
+        },
+        {
+          "e": "warn",
+          "message": "Factory repository settings could not be loaded for session retirement",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": "p1",
+            "error": "db down"
+          }
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_project_teardown_without_workdir_skipped",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "exec": "ok"
+            },
+            "workdir": null
+          }
+        ],
+        "env": {},
+        "projectRepos": {
+          "p1": {
+            "teardownCommand": "npm run down"
+          }
+        },
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "projectRepoGet",
+          "orgId": "org-1",
+          "id": "p1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_release_failure_warns_and_keeps_row_when_not_deleted",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "destroy": "boom"
+            },
+            "workdir": "/w"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroying"
+      },
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        },
+        {
+          "e": "warn",
+          "message": "Factory session sandbox release failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": null,
+            "error": "boom"
+          }
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        }
+      ]
+    },
+    {
+      "name": "retire_pending_held_uses_plain_destroy",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "pending"
+            },
+            "workdir": "/w"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "destroy"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_detached_destroy_by_identity",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ]
+    },
+    {
+      "name": "retire_detached_stop_failure_warns",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {
+          "stop": "boom"
+        },
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "stop"
+        },
+        {
+          "e": "warn",
+          "message": "Factory detached session sandbox stop failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": null,
+            "error": "boom"
+          }
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "retire_no_sandbox_id_no_provider_calls",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        }
+      ]
+    },
+    {
+      "name": "retire_unknown_session_noop",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "missing",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "missing"
+        }
+      ]
+    },
+    {
+      "name": "retire_org_mismatch_noop",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "other",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "retire_invalidate_and_unload_failures_warn",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": false
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": true,
+        "unloadThrows": true,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "warn",
+          "message": "Factory session workspace cache invalidation failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": null,
+            "error": "cache down"
+          }
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "warn",
+          "message": "Factory session unload failed",
+          "details": {
+            "orgId": "org-1",
+            "sessionId": "s-1",
+            "projectRepositoryId": null,
+            "error": "unload down"
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_clear_refs_failure_skips_delete",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true,
+        "withWorkItems": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": true,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "result": {
+        "error": "refs locked"
+      },
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "retire_delete_without_work_items_skips_clear",
+      "op": "retire",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1",
+        "deleteSession": true
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        }
+      ]
+    },
+    {
+      "name": "retire_work_item_fans_out_without_delete",
+      "op": "workItems",
+      "fanout": true,
+      "input": {
+        "orgId": "org-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": "wi-1",
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {
+          "wi-1": {
+            "sessions": {
+              "a": {
+                "sessionId": "s-1"
+              },
+              "b": {
+                "sessionId": "s-1"
+              },
+              "c": {
+                "sessionId": "s-2"
+              }
+            }
+          }
+        }
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        },
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        },
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "workItemGet",
+          "orgId": "org-1",
+          "id": "wi-1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-2"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ],
+      "eventsSorted": [
+        "{\"e\":\"create\",\"sessionId\":\"r1\",\"sandboxId\":\"sbx-1\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"identity\",\"m\":\"stop\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"metric\",\"name\":\"mastra_factory_sandbox_retired_total\",\"labels\":null}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-2\"}",
+        "{\"e\":\"workItemGet\",\"orgId\":\"org-1\",\"id\":\"wi-1\"}"
+      ]
+    },
+    {
+      "name": "retire_project_fans_out_with_delete",
+      "op": "project",
+      "fanout": true,
+      "input": {
+        "orgId": "org-1",
+        "withWorkItems": true
+      },
+      "projectRepositoryId": "p1",
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": "p2",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "id": "r3",
+          "sessionId": "s-3",
+          "orgId": "org-1",
+          "projectRepositoryId": "p1",
+          "sandboxId": "sbx-3",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r2",
+          "sessionId": "s-2",
+          "orgId": "org-1",
+          "projectRepositoryId": "p2",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "listByProjectRepository",
+          "projectRepositoryId": "p1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-3"
+        },
+        {
+          "e": "create",
+          "sessionId": "r3",
+          "sandboxId": "sbx-3"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-3"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-3"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r1"
+        },
+        {
+          "e": "clearRefs",
+          "orgId": "org-1",
+          "sessionId": "s-3"
+        },
+        {
+          "e": "deleteSession",
+          "id": "r3"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_retired_total",
+          "labels": null
+        }
+      ],
+      "eventsSorted": [
+        "{\"e\":\"clearRefs\",\"orgId\":\"org-1\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"clearRefs\",\"orgId\":\"org-1\",\"sessionId\":\"s-3\"}",
+        "{\"e\":\"create\",\"sessionId\":\"r3\",\"sandboxId\":\"sbx-3\"}",
+        "{\"e\":\"deleteSession\",\"id\":\"r1\"}",
+        "{\"e\":\"deleteSession\",\"id\":\"r3\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"get\",\"sessionId\":\"s-3\"}",
+        "{\"e\":\"identity\",\"m\":\"destroy\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"invalidate\",\"sessionId\":\"s-3\"}",
+        "{\"e\":\"listByProjectRepository\",\"projectRepositoryId\":\"p1\"}",
+        "{\"e\":\"metric\",\"name\":\"mastra_factory_sandbox_retired_total\",\"labels\":null}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-1\"}",
+        "{\"e\":\"unload\",\"sessionId\":\"s-3\"}"
+      ]
+    },
+    {
+      "name": "stop_held_keeps_row_and_finally_hooks",
+      "op": "stop",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "stop": "ok"
+            },
+            "workdir": "/w"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "stop_detached_uses_plain_stop",
+      "op": "stop",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": null,
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "stop_held_failure_propagates_after_finally",
+      "op": "stop",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "stop": "boom"
+            },
+            "workdir": "/w"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "result": {
+        "error": "boom"
+      },
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_stop"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "unload",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "recreate_running_held_destroys_and_clears",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running"
+            },
+            "workdir": "/w/old",
+            "failed": [
+              "npm ci"
+            ]
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "recreated",
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "recreate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreate_pending_held_plain_destroy",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "pending"
+            },
+            "workdir": "/w/old"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "recreated",
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "destroy"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "recreate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreate_gone_lifecycle_counts_as_settled",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "destroy": "gone410"
+            },
+            "workdir": "/w/old"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "recreated",
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "recreate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreate_timeout_falls_back_to_identity",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "destroy": "hang"
+            },
+            "workdir": "/w/old"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {},
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "recreated",
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroyed"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "recreate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreate_timeout_without_provider_throws",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "destroy": "hang"
+            },
+            "workdir": "/w/old"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": {
+        "error": "Timed out destroying the session sandbox, and no sandbox provider is configured to retry by identity."
+      },
+      "memoAfter": {
+        "r1": false
+      },
+      "statusAfter": {
+        "held": "destroying"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_destroy"
+        }
+      ]
+    },
+    {
+      "name": "recreate_no_memo_identity_destroy_swallows_gone",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {
+          "destroy": "route404"
+        },
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": {
+        "error": "route"
+      },
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        }
+      ]
+    },
+    {
+      "name": "recreate_no_memo_identity_gone404_swallowed",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {
+          "destroy": "gone404"
+        },
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "recreated",
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": ""
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "recreate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "recreate_no_memo_identity_failure_throws",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": {
+          "destroy": "boom"
+        },
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": {
+        "error": "boom"
+      },
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "invalidate",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "create",
+          "sessionId": "r1",
+          "sandboxId": "sbx-1"
+        },
+        {
+          "e": "identity",
+          "m": "destroy"
+        }
+      ]
+    },
+    {
+      "name": "recreate_unknown_session",
+      "op": "recreate",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "missing"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "result": "not-found",
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/old"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "missing"
+        }
+      ]
+    },
+    {
+      "name": "reset_held_with_reset_keeps_workdir",
+      "op": "reset",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running"
+            },
+            "workdir": "/w/keep",
+            "failed": [
+              "npm ci"
+            ]
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "result": "reset",
+      "memoAfter": {
+        "r1": true
+      },
+      "statusAfter": {
+        "held": "stopped"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": null,
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "sandbox",
+          "name": "held",
+          "m": "_reset timeoutMs=40"
+        },
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        },
+        {
+          "e": "setSandbox",
+          "id": "r1",
+          "sandboxId": null,
+          "sandboxWorkdir": "/w/keep"
+        },
+        {
+          "e": "metric",
+          "name": "mastra_factory_sandbox_recreated_total",
+          "labels": {
+            "kind": "reset"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reset_without_memo_not_here",
+      "op": "reset",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "result": "not-here",
+      "memoAfter": {},
+      "statusAfter": {},
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        }
+      ]
+    },
+    {
+      "name": "reset_without_reset_method_not_here",
+      "op": "reset",
+      "fanout": false,
+      "input": {
+        "orgId": "org-1",
+        "sessionId": "s-1"
+      },
+      "projectRepositoryId": null,
+      "workItemId": null,
+      "setup": {
+        "memo": [
+          {
+            "id": "r1",
+            "sandbox": {
+              "name": "held",
+              "status": "running",
+              "reset": false
+            },
+            "workdir": "/w/keep"
+          }
+        ],
+        "env": {},
+        "projectRepos": {},
+        "projectReposThrow": false,
+        "provider": null,
+        "invalidateThrows": false,
+        "unloadThrows": false,
+        "clearRefsThrow": false,
+        "workItems": {}
+      },
+      "destroyTimeoutMs": 40,
+      "rows": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "result": "not-here",
+      "memoAfter": {
+        "r1": true
+      },
+      "statusAfter": {
+        "held": "running"
+      },
+      "rowsAfter": [
+        {
+          "id": "r1",
+          "sessionId": "s-1",
+          "orgId": "org-1",
+          "projectRepositoryId": null,
+          "sandboxId": "sbx-1",
+          "sandboxWorkdir": "/w/keep"
+        }
+      ],
+      "events": [
+        {
+          "e": "get",
+          "sessionId": "s-1"
+        }
+      ]
+    }
+  ]
+}

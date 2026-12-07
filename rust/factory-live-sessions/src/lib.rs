@@ -15,6 +15,7 @@ pub mod live_sessions;
 pub mod org_seed;
 pub mod sandbox_lifecycle;
 pub mod session_attach;
+pub mod session_retirement;
 pub mod session_sandbox;
 pub mod session_setup;
 pub mod session_state;
