@@ -179,6 +179,34 @@ fn bounded_error_matches_original_units() -> TestResult {
 }
 
 #[test]
+fn bounded_error_string_form_matches_original_units() -> TestResult {
+    let retirement = fixture("retirement.json")?;
+    for case in items(&retirement["bounded"])? {
+        let input = str_of(case, "input")?;
+        let expected: Vec<u16> = items(&case["expectedUtf16"])?
+            .iter()
+            .map(|unit| {
+                let raw = unit.as_u64().ok_or("unit")?;
+                Ok(u16::try_from(raw)?)
+            })
+            .collect::<Result<_, Box<dyn Error>>>()?;
+        assert_eq!(
+            bounded_error(input),
+            String::from_utf16_lossy(&expected),
+            "input {input:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn six_hundred_emoji_are_under_the_unit_limit_and_kept_whole() {
+    let emoji = "😀".repeat(600);
+    assert_eq!(emoji.len(), 2400);
+    assert_eq!(bounded_error(&emoji), emoji);
+}
+
+#[test]
 fn bounded_error_string_form_keeps_short_details_and_stays_valid_utf8() {
     assert_eq!(bounded_error("short detail"), "short detail");
     let long = format!("{}😀{}", "a".repeat(199), "b".repeat(2_000));

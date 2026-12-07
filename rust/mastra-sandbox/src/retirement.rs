@@ -43,13 +43,17 @@ pub fn bounded_error_utf16(detail: &[u16]) -> Vec<u16> {
     out
 }
 
-/// [`bounded_error_utf16`] over a Rust string. A cut that splits a surrogate pair yields
-/// U+FFFD, since a `String` cannot hold a lone surrogate.
+/// [`bounded_error_utf16`] over a Rust string, measured in UTF-16 units as the original is.
+/// A cut that splits a surrogate pair yields U+FFFD, since a `String` cannot hold a lone
+/// surrogate; every other result is the same code units as the original.
 pub fn bounded_error(detail: &str) -> String {
     if detail.len() <= MAX_ERROR_UNITS {
-        // UTF-8 bytes never undercount UTF-16 units, so this short-circuit is exact.
+        // UTF-8 bytes never undercount UTF-16 units, so a short byte length is short in units too.
         return detail.to_owned();
     }
     let units: Vec<u16> = detail.encode_utf16().collect();
+    if units.len() <= MAX_ERROR_UNITS {
+        return detail.to_owned();
+    }
     String::from_utf16_lossy(&bounded_error_utf16(&units))
 }
