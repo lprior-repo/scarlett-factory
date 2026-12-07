@@ -687,7 +687,7 @@ pub(super) async fn handle(
     request: Request,
 ) -> Response {
     if !request.uri().path().starts_with("/api/stored/agents") {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
     if request.method() == Method::OPTIONS {

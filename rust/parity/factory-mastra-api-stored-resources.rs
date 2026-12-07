@@ -3,14 +3,14 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Extension, Request, State},
+    extract::{Extension, Request},
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{ProjectReads, local_mutation_request, native_json};
 #[path = "factory-mastra-api-stored-resources-versions.rs"]
 mod version_routes;
 
@@ -804,7 +804,6 @@ async fn delete_resource(
 }
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
@@ -815,10 +814,10 @@ pub(super) async fn handle(
     } else if path == Kind::Scorer.root() || path.starts_with("/api/stored/scorers/") {
         Kind::Scorer
     } else {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     };
     if !path.starts_with(kind.root()) {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let headers = request.headers().clone();
     if request.method() == Method::OPTIONS {
@@ -897,7 +896,7 @@ pub(super) async fn handle(
         };
     }
     if segments.get(1) != Some(&"versions") {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let exists = sqlx::query(&format!(
         "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1)",
