@@ -213,6 +213,9 @@ fn run(name: &str, case: &Value) -> Outcome {
         }
         "list_issues_unfiltered" => scripted_call(case, |i| i.list_issues(None, None, None)),
         "get_issue_with_comments" => scripted_call(case, |i| i.get_issue("ENG-1").map(or_null)),
+        "get_issue_comments_without_total" => {
+            scripted_call(case, |i| i.get_issue("ENG-1").map(or_null))
+        }
         "get_issue_not_found_is_null" => {
             scripted_call(case, |i| i.get_issue("ENG-404").map(or_null))
         }

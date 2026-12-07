@@ -217,7 +217,10 @@ impl<T: JiraTransport> JiraIntegration<T> {
         let key = value_text(&issue["key"]);
         let (comments, total) = self.list_all_comments(&key)?;
         let mut out = self.to_intake(&issue);
-        out.insert("commentCount".to_owned(), total.unwrap_or(Value::Null));
+        match total {
+            Some(total) => out.insert("commentCount".to_owned(), total),
+            None => out.remove("commentCount"),
+        };
         let description = issue
             .pointer("/fields/description")
             .filter(|d| is_truthy(d));

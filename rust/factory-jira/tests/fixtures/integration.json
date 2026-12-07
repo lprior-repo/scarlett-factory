@@ -488,6 +488,138 @@
     ]
   },
   {
+    "name": "get_issue_comments_without_total",
+    "script": {
+      "GET /rest/api/3/issue/ENG-1?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "body": {
+          "id": "10100",
+          "key": "ENG-1",
+          "fields": {
+            "summary": "Fix login",
+            "status": {
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "priority": {
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Ada"
+            },
+            "reporter": {
+              "displayName": "Bob"
+            },
+            "project": {
+              "id": "10001",
+              "key": "ENG"
+            },
+            "labels": [
+              "bug"
+            ],
+            "created": "2026-01-01T00:00:00.000Z",
+            "updated": "2026-01-02T00:00:00.000Z",
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repro steps"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GET /rest/api/3/issue/ENG-1/comment?startAt=0&maxResults=50": {
+        "body": {
+          "comments": [
+            {
+              "author": {
+                "displayName": "Ada"
+              },
+              "body": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "one"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "created": "2026-01-03T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "GET /rest/api/3/issue/ENG-1/comment?startAt=1&maxResults=50": {
+        "body": {
+          "comments": []
+        }
+      }
+    },
+    "out": {
+      "id": "10100",
+      "identifier": "ENG-1",
+      "title": "Fix login",
+      "url": "https://acme.atlassian.net/browse/ENG-1",
+      "author": "Bob",
+      "state": "In Progress",
+      "stateType": "started",
+      "priority": "High",
+      "assignee": "Ada",
+      "source": "ENG",
+      "sourceId": "10001",
+      "labels": [
+        "bug"
+      ],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "description": "Repro steps",
+      "comments": [
+        {
+          "author": "Ada",
+          "body": "one",
+          "createdAt": "2026-01-03T00:00:00.000Z"
+        }
+      ]
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "startAt=0&maxResults=50",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "startAt=1&maxResults=50",
+        "body": null
+      }
+    ]
+  },
+  {
     "name": "get_issue_not_found_is_null",
     "script": {
       "GET /rest/api/3/issue/ENG-404?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
