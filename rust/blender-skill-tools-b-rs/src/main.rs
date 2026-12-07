@@ -24,6 +24,7 @@ use skills::geometry_nodes;
 use skills::hair_grooming;
 use skills::hardsurface_stack;
 use skills::turntable;
+use skills::pbr_materials;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -50,6 +51,8 @@ enum Cmd {
     ApplyStack(ApplyStackArgs),
     /// Look-dev scene: framed camera, studio/HDRI light rig, optional backdrop, looping turntable.
     Turntable(TurntableArgs),
+    /// Metal/rough Principled material from texture files or a measured preset.
+    PbrMaterial(PbrMaterialArgs),
 }
 
 #[derive(clap::Args)]
@@ -113,6 +116,43 @@ struct TurntableArgs {
     #[arg(long)]
     save: Option<String>,
     /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct PbrMaterialArgs {
+    /// Material name (reused if it exists; its node tree is rebuilt).
+    #[arg(long, default_value = "M_Material")]
+    name: String,
+    /// Texture files or folders (`//` is blend-relative); maps are found by filename suffix.
+    #[arg(long, num_args = 0..)]
+    textures: Vec<String>,
+    /// Measured preset instead of textures.
+    #[arg(long, value_enum)]
+    preset: Option<pbr_materials::Preset>,
+    /// sRGB 0-1 base color override for the preset.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"])]
+    color: Option<Vec<f64>>,
+    /// Objects to assign the material to.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// UV tile scale.
+    #[arg(long, default_value_t = 1.0)]
+    tile: f64,
+    /// Alpha mode for alpha-driven materials.
+    #[arg(long, value_enum)]
+    alpha: Option<pbr_materials::Alpha>,
+    /// Height displacement method.
+    #[arg(long, value_enum, default_value = "bump")]
+    displacement: pbr_materials::Displacement,
+    /// Treat the normal map as DirectX (green flipped).
+    #[arg(long)]
+    dx_normal: bool,
+    /// Save the .blend after the material is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
     #[arg(long)]
     blend: Option<PathBuf>,
 }
@@ -443,6 +483,21 @@ fn main() -> ExitCode {
                 lens: a.lens,
                 backdrop: a.backdrop,
                 elevation: a.elevation,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::PbrMaterial(a) => print_result(pbr_materials::run(
+            &pbr_materials::Options {
+                name: a.name,
+                textures: a.textures,
+                preset: a.preset,
+                color: a.color.map(|c| [c[0], c[1], c[2]]),
+                objects: a.objects,
+                tile: a.tile,
+                alpha: a.alpha,
+                displacement: a.displacement,
+                dx_normal: a.dx_normal,
                 save: a.save,
             },
             a.blend.as_deref(),
