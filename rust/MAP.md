@@ -486,3 +486,19 @@ Not ported or not verified:
 - `Last-Event-ID` resume. The original has none (no reference in `feed-events.js` or `routes/feed-events.js`); the stream is live-only, and the port matches that.
 - HTTP transport. Only SSE text framing is compared; chunking, headers on the wire and connection handling are not replayed.
 - Real auth and project storage. Tenant and project lookups are the `TenantContext` and `ProjectLookup` traits; their real implementations are in other slices and are not ported here.
+
+## factory-stream: session event stream, transcript, tenant-scoped live delivery (slice 5, partial)
+
+Ported in `rust/factory-stream`: SSE framing (`sse.rs`: `SseDecoder` over byte chunks and `encode_frame`), the controller event decoder (`event.rs`: the event types Factory reads, unknown types kept as `Other`, usage fields in the `run-audit.js` order), the per-run transcript reducer (`transcript.rs`: assistant messages persisted on `message_end` with partial text kept, per-field usage sums, step count, error and terminal reason, a `suspended` end left open), live-only tenant-scoped delivery (`hub.rs`: a `SessionOwners` trait, `NotFound` for foreign or unknown sessions, no backlog), the reconnect status rule (`reconnect.rs`: fixed 1000 ms delay, terminal 4xx and 501 except 408 and 429), and the feed touch on run-changing events (`feed_touch.rs`, via `factory-feed`'s `touch_feed`).
+
+Oracle: `rust/factory-stream/tests/fixtures/stream.jsonl`, 97 records over seven sessions in six scenarios: `completed`, `provider_error`, `midstream_error`, `cancel`, `disconnect`, `two_sessions`. Each record is `{scenario, sessionId, seq, event, displayState?}`. Captured by running the installed `@mastra/factory` and `@mastra/core` `dist` under Node v20.20.2 via mise, from a throwaway script at `/tmp/stream-capture/capture.mjs` (not committed). The cancel, disconnect and two-session cases were captured the same way. The fixture's message ids are scrubbed to `<uuid>`.
+
+`cargo test -p factory-stream` runs `tests/replay.rs`: every captured event round-trips through SSE framing and decodes; each scenario's transcript (messages, usage, steps, terminal) matches the values derived from the fixture; the disconnect capture records zero late events on resubscribe; delivery is isolated per session and tenant; a late subscriber gets no backlog; the reconnect policy and the feed touch are checked.
+
+Not ported or not verified:
+- Provider chunk to controller event mapping. That lives in `@mastra/core` and is not ported; the stream takes controller events as input.
+- The server SSE writer for the session `/stream` route. The installed packages were searched and the writer was not located; only the client-side parse is verified (`@mastra/client-js` framing).
+- Factory run-audit database writes. The transcript is in-memory; the audit rows and the `usage steps` JSON budget (2400 bytes, truncation) are not ported.
+- Session loading and unloading. Only live delivery is ported.
+- A cross-process broker. `SessionHub` is in-process; the production pubsub is not verified.
+- Auth and session ownership storage. `SessionOwners` is a trait; its real implementation is in another slice.
