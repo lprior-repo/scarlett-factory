@@ -3,14 +3,14 @@
 
 use axum::{
     body::to_bytes,
-    extract::{Extension, Request, State},
+    extract::{Extension, Request},
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{ProjectReads, local_mutation_request, native_json};
 
 const BODY_LIMIT: usize = 1_048_576;
 const CONFIG: [&str; 21] = [
@@ -1177,7 +1177,6 @@ fn decode_run(run: &[u8], keep_escape: fn(u8) -> bool) -> Option<Vec<u8>> {
 }
 
 pub(super) async fn handle(
-    State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
@@ -1258,7 +1257,7 @@ pub(super) async fn handle(
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
     {
-        return original::proxy(State(original_state), request).await;
+        return super::factory_route_registry::not_found(request.headers());
     }
     let Some(raw_id) = segments.first().filter(|value| !value.is_empty()).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
