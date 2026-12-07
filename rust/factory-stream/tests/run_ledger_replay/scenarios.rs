@@ -87,9 +87,8 @@ fn outcome<H: Harness>(handle: &H, audit: &RunAudit, results: Value) -> Outcome 
     }
 }
 
-fn completed_single_run<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn completed_single_run<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(
         &mut audit,
@@ -100,66 +99,62 @@ fn completed_single_run<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
         json!({"promptTokens": 5, "completionTokens": 1, "totalTokens": 6, "reasoningTokens": 3}),
     );
     agent_end(&mut audit, "completed");
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn shared_turn_across_two_runs<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn shared_turn_across_two_runs<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     audit.record_run_start(run("k2", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 7, "totalTokens": 7}));
     agent_end(&mut audit, "completed");
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn refused_record_keeps_usage_for_retry<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn refused_record_keeps_usage_for_retry<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.queue_audit(&[AuditAnswer::Accept(true), AuditAnswer::Accept(false)]);
-    let mut audit = audit_over(&handle);
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 3}));
     agent_end(&mut audit, "error");
     audit.record_run_start(run("k2", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 8}));
     agent_end(&mut audit, "completed");
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn suspended_end_records_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn suspended_end_records_nothing<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 9}));
     agent_end(&mut audit, "suspended");
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn already_ended_elsewhere_is_unreported<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn already_ended_elsewhere_is_unreported<H: Harness>(
+    handle: &H,
+) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 4}));
     handle.end_row_elsewhere("k1", "aborted", NOW - 5000)?;
     agent_end(&mut audit, "completed");
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn observed_end_on_start_is_recorded<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn observed_end_on_start_is_recorded<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 2}));
     agent_end(&mut audit, "error");
     audit.record_run_start(run("k2", &[])?, "agent", || Some("completed".to_owned()));
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
 /// The observed end is read after the open write: the closure answers `completed`
 /// only once `ledger.open` has run, so a read taken before the writes records `error`.
-fn observed_end_read_after_open<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
-    let mut audit = audit_over(&handle);
+fn observed_end_read_after_open<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     let probe = handle.clone();
     audit.record_run_start(run("k1", &[])?, "user", move || {
         let opened = probe
@@ -168,17 +163,16 @@ fn observed_end_read_after_open<H: Harness>() -> Result<Outcome, Box<dyn Error>>
             .is_some_and(|calls| calls.iter().any(|call| call["call"] == "ledger.open"));
         Some(if opened { "completed" } else { "error" }.to_owned())
     });
-    Ok(outcome(&handle, &audit, Value::Null))
+    Ok(outcome(handle, &audit, Value::Null))
 }
 
-fn no_thread_session_records_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(None);
-    let mut audit = audit_over(&handle);
+fn no_thread_session_records_nothing<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    let mut audit = audit_over(handle);
     audit.record_run_start(run("k1", &[])?, "user", || Some("completed".to_owned()));
     agent_end(&mut audit, "completed");
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
-        &handle,
+        handle,
         &audit,
         json!({"listed": runs_json(&listed)}),
     ))
@@ -206,38 +200,37 @@ fn takeover<H: Harness>(handle: &H, lost_owner: &str) -> Result<(RunAudit, bool)
     Ok((audit, took))
 }
 
-fn takeover_success<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn takeover_success<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.seed_row(lost_run()?, None)?;
-    let (audit, took) = takeover(&handle, "gone")?;
-    Ok(outcome(&handle, &audit, json!({"tookOver": took})))
+    let (audit, took) = takeover(handle, "gone")?;
+    Ok(outcome(handle, &audit, json!({"tookOver": took})))
 }
 
-fn takeover_audit_refused_keeps_lost_run_open<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn takeover_audit_refused_keeps_lost_run_open<H: Harness>(
+    handle: &H,
+) -> Result<Outcome, Box<dyn Error>> {
     handle.queue_audit(&[AuditAnswer::Accept(false)]);
     handle.seed_row(lost_run()?, None)?;
-    let (audit, took) = takeover(&handle, "gone")?;
-    Ok(outcome(&handle, &audit, json!({"tookOver": took})))
+    let (audit, took) = takeover(handle, "gone")?;
+    Ok(outcome(handle, &audit, json!({"tookOver": took})))
 }
 
-fn takeover_audit_throws_keeps_lost_run_held<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn takeover_audit_throws_keeps_lost_run_held<H: Harness>(
+    handle: &H,
+) -> Result<Outcome, Box<dyn Error>> {
     handle.queue_audit(&[AuditAnswer::Throw]);
     handle.seed_row(lost_run()?, None)?;
-    let (audit, took) = takeover(&handle, "gone")?;
-    Ok(outcome(&handle, &audit, json!({"tookOver": took})))
+    let (audit, took) = takeover(handle, "gone")?;
+    Ok(outcome(handle, &audit, json!({"tookOver": took})))
 }
 
-fn takeover_conflict_changes_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn takeover_conflict_changes_nothing<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.seed_row(lost_run()?.with("ownerId", json!("other")), None)?;
-    let (audit, took) = takeover(&handle, "gone")?;
-    Ok(outcome(&handle, &audit, json!({"tookOver": took})))
+    let (audit, took) = takeover(handle, "gone")?;
+    Ok(outcome(handle, &audit, json!({"tookOver": took})))
 }
 
-fn legacy_setting_import_and_known<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn legacy_setting_import_and_known<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     let legacy = json!([
         run_value(
             "k-legacy-stale",
@@ -273,17 +266,16 @@ fn legacy_setting_import_and_known<H: Harness>() -> Result<Outcome, Box<dyn Erro
         ),
     ]);
     handle.set_setting("thread-1", "factoryOpenRuns", legacy);
-    let mut audit = audit_over(&handle);
+    let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
-        &handle,
+        handle,
         &audit,
         json!({"listed": runs_json(&listed)}),
     ))
 }
 
-fn legacy_fractional_heartbeat_is_kept<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn legacy_fractional_heartbeat_is_kept<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     let legacy = json!([
         run_value(
             "k-frac-live",
@@ -315,29 +307,27 @@ fn legacy_fractional_heartbeat_is_kept<H: Harness>() -> Result<Outcome, Box<dyn 
         ),
     ]);
     handle.set_setting("thread-1", "factoryOpenRuns", legacy);
-    let mut audit = audit_over(&handle);
+    let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
-        &handle,
+        handle,
         &audit,
         json!({"listed": runs_json(&listed)}),
     ))
 }
 
-fn invalid_legacy_setting_is_ignored<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn invalid_legacy_setting_is_ignored<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.set_setting("thread-1", "factoryOpenRuns", json!([{"kickoffId": "x"}]));
-    let mut audit = audit_over(&handle);
+    let mut audit = audit_over(handle);
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
-        &handle,
+        handle,
         &audit,
         json!({"listed": runs_json(&listed)}),
     ))
 }
 
-fn heartbeat_store_error_is_swallowed<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
-    let handle = H::fresh(Some("thread-1"));
+fn heartbeat_store_error_is_swallowed<H: Harness>(handle: &H) -> Result<Outcome, Box<dyn Error>> {
     handle.seed_row(
         run(
             "k1",
@@ -345,35 +335,44 @@ fn heartbeat_store_error_is_swallowed<H: Harness>() -> Result<Outcome, Box<dyn E
         )?,
         None,
     )?;
-    let mut audit = audit_over(&handle);
+    let mut audit = audit_over(handle);
     audit.heartbeat("k1", "me", NOW);
     handle.fail_heartbeats();
     audit.heartbeat("k1", "me", NOW);
-    Ok(outcome(&handle, &audit, json!({"second": "resolved"})))
+    Ok(outcome(handle, &audit, json!({"second": "resolved"})))
 }
 
-pub fn run_scenario<H: Harness>(name: &str) -> Result<Outcome, Box<dyn Error>> {
+/// The thread each scenario's session starts on; `None` for the one that has no thread.
+pub fn scenario_thread(name: &str) -> Option<&'static str> {
     match name {
-        "completed_single_run" => completed_single_run::<H>(),
-        "shared_turn_across_two_runs" => shared_turn_across_two_runs::<H>(),
-        "refused_record_keeps_usage_for_retry" => refused_record_keeps_usage_for_retry::<H>(),
-        "suspended_end_records_nothing" => suspended_end_records_nothing::<H>(),
-        "already_ended_elsewhere_is_unreported" => already_ended_elsewhere_is_unreported::<H>(),
-        "observed_end_on_start_is_recorded" => observed_end_on_start_is_recorded::<H>(),
-        "observed_end_read_after_open" => observed_end_read_after_open::<H>(),
-        "no_thread_session_records_nothing" => no_thread_session_records_nothing::<H>(),
-        "takeover_success" => takeover_success::<H>(),
+        "no_thread_session_records_nothing" => None,
+        _ => Some("thread-1"),
+    }
+}
+
+/// Runs the named scenario's body against `handle`, which the caller created for `scenario_thread`.
+pub fn run_scenario<H: Harness>(name: &str, handle: &H) -> Result<Outcome, Box<dyn Error>> {
+    match name {
+        "completed_single_run" => completed_single_run(handle),
+        "shared_turn_across_two_runs" => shared_turn_across_two_runs(handle),
+        "refused_record_keeps_usage_for_retry" => refused_record_keeps_usage_for_retry(handle),
+        "suspended_end_records_nothing" => suspended_end_records_nothing(handle),
+        "already_ended_elsewhere_is_unreported" => already_ended_elsewhere_is_unreported(handle),
+        "observed_end_on_start_is_recorded" => observed_end_on_start_is_recorded(handle),
+        "observed_end_read_after_open" => observed_end_read_after_open(handle),
+        "no_thread_session_records_nothing" => no_thread_session_records_nothing(handle),
+        "takeover_success" => takeover_success(handle),
         "takeover_audit_refused_keeps_lost_run_open" => {
-            takeover_audit_refused_keeps_lost_run_open::<H>()
+            takeover_audit_refused_keeps_lost_run_open(handle)
         }
         "takeover_audit_throws_keeps_lost_run_held" => {
-            takeover_audit_throws_keeps_lost_run_held::<H>()
+            takeover_audit_throws_keeps_lost_run_held(handle)
         }
-        "takeover_conflict_changes_nothing" => takeover_conflict_changes_nothing::<H>(),
-        "legacy_setting_import_and_known" => legacy_setting_import_and_known::<H>(),
-        "legacy_fractional_heartbeat_is_kept" => legacy_fractional_heartbeat_is_kept::<H>(),
-        "invalid_legacy_setting_is_ignored" => invalid_legacy_setting_is_ignored::<H>(),
-        "heartbeat_store_error_is_swallowed" => heartbeat_store_error_is_swallowed::<H>(),
+        "takeover_conflict_changes_nothing" => takeover_conflict_changes_nothing(handle),
+        "legacy_setting_import_and_known" => legacy_setting_import_and_known(handle),
+        "legacy_fractional_heartbeat_is_kept" => legacy_fractional_heartbeat_is_kept(handle),
+        "invalid_legacy_setting_is_ignored" => invalid_legacy_setting_is_ignored(handle),
+        "heartbeat_store_error_is_swallowed" => heartbeat_store_error_is_swallowed(handle),
         other => Err(format!("no replay for scenario {other}").into()),
     }
 }

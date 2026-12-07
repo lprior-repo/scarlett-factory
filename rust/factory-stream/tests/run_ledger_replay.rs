@@ -13,7 +13,8 @@ mod scenarios;
 
 use common::{TestResult, ensure_eq, load_fixture};
 use ledger_double::Handle;
-use scenarios::run_scenario;
+use scenarios::Harness;
+use scenarios::{run_scenario, scenario_thread};
 
 #[test]
 fn replays_every_captured_scenario() -> TestResult {
@@ -21,7 +22,8 @@ fn replays_every_captured_scenario() -> TestResult {
     ensure_eq("scenario count", &records.len(), &16)?;
     for record in &records {
         let name = record["scenario"].as_str().ok_or("scenario name")?;
-        let actual = run_scenario::<Handle>(name)?;
+        let handle = Handle::fresh(scenario_thread(name));
+        let actual = run_scenario(name, &handle)?;
         ensure_eq(&format!("{name} calls"), &actual.calls, &record["calls"])?;
         ensure_eq(
             &format!("{name} results"),
