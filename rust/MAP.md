@@ -278,4 +278,13 @@ OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/l
 - Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
 - Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
 
-Not ported (open): `intake.getIssue`, `intake.createComment`, `intake.updateIssue` (see the integration-level note below once ported).
+Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_replay.rs`, fixture `tests/fixtures/linear-intake-ops.json`, 17 scenarios captured from the installed `integration.js` by `/tmp/linear-capture/capture_intake_ops.mjs` with a scripted `fetch`): `get_intake_issue` (`getIssue`), `create_intake_comment` (`createComment`), and `update_intake_issue` (`updateIssue`, matching the target state by `StateMatch::Type` or case-insensitive `StateMatch::Name`, skipping the write when the issue is already in that state).
+- Ported refusals: `require_oauth` (non-OAuth connection) returns `NotOAuthConnection` before any request, as the JS `getLinearAccessToken` path does. Missing issues, unmatched states, and a missing team resolve to `null`.
+- Ordering: comments sort by `createdAt` using a stable sort over the ISO strings, which matches JS `Date` order for the ISO timestamps Linear returns.
+- Caller-owned: the JS fetches a fresh access token first; the host supplies the authorized `Client` (see the OAuth section).
+
+Integration notes (checked against the installed JS, not guessed):
+- Webhooks: `integrations/linear` has no Linear webhook handler. `issue-reconciler.js` only polls, so there is no webhook normalization to port for slice 5. Provider webhooks stay out of this crate.
+- Subscription sessions: `subscription-session.js` is consumed by the GitHub, GitLab and Slack integrations, not by Linear. Linear has no subscription-session dependency; the pure session logic (`hasResolvedOrg`, `seedSessionOrg`, `prepareSessionRunContext` outcomes `session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`, and the `subscriptionRunContext` fallback) belongs to the slice that owns those integrations and is not ported here.
+
+Not ported: `intake` routes that depend on the host's persistence (connection row load and update), and the single-flight refresh noted above.
