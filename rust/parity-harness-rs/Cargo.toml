@@ -11,11 +11,16 @@ name = "factory-feed-checks"
 path = "src/bin/factory_feed_checks.rs"
 
 [[bin]]
+name = "generate-factory-request-gate-routes"
+path = "src/bin/generate_factory_request_gate_routes.rs"
+
+[[bin]]
 name = "worker-service-parity"
 path = "src/bin/worker_service_parity.rs"
 
 [dependencies]
 anyhow = "1"
+regex = "1"
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -89,12 +89,13 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then
   APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
 else
-  app=${1:?usage: run-factory-request-gate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
-  binary=${2:?usage: run-factory-request-gate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
+  app=${1:?usage: run-factory-request-gate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY ROUTE_GENERATOR_BINARY}
+  binary=${2:?usage: run-factory-request-gate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY ROUTE_GENERATOR_BINARY}
+  generator=$(realpath -e -- "${3:?usage: run-factory-request-gate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY ROUTE_GENERATOR_BINARY}")
   APP=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  python3 "$ROOT/generate-factory-request-gate-routes.py" --check "$APP"
+  "$generator" --check --parity-dir "$ROOT" "$APP"
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
