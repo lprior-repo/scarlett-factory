@@ -253,13 +253,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mcp_configuration =
         units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
-    let default_model_catalog = if native_features {
-        catalog_environment::DefaultCatalog::discover(Path::new(generated_original::ROOT))
-            .await
-            .map(Arc::new)
-    } else {
-        None
-    };
+    let default_model_catalog = native_features
+        && catalog_environment::uncredentialed_at_boot(Path::new(generated_original::ROOT)).await;
     let gitlab = (native_only
         && native_features
         && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()

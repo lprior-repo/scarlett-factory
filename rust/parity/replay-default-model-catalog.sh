@@ -177,14 +177,45 @@ request_recorded() {
     fi
     jq -e --slurpfile expected "$case.body" '. == $expected[0]' "$response" >/dev/null
 }
-start_native auth-appears "MASTRA_APP_DATA_DIR=$root/data"
+live_request() {
+    local base=$1 dir=$2 n=$3
+    curl -q --noproxy '*' -sS --max-time 10 -o "$dir/$n.body" -w '%{http_code}' "$base/web/config/models" >"$dir/$n.status"
+}
+live_sequence() {
+    local base=$1 dir=$2 data=$3
+    mkdir -p "$dir"
+    live_request "$base" "$dir" 1
+    printf '{}\n' >"$data/auth.json"
+    live_request "$base" "$dir" 2
+    rm -- "$data/auth.json"
+    live_request "$base" "$dir" 3
+}
+live_original() {
+    local pid i
+    mkdir -p "$root/live-original-data"
+    "${clean[@]}" "MASTRA_APP_DATA_DIR=$root/live-original-data" MASTRA_AUTO_REFRESH_PROVIDERS=false \
+        setsid npm --prefix "$lab" run dev >"$root/live-original.log" 2>&1 & pid=$!
+    for ((i=0;i<900;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && break
+        kill -0 "$pid" 2>/dev/null || { cat "$root/live-original.log" >&2; return 1; }
+        sleep .1
+    done
+    live_sequence "$base" "$root/live-original" "$root/live-original-data"
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    rm -f -- "$lab/.mastra/dev.lock"
+}
+live_original
+mkdir -p "$root/live-native-data"
+start_native auth-appears "MASTRA_APP_DATA_DIR=$root/live-native-data"
 request_recorded "$authfree_case" /web/config/models
 request_recorded "$authless_case" '/web/config/models?resourceId=resource&threadId=thread'
-printf '{}\n' >"$root/data/auth.json"
-request_recorded "$authjson_case" /web/config/models
-rm -- "$root/data/auth.json"
-request_recorded "$authfree_case" /web/config/models
+live_sequence "$native_base" "$root/live-native" "$root/live-native-data"
 stop_native
+for n in 1 2 3; do
+    cmp -s "$root/live-original/$n.status" "$root/live-native/$n.status"
+    jq -e -n --slurpfile a "$root/live-original/$n.body" --slurpfile b "$root/live-native/$n.body" '$a == $b' >/dev/null
+done
 
 for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-placeholder' \
     'MASTRA_DEPLOYMENT_ID=synthetic-placeholder'; do

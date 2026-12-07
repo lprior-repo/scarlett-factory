@@ -417,7 +417,7 @@ pub struct ProjectReads {
     pub sandbox_env_key: Option<SandboxEnvKey>,
     pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
-    pub(crate) default_model_catalog: Option<Arc<crate::catalog_environment::DefaultCatalog>>,
+    pub(crate) default_model_catalog: bool,
     pub provider_check_client: Option<reqwest::Client>,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
 }
