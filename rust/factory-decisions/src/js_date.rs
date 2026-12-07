@@ -2,16 +2,19 @@
 //! (`tests/fixtures/js_date_corpus.json`, captured from node 20 `Date.parse` under TZ=UTC and TZ=Asia/Kolkata; the throwaway capture script is not committed).
 //!
 //! Grammar, matched to V8's ISO parser:
-//! - date: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or a six-digit signed year `±YYYYYY` (`-000000` is invalid
-//!   when a time follows); days up to 31 roll over like V8.
+//! - date: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or a six-digit signed year `±YYYYYY`; days up to 31 roll
+//!   over like V8. `-000000` is invalid on the `T` form (node: `NaN`, with or without a zone).
 //! - date-only forms accept a `Z`/`z` designator and are UTC.
 //! - time: `T`, `t` or space, then `HH:mm[:ss[.f…]]`; hour 24 is only midnight.
 //! - zone: `Z`/`z`, `±HH:mm` or `±HHmm`; without a zone the time is local, with a DST gap taking the
 //!   offset in force before the transition.
 //! - the whole input must be consumed; trailing text after a zone makes the date invalid.
 //!
-//! Not replicated: V8's non-ISO legacy fallback (`2024/01/01`, `2024-1-1`, `2024-01-01 junk`, …), and
-//! years beyond chrono's ±262143 range, which `DateTime<Utc>` cannot hold (V8 allows up to ±275760).
+//! Not replicated: V8's non-ISO legacy fallback (`2024/01/01`, `2024-1-1`, `2024-01-01 junk`, …).
+//! V8 also takes `-000000` in date-only and space-separated forms through that fallback (node:
+//! `-000000-01-01` is 2001-01-01, `+000000-01-01 00:00Z` is 2000-01-01); here those are `None`
+//! and year 0 respectively. Years beyond chrono's ±262143 range are not replicated either, since
+//! `DateTime<Utc>` cannot hold them (V8 allows up to ±275760).
 
 use chrono::{
     DateTime, Days, Local, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone,
@@ -90,7 +93,8 @@ fn parse_date(cursor: &mut Cursor<'_>) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year, month, 1)?.checked_add_days(Days::new(u64::from(day - 1)))
 }
 
-/// Four digits, or a sign and six digits; `-000000` is rejected (V8 has no negative zero year).
+/// Four digits, or a sign and six digits. `-000000` is rejected: V8's ISO parser has no negative zero
+/// year, so only the legacy fallback (date-only and space-separated forms, not replicated) accepts it.
 fn parse_year(cursor: &mut Cursor<'_>) -> Option<i32> {
     let Some(sign) = cursor.eat_one_of(b"+-") else {
         return i32::try_from(cursor.digits(4)?).ok();
