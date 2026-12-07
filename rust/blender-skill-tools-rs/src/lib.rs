@@ -8,6 +8,7 @@ pub mod env;
 pub mod garment;
 pub mod kit;
 pub mod loop_check;
+pub mod pyrepr;
 pub mod qa;
 pub mod retarget;
 pub mod review;

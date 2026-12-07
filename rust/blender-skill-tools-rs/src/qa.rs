@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::bpy;
+use crate::pyrepr;
 use crate::round_to;
 use crate::runner::run_program;
 
@@ -192,12 +193,6 @@ pub fn py_list_f64(v: &Value) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// Python-style list of strings (`['A', 'B']`) for report text.
-fn py_list_str(items: &[String]) -> String {
-    let quoted: Vec<String> = items.iter().map(|s| format!("'{s}'")).collect();
-    format!("[{}]", quoted.join(", "))
-}
-
 /// Z-fight and back-to-back pairs grouped by where they occur, most frequent first (top 20).
 pub fn describe_pairs(labels: &[String]) -> Vec<(String, u64)> {
     let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
@@ -253,7 +248,7 @@ pub fn assemble(facts: &Value, args: &QaArgs) -> Value {
             j.warnings.push(format!(
                 "{} parts fully enclosed, not touching (eyes/internals?): {}",
                 enclosed.len(),
-                py_list_str(&names)
+                pyrepr::list_repr(&names)
             ));
         }
     }
@@ -653,6 +648,20 @@ mod tests {
         assert_eq!(out["pass"], false);
         assert_eq!(out["errors"][0], "floating/detached part in Chair (4 verts at [1.0, 2.0, 3.0])");
         assert_eq!(out["warnings"][0], "Chair: 2 n-gons");
+    }
+
+    #[test]
+    fn enclosed_warning_lists_names_with_python_repr_quoting() {
+        let facts = json!({
+            "objects": {"O'Brien": {"tris": 10, "scale_raw": [1.0, 1.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                                "neg_scale": false, "material_issues": [], "uv_maps": 1, "uv_zero_area_faces": 0,
+                                "uv_oob_pct": 0.0, "uv_overlap_pct": 0.0}},
+            "min_z": 0.0, "tri_count": 10, "geometry_skipped": false, "zf_labels": [], "contact_labels": [],
+            "floating": [], "enclosed": [{"object": "O'Brien"}]
+        });
+        let out = assemble(&facts, &args("game"));
+        let warning = out["warnings"].as_array().unwrap().iter().find_map(|w| w.as_str().filter(|s| s.contains("enclosed"))).unwrap();
+        assert_eq!(warning, "1 parts fully enclosed, not touching (eyes/internals?): [\"O'Brien\"]");
     }
 
     #[test]
