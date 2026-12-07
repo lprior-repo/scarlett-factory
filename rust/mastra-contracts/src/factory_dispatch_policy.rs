@@ -30,7 +30,7 @@ pub struct DecisionProvenance {
     pub human: bool,
     /// `actor.trusted === true`.
     pub trusted: bool,
-    /// `actor.factoryAuthored === false`.
+    /// `actor.factoryAuthored` is not `false`: a missing or `true` value counts as factory-authored.
     pub factory_authored: bool,
     /// `causalChain.length === 0`.
     pub root_event: bool,
