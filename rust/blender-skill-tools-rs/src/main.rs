@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -43,6 +43,8 @@ enum Cmd {
     KitCheck(KitArgs),
     /// Bake control-rig clips onto an export skeleton, list actions, or unmute constraints.
     BakeAction(BakeArgs),
+    /// Check that a cycle loops (end pose, seam speed); --fix keys the first frame onto the last.
+    LoopCheck(LoopArgs),
 }
 
 fn main() -> ExitCode {
@@ -78,6 +80,7 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::AddonTemplate(args) => emit(addon::run(args)?),
         Cmd::KitCheck(args) => emit(kit::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::BakeAction(args) => emit(bake_action::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::LoopCheck(args) => emit(loop_check::run(&exe, blend, cli.user_prefs, args)?),
     }
 }
 

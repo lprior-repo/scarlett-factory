@@ -26,7 +26,7 @@ The execution model is in `blender-core` (its `references/bpy-patterns.md` has v
 
 ## Game animation rules
 - **One action per clip**, named `<Rig>_<Clip>` or just `<Clip>`, with a fake user so it survives saving.
-- **Loops**: first and last frames identical. Export frames 1..N and let the engine drop the duplicate, or exclude the last frame (UE/Unity "loop pose" options). An F-curve `CYCLES` modifier helps preview but **doesn't export**, so bake it. Verify with `scripts/loop_check.py -- --object RIG --action Walk [--root-motion root] [--fix]`: it reports pose **pops** (last ≠ first, per bone, in deg/m) and speed **hitches** across the seam, and `--fix` keys the first-frame values on the last frame (root travel is kept).
+- **Loops**: first and last frames identical. Export frames 1..N and let the engine drop the duplicate, or exclude the last frame (UE/Unity "loop pose" options). An F-curve `CYCLES` modifier helps preview but **doesn't export**, so bake it. Verify with `blender-tools --blend in.blend loop-check --object RIG --action Walk [--root-motion root] [--fix]`: it reports pose **pops** (last ≠ first, per bone, in deg/m) and speed **hitches** across the seam, and `--fix` keys the first-frame values on the last frame (root travel is kept).
 - **FPS**: author at 30 (or 24) and let engines resample. Set `scene.render.fps` before importing mocap.
 - **Root motion**: the root bone carries the translation (and yaw). The hips keep the bob/sway. `blender-tools --blend in.blend bake-action --source RIG --target GAME_RIG --root-motion xy` moves the hips' ground motion to the root. In-place clips: the root stays at the origin.
 - **Additive/overlay** clips (aim offsets, breathing) are exported as normal clips and marked additive in the engine.
