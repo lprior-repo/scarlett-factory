@@ -420,11 +420,13 @@ Not ported / not covered:
 - The policy timeout timer, and `commitTransition` storage (another slice).
 - `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
 
-## factory-board-workflow: start coordinator (`rules/start-coordinator.js`)
+## factory-board-workflow: start coordinator (`rules/start-coordinator.js`), replayed
 
 Source: `@mastra/factory/dist/rules/start-coordinator.js` (`FactoryStartCoordinator`, `runMemoryResource`, `resolveSourceSession`, `sessionRepositorySlug`, `configureThread`).
 
 Ported (`src/start_coordinator.rs`): the full start-coordinator prepare path, including memory-resource isolation decisions, session resolution and repository validation, plugin-instruction management, and optional board transition at run start. The coordinator orchestrates session creation, repository resolution, credential priming, session hydration, thread configuration, run-start preparation, and board engine transitions.
+
+Replay: `tests/start_coordinator_replay.rs` replays all 5 scenarios in `tests/fixtures/start_coordinator_capture.json`, captured by running the real `FactoryStartCoordinator` under Node 20 with fake collaborators. Each scenario's memory resource decision and error conditions are compared exactly. The capture covers trusted shared sessions, untrusted shared sessions (error), new isolated sessions, new shared sessions, and existing isolated sessions.
 
 Dependency traits (narrow, owned elsewhere): `SessionController`, `FactoryStorage`, `Intake`, `BoardEngine`, `BoardsLoader`, `CredentialsPrimer`, `SessionHydrator`, `SessionModelResolver`. These traits define the interfaces to the underlying services without reimplementing their behavior.
 
