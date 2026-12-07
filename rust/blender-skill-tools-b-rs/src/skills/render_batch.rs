@@ -9,7 +9,9 @@ use clap::ValueEnum;
 use serde_json::Value;
 
 use crate::blender;
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, list, name, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, float, int, list, name, pos, s, ternary, tuple,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Preset {
@@ -91,7 +93,9 @@ impl Format {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Device {
+    #[value(name = "GPU")]
     Gpu,
+    #[value(name = "CPU")]
     Cpu,
 }
 
@@ -162,7 +166,12 @@ fn def_gpu(b: &mut Block) {
         );
         d.for_(
             name("backend"),
-            tuple(["OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"].iter().map(|t| s(t)).collect()),
+            tuple(
+                ["OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"]
+                    .iter()
+                    .map(|t| s(t))
+                    .collect(),
+            ),
             |f| {
                 f.try_exc(
                     "TypeError",
@@ -231,10 +240,22 @@ pub fn program(o: &Options) -> Result<Block> {
             name("info").at(s("device")),
             call("_gpu", vec![pos(name("sc")), pos(s(o.device.label()))]),
         );
-        c.assign(name("sc").attr("cycles").attr("samples"), int(tune.cycles_samples));
-        c.assign(name("sc").attr("cycles").attr("adaptive_threshold"), float(tune.cycles_threshold));
-        c.assign(name("sc").attr("cycles").attr("use_denoising"), boolean(true));
-        c.assign(name("sc").attr("cycles").attr("use_adaptive_sampling"), boolean(true));
+        c.assign(
+            name("sc").attr("cycles").attr("samples"),
+            int(tune.cycles_samples),
+        );
+        c.assign(
+            name("sc").attr("cycles").attr("adaptive_threshold"),
+            float(tune.cycles_threshold),
+        );
+        c.assign(
+            name("sc").attr("cycles").attr("use_denoising"),
+            boolean(true),
+        );
+        c.assign(
+            name("sc").attr("cycles").attr("use_adaptive_sampling"),
+            boolean(true),
+        );
         if let Some(n) = o.samples {
             c.assign(name("sc").attr("cycles").attr("samples"), int(n));
         }
@@ -248,8 +269,14 @@ pub fn program(o: &Options) -> Result<Block> {
         );
     });
     b.if_(name("r").attr("engine").eq(s("BLENDER_EEVEE")), |e| {
-        e.assign(name("sc").attr("eevee").attr("taa_render_samples"), int(tune.eevee_samples));
-        e.assign(name("sc").attr("eevee").attr("use_raytracing"), boolean(tune.eevee_raytracing));
+        e.assign(
+            name("sc").attr("eevee").attr("taa_render_samples"),
+            int(tune.eevee_samples),
+        );
+        e.assign(
+            name("sc").attr("eevee").attr("use_raytracing"),
+            boolean(tune.eevee_raytracing),
+        );
         if let Some(n) = o.samples {
             e.assign(name("sc").attr("eevee").attr("taa_render_samples"), int(n));
         }
@@ -257,7 +284,10 @@ pub fn program(o: &Options) -> Result<Block> {
 
     if let Some((x, y)) = o.res {
         b.assign(
-            tuple(vec![name("r").attr("resolution_x"), name("r").attr("resolution_y")]),
+            tuple(vec![
+                name("r").attr("resolution_x"),
+                name("r").attr("resolution_y"),
+            ]),
             tuple(vec![int(x), int(y)]),
         );
     }
@@ -270,7 +300,10 @@ pub fn program(o: &Options) -> Result<Block> {
         boolean(o.transparent.unwrap_or(tune.transparent)),
     );
     if let Some(view) = &o.view {
-        b.assign(name("sc").attr("view_settings").attr("view_transform"), s(view));
+        b.assign(
+            name("sc").attr("view_settings").attr("view_transform"),
+            s(view),
+        );
     }
     if let Some(look) = &o.look {
         b.assign(name("sc").attr("view_settings").attr("look"), s(look));
@@ -291,9 +324,18 @@ pub fn program(o: &Options) -> Result<Block> {
     }
     if video {
         let mp4 = o.format == Format::Mp4;
-        b.assign(name("r").attr("ffmpeg").attr("format"), s(if mp4 { "MPEG4" } else { "WEBM" }));
-        b.assign(name("r").attr("ffmpeg").attr("codec"), s(if mp4 { "H264" } else { "AV1" }));
-        b.assign(name("r").attr("ffmpeg").attr("constant_rate_factor"), s("HIGH"));
+        b.assign(
+            name("r").attr("ffmpeg").attr("format"),
+            s(if mp4 { "MPEG4" } else { "WEBM" }),
+        );
+        b.assign(
+            name("r").attr("ffmpeg").attr("codec"),
+            s(if mp4 { "H264" } else { "AV1" }),
+        );
+        b.assign(
+            name("r").attr("ffmpeg").attr("constant_rate_factor"),
+            s("HIGH"),
+        );
     }
     if fmt == "JPEG" {
         b.if_(name("r").attr("film_transparent"), |t| {
@@ -354,8 +396,14 @@ pub fn program(o: &Options) -> Result<Block> {
             c.assign(name("sc").attr("frame_end"), name("fr").at(int(-1)));
             c.assign(name("r").attr("filepath"), name("stem"));
             c.set("t", call("time.time", vec![]));
-            c.expr(call("bpy.ops.render.render", vec![crate::py::kw("animation", boolean(true))]));
-            c.expr(name("times").method("append", vec![pos(call("time.time", vec![]).sub(name("t")))]));
+            c.expr(call(
+                "bpy.ops.render.render",
+                vec![crate::py::kw("animation", boolean(true))],
+            ));
+            c.expr(name("times").method(
+                "append",
+                vec![pos(call("time.time", vec![]).sub(name("t")))],
+            ));
             c.expr(name("files").method("append", vec![pos(name("stem").add(s(ext)))]));
         } else {
             c.for_(name("f"), name("fr"), |f| {
@@ -370,7 +418,10 @@ pub fn program(o: &Options) -> Result<Block> {
                     "bpy.ops.render.render",
                     vec![crate::py::kw("write_still", boolean(true))],
                 ));
-                f.expr(name("times").method("append", vec![pos(call("time.time", vec![]).sub(name("t")))]));
+                f.expr(name("times").method(
+                    "append",
+                    vec![pos(call("time.time", vec![]).sub(name("t")))],
+                ));
                 f.expr(name("files").method("append", vec![pos(name("path"))]));
             });
         }
@@ -395,8 +446,10 @@ pub fn program(o: &Options) -> Result<Block> {
                 call(
                     "round",
                     vec![
-                        pos(call("sum", vec![pos(name("times"))])
-                            .div(call("max", vec![pos(call("len", vec![pos(name("times"))])), pos(int(1))]))),
+                        pos(call("sum", vec![pos(name("times"))]).div(call(
+                            "max",
+                            vec![pos(call("len", vec![pos(name("times"))])), pos(int(1))],
+                        ))),
                         pos(int(2)),
                     ],
                 ),
@@ -414,7 +467,10 @@ pub fn program(o: &Options) -> Result<Block> {
                         .floordiv(int(100)),
                 ]),
             ),
-            (s("view"), name("sc").attr("view_settings").attr("view_transform")),
+            (
+                s("view"),
+                name("sc").attr("view_settings").attr("view_transform"),
+            ),
         ]))],
     ));
     b.expr(call("_emit", vec![pos(name("info"))]));

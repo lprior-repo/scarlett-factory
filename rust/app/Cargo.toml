@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "Loopback-only Factory HTTP candidate for isolated Scarlett parity"
 
+[lib]
+name = "dev"
+path = "src/lib.rs"
+
 [[bin]]
 name = "dev"
 path = "src/main.rs"
@@ -38,5 +42,8 @@ tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "
 tokio-util = { version = "0.7", features = ["io"] }
 scarlett-health-rs = { path = "../scarlett-health-rs" }
 tracing = { version = "0.1", features = ["attributes"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [workspace]

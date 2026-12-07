@@ -14,7 +14,7 @@ run_inner() {
     local deadline=$((SECONDS + 15))
     : >"$LAB/fake.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/fake.provider.jsonl" node "$ROOT/fake-provider/server.mjs" \
+      FAKE_PROVIDER_LOG="$LAB/fake.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/fake.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
@@ -33,7 +33,7 @@ run_inner() {
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         MASTRA_GATEWAY_API_KEY=oracle MASTRA_GATEWAY_URL=http://127.0.0.1:4131 GOOGLE_API_KEY=oracle GOOGLE_BASE_URL=http://127.0.0.1:4131/v1beta \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
-        FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle DEEPSEEK_BASE_URL=http://127.0.0.1:4131/v1 DEEPSEEK_API_KEY=oracle ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 HOST=127.0.0.1 npm --prefix "$APP" run dev >"$log" 2>&1 &
+        FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle DEEPSEEK_BASE_URL=http://127.0.0.1:4131/v1 DEEPSEEK_API_KEY=oracle ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
@@ -111,13 +111,14 @@ jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/hea
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-datasets-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-datasets-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   APP=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+  FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh")
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
@@ -133,5 +134,6 @@ else
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+    --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     /bin/bash "$ROOT/run-factory-mastra-api-datasets-http-oracle.sh" --inner
 fi

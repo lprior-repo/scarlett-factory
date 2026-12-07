@@ -9,7 +9,7 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 | Factory feeder worker | Native Rust CLI and wrapper; TypeScript entry point removed | [`velvet-feeder-rs`](velvet-feeder-rs/) matched 15/15 isolated CLI cases. A [bounded service check](parity/README.md#bounded-worker-service-loops) covers startup, state after restart with Factory unavailable, and idle SIGTERM. Request-for-request parity with the original (bodies, stdout, `bd` calls) is recorded for lane provisioning with no ready bead, claiming and dispatching one ready bead, a retried then parked failed decision, a refused retry, decision paging, a canceled card (claim released) and a merged card (bead closed); live dependencies, the full cadence and other card/decision shapes remain unverified. |
 | Factory HTTP process | [Checked-in loopback candidate](app/); selected native routes and Dioxus static assets in the lab | The broad comparison at `0060467` matched 128/128, with 96 cases using Node. The candidate matched 43 populated read cases, 16 intake and UI ingress cases, 17 local build cases, and 22 project settings writes with no fallback on those cases. See [the HTTP experiment](parity/README.md#native-http-experiment). |
 | Factory storage, boards, and agent runtime | Project settings writes and selected reads are native; most writes and runtime still in Mastra | The [lifecycle scenario](parity/README.md#stateful-factory-lifecycle) covers project creation, the seeded Work board, card cancellation, and rejected stale and illegal moves through Node. Authentication modes, long-lived backend feed handling, real provider calls, sandbox lifecycle, and external webhooks remain unported or unverified. |
-| Factory browser client | Dioxus/Wasm candidate, not the default bundle | [Isolated Chromium acceptance](parity/README.md#dioxus-browser-acceptance) covers onboarding, switching factories, live board and card workflows, board deletion and stale revisions, intake, Overview, sessions, repositories, attention, knowledge-disabled behavior, theme, model pack and scope changes, and factory details. The original client's route table (read from the installed `mastra/dist/factory` bundle) has 40+ addresses; the Dioxus router now also answers `settings`, `settings/board`, `work/config[/phase]`, `boards/:id/config[/phase]` and bare `/threads/:id`, and unknown addresses open home as the original does. It also lands `activity`, `metrics` and `audit` on the factory home and `work|boards/:id/rules|moves` on the board configuration, as the original does. `settings/skills[/:name]` and `settings/new-skill` list, create, edit, revert and delete skills through the native skill routes (driven in headless Chromium against the native-only front door: create, save, edit and revert a shipped skill, delete); `work|boards/:id/skills`, `skills/:name` and `new-skill` redirect there. Still missing: card pages (`cards/:id`, `cards/:id/new/:draft`), the standalone `rules` page, `review`, new-session pages (`new`, `workspaces/:id`, `user/new/:draft`). Legacy settings section aliases (`settings/preferences` → `settings/account`, `settings/personal-models` → `settings/models`, `settings/factory-memory` → `settings/memory`, `settings/environment` → `settings/repositories`) redirect to their canonical sections, matching the shipped bundle's settings route table. Connected-account authorization flows for Linear, Jira, Slack, GitHub (OAuth and PAT), and GitLab are implemented on the Connections settings page, initiating the appropriate provider authentication redirects and platform-integration connect sessions. None of these auth flows are native server routes; they delegate to the original server for actual authentication. `settings/connections` and `settings/connections/slack` show Linear, Jira, GitHub, GitLab, and Slack status from the `/web` status routes. The standalone `rules` page ("Rule decisions") lists durable rule effects with the group filter, cursor paging, and Dismiss, Run and Retry actions (checked in headless Chromium against the native front door with seeded decisions). Full visual, route, and interaction parity is unproven. |
+| Factory browser client | Dioxus/Wasm candidate, not the default bundle | [Isolated Chromium acceptance](parity/README.md#dioxus-browser-acceptance) covers onboarding, switching factories, live board and card workflows, board deletion and stale revisions, intake, Overview, sessions, repositories, attention, knowledge-disabled behavior, theme, model pack and scope changes, and factory details. The original client's route table (read from the installed `mastra/dist/factory` bundle) has 40+ addresses; the Dioxus router now also answers `settings`, `settings/board`, `work/config[/phase]`, `boards/:id/config[/phase]`, `cards/:workItemId` and `cards/:workItemId/new/:draftSessionId`, and bare `/threads/:id`, and unknown addresses open home as the original does. It also lands `activity`, `metrics` and `audit` on the factory home and `work|boards/:id/rules|moves` on the board configuration, as the original does. `settings/skills[/:name]` and `settings/new-skill` list, create, edit, revert and delete skills through the native skill routes (driven in headless Chromium against the native-only front door: create, save, edit and revert a shipped skill, delete); `work|boards/:id/skills`, `skills/:name` and `new-skill` redirect there. Still missing: the standalone `rules` page, `review`, new-session pages (`new`, `workspaces/:id`, `user/new/:draft`). Legacy settings section aliases (`settings/preferences` → `settings/account`, `settings/personal-models` → `settings/models`, `settings/factory-memory` → `settings/memory`, `settings/environment` → `settings/repositories`) redirect to their canonical sections, matching the shipped bundle's settings route table. Connected-account authorization flows for Linear, Jira, Slack, GitHub (OAuth and PAT), and GitLab are implemented on the Connections settings page, initiating the appropriate provider authentication redirects and platform-integration connect sessions. None of these auth flows are native server routes; they delegate to the original server for actual authentication. `settings/connections` and `settings/connections/slack` show Linear, Jira, GitHub, GitLab, and Slack status from the `/web` status routes. The standalone `rules` page ("Rule decisions") lists durable rule effects with the group filter, cursor paging, and Dismiss, Run and Retry actions (checked in headless Chromium against the native front door with seeded decisions). Full visual, route, and interaction parity is unproven. |
 
 Rust Anything's source analyzer calls Scarlett a library and does not enumerate the routes mounted by the vendored Factory package. Use the HTTP recorder for this server, and check the installed package's `dist/routes/contracts` and route implementations against the obligation ledger. Do not treat its incomplete inventory or the 128-case baseline as the app's contract.
 
@@ -141,6 +141,10 @@ The [board replays](parity/README.md#factory-board-catalog-and-stored-definition
 
 For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/factory.js`: its `buildApiRoutes` adds auth, conditional MCP, telemetry, projects, sandbox environment, feed, audit, and connect routes as well as `assembleFactoryApiRoutes`. Follow the latter in `dist/routes/surface.js` for filesystem, config and credentials, OAuth, voice, skills, source-control sessions and settings, configured integrations and their disabled responses, intake, conditional knowledge, work items, boards, and automation runs. Trace controller and host-registered routes and server middleware separately. Record the method, path, and relevant registration/auth/readiness conditions; a handler present in Rust is not proof that every request variant avoids fallback.
 
+### Source-control configuration
+
+`src/mastra/index.ts` `sourceControlIntegrations()` is ported as `SourceControlConfig` in [`app/src/environment.rs`](app/src/environment.rs), exported from the `dev` library target. It is built once at startup; a missing `requiredEnv` key stops startup. The loopback GitLab probe reads its token and base URL from it. The GitHub App and GitLab token-type and webhook-secret fields have no consumer in the candidate yet: the GitHub and GitLab integration handlers (Mastra slices 11 and 12) will consume them, and they stay `pub` on the library type until then. `factory-route-registry.rs` still reads `GITLAB_ACCESS_TOKEN` directly; it is outside this port's scope.
+
 ### Independent inventory and replay lanes
 
 | Lane | Source boundary | Remaining evidence |
@@ -152,6 +156,26 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 | Storage and providers | Factory storage domains, `@mastra/pg` behavior Factory uses, and Factory integrations | Prove schema reconciliation and compatibility on existing data, writes, memory/vector behavior where used, and provider effects. Trace from Factory wiring rather than the lockfile. |
 | Ingress and identity | `dist/auth.js`, `dist/mcp/routes.js`, integration registration and server adapters | Built-in local, bearer, and organization-scoped requests, webhook validation, and stream/connection lifecycle need independent evidence. |
 | Browser | Shipped Factory SPA routes and `rust/web` | Compare routes and flows, not just route counts. Record browser and HTTP evidence separately; a Dioxus flow that works through Node is not native backend evidence. |
+
+### Agent session identity and persistence
+
+[`mastra-sessions`](mastra-sessions) ports the pure rules of the original Factory session layer: session titles, the memory resource and worker-session checks, thread-session stamps, title mirroring, session threads to move and list, the factory-session create and reuse decisions (including the unique-violation outcome), and the unloader's idle ledger with its exclusive unload gate. `tests/js_captured.rs` compares titles, legacy work-item branches and memory resources with captured original output; the other tests cover success and refusal paths of each rule.
+
+Not ported: the PostgreSQL reads and writes that surround these rules (session create and rename rows, branch lookups, thread listing and stamping queries, and the unloader's timers and unload I/O). The crate decides and does not touch storage. Those I/O paths remain in the Mastra runtime until a storage slice takes them. Unwatch once-semantics are left to the caller, which must track the released flag as the original does. PostgreSQL at 127.0.0.1:54347 was unreachable, so no database-backed test ran.
+
+## mastra-agent tools (slice 3): residual
+
+`rust/mastra-agent` ports the pure tool-boundary rules from `tools/session-tools.js`, `tools/side-sessions.js`, `session/source-control-tools.js`, `session/shell-commands.js`, `boards/phase-runner.js` and the environment-repository lookup. Each is checked against captured original output in `tests/fixtures/original_tools.json` (captured once by running the installed `@mastra/factory` dist under Node; no capture script is kept) by `tests/original_replay.rs`; refusal paths (missing review body, reviewed head mismatch, outside-environment message) are covered by `tests/refusals.rs`. Covered: shell `executable_command` and `runs_pull_request_create`; the 22 `FACTORY_TOOLS_WITHOUT_APPROVAL` names and plan grants; `phaseRunDecision` and work-item references; `lastReport` and `newestNotification` (strictly newer wins, so the first of equal timestamps is kept); review verdict line normalization, verdict/event mismatch and reviewed-head extraction (`Absent`, `Malformed` or `Sha`); environment repository lookup by trimmed, case-insensitive slug.
+
+**residual: tool registry is not ported.** Tool registration, zod input schemas, dispatch, and result/error serialization depend on Core's `createTool` and the Code SDK tool-call contract, which are not reimplemented here. No tool is invoked through a Rust registry yet.
+
+**residual: work-item-repository resolution is not ported.** It performs provider and database I/O; only its pure reference shaping is covered by the phase-runner tests.
+
+**residual: diff-comment zod refinement and `listSideSessions` I/O are not ported.** The side-session selection rules are ported; the store read is not.
+
+**residual: JS string edge cases.** `trim` and `\s` follow the Unicode definitions in the JS engine. The Rust port uses the same character classes for the captured inputs, but no fuzzing against Node has been done for arbitrary Unicode whitespace.
+
+Dispatcher lanes (slice 8) are classified by `decision_lane` in `mastra-contracts`, which matches the original `decisionFilter` predicates for all 2,460 cases in `mastra-contracts/parity/dispatch_lanes.json`. Those cases were captured by executing the original `dispatcher.js` predicates under Node v26.13.1, not Node 20. The `mastra-pg` lease layer claims by the same lanes; its eight ignored PostgreSQL tests pass against a disposable cluster. Only four captured cases are interactive, so that lane is thinly covered. Slice 7 (board workflow run lifecycle) is a dependency: running a claimed decision through the board workflow is not ported. Dispatch execution, live slot accounting, and wake scheduling remain unverified.
 
 ## Skill and parity helper scripts
 
@@ -205,6 +229,7 @@ Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, b
 - `src/skills/hardsurface_stack.rs`: 311 lines total; emitted modifier-stack programme (booleans, Bevel, Weighted Normal or Subdivision + Smooth by Angle, triangulate, apply). Residual.
 - `src/skills/retopo_uv.rs`: 924 lines total; emitted auto-retopo (Quadriflow, Decimate, planar), texel-density measure/set and uv-pack (smart, seams, min_stretch, lightmap) programmes. Residual.
 - `src/skills/turntable.rs`: 603 lines total; emitted look-dev programme (studio/HDRI rigs, cyclorama, framed camera, looping pivot). Residual.
+- `src/skills/lightning.rs`: 855 lines total; emitted storm programme (cleanup, keyed multi-stroke envelope, flash light, branching emissive bolt, sky flash). Residual.
 - `src/skills/pbr_materials.rs`: 577 lines total; emitted Principled node-graph programme (texture hookup, DirectX normal flip, ORM split, preset values, material assign). Map classification and DX detection are native Rust. Residual.
 - `src/skills/batch_process.rs`: 517 lines total; file gathering, sharding, exporter kwargs and `run` are native Rust. The emitted report/convert bpy programme is residual.
 - `src/skills/render_batch.rs`: 484 lines total; frame-spec parsing, preset/format/device tables, the GPU backend probe, and the render-settings and per-camera frame loop are typed Rust builders. The emitted bpy programme is residual.
@@ -223,3 +248,97 @@ Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py
 
 Also ported: `blender-stylized-npr` (`toon-setup`; its `toon_setup.py` and `_bpyx.py` removed).
 - `src/skills/toon_setup.rs`: emitted NPR_Toon group, key/scene lighting drivers, outline shell, Line Art and restore programme; option wiring and `smooth_outline_normals` helper are native Rust. Residual: removal of the stored record is emitted as `.pop(KEY)` (`py.rs` has no `del` node).
+Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
+- `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
+
+## Slice 6: session memory, embedder, and Knowledge route guards
+
+Crate: `rust/mastra-memory`. Originals under `factory/dist/session/{org-seed,memory-settings-hydration}.js`, `factory/dist/memory-embedder.js`, `code-sdk/dist/knowledge-scope.js`, and `factory/dist/routes/knowledge.js` (`boundedId`, `boundedLimit`, `visibleChange`, `withDisplayLabel`, and view resolution).
+
+Ported with replay tests against `parity/session_memory_capture.jsonl` (80 cases) and `parity/knowledge_route_capture.jsonl` (66 cases), captured by running the pinned original JS under Node (one-off, script not kept; no JS is committed to this repo):
+- org seeding, org-id reading, and best-effort warning on state-write failure;
+- memory-settings hydration with the same lookup count and warnings;
+- knowledge scope resolution and scope-id encoding;
+- factory embedder resolution, including the `vector` requirement and router-build failures;
+- Knowledge query bounds (`boundedId`, `boundedLimit`), change visibility, display labels, and view-refusal shaping.
+
+Open dependencies (narrow traits; no behavior is stubbed):
+- `RouterBuilder`: the `@mastra/core` `ModelRouterEmbeddingModel` construction. Its failure text is the input to the factory's `could not build the embedder` wrapper.
+- `SessionState` and `HydrationSession`: adapters over the `@mastra/core` session state object (`snapshot`, `set`, `session_id`). The JS-only guard for a state without `get`/`set` is not expressible in the typed trait. The single fixture row for it asserts no-throw and is checked explicitly.
+- `OrgLookup`: `sourceControl.sessions` org lookup. Its error type is opaque to this crate; the caller decides whether it is a warning.
+- Knowledge runtime, project store, and auth I/O: `resolve_view` takes `ViewFacts` and closures for project existence and runtime access, so it does not perform those lookups.
+- `visible_change` takes an `at` timestamp already rendered as ISO-8601 by the caller.
+- Vector store and recall behavior are not ported here; only the embedder resolution contract is.
+
+## Mastra session environment and workspace (slice 2)
+
+Pure library ports in [`mastra-workspace`](mastra-workspace/) and [`mastra-sandbox`](mastra-sandbox/), checked against JSON fixtures in [`mastra-workspace/parity`](mastra-workspace/parity/) captured from the installed `@mastra/factory` dist: workdir naming and containment, project environment resolution, grouped repository-access planning and its provider-call trace, session repository resolution, environment state snapshots and cache keys, the local sandbox spec and env allow-list, and sandbox-gone classification with UTF-16-exact error bounding. `cargo test` passes in both crates (23 and 6 tests) and clippy is clean. No `rust/app` route is wired to these modules yet, and no database is touched.
+
+Not ported, and still running in the original:
+
+- Filesystem, git and toolchain operations, and the sandbox create/destroy lifecycle.
+- The session-sandbox memo, the async retirement coordinator and per-session locks, and destroy-for-recreate.
+- Settings schema validation, project-environment payload and build handling, and the remote working-directory probe.
+- Metrics and warning sinks, and in-flight de-duplication of grouped repository access (the Rust planner is synchronous).
+- Database loaders for the rows these functions consume.
+- The `index.ts` `TMPDIR` directory creation: `scarlett_session_env` returns the path and the caller must create it.
+- Capture method: a throwaway Node script (kept outside the repo, not committed) imported the installed `@mastra/factory` dist, ran each function with the inputs listed in the fixture, and wrote the outputs as JSON. The repo keeps only the JSON, which the Rust tests read; re-capture needs Node and the pinned package.
+- Known gap: the `String`-form `bounded_error` replaces lone surrogates with U+FFFD. The UTF-16 form `bounded_error_utf16` is exact.
+
+Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files and `_bpyx.py` removed).
+- `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.
+- `src/skills/smart_material.rs`: emitted layer insertion, curvature attribute, bake-map and restore programme; option wiring and validation are native Rust. Residual.
+
+## factory-github: GitHub webhook receiver (pure layers)
+
+Crate `rust/factory-github` ports `integrations/github/webhook.js` (`handleGithubWebhook`, `dispatchGithubWebhook`, `classifyGithubWebhook`, `isAuthorizedGithubSender`, `isIgnoredFactoryAppComment`), `review-verdict.js` (`requestsChangesVerdict`), `app-identity.js` (`GithubAppIdentity`), and the collaborator permission cache and REST path from `integration.js`. The crate owns no I/O.
+
+- `src/request.rs`: delivery headers, HMAC-SHA256 signature check (`hmac` `verify_slice`, constant-time), JSON parse, supported event set, acknowledgement bodies.
+- `src/classify.rs`: payload to `Notification` (kind, priority, summary, terminal flag, metadata, target, payload).
+- `src/verdict.rs`: request-changes verdict detection on comment bodies.
+- `src/identity.rs`: `GithubAppIdentity` (observed author wins over configured slug), `is_factory_app_sender`.
+- `src/sender.rs`: author-gated sender authorization. Collaborator permission arrives through the `CollaboratorPermissions` trait.
+- `src/dispatch.rs`: per-subscription plan (`Plan::Ignored` for unauthorized or unclassified; `Plan::Dispatch` with `Action::Deliver { draft, retire, announce_merged }` or `SkipIgnoredFactoryComment`).
+- `src/metadata.rs`, `src/js.rs` (JS trim and number-to-string), `src/rest.rs` (`owner/repo` split, RFC 3986 segment encoding, `/repos/{o}/{r}/collaborators/{u}/permission`), `src/permission_cache.rs` (JS `Map`-order TTL cache: 30 min, 1000 entries, expired reads removed, errors never stored).
+
+Fixture: `tests/fixtures/github_webhook.jsonl` (74 records: handle 36, classify 20, verdict 12, app_sender 3, bots_env 2, resolve_bots 1). Capture method: a throwaway Node script in `/tmp` (not committed; the repo carries no JS) imported the installed `@mastra/factory/dist` modules (`integrations/github/webhook.js`, `app-identity.js`) and wrote one JSON line per case. For `handle`, the script's fake `getRepositoryCollaboratorPermission`, `listSubscriptions`, and `retireSubscription` record the listed, retired, signal, skipped, error, and rejected effects.
+
+Replay tests: `tests/github_webhook_replay.rs` (6 tests, all fixture-driven) and `tests/permission_cache.rs` (TTL expiry and eviction edges). Clippy `--all-targets -D warnings` clean; test-only `unwrap`/`expect`/`panic` allowed in those files with a reason.
+
+Decisions and findings:
+- The capture harness builds the JS identity as `new GithubAppIdentity(slug)` and never calls `observeSelfAuthor`, even though the fixture records an `observed` field. The replay test therefore does not observe either. `observe_self_author` is implemented and must be wired by the adapter after Factory's own writes.
+- Three `handle` cases depend on session-row resolution (skipped or errored subscriptions). The replay compares listed, rejected, and body for them, but not signals. The test pins that count at 3 so the set cannot grow silently.
+
+Open dependencies (adapter-owned; not ported here, no stubs):
+- Subscription listing: `listSubscriptions(target, { includeTerminal })` storage query, and `retireSubscription(id, status)`.
+- Session resolution (live session, session row owner/tenant), signal send, and the `announceMerged` chat-thread notification.
+- Pull-request head and branch-head REST lookups; GraphQL review-thread reads used by review-comment flows.
+- Collaborator permission HTTP transport (`GET` path from `rest.rs`), with the 10 s upstream lookup timeout, in-flight dedupe for overlapping callers, and the cache from `permission_cache.rs`.
+- The 5 s webhook race timeout (`PERMISSION_CHECK_TIMEOUT_MS`) around the permission lookup.
+- Route wiring, body reading, and the `ingestFactoryEvent` hook.
+
+## factory-metrics: Factory metrics pure logic (slice 17)
+
+Ported from `@mastra/factory/dist/metrics/{metrics,config,intake,sandbox}.js`: metric config resolution, service labels, the series store (counter, keep-counter, observe with reservoir), tick emission with collector failures isolated, intake sweep bookkeeping, and sandbox labels.
+
+Oracle: `factory-metrics/tests/fixtures/metrics_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/metrics` modules, runs each aggregation case's steps (`count`, `keep`, `observe`, `clock` as cumulative advance, `tick`, and intake calls) against a fixed clock and a seeded Park-Miller reservoir, and writes the emitted records per tick. JSON `null` stands for NaN or Infinity. `cargo test -p factory-metrics` replays the file.
+
+Open dependencies (not ported, no behavior stubbed):
+- Process, Postgres and Redis collectors: other slices own their sources.
+- `startFactoryMetrics` composition: requires the wiring slice to choose collectors and the tick loop.
+- Sandbox start instrumentation (`_start` patch, `sandboxStartsCollector`) and session first-output recording: owned by the sandbox and session slices, which must call `record_*`.
+- Process-global `factoryMetrics()` / `installFactoryMetrics`: replaced by an explicit `FactoryMetrics` handle passed by the caller.
+
+## factory-mcp: Factory MCP endpoint decision logic (slice 18)
+
+Ported from `@mastra/factory/dist/mcp/{routes,config}.js`: authorization-server resolution, the stable connector session id (`connectorSessionId`), the bearer-token extraction and the admission order of the `/mcp` handler (token, verified tenant, organization, oldest Factory project, then session lookup), the 401/403/404 refusal replies with `WWW-Authenticate`, the protected-resource metadata and route table, and the visible tool list (`factory_message_origin` excluded; `factory_start_session` only with a persisted connector session; `search` and `fetch` appended).
+
+Oracle: `factory-mcp/tests/fixtures/mcp_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/mcp` modules, feeds each gate case's authorization header, tenant map and project list through the handler with a stub verifier and stub project/session stores, and records verifier calls, project and session lookups, and the reply. The handler stops at the session lookup (sentinel) because the rest of the path is not in this slice. `cargo test -p factory-mcp` replays the file.
+
+Open dependencies (not ported, no behavior stubbed):
+- JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
+- WorkOS caller resolution (`caller.js`): owned by the auth slice.
+- Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
+- `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
+- `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
+- Tool annotations table (18 names): owned by the tool-definition slice.

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare Factory's single-rule reads and edits against the patched original.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
     exit 2
@@ -141,7 +143,7 @@ record_replay() {
     mkdir -- "$recording"
     prepare
     "$recorder" app record "$recording" --name "factory-intake-route-edit-$label" --http --no-traps \
-        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     cases=$recording/rust/app-cases/http
     if [[ $label == local ]]; then
         jq -e '.error == "intake_route_limit"' "$cases/capped-destination.body" >/dev/null
@@ -217,7 +219,7 @@ exercise() {
     for case in updated-db final; do jq -S 'map(if .revision > 1 then .updated_at = "changed" else . end)' "$dir/$case.raw" > "$dir/$case.json"; done
 }
 prepare
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 curl -fsS --max-time 15 "$base$path/reroute" | jq -S . > "$proof/original-reroute.json"
 exercise "$proof/original"
 stop_server

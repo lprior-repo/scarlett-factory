@@ -17,7 +17,7 @@ run_inner() {
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=work-item-routes-parity-only PORT=4127 HOST=127.0.0.1 \
-      npm --prefix "$APP" run dev >"$log" 2>&1 &
+      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     server=$!
     while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
@@ -48,7 +48,7 @@ run_inner() {
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=work-item-routes-parity-only PORT=4127 HOST=127.0.0.1 \
-      npm --prefix "$APP" run dev
+      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev
   "$RECORDER" app replay "$LAB/recording" --build "$native_wrapper" --json > "$LAB/replay.json" || {
     jq . "$LAB/replay.json"
     return 1

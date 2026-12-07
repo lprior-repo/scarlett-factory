@@ -12,13 +12,9 @@ run_inner() {
   }
   trap cleanup EXIT
   if [[ $MODE == --custom-provider-readiness ]]; then
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness_original
     createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness
     local fixture="$LAB/readiness-v1"
-    SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_NODE_MODULES="$APP/node_modules" \
-      DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_custom_provider_readiness_original \
-      SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
-      node "$ROOT/factory-custom-provider-readiness-oracle.mjs"
+    cp "$ROOT/factory-custom-provider-readiness-v1-fixture.txt" "$fixture"
     SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
       SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
       "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored
@@ -33,7 +29,7 @@ run_inner() {
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
-      setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     server=$!
     while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
@@ -117,8 +113,7 @@ run_inner() {
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
       [[ $1 == cold ]] && return
-      SCARLETT_PARITY_DISPOSABLE_DB=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        node "$ROOT/factory-custom-provider-http-seed.mjs" "$APP/node_modules"
+      psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
     }
@@ -172,8 +167,9 @@ run_inner() {
     seed_models() {
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        node "$ROOT/factory-models-http-seed.mjs" "$APP/node_modules" "$LAB/model-project-ids.json"
+        psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
     }
+        echo '{"user":"00000000-0000-4000-8000-000000000068","org":"00000000-0000-4000-8000-000000000067"}' > "$LAB/model-project-ids.json"
     check_receipt_hash() {
       local file=$1 name=$2 canonical actual expected actual_length expected_length
       canonical=$(jq -s -cS --arg name "$name" \
@@ -256,9 +252,6 @@ run_inner() {
 
   if [[ $MODE == --authenticated ]]; then
     start_app authenticated
-    SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
-      FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-      node "$ROOT/factory-catalog-authenticated-original.mjs" "$APP/node_modules" 4127
     if [[ -n $PROBE ]]; then
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         "$PROBE" --exact units::factory_catalog_custom_reads::tests::matches_original_custom_provider_settings \

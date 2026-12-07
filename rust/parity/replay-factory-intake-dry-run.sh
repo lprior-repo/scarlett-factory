@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare Factory intake checks against the patched original.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 surface=${4:-dry-run}
 if (( $# < 3 || $# > 4 )) || [[ $surface != dry-run && $surface != test ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE [dry-run|test]\n' "$0" >&2
@@ -161,7 +163,7 @@ run_replay() {
         [[ ! -s $recording/original-bootstrap-before.tsv ]]
     fi
     FACTORY_INTAKE_EVALUATOR=$evaluator "$recorder" app record "$recording" --name "factory-intake-$surface" \
-        --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+        --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     state "$allow_bootstrap" > "$recording/original-after.tsv"
     diff -u -- "$recording/original-before.tsv" "$recording/original-after.tsv" > "$recording/original-state.diff"
     if [[ $allow_bootstrap == true ]]; then
@@ -282,7 +284,7 @@ sql -c "DELETE FROM factory_intake_decisions WHERE id::text LIKE 'e317000%';
 jq -cn '{name:"legacy-schema-bootstrap",method:"GET",path:"/health"}' > "$legacy_bootstrap_inputs"
 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run "$recorder" app record "$legacy_recording/bootstrap" \
     --name factory-intake-legacy-bootstrap --http --no-traps --inputs "$legacy_bootstrap_inputs" \
-    --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 sql <<'SQL'
 INSERT INTO work_items (id, org_id, factory_project_id, board, external_source, source_key, title,
     stages, stage_history, sessions, metadata, revision, created_by, created_at, updated_at)
@@ -295,7 +297,7 @@ SQL
 jq -cn '{name:"legacy-sourced-card",method:"POST",path:"/web/factory/projects/e3100000-0000-4000-8000-000000000001/intake/dry-run",body:"{}"}' > "$legacy_inputs"
 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run "$recorder" app record "$legacy_recording/actual" \
     --name factory-intake-legacy-sample --http --no-traps --inputs "$legacy_inputs" \
-    --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     "$recorder" app replay "$legacy_recording/actual" \
     --build "$native" --json > "$legacy_recording/native.json"
 jq -e '.total == 1 and .passed == 1 and .fallback.names == []' "$legacy_recording/native.json" >/dev/null

@@ -14,21 +14,13 @@ run_inner() {
   trap cleanup EXIT
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 
-  cd "$APP"
-  # Rebuild or verify the list from Hono's actual route table assembled from Scarlett's config.
-  local registry_mode=--check
-  [[ ${REGENERATE:-no} == yes ]] && registry_mode=--write
-  env -i PATH="$PATH" HOME="$LAB/home" APP="$APP" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-    DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
-    PORT=4127 HOST=127.0.0.1 node "$ROOT/generate-factory-route-registry.mjs" "$registry_mode"
 
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
     env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
-      PORT=4127 HOST=127.0.0.1 setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
+      PORT=4127 HOST=127.0.0.1 setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     SERVER_PID=$!
     while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi
@@ -152,13 +144,11 @@ run_inner() {
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} PROBE=${PROBE:?} DIOXUS_UI_DIST=${DIOXUS_UI_DIST:?} REGENERATE=${REGENERATE:-no} run_inner
+  APP=${APP:?} LAB=${LAB:?} ROOT=${ROOT:?} PROBE=${PROBE:?} DIOXUS_UI_DIST=${DIOXUS_UI_DIST:?} run_inner
 else
-  app=${1:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR [--write-registry]}
-  probe=${2:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR [--write-registry]}
-  ui_dist=${3:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR [--write-registry]}
-  mode=${4:-}
-  [[ -z $mode || $mode == --write-registry ]] || { echo "Unknown option: $mode" >&2; exit 2; }
+  app=${1:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR}
+  probe=${2:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR}
+  ui_dist=${3:?usage: run-factory-unknown-route-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY DIOXUS_PUBLIC_DIR}
   APP=$(realpath -e -- "$app")
   PROBE=$(realpath -e -- "$probe")
   DIOXUS_UI_DIST=$(realpath -e -- "$ui_dist")
@@ -175,12 +165,10 @@ else
   trap 'rm -rf "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
-  REGENERATE=no
-  [[ $mode == --write-registry ]] && REGENERATE=yes
   bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     --ro-bind / / --bind "$ROOT" "$ROOT" --bind "$LAB" "$LAB" --bind "$LAB/mastra" "$APP/.mastra" \
     --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv PROBE "$PROBE" \
-    --setenv DIOXUS_UI_DIST "$DIOXUS_UI_DIST" --setenv REGENERATE "$REGENERATE" \
+    --setenv DIOXUS_UI_DIST "$DIOXUS_UI_DIST" \
     /bin/bash "$ROOT/run-factory-unknown-route-http-oracle.sh" --inner
 fi

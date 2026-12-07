@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Record the shipped local project-delete route and replay each scenario against a native candidate.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -168,7 +170,7 @@ run_scenario() {
     "$recorder" app record "$case_root/recording" --name "$scenario" --http --no-traps \
         --inputs "$input" --ready 'GET /health' --ready-timeout 30 -- \
         env -u GITLAB_ACCESS_TOKEN GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token \
-        npm --prefix "$lab" run dev
+        HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     for name in "$@"; do
         case $name in
             *-204) assert_recorded_response "$name" 204 "$case_root/recording/rust/app-cases/http" ;;
@@ -234,7 +236,7 @@ run_success_sequence() {
 }
 
 run_success_sequence original env -u GITLAB_ACCESS_TOKEN \
-    GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token npm --prefix "$lab" run dev
+    GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 run_success_sequence native "$wrapper"
 for scenario in linked repeat plain; do
     diff -u "$root/original.$scenario.body" "$root/native.$scenario.body"

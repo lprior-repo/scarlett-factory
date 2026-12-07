@@ -16,25 +16,34 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
+use skills::batch_process;
+use skills::decal;
 use skills::export_asset::{self, Preset, Request};
-use skills::make_lods::{self, Options as LodOptions};
-use skills::mesh_stats;
-use skills::shapekeys;
-use skills::retopo_uv;
-use skills::sculpt_ops;
 use skills::geometry_nodes;
 use skills::hair_grooming;
 use skills::hardsurface_stack;
-use skills::turntable;
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
 use skills::pbr_materials;
-use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
 use skills::toon_setup;
+
+use skills::lightning;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
+use skills::retopo_uv;
+use skills::sculpt_ops;
+use skills::shapekeys;
+use skills::smart_material;
+use skills::track_camera;
+use skills::turntable;
+use skills::vse_edit;
 
 #[derive(Parser)]
-#[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
+#[command(
+    name = "blender-tools-b",
+    about = "Native Blender skill helpers (group B)"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -78,6 +87,17 @@ enum Cmd {
     SimSetup(SimSetupArgs),
     /// Toon/cel look: banded shading, shadow tint, rim, outlines, smooth normals, Line Art; reversible.
     ToonSetup(ToonSetupArgs),
+    TrackCamera(TrackCameraArgs),
+    /// Assemble a video edit in the Video Sequencer: clips with crossfades, title, music bed with
+    /// fade-out; renders H.264 MP4 or PNG frames. Builds into its own scene.
+    VseEdit(VseEditArgs),
+    /// Decal mesh conformed to a surface: shrinkwrap at a fixed offset, measured gap, alpha material.
+    Decal(DecalArgs),
+    /// Reversible wear/grime/dust/rust layers on Principled materials, driven by curvature.
+    SmartMaterial(SmartMaterialArgs),
+
+    /// Storm lightning: keyed multi-stroke flashes, a cloud-lit flash light, branching bolt, sky flash.
+    Lightning(LightningArgs),
 }
 
 #[derive(clap::Args)]
@@ -138,6 +158,46 @@ struct TurntableArgs {
     #[arg(long, default_value_t = 15.0)]
     elevation: f64,
     /// Save the .blend after the scene is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct LightningArgs {
+    /// Flashes spread randomly over the scene (ignored with --frames).
+    #[arg(long, default_value_t = 2)]
+    flashes: i64,
+    /// Explicit flash start frames; replaces the random spread.
+    #[arg(long, num_args = 0..)]
+    frames: Vec<i64>,
+    /// Return strokes per flash.
+    #[arg(long, default_value_t = 3)]
+    strokes: i64,
+    /// Strike point on the ground plane (X Y); default: in view, far off the camera.
+    #[arg(long, num_args = 2, value_names = ["X", "Y"])]
+    at: Option<Vec<f64>>,
+    /// Distance from the camera to the strike.
+    #[arg(long, default_value_t = 300.0)]
+    distance: f64,
+    /// Height of the bolt's cloud base above the strike.
+    #[arg(long, default_value_t = 450.0)]
+    height: f64,
+    /// Flash intensity multiplier.
+    #[arg(long, default_value_t = 1.0)]
+    strength: f64,
+    /// Skip the branching emissive bolt.
+    #[arg(long)]
+    no_bolt: bool,
+    /// Skip the sky flash on the world.
+    #[arg(long)]
+    no_sky: bool,
+    /// Random seed for flash timing and bolt shape.
+    #[arg(long, default_value_t = 0)]
+    seed: i64,
+    /// Save the .blend after the flashes are keyed.
     #[arg(long)]
     save: Option<String>,
     /// Open .blend to light (default: Blender's empty scene).
@@ -347,10 +407,10 @@ struct GeometryNodesArgs {
     #[arg(long)]
     apply: Option<String>,
     /// `Name=value` modifier input (`@attr` reads an attribute); repeatable.
-    #[arg(long = "set", num_args = 1..)]
+    #[arg(long = "set", num_args = 0..)]
     set: Vec<String>,
     /// Node types to describe (sockets and properties); skips building.
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 0..)]
     describe: Vec<String>,
     /// Save the .blend after building.
     #[arg(long)]
@@ -444,10 +504,10 @@ struct ApplyStackArgs {
     #[arg(long, num_args = 0..)]
     cutters: Vec<String>,
     /// Boolean solver.
-    #[arg(long, value_enum, default_value = "exact")]
+    #[arg(long, value_enum, default_value = "EXACT")]
     solver: hardsurface_stack::Solver,
     /// Boolean operation.
-    #[arg(long, value_enum, default_value = "difference")]
+    #[arg(long, value_enum, default_value = "DIFFERENCE")]
     operation: hardsurface_stack::Operation,
     /// Add a Triangulate modifier (keeps custom normals).
     #[arg(long)]
@@ -463,7 +523,7 @@ struct ApplyStackArgs {
     blend: Option<PathBuf>,
 }
 
-/// Procedural sculpt ops; each `--op` is one `kind=value` step applied in order.
+/// Procedural sculpt ops; each `--ops` value is one `kind=value` step applied in order.
 #[derive(clap::Args)]
 struct SculptArgs {
     /// Mesh objects; default: selected, else visible meshes.
@@ -471,7 +531,7 @@ struct SculptArgs {
     objects: Vec<String>,
     /// Ops in order: remesh=<size>, mirror=<axis>, multires=<levels>, displace=<strength>,
     /// smooth=<factor>, apply, ...
-    #[arg(long = "op", value_name = "OP")]
+    #[arg(long, num_args = 0..)]
     ops: Vec<String>,
     /// Save the .blend after the edits.
     #[arg(long)]
@@ -488,12 +548,115 @@ struct SceneAuditArgs {
     #[arg(long, num_args = 0..)]
     objects: Vec<String>,
     /// Fixes to apply after the audit: purge, scale, paths.
-    #[arg(long, num_args = 0..)]
+    #[arg(long, num_args = 0.., value_parser = clap::builder::PossibleValuesParser::new(["purge", "scale", "paths"]))]
     fix: Vec<String>,
     /// Save the .blend after the fixes.
     #[arg(long)]
     save: Option<String>,
     /// Open .blend to audit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Decal mesh conformed to a surface without z-fighting.
+#[derive(clap::Args)]
+struct DecalArgs {
+    /// Object the decal conforms to.
+    #[arg(long)]
+    target: String,
+    /// World point near the surface.
+    #[arg(long, required = true, num_args = 3, value_names = ["X", "Y", "Z"], allow_hyphen_values = true)]
+    at: Vec<f64>,
+    /// Image file (`//` is blend-relative).
+    #[arg(long)]
+    image: Option<String>,
+    /// Linear RGB when there is no image.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.8, 0.8, 0.8])]
+    color: Vec<f64>,
+    /// Width in m (height from image aspect).
+    #[arg(long, default_value_t = 0.5)]
+    size: f64,
+    /// Degrees about the surface normal.
+    #[arg(long, default_value_t = 0.0)]
+    rotation: f64,
+    /// Metres above the surface.
+    #[arg(long, default_value_t = 0.002)]
+    offset: f64,
+    /// Starting grid subdivisions (auto-doubles to 128 when the gap is too small).
+    #[arg(long, default_value_t = 16)]
+    subdiv: i64,
+    /// Object name (default `DC_<image stem>` or `DC_Decal`).
+    #[arg(long)]
+    name: Option<String>,
+    /// Save the .blend after the decal is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Smart material layers: edge wear, grime, dust, rust and breakup driven by curvature; reversible.
+#[derive(clap::Args)]
+struct SmartMaterialArgs {
+    /// Object names; default: selected meshes, else visible ones.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Edge wear amount 0-1 (paint chipped to the under-material).
+    #[arg(long, default_value_t = 0.0)]
+    wear: f64,
+    /// Cavity grime amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    grime: f64,
+    /// Top dust amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    dust: f64,
+    /// Rust amount 0-1.
+    #[arg(long, default_value_t = 0.0)]
+    rust: f64,
+    /// Roughness breakup amount 0-1.
+    #[arg(long, default_value_t = 0.3)]
+    breakup: f64,
+    /// Mask pattern scale in metres.
+    #[arg(long, default_value_t = 0.1)]
+    scale: f64,
+    /// Curvature band width in metres (point-attribute path).
+    #[arg(long, default_value_t = 0.02)]
+    edge_width: f64,
+    /// Curvature contrast gain.
+    #[arg(long, default_value_t = 1.0)]
+    gain: f64,
+    /// Under-material sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.56, 0.57, 0.58])]
+    under_color: Vec<f64>,
+    /// Under-material metallic 0-1.
+    #[arg(long, default_value_t = 1.0)]
+    under_metallic: f64,
+    /// Under-material roughness 0-1.
+    #[arg(long, default_value_t = 0.35)]
+    under_roughness: f64,
+    /// Grime colour sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.22, 0.19, 0.15])]
+    grime_color: Vec<f64>,
+    /// Dust colour sRGB 0-1.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.71, 0.67, 0.6])]
+    dust_color: Vec<f64>,
+    /// Baked curvature image (replaces the computed TX_Curvature attribute).
+    #[arg(long)]
+    curvature_map: Option<String>,
+    /// Baked ambient-occlusion image for the grime mask.
+    #[arg(long)]
+    ao_map: Option<String>,
+    /// UV map for the mask images (default: active).
+    #[arg(long)]
+    uv: Option<String>,
+    /// Restore the original inputs and drop the layer nodes.
+    #[arg(long)]
+    remove: bool,
+    /// Save the .blend after applying.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
     #[arg(long)]
     blend: Option<PathBuf>,
 }
@@ -511,7 +674,7 @@ struct SimSetupArgs {
     #[arg(long, num_args = 0..)]
     passive: Vec<String>,
     /// Collision shape: CONVEX_HULL, MESH, BOX, SPHERE, CAPSULE, CYLINDER, CONE, COMPOUND.
-    #[arg(long, default_value = "CONVEX_HULL")]
+    #[arg(long, default_value = "CONVEX_HULL", value_parser = clap::builder::PossibleValuesParser::new(["CONVEX_HULL", "MESH", "BOX", "SPHERE", "CAPSULE", "CYLINDER", "CONE", "COMPOUND"]))]
     shape: String,
     /// Active body density in kg/m^3 (wood 500, concrete 2400, steel 7850).
     #[arg(long, default_value_t = 500.0)]
@@ -524,7 +687,7 @@ struct SimSetupArgs {
     #[arg(long)]
     cloth: Option<String>,
     /// Classic cloth preset: cotton, denim, leather, rubber, silk.
-    #[arg(long, default_value = "cotton")]
+    #[arg(long, default_value = "cotton", value_parser = clap::builder::PossibleValuesParser::new(["cotton", "denim", "leather", "rubber", "silk"]))]
     preset: String,
     /// Vertex group whose weight-1 vertices are pinned.
     #[arg(long)]
@@ -609,6 +772,90 @@ struct ToonSetupArgs {
     blend: Option<PathBuf>,
 }
 
+/// Automatic camera solve from footage in a live Blender session (blender-mcp or the UI): features
+/// tracked from both ends, low-quality tracks dropped, solved, then the 3D scene is set up.
+#[derive(clap::Args)]
+struct TrackCameraArgs {
+    /// Footage path; `//` is relative to the open .blend.
+    #[arg(long)]
+    clip: String,
+    /// Focal length in mm; default: refined by the solver.
+    #[arg(long)]
+    focal: Option<f64>,
+    /// Sensor width in mm.
+    #[arg(long)]
+    sensor: Option<f64>,
+    /// Feature detection threshold.
+    #[arg(long, default_value_t = 0.3)]
+    threshold: f64,
+    /// Minimum feature distance in px.
+    #[arg(long, default_value_t = 60)]
+    min_distance: i64,
+    /// Drop tracks shorter than this many frames.
+    #[arg(long, default_value_t = 10)]
+    min_frames: i64,
+    /// Second-pass track error limit in px.
+    #[arg(long, default_value_t = 2.0)]
+    max_error: f64,
+    /// Rotation-only solve for nodal pans.
+    #[arg(long)]
+    tripod: bool,
+    /// Skip the 3D scene setup.
+    #[arg(long)]
+    no_scene: bool,
+    /// Print the Blender-side program for a live session (blender-mcp) instead of running it.
+    #[arg(long)]
+    print_program: bool,
+}
+
+/// Video Sequencer edit: movies, image sequences and stills in order, crossfades, a title card, a
+/// music bed with fade-out; `--out` with `.mp4`/`.mov`/`.mkv` sets H.264/AAC, else PNG frames.
+#[derive(clap::Args)]
+struct VseEditArgs {
+    /// Clips in order: movie, image, folder of frames, or a `#` frame pattern.
+    #[arg(long, required = true, num_args = 1..)]
+    clips: Vec<String>,
+    /// Frames per second.
+    #[arg(long, default_value_t = 30)]
+    fps: i64,
+    /// Render width and height in px.
+    #[arg(long, num_args = 2, value_names = ["W", "H"], default_values_t = [1920_i64, 1080])]
+    resolution: Vec<i64>,
+    /// Crossfade length in frames (0 = hard cuts).
+    #[arg(long, default_value_t = 12)]
+    crossfade: i64,
+    /// Seconds a still image is held.
+    #[arg(long, default_value_t = 3.0)]
+    still_seconds: f64,
+    /// Title card text (lower third).
+    #[arg(long)]
+    title: Option<String>,
+    /// Title card length in seconds.
+    #[arg(long, default_value_t = 3.0)]
+    title_seconds: f64,
+    /// Music file laid under the edit.
+    #[arg(long)]
+    audio: Option<String>,
+    /// Music fade-out length in seconds.
+    #[arg(long, default_value_t = 1.0)]
+    audio_fade: f64,
+    /// Output path: .mp4/.mov/.mkv = H.264 video, else PNG frames path.
+    #[arg(long)]
+    out: Option<String>,
+    /// Render the animation to `--out`.
+    #[arg(long)]
+    render: bool,
+    /// Scene that holds the edit.
+    #[arg(long, default_value = "Edit")]
+    scene: String,
+    /// Save the .blend after building the edit.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to add the edit to (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -663,7 +910,7 @@ struct RenderBatchArgs {
     #[arg(long)]
     frames: Option<String>,
     /// Camera object names (default: scene camera).
-    #[arg(long, num_args = 1..)]
+    #[arg(long, num_args = 0..)]
     cameras: Vec<String>,
     /// View transform, e.g. AgX, "Khronos PBR Neutral", Standard.
     #[arg(long)]
@@ -843,7 +1090,11 @@ fn main() -> ExitCode {
                 .collect::<anyhow::Result<Vec<_>>>()
                 .and_then(|ops| {
                     sculpt_ops::run(
-                        &sculpt_ops::Options { objects: a.objects, ops, save: a.save },
+                        &sculpt_ops::Options {
+                            objects: a.objects,
+                            ops,
+                            save: a.save,
+                        },
                         a.blend.as_deref(),
                     )
                 }),
@@ -855,13 +1106,56 @@ fn main() -> ExitCode {
                 .collect::<anyhow::Result<Vec<_>>>()
                 .and_then(|fix| {
                     scene_audit::run(
-                        &scene_audit::Options { objects: a.objects, fix, save: a.save },
+                        &scene_audit::Options {
+                            objects: a.objects,
+                            fix,
+                            save: a.save,
+                        },
                         a.blend.as_deref(),
                     )
                 }),
         ),
+        Cmd::Decal(a) => print_result(decal::run(&decal::Options {
+            target: a.target,
+            at: [a.at[0], a.at[1], a.at[2]],
+            image: a.image,
+            color: [a.color[0], a.color[1], a.color[2]],
+            size: a.size,
+            rotation: a.rotation,
+            offset: a.offset,
+            subdiv: a.subdiv,
+            name: a.name,
+            save: a.save,
+            blend: a.blend,
+        })),
+        Cmd::SmartMaterial(a) => print_result(smart_material::run(&smart_material::Options {
+            objects: a.objects,
+            wear: a.wear,
+            grime: a.grime,
+            dust: a.dust,
+            rust: a.rust,
+            breakup: a.breakup,
+            scale: a.scale,
+            edge_width: a.edge_width,
+            gain: a.gain,
+            under_color: [a.under_color[0], a.under_color[1], a.under_color[2]],
+            under_metallic: a.under_metallic,
+            under_roughness: a.under_roughness,
+            grime_color: [a.grime_color[0], a.grime_color[1], a.grime_color[2]],
+            dust_color: [a.dust_color[0], a.dust_color[1], a.dust_color[2]],
+            curvature_map: a.curvature_map,
+            ao_map: a.ao_map,
+            uv: a.uv,
+            remove: a.remove,
+            save: a.save,
+            blend: a.blend,
+        })),
         Cmd::SimSetup(a) => print_result(sim_setup::Preset::parse(&a.preset).and_then(|preset| {
-            let set = a.set.iter().map(|raw| sim_setup::parse_set(raw)).collect::<anyhow::Result<Vec<_>>>()?;
+            let set = a
+                .set
+                .iter()
+                .map(|raw| sim_setup::parse_set(raw))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             sim_setup::run(
                 &sim_setup::Options {
                     rigid: a.rigid,
@@ -920,6 +1214,67 @@ fn main() -> ExitCode {
                         })
                 }),
         ),
+        Cmd::TrackCamera(a) => {
+            let opts = track_camera::Options {
+                clip: a.clip,
+                focal: a.focal,
+                sensor: a.sensor,
+                threshold: a.threshold,
+                min_distance: a.min_distance,
+                min_frames: a.min_frames,
+                max_error: a.max_error,
+                tripod: a.tripod,
+                setup_scene: !a.no_scene,
+            };
+            if a.print_program {
+                match track_camera::live_source(&opts) {
+                    Ok(src) => {
+                        println!("{src}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => print_result(Err(e)),
+                }
+            } else {
+                print_result(track_camera::run(&opts))
+            }
+        }
+        Cmd::VseEdit(a) => print_result(vse_edit::run(
+            &vse_edit::Options {
+                clips: a.clips,
+                fps: a.fps,
+                resolution: (a.resolution[0], a.resolution[1]),
+                crossfade: a.crossfade,
+                still_seconds: a.still_seconds,
+                title: a.title,
+                title_seconds: a.title_seconds,
+                audio: a.audio,
+                audio_fade: a.audio_fade,
+                out: a.out,
+                render: a.render,
+                scene: a.scene,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::Lightning(a) => print_result(lightning::run(
+            &lightning::Options {
+                flashes: a.flashes,
+                frames: a.frames,
+                strokes: a.strokes,
+                at: a.at.and_then(|v| match v[..] {
+                    [x, y] => Some((x, y)),
+                    _ => None,
+                }),
+                distance: a.distance,
+                height: a.height,
+                strength: a.strength,
+                bolt: !a.no_bolt,
+                sky: !a.no_sky,
+                seed: a.seed,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
@@ -980,5 +1335,112 @@ fn main() -> ExitCode {
             shard: a.shard,
             child: a.child,
         })),
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn decal_without_at_is_a_parse_error_not_a_panic() {
+        let err = Cli::try_parse_from(["bst", "decal", "--target", "Wall"])
+            .err()
+            .expect("missing --at must be rejected by the parser");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn decal_at_needs_exactly_three_values() {
+        assert!(
+            Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"])
+                .is_ok()
+        );
+    }
+
+    fn parse(args: &[&str]) -> Result<Cmd, clap::Error> {
+        Cli::try_parse_from(std::iter::once("blender-tools-b").chain(args.iter().copied()))
+            .map(|c| c.cmd)
+    }
+
+    #[test]
+    fn lightning_frames_takes_zero_or_more_values() {
+        match parse(&["lightning", "--frames"]).unwrap() {
+            Cmd::Lightning(a) => assert!(a.frames.is_empty()),
+            _ => panic!("not lightning"),
+        }
+        match parse(&["lightning", "--frames", "40", "90"]).unwrap() {
+            Cmd::Lightning(a) => assert_eq!(a.frames, vec![40, 90]),
+            _ => panic!("not lightning"),
+        }
+    }
+
+    #[test]
+    fn sculpt_flag_is_plural_ops() {
+        match parse(&["sculpt", "--ops", "remesh=0.1", "apply"]).unwrap() {
+            Cmd::Sculpt(a) => assert_eq!(a.ops, vec!["remesh=0.1", "apply"]),
+            _ => panic!("not sculpt"),
+        }
+        assert!(parse(&["sculpt", "--op", "apply"]).is_err());
+    }
+
+    #[test]
+    fn geometry_nodes_describe_takes_zero_or_more_values() {
+        assert!(
+            matches!(parse(&["geometry-nodes", "--describe"]), Ok(Cmd::GeometryNodes(a)) if a.describe.is_empty())
+        );
+    }
+
+    #[test]
+    fn render_batch_cameras_zero_or_more_and_device_names_are_upper_case() {
+        assert!(
+            matches!(parse(&["render-batch", "--cameras", "--device", "GPU"]), Ok(Cmd::RenderBatch(a)) if a.cameras.is_empty())
+        );
+        assert!(parse(&["render-batch", "--device", "gpu"]).is_err());
+        assert!(parse(&["render-batch", "--device", "CPU"]).is_ok());
+    }
+
+    #[test]
+    fn apply_stack_solver_and_operation_use_blender_enum_names() {
+        assert!(
+            parse(&[
+                "apply-stack",
+                "--solver",
+                "MANIFOLD",
+                "--operation",
+                "UNION"
+            ])
+            .is_ok()
+        );
+        assert!(parse(&["apply-stack", "--solver", "manifold"]).is_err());
+        assert!(parse(&["apply-stack", "--operation", "difference"]).is_err());
+    }
+
+    #[test]
+    fn scene_audit_fix_accepts_only_its_choices() {
+        assert!(
+            matches!(parse(&["scene-audit", "--fix", "purge", "paths"]), Ok(Cmd::SceneAudit(a)) if a.fix.len() == 2)
+        );
+        assert!(parse(&["scene-audit", "--fix", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn sim_setup_shape_and_preset_are_choices() {
+        assert!(parse(&["sim-setup", "--shape", "BOX", "--preset", "silk"]).is_ok());
+        assert!(parse(&["sim-setup", "--shape", "box"]).is_err());
+        assert!(parse(&["sim-setup", "--preset", "wool"]).is_err());
+    }
+
+    #[test]
+    fn batch_process_op_choices_match_original() {
+        assert!(parse(&["batch-process", "--in", "a.blend", "--op", "script"]).is_ok());
+        assert!(parse(&["batch-process", "--in", "a.blend", "--op", "run"]).is_err());
+        assert!(
+            parse(&["batch-process", "--op", "report"]).is_err(),
+            "--in is required"
+        );
     }
 }

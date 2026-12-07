@@ -27,6 +27,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use dev::environment;
 use factory_spa::UiDist;
 use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
@@ -84,6 +85,16 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
         Err(std::env::VarError::NotPresent) => Ok(&["github"]),
         _ => Err("unknown disposable source-control fixture configuration".into()),
     }
+}
+
+/// Builds the source-control configuration once from the real environment.
+/// Mirrors `src/mastra/index.ts` `sourceControlIntegrations()`; a `requiredEnv`
+/// failure stops startup.
+fn build_source_control_config() -> Result<environment::SourceControlConfig, String> {
+    environment::build_source_control_config(
+        |name| std::env::var(name).ok(),
+        environment::gh_cli_auth_token,
+    )
 }
 
 fn loopback(host: &str) -> bool {
@@ -174,6 +185,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Err(error) => return Err(error.into()),
     };
     let integrations = lab_integrations()?;
+    let source_control_config = build_source_control_config()?;
     // The Factory always includes the GitHub session partition, even without a GitHub token.
     let cold_session_integrations: Option<&'static [&'static str]> =
         (std::env::var("SCARLETT_PARITY_COLD_SESSIONS").as_deref() == Ok("yes")).then(|| {
@@ -253,9 +265,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
     .then(|| {
-        let base_url = std::env::var("GITLAB_BASE_URL")?;
-        let token = std::env::var("GITLAB_ACCESS_TOKEN")?;
-        units::gitlab::LoopbackGitLab::new(&base_url, &token).map(Arc::new)
+        let gitlab_auth = source_control_config
+            .gitlab
+            .as_ref()
+            .ok_or_else(|| environment::required_message("GITLAB_ACCESS_TOKEN"))?;
+        let base_url = gitlab_auth
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| environment::required_message("GITLAB_BASE_URL"))?;
+        units::gitlab::LoopbackGitLab::new(base_url, &gitlab_auth.access_token).map(Arc::new)
     })
     .transpose()?;
     let original = if native_only {

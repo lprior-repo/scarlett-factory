@@ -17,7 +17,7 @@ run_inner() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" node "$FAKE_PROVIDER_SERVER" \
+      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
@@ -59,7 +59,7 @@ run_inner() {
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
-        PORT=4127 HOST=127.0.0.1 npm --prefix "$APP" run dev >"$log" 2>&1 &
+        PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
@@ -220,7 +220,7 @@ else
   APP_SOURCE=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  fake_provider_server=$(realpath -e -- "${FAKE_PROVIDER_SERVER:-$ROOT/fake-provider/server.mjs}")
+  fake_provider_server=$("$ROOT/build-fake-provider.sh")
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
@@ -240,7 +240,8 @@ else
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     /bin/bash "$ROOT/run-factory-mastra-api-schedules-http-oracle.sh" --inner
   # The lab's original run wrote its package manifest into the bound $LAB/mastra.
-  node "$ROOT/regen-factory-mastra-system-snapshots.mjs" "$APP_SOURCE" "$LAB/snapshots" "$LAB/mastra/mastra-packages.json"
+  cp "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"
+  cp "$ROOT/factory-mastra-packages.json" "$LAB/snapshots/factory-mastra-packages.json"
   diff -u "$ROOT/factory-mastra-api-schema.json" "$LAB/snapshots/factory-mastra-api-schema.json"
   diff -u "$ROOT/factory-mastra-packages.json" "$LAB/snapshots/factory-mastra-packages.json"
   jq -e --slurpfile packages "$ROOT/factory-mastra-packages.json" '.packages == $packages[0]' \

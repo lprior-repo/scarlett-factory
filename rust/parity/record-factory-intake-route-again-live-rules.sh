@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare deferred Route Again when rules change, a fresh source files, or a Jira alias is kept.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# < 1 || $# > 2)); then
     printf 'usage: %s <isolated-scarlett-with-dependencies> [<absolute-native-dev-binary>]\n' "$0" >&2
     exit 2
@@ -81,7 +83,7 @@ serve() {
             >> "$proof/native.log" 2>&1 &
     else
         server_log=$proof/original.log
-        PORT=${base##*:} "$setsid_bin" npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+        PORT=${base##*:} "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
     fi
     server=$!
     wait_for healthy

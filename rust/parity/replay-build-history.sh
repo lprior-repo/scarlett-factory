@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run after project-storage-fixtures.sql in the isolated PostgreSQL lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -35,7 +37,7 @@ snapshot() {
 snapshot >"$recording/before.tsv"
 "$recorder" app record "$recording" --name local-builds --http --no-traps \
     --inputs "$source_dir/build-history-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 snapshot >"$recording/original.tsv"
 diff -u "$recording/before.tsv" "$recording/original.tsv"
 

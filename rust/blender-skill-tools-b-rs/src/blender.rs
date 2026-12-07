@@ -33,6 +33,16 @@ pub fn find_blender() -> Result<PathBuf> {
 /// Wraps `body` in the standard harness: helper prelude, then the body inside a `try` whose
 /// handler emits `{"ok": False, "error": ...}` and exits 1. `body` must end by calling `_emit`.
 pub fn harness(body: Block) -> Block {
+    wrap(body, true)
+}
+
+/// Source for a live session (blender-mcp or the UI): the same program as [`harness`] without
+/// `sys.exit`, so a failed call reports through `_emit` and leaves Blender running.
+pub fn live_source(body: Block) -> String {
+    py::render(&wrap(body, false))
+}
+
+fn wrap(body: Block, exit_on_error: bool) -> Block {
     let mut program = Block::new();
     program.import("json");
     program.import("sys");
@@ -53,7 +63,9 @@ pub fn harness(body: Block) -> Block {
             ),
         ]))],
     ));
-    handler.push(Stmt::Expr(call("sys.exit", vec![pos(Expr::Int(1))])));
+    if exit_on_error {
+        handler.push(Stmt::Expr(call("sys.exit", vec![pos(Expr::Int(1))])));
+    }
     program.push(Stmt::Try(body, "_exc".to_owned(), handler));
     program
 }
@@ -70,8 +82,14 @@ pub fn execute(program: Block, blend: Option<&Path>) -> Result<Value> {
     if let Some(blend) = blend {
         cmd.arg(blend);
     }
-    cmd.arg("--python-exit-code").arg("1").arg("-P").arg(&script).arg("--");
-    let output = cmd.output().with_context(|| format!("launching {}", exe.display()));
+    cmd.arg("--python-exit-code")
+        .arg("1")
+        .arg("-P")
+        .arg(&script)
+        .arg("--");
+    let output = cmd
+        .output()
+        .with_context(|| format!("launching {}", exe.display()));
     let _ = fs::remove_file(&script);
     let output = output?;
 
@@ -80,7 +98,10 @@ pub fn execute(program: Block, blend: Option<&Path>) -> Result<Value> {
         Some(json) => {
             let value: Value = serde_json::from_str(json).context("parsing Blender JSON result")?;
             if value.get("ok") == Some(&Value::Bool(false)) {
-                let err = value.get("error").and_then(Value::as_str).unwrap_or("unknown error");
+                let err = value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error");
                 bail!("{err}");
             }
             Ok(value)

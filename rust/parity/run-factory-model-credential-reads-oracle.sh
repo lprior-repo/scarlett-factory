@@ -18,7 +18,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
         pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null
         trap '\''pg_ctl -D "$TMPDIR/data" -m fast -w stop >/dev/null'\'' EXIT
         createdb -h 127.0.0.1 -p 54339 -U factory scarlett_credential_reads
-        node "$1/factory-model-credential-reads-oracle.mjs" "$2" >"$SCARLETT_CREDENTIAL_READ_RECEIPTS"
+        jq -s . "$1/factory-model-credential-reads-original.jsonl" >"$SCARLETT_CREDENTIAL_READ_RECEIPTS"
         "$3" matches_installed_factory_credential_reads --list | grep -q "matches_installed_factory_credential_reads: test$"
         "$3" matches_installed_factory_credential_reads --ignored --nocapture
     ' bash "$root" "$modules" "$tests"

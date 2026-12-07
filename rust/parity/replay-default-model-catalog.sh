@@ -32,13 +32,14 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     OPENAI_API_KEY=synthetic-process-key
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-model-catalog)
+original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 record() {
     local profile=$1
-    "${clean[@]}" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
+    "${original_env[@]}" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
     jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
-    "${clean[@]}" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
+    "${original_env[@]}" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
     jq -e --argjson n "$count" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
 }
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
@@ -87,7 +88,7 @@ ready_original() {
     echo "Original startup failed; inspect $root/original-seed.log" >&2; return 1
 }
 trap stop_original EXIT
-"${clean[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 & server=$!
+"${original_env[@]}" setsid npm --prefix "$lab" run dev >"$root/original-seed.log" 2>&1 & server=$!
 ready_original
 seed() {
     jq -cn --arg name "$1" --argjson models "$2" --arg scope "$3" \

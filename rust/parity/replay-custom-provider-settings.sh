@@ -38,12 +38,13 @@ clean_env=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LA
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
     FACTORY_STATE_SECRET=scarlett-provider-settings)
+original_env=("${clean_env[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 printf '#!/bin/bash\nexport PATH=/no-node SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" > "$root/run-native"
 chmod +x "$root/run-native"
 jq -nc --arg path "$settings_path" '{name:"settings",method:"GET",path:$path,headers:{accept:"application/json"}}' > "$root/inputs.jsonl"
 record() {
     local dir=$root/$1
-    "${clean_env[@]}" "$recorder" app record "$dir" --name custom-provider-settings --http --no-traps \
+    "${original_env[@]}" "$recorder" app record "$dir" --name custom-provider-settings --http --no-traps \
         --port "$port" --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 32 --json \
         -- npm --prefix "$lab" run dev > "$dir/record.json"
     "${clean_env[@]}" "$recorder" app replay "$dir" --build "$root/run-native" --json > "$dir/replay.json" || {
@@ -55,7 +56,7 @@ record() {
 record empty
 jq -e '. == {providers:[]}' "$root/empty/rust/app-cases/http/settings.body"
 
-"${clean_env[@]}" setsid npm --prefix "$lab" run dev > "$root/original-seed.log" 2>&1 &
+"${original_env[@]}" setsid npm --prefix "$lab" run dev > "$root/original-seed.log" 2>&1 &
 server=$!
 stop() {
     kill -TERM -- "-$server" 2>/dev/null || true

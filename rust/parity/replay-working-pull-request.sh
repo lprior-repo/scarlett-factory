@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare the original and native scoped working-PR route in the disposable loopback lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -81,7 +83,7 @@ seed_fixture
 dump_state >"$root/before.json"
 inputs=$source_dir/working-pull-request-inputs.jsonl
 "$recorder" app record "$root" --name working-pull-request --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 report=$root/native.json
 "$recorder" app replay "$root" --build "$wrapper" --json >"$report" || {
     jq '{passed,total,fallback,groups}' "$report" >&2
@@ -164,7 +166,7 @@ check_success_and_race() {
     ' "$root/$mode.race.db"
     stop
 }
-check_success_and_race original npm run dev
+check_success_and_race original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 check_success_and_race native "$wrapper"
 diff -u "$root/original.response" "$root/native.response"
 diff -u "$root/original.effect" "$root/native.effect"

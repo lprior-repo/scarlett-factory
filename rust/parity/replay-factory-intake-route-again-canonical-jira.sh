@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare original and native Route Again fill-only refresh for a canonical Jira origin.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 2)); then
     printf 'usage: %s <Mastra lab> <native binary>\n' "$0" >&2
     exit 2
@@ -47,7 +49,7 @@ start() {
         PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes PORT=$port "$setsid_bin" "$native" \
             >> "$proof/native.log" 2>&1 &
     else
-        PORT=$port "$setsid_bin" env npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
+        PORT=$port "$setsid_bin" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >> "$proof/original.log" 2>&1 &
     fi
     server=$!
     for ((attempt=0; attempt<150; attempt++)); do

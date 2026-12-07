@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare local project creation refusals, HTTP projections, seeded Work, and stored identities.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     echo "usage: $0 LAB_DIR RECORDER CANDIDATE_BINARY" >&2
     exit 2
@@ -59,7 +61,7 @@ jq -cn --arg over_name "$(printf '%201s' '' | tr ' ' x)" --arg over_description 
 ' > "$proof/refusals.jsonl"
 baseline=$(pg -c "SELECT count(*) FROM factory_projects WHERE org_id='local'")
 "$recorder" app record "$proof" --name project-create-refusals --http --no-traps \
-    --inputs "$proof/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$proof" --build "$wrapper" --json >"$proof/refusal-replay.json" || {
     cat "$proof/refusal-replay.json" >&2
     exit 1
@@ -175,7 +177,7 @@ exercise_failures() {
 
 configured='{"name":"  Parity-created project  ","description":" Local project create replay ","defaultModelId":" anthropic/claude-opus-5.5 ","modelScope":"factory"}'
 with_defaults=$(jq -cn '{name:("😀" * 200),description:" \u00a0 ",unknownField:42}')
-serve "$proof/original.log" npm run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 exercise "$proof/original" configured "$configured"
 exercise "$proof/original" defaults "$with_defaults"
 exercise_failures "$proof/original"

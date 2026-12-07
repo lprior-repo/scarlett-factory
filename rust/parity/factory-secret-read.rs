@@ -162,7 +162,7 @@ fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadErro
 }
 
 #[test]
-#[ignore = "requires synthetic receipts from factory-secret-read-oracle.mjs"]
+#[ignore = "requires synthetic receipts checked in as factory-secret-read-original.json"]
 fn matches_installed_factory_secret_reads() {
     use serde::Deserialize;
     use serde_json::json;

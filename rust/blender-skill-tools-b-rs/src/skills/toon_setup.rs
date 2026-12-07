@@ -11,7 +11,10 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers;
-use crate::py::{Block, Expr, Stmt, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, Stmt, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s,
+    ternary, tuple,
+};
 
 const GROUP: &str = "NPR_Toon";
 const TAG: &str = "NPR_";
@@ -58,7 +61,11 @@ pub struct Options {
 }
 
 fn srgb_to_lin(c: f64) -> f64 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// `_lin(c)`: sRGB to linear RGBA tuple with alpha 1.
@@ -95,7 +102,11 @@ fn out_at(var: &str, key: Expr) -> Sock {
 fn set_input(b: &mut Block, target: Expr, v: Sock) {
     match v {
         Sock::Link(from) => {
-            b.expr(name("nt").attr("links").method("new", vec![pos(from), pos(target)]));
+            b.expr(
+                name("nt")
+                    .attr("links")
+                    .method("new", vec![pos(from), pos(target)]),
+            );
         }
         Sock::Val(value) => {
             b.assign(target.attr("default_value"), value);
@@ -104,7 +115,11 @@ fn set_input(b: &mut Block, target: Expr, v: Sock) {
 }
 
 fn link(b: &mut Block, from: Expr, to: Expr) {
-    b.expr(name("nt").attr("links").method("new", vec![pos(from), pos(to)]));
+    b.expr(
+        name("nt")
+            .attr("links")
+            .method("new", vec![pos(from), pos(to)]),
+    );
 }
 
 /// Emits node-group construction statements as straight-line Python with unique temp names.
@@ -121,7 +136,10 @@ impl Graph {
     fn node(&mut self, b: &mut Block, kind: &str, props: Vec<(&str, Expr)>) -> String {
         let var = format!("_n{}", self.next);
         self.next += 1;
-        b.set(&var, name("nt").attr("nodes").method("new", vec![pos(s(kind))]));
+        b.set(
+            &var,
+            name("nt").attr("nodes").method("new", vec![pos(s(kind))]),
+        );
         for (k, v) in props {
             b.assign(name(&var).attr(k), v);
         }
@@ -145,7 +163,14 @@ impl Graph {
         if let Some(c) = c {
             set_input(b, inp(&var, int(1)), c);
         }
-        out_at(&var, s(if op == "DOT_PRODUCT" { "Value" } else { "Vector" }))
+        out_at(
+            &var,
+            s(if op == "DOT_PRODUCT" {
+                "Value"
+            } else {
+                "Vector"
+            }),
+        )
     }
 
     /// `_G.step`: smoothstep edge at `edge` with width `soft` on each side.
@@ -153,7 +178,10 @@ impl Graph {
         let var = self.node(
             b,
             "ShaderNodeMapRange",
-            vec![("interpolation_type", s("SMOOTHSTEP")), ("clamp", boolean(true))],
+            vec![
+                ("interpolation_type", s("SMOOTHSTEP")),
+                ("clamp", boolean(true)),
+            ],
         );
         set_input(b, inp(&var, int(0)), v);
         let lo = self.math(b, "SUBTRACT", edge.clone(), soft.clone(), false);
@@ -199,10 +227,10 @@ fn def_build_group(b: &mut Block) {
                 .attr("data")
                 .attr("node_groups")
                 .method("get", vec![pos(s(GROUP))])
-                .or(name("bpy").attr("data").attr("node_groups").method(
-                    "new",
-                    vec![pos(s(GROUP)), pos(s("ShaderNodeTree"))],
-                )),
+                .or(name("bpy")
+                    .attr("data")
+                    .attr("node_groups")
+                    .method("new", vec![pos(s(GROUP)), pos(s("ShaderNodeTree"))])),
         );
         d.expr(name("_ng").attr("nodes").method("clear", vec![]));
         d.expr(name("_ng").attr("interface").method("clear", vec![]));
@@ -311,7 +339,10 @@ fn def_build_group(b: &mut Block) {
 
 /// `nt.nodes.new(kind)` bound to `var`, inside a def that has `nt` in scope.
 fn new_node(b: &mut Block, var: &str, kind: &str) {
-    b.set(var, name("nt").attr("nodes").method("new", vec![pos(s(kind))]));
+    b.set(
+        var,
+        name("nt").attr("nodes").method("new", vec![pos(s(kind))]),
+    );
 }
 
 /// `_node(tree, type_)`: first node of `type_`, or None (names are localized, never look up by name).
@@ -331,10 +362,14 @@ fn def_outline_material(b: &mut Block) {
     b.def("_outline_material", &["color"], |d| {
         d.set(
             "mat",
-            name("bpy").attr("data").attr("materials").method("get", vec![pos(s(OUTLINE_MAT))]).or(name("bpy")
+            name("bpy")
                 .attr("data")
                 .attr("materials")
-                .method("new", vec![pos(s(OUTLINE_MAT))])),
+                .method("get", vec![pos(s(OUTLINE_MAT))])
+                .or(name("bpy")
+                    .attr("data")
+                    .attr("materials")
+                    .method("new", vec![pos(s(OUTLINE_MAT))])),
         );
         d.set("nt", name("mat").attr("node_tree"));
         d.expr(name("nt").attr("nodes").method("clear", vec![]));
@@ -383,10 +418,10 @@ fn def_key_light(b: &mut Block) {
                     "new",
                     vec![
                         pos(s("NPR_Key")),
-                        pos(name("bpy").attr("data").attr("lights").method(
-                            "new",
-                            vec![pos(s("NPR_Key")), pos(s("SUN"))],
-                        )),
+                        pos(name("bpy")
+                            .attr("data")
+                            .attr("lights")
+                            .method("new", vec![pos(s("NPR_Key")), pos(s("SUN"))])),
                     ],
                 ),
             );
@@ -423,13 +458,20 @@ fn def_drive_light(b: &mut Block) {
                 name("v"),
                 call("list", vec![pos(name("drv").attr("variables"))]),
                 |g| {
-                    g.expr(name("drv").attr("variables").method("remove", vec![pos(name("v"))]));
+                    g.expr(
+                        name("drv")
+                            .attr("variables")
+                            .method("remove", vec![pos(name("v"))]),
+                    );
                 },
             );
             d.set("var", name("drv").attr("variables").method("new", vec![]));
             d.assign(name("var").attr("name"), s("m"));
             d.assign(name("var").attr("type"), s("SINGLE_PROP"));
-            d.assign(name("var").attr("targets").at(int(0)).attr("id"), name("sun"));
+            d.assign(
+                name("var").attr("targets").at(int(0)).attr("id"),
+                name("sun"),
+            );
             d.assign(
                 name("var").attr("targets").at(int(0)).attr("data_path"),
                 s(&format!("matrix_world[2][{i}]")),
@@ -458,11 +500,19 @@ fn def_apply_mat(b: &mut Block) {
                 ),
             )),
         );
-        d.set("bsdf", call("_node", vec![pos(name("nt")), pos(s("BSDF_PRINCIPLED"))]));
+        d.set(
+            "bsdf",
+            call("_node", vec![pos(name("nt")), pos(s("BSDF_PRINCIPLED"))]),
+        );
         d.if_(name("out").is_none(), |t| {
             t.ret(boolean(false));
         });
-        d.set("gn", name("nt").attr("nodes").method("get", vec![pos(s(&format!("{TAG}toon")))]));
+        d.set(
+            "gn",
+            name("nt")
+                .attr("nodes")
+                .method("get", vec![pos(s(&format!("{TAG}toon")))]),
+        );
         d.set("surf", name("out").attr("inputs").at(s("Surface")));
         d.if_(name("gn").is_none(), |t| {
             t.set("rec", dict(vec![(s("out"), name("out").attr("name"))]));
@@ -470,13 +520,29 @@ fn def_apply_mat(b: &mut Block) {
                 u.assign(
                     name("rec").at(s("from")),
                     list(vec![
-                        name("surf").attr("links").at(int(0)).attr("from_node").attr("name"),
-                        name("surf").attr("links").at(int(0)).attr("from_socket").attr("identifier"),
+                        name("surf")
+                            .attr("links")
+                            .at(int(0))
+                            .attr("from_node")
+                            .attr("name"),
+                        name("surf")
+                            .attr("links")
+                            .at(int(0))
+                            .attr("from_socket")
+                            .attr("identifier"),
                     ]),
                 );
             });
-            t.assign(name("mat").at(s(KEY)), call("json.dumps", vec![pos(name("rec"))]));
-            t.set("gn", name("nt").attr("nodes").method("new", vec![pos(s("ShaderNodeGroup"))]));
+            t.assign(
+                name("mat").at(s(KEY)),
+                call("json.dumps", vec![pos(name("rec"))]),
+            );
+            t.set(
+                "gn",
+                name("nt")
+                    .attr("nodes")
+                    .method("new", vec![pos(s("ShaderNodeGroup"))]),
+            );
             t.assign(name("gn").attr("name"), s(&format!("{TAG}toon")));
             t.assign(name("gn").attr("label"), s("NPR Toon"));
             t.assign(name("gn").attr("node_tree"), name("ng"));
@@ -503,7 +569,10 @@ fn def_apply_mat(b: &mut Block) {
                 },
                 |u| {
                     u.assign(
-                        name("gn").attr("inputs").at(s("Base Color")).attr("default_value"),
+                        name("gn")
+                            .attr("inputs")
+                            .at(s("Base Color"))
+                            .attr("default_value"),
                         name("bc").attr("default_value"),
                     );
                 },
@@ -511,19 +580,31 @@ fn def_apply_mat(b: &mut Block) {
         });
         d.expr(name("nt").attr("links").method(
             "new",
-            vec![pos(name("gn").attr("outputs").at(int(0))), pos(name("surf"))],
+            vec![
+                pos(name("gn").attr("outputs").at(int(0))),
+                pos(name("surf")),
+            ],
         ));
         d.for_(
             tuple(vec![name("k"), name("v")]),
             name("vals").method("items", vec![]),
             |t| {
-                t.assign(name("gn").attr("inputs").at(name("k")).attr("default_value"), name("v"));
+                t.assign(
+                    name("gn")
+                        .attr("inputs")
+                        .at(name("k"))
+                        .attr("default_value"),
+                    name("v"),
+                );
             },
         );
         d.if_(name("sun").is_not_none(), |t| {
             t.expr(call(
                 "_drive_light",
-                vec![pos(name("gn").attr("inputs").at(s("Light Direction"))), pos(name("sun"))],
+                vec![
+                    pos(name("gn").attr("inputs").at(s("Light Direction"))),
+                    pos(name("sun")),
+                ],
             ));
         });
         d.ret(boolean(true));
@@ -538,14 +619,19 @@ fn def_remove_mat(b: &mut Block) {
             "rec",
             call(
                 "json.loads",
-                vec![pos(name("mat").method("get", vec![pos(s(KEY)), pos(s("{}"))]))],
+                vec![pos(
+                    name("mat").method("get", vec![pos(s(KEY)), pos(s("{}"))])
+                )],
             ),
         );
         d.set(
             "out",
-            name("nt")
-                .attr("nodes")
-                .method("get", vec![pos(name("rec").method("get", vec![pos(s("out")), pos(s(""))]))]),
+            name("nt").attr("nodes").method(
+                "get",
+                vec![pos(
+                    name("rec").method("get", vec![pos(s("out")), pos(s(""))])
+                )],
+            ),
         );
         d.for_(
             name("nd"),
@@ -553,7 +639,11 @@ fn def_remove_mat(b: &mut Block) {
                 name("nd"),
                 name("nd"),
                 name("nt").attr("nodes"),
-                Some(name("nd").attr("name").method("startswith", vec![pos(s(TAG))])),
+                Some(
+                    name("nd")
+                        .attr("name")
+                        .method("startswith", vec![pos(s(TAG))]),
+                ),
             ),
             |t| {
                 t.if_(
@@ -570,14 +660,23 @@ fn def_remove_mat(b: &mut Block) {
                         );
                     },
                 );
-                t.expr(name("nt").attr("nodes").method("remove", vec![pos(name("nd"))]));
+                t.expr(
+                    name("nt")
+                        .attr("nodes")
+                        .method("remove", vec![pos(name("nd"))]),
+                );
             },
         );
         d.if_(
             name("out")
                 .is_not_none()
                 .and(s("from").is_in(name("rec")))
-                .and(name("rec").at(s("from")).at(int(0)).is_in(name("nt").attr("nodes"))),
+                .and(
+                    name("rec")
+                        .at(s("from"))
+                        .at(int(0))
+                        .is_in(name("nt").attr("nodes")),
+                ),
             |t| {
                 t.expr(name("nt").attr("links").method(
                     "new",
@@ -601,13 +700,26 @@ fn def_remove_mat(b: &mut Block) {
 /// `_line_art(radius, color)`: a grease-pencil Line Art object fed from the scene (color already linear).
 fn def_line_art(b: &mut Block) {
     b.def("_line_art", &["radius", "color"], |d| {
-        d.set("ob", name("bpy").attr("data").attr("objects").method("get", vec![pos(s(LINEART))]));
+        d.set(
+            "ob",
+            name("bpy")
+                .attr("data")
+                .attr("objects")
+                .method("get", vec![pos(s(LINEART))]),
+        );
         d.if_(name("ob").is_none(), |t| {
             t.set(
                 "gp",
-                name("bpy").attr("data").attr("grease_pencils").method("new", vec![pos(s(LINEART))]),
+                name("bpy")
+                    .attr("data")
+                    .attr("grease_pencils")
+                    .method("new", vec![pos(s(LINEART))]),
             );
-            t.expr(name("gp").attr("layers").method("new", vec![pos(s("Lines"))]));
+            t.expr(
+                name("gp")
+                    .attr("layers")
+                    .method("new", vec![pos(s("Lines"))]),
+            );
             t.set(
                 "ob",
                 name("bpy")
@@ -631,7 +743,10 @@ fn def_line_art(b: &mut Block) {
                 .attr("data")
                 .attr("materials")
                 .method("get", vec![pos(s(LINE_MAT))])
-                .or(name("bpy").attr("data").attr("materials").method("new", vec![pos(s(LINE_MAT))])),
+                .or(name("bpy")
+                    .attr("data")
+                    .attr("materials")
+                    .method("new", vec![pos(s(LINE_MAT))])),
         );
         d.if_(name("mat").attr("is_grease_pencil").not(), |t| {
             t.expr(
@@ -641,16 +756,31 @@ fn def_line_art(b: &mut Block) {
                     .method("create_gpencil_data", vec![pos(name("mat"))]),
             );
         });
-        d.assign(name("mat").attr("grease_pencil").attr("color"), name("color"));
-        d.if_(name("mat").attr("name").is_in(name("gp").attr("materials")).not(), |t| {
-            t.expr(name("gp").attr("materials").method("append", vec![pos(name("mat"))]));
-        });
+        d.assign(
+            name("mat").attr("grease_pencil").attr("color"),
+            name("color"),
+        );
+        d.if_(
+            name("mat")
+                .attr("name")
+                .is_in(name("gp").attr("materials"))
+                .not(),
+            |t| {
+                t.expr(
+                    name("gp")
+                        .attr("materials")
+                        .method("append", vec![pos(name("mat"))]),
+                );
+            },
+        );
         d.set(
             "md",
             name("ob")
                 .attr("modifiers")
                 .method("get", vec![pos(s("LineArt"))])
-                .or(name("ob").attr("modifiers").method("new", vec![pos(s("LineArt")), pos(s("LINEART"))])),
+                .or(name("ob")
+                    .attr("modifiers")
+                    .method("new", vec![pos(s("LineArt")), pos(s("LINEART"))])),
         );
         d.assign(name("md").attr("source_type"), s("SCENE"));
         d.assign(name("md").attr("target_layer"), s("Lines"));
@@ -672,17 +802,32 @@ fn def_smooth_normals(b: &mut Block) {
         d.if_(name("me").attr("uv_layers").not(), |t| {
             t.raise(call(
                 "ValueError",
-                vec![pos(name("ob").attr("name").add(s(": --smooth-normals needs a UV map (tangent space)")))],
+                vec![pos(name("ob")
+                    .attr("name")
+                    .add(s(": --smooth-normals needs a UV map (tangent space)")))],
             ));
         });
         d.expr(name("me").method(
             "calc_tangents",
-            vec![kw("uvmap", name("me").attr("uv_layers").attr("active").attr("name"))],
+            vec![kw(
+                "uvmap",
+                name("me").attr("uv_layers").attr("active").attr("name"),
+            )],
         ));
         d.set("nl", call("len", vec![pos(name("me").attr("loops"))]));
         d.set("nv", call("len", vec![pos(name("me").attr("vertices"))]));
-        d.set("co", call("np.empty", vec![pos(name("nv").mul(int(3))), pos(name("np").attr("float32"))]));
-        d.expr(name("me").attr("vertices").method("foreach_get", vec![pos(s("co")), pos(name("co"))]));
+        d.set(
+            "co",
+            call(
+                "np.empty",
+                vec![pos(name("nv").mul(int(3))), pos(name("np").attr("float32"))],
+            ),
+        );
+        d.expr(
+            name("me")
+                .attr("vertices")
+                .method("foreach_get", vec![pos(s("co")), pos(name("co"))]),
+        );
         d.set(
             "key",
             call(
@@ -696,33 +841,94 @@ fn def_smooth_normals(b: &mut Block) {
             .at(int(1))
             .method("ravel", vec![]),
         );
-        d.set("vn", call("np.empty", vec![pos(name("nv").mul(int(3))), pos(name("np").attr("float32"))]));
-        d.expr(name("me").attr("vertex_normals").method("foreach_get", vec![pos(s("vector")), pos(name("vn"))]));
+        d.set(
+            "vn",
+            call(
+                "np.empty",
+                vec![pos(name("nv").mul(int(3))), pos(name("np").attr("float32"))],
+            ),
+        );
+        d.expr(
+            name("me")
+                .attr("vertex_normals")
+                .method("foreach_get", vec![pos(s("vector")), pos(name("vn"))]),
+        );
         d.set(
             "acc",
-            call("np.zeros", vec![pos(tuple(vec![name("key").method("max", vec![]).add(int(1)), int(3)]))]),
+            call(
+                "np.zeros",
+                vec![pos(tuple(vec![
+                    name("key").method("max", vec![]).add(int(1)),
+                    int(3),
+                ]))],
+            ),
         );
-        d.expr(call("np.add.at", vec![pos(name("acc")), pos(name("key")), pos(xyz("vn"))]));
+        d.expr(call(
+            "np.add.at",
+            vec![pos(name("acc")), pos(name("key")), pos(xyz("vn"))],
+        ));
         d.aug(
             name("acc"),
             "/",
             call(
                 "np.maximum",
                 vec![
-                    pos(call("np.linalg.norm", vec![pos(name("acc")), kw("axis", int(1))])),
+                    pos(call(
+                        "np.linalg.norm",
+                        vec![pos(name("acc")), kw("axis", int(1))],
+                    )),
                     pos(float(1e-9)),
                 ],
             )
             .method("reshape", vec![pos(int(-1)), pos(int(1))]),
         );
-        d.set("lv", call("np.empty", vec![pos(name("nl")), pos(name("np").attr("int32"))]));
-        d.expr(name("me").attr("loops").method("foreach_get", vec![pos(s("vertex_index")), pos(name("lv"))]));
-        d.set("t", call("np.empty", vec![pos(name("nl").mul(int(3))), pos(name("np").attr("float32"))]));
-        d.set("n", call("np.empty", vec![pos(name("nl").mul(int(3))), pos(name("np").attr("float32"))]));
-        d.set("sgn", call("np.empty", vec![pos(name("nl")), pos(name("np").attr("float32"))]));
-        d.expr(name("me").attr("loops").method("foreach_get", vec![pos(s("tangent")), pos(name("t"))]));
-        d.expr(name("me").attr("loops").method("foreach_get", vec![pos(s("normal")), pos(name("n"))]));
-        d.expr(name("me").attr("loops").method("foreach_get", vec![pos(s("bitangent_sign")), pos(name("sgn"))]));
+        d.set(
+            "lv",
+            call(
+                "np.empty",
+                vec![pos(name("nl")), pos(name("np").attr("int32"))],
+            ),
+        );
+        d.expr(
+            name("me")
+                .attr("loops")
+                .method("foreach_get", vec![pos(s("vertex_index")), pos(name("lv"))]),
+        );
+        d.set(
+            "t",
+            call(
+                "np.empty",
+                vec![pos(name("nl").mul(int(3))), pos(name("np").attr("float32"))],
+            ),
+        );
+        d.set(
+            "n",
+            call(
+                "np.empty",
+                vec![pos(name("nl").mul(int(3))), pos(name("np").attr("float32"))],
+            ),
+        );
+        d.set(
+            "sgn",
+            call(
+                "np.empty",
+                vec![pos(name("nl")), pos(name("np").attr("float32"))],
+            ),
+        );
+        d.expr(
+            name("me")
+                .attr("loops")
+                .method("foreach_get", vec![pos(s("tangent")), pos(name("t"))]),
+        );
+        d.expr(
+            name("me")
+                .attr("loops")
+                .method("foreach_get", vec![pos(s("normal")), pos(name("n"))]),
+        );
+        d.expr(name("me").attr("loops").method(
+            "foreach_get",
+            vec![pos(s("bitangent_sign")), pos(name("sgn"))],
+        ));
         d.set("t", xyz("t"));
         d.set("n", xyz("n"));
         d.set(
@@ -732,7 +938,13 @@ fn def_smooth_normals(b: &mut Block) {
         );
         d.set("s", name("acc").at(name("key").at(name("lv"))));
         let dot = |v: &str| name(v).mul(name("s")).method("sum", vec![pos(int(1))]);
-        d.set("ts", call("np.stack", vec![pos(list(vec![dot("t"), dot("b"), dot("n")])), pos(int(1))]));
+        d.set(
+            "ts",
+            call(
+                "np.stack",
+                vec![pos(list(vec![dot("t"), dot("b"), dot("n")])), pos(int(1))],
+            ),
+        );
         d.expr(name("me").method("free_tangents", vec![]));
         d.set(
             "at",
@@ -761,7 +973,10 @@ fn def_smooth_normals(b: &mut Block) {
                 ),
             ],
         ));
-        d.ret(call("float", vec![pos(name("ts").attr("T").at(int(2)).method("min", vec![]))]));
+        d.ret(call(
+            "float",
+            vec![pos(name("ts").attr("T").at(int(2)).method("min", vec![]))],
+        ));
     });
 }
 
@@ -791,17 +1006,44 @@ fn remove_section(b: &mut Block, o: &Options) {
     });
     b.for_(name("ob"), name("obs"), |f| {
         let data = || name("ob").attr("data");
-        f.set("md", name("ob").attr("modifiers").method("get", vec![pos(s(OUTLINE_MOD))]));
+        f.set(
+            "md",
+            name("ob")
+                .attr("modifiers")
+                .method("get", vec![pos(s(OUTLINE_MOD))]),
+        );
         f.if_(name("md"), |t| {
-            t.expr(name("ob").attr("modifiers").method("remove", vec![pos(name("md"))]));
+            t.expr(
+                name("ob")
+                    .attr("modifiers")
+                    .method("remove", vec![pos(name("md"))]),
+            );
         });
-        f.set("idx", data().attr("materials").method("find", vec![pos(s(OUTLINE_MAT))]));
+        f.set(
+            "idx",
+            data()
+                .attr("materials")
+                .method("find", vec![pos(s(OUTLINE_MAT))]),
+        );
         f.if_(name("idx").ge(int(0)), |t| {
-            t.expr(data().attr("materials").method("pop", vec![kw("index", name("idx"))]));
+            t.expr(
+                data()
+                    .attr("materials")
+                    .method("pop", vec![kw("index", name("idx"))]),
+            );
         });
-        f.set("ca", data().attr("color_attributes").method("get", vec![pos(s(NORMAL_ATTR))]));
+        f.set(
+            "ca",
+            data()
+                .attr("color_attributes")
+                .method("get", vec![pos(s(NORMAL_ATTR))]),
+        );
         f.if_(name("ca"), |t| {
-            t.expr(data().attr("color_attributes").method("remove", vec![pos(name("ca"))]));
+            t.expr(
+                data()
+                    .attr("color_attributes")
+                    .method("remove", vec![pos(name("ca"))]),
+            );
         });
     });
     b.if_(s(KEY).is_in(name("sc")), |t| {
@@ -813,9 +1055,20 @@ fn remove_section(b: &mut Block, o: &Options) {
         t.expr(name("sc").method("pop", vec![pos(s(KEY))]));
     });
     if o.line_art {
-        b.set("la", name("bpy").attr("data").attr("objects").method("get", vec![pos(s(LINEART))]));
+        b.set(
+            "la",
+            name("bpy")
+                .attr("data")
+                .attr("objects")
+                .method("get", vec![pos(s(LINEART))]),
+        );
         b.if_(name("la"), |t| {
-            t.expr(name("bpy").attr("data").attr("objects").method("remove", vec![pos(name("la"))]));
+            t.expr(
+                name("bpy")
+                    .attr("data")
+                    .attr("objects")
+                    .method("remove", vec![pos(name("la"))]),
+            );
         });
     }
     b.set(
@@ -824,9 +1077,20 @@ fn remove_section(b: &mut Block, o: &Options) {
             (s("ok"), boolean(true)),
             (
                 s("removed"),
-                call("sorted", vec![pos(comp(name("m").attr("name"), name("m"), name("mats"), None))]),
+                call(
+                    "sorted",
+                    vec![pos(comp(
+                        name("m").attr("name"),
+                        name("m"),
+                        name("mats"),
+                        None,
+                    ))],
+                ),
             ),
-            (s("objects"), comp(name("ob").attr("name"), name("ob"), name("obs"), None)),
+            (
+                s("objects"),
+                comp(name("ob").attr("name"), name("ob"), name("obs"), None),
+            ),
         ]),
     );
 }
@@ -839,7 +1103,10 @@ fn apply_section(b: &mut Block, o: &Options) {
         if scene {
             none()
         } else {
-            call("_key_light", vec![pos(o.light.as_deref().map_or_else(none, s))])
+            call(
+                "_key_light",
+                vec![pos(o.light.as_deref().map_or_else(none, s))],
+            )
         },
     );
     b.set("ng", call("build_group", vec![]));
@@ -863,19 +1130,33 @@ fn apply_section(b: &mut Block, o: &Options) {
             name("mats"),
             Some(call(
                 "_apply_mat",
-                vec![pos(name("m")), pos(name("ng")), pos(name("vals")), pos(name("sun"))],
+                vec![
+                    pos(name("m")),
+                    pos(name("ng")),
+                    pos(name("vals")),
+                    pos(name("sun")),
+                ],
             )),
         ),
     );
     b.if_(s(KEY).is_in(name("sc")).not(), |t| {
-        t.assign(name("sc").at(s(KEY)), name("sc").attr("view_settings").attr("view_transform"));
+        t.assign(
+            name("sc").at(s(KEY)),
+            name("sc").attr("view_settings").attr("view_transform"),
+        );
     });
-    b.assign(name("sc").attr("view_settings").attr("view_transform"), s("Standard"));
+    b.assign(
+        name("sc").attr("view_settings").attr("view_transform"),
+        s("Standard"),
+    );
     b.set(
         "_out",
         dict(vec![
             (s("ok"), boolean(true)),
-            (s("objects"), comp(name("ob").attr("name"), name("ob"), name("obs"), None)),
+            (
+                s("objects"),
+                comp(name("ob").attr("name"), name("ob"), name("obs"), None),
+            ),
             (s("materials"), call("sorted", vec![pos(name("done"))])),
             (s("lighting"), s(if scene { "scene" } else { "key" })),
             (s("view_transform"), s("Standard")),
@@ -884,12 +1165,18 @@ fn apply_section(b: &mut Block, o: &Options) {
     if !scene {
         b.assign(name("_out").at(s("key_light")), name("sun").attr("name"));
     } else {
-        b.if_(name("sc").attr("render").attr("engine").ne(s("BLENDER_EEVEE")), |t| {
-            t.assign(
-                name("_out").at(s("warning")),
-                s("lighting=scene needs EEVEE (Shader to RGB is constant in Cycles)"),
-            );
-        });
+        b.if_(
+            name("sc")
+                .attr("render")
+                .attr("engine")
+                .ne(s("BLENDER_EEVEE")),
+            |t| {
+                t.assign(
+                    name("_out").at(s("warning")),
+                    s("lighting=scene needs EEVEE (Shader to RGB is constant in Cycles)"),
+                );
+            },
+        );
     }
     b.set(
         "no_mat",
@@ -918,17 +1205,26 @@ fn apply_section(b: &mut Block, o: &Options) {
         );
     });
     if o.outline > 0.0 {
-        b.set("omat", call("_outline_material", vec![pos(lin(o.outline_color))]));
+        b.set(
+            "omat",
+            call("_outline_material", vec![pos(lin(o.outline_color))]),
+        );
         b.for_(name("ob"), name("obs"), |f| {
             let slots = || name("ob").attr("data").attr("materials");
-            f.if_(slots().method("find", vec![pos(s(OUTLINE_MAT))]).lt(int(0)), |t| {
-                t.expr(slots().method("append", vec![pos(name("omat"))]));
-            });
+            f.if_(
+                slots().method("find", vec![pos(s(OUTLINE_MAT))]).lt(int(0)),
+                |t| {
+                    t.expr(slots().method("append", vec![pos(name("omat"))]));
+                },
+            );
             f.set(
                 "md",
-                name("ob").attr("modifiers").method("get", vec![pos(s(OUTLINE_MOD))]).or(name("ob")
+                name("ob")
                     .attr("modifiers")
-                    .method("new", vec![pos(s(OUTLINE_MOD)), pos(s("SOLIDIFY"))])),
+                    .method("get", vec![pos(s(OUTLINE_MOD))])
+                    .or(name("ob")
+                        .attr("modifiers")
+                        .method("new", vec![pos(s(OUTLINE_MOD)), pos(s("SOLIDIFY"))])),
             );
             f.assign(name("md").attr("thickness"), float(o.outline));
             f.assign(name("md").attr("offset"), float(1.0));
@@ -942,13 +1238,20 @@ fn apply_section(b: &mut Block, o: &Options) {
             if let Some(group) = o.outline_group.as_deref().filter(|g| !g.is_empty()) {
                 f.assign(
                     name("md").attr("vertex_group"),
-                    ternary(s(group).is_in(name("ob").attr("vertex_groups")), s(group), s("")),
+                    ternary(
+                        s(group).is_in(name("ob").attr("vertex_groups")),
+                        s(group),
+                        s(""),
+                    ),
                 );
             }
         });
         b.assign(
             name("_out").at(s("outline")),
-            dict(vec![(s("modifier"), s(OUTLINE_MOD)), (s("thickness_m"), float(o.outline))]),
+            dict(vec![
+                (s("modifier"), s(OUTLINE_MOD)),
+                (s("thickness_m"), float(o.outline)),
+            ]),
         );
     }
     if o.smooth_normals {
@@ -960,7 +1263,13 @@ fn apply_section(b: &mut Block, o: &Options) {
                     (s("attribute"), s(NORMAL_ATTR)),
                     (
                         s("min_z"),
-                        call("round", vec![pos(call("smooth_outline_normals", vec![pos(name("ob"))])), pos(int(3))]),
+                        call(
+                            "round",
+                            vec![
+                                pos(call("smooth_outline_normals", vec![pos(name("ob"))])),
+                                pos(int(3)),
+                            ],
+                        ),
                     ),
                 ]),
             );
@@ -970,10 +1279,16 @@ fn apply_section(b: &mut Block, o: &Options) {
     if o.line_art {
         b.assign(
             name("_out").at(s("line_art")),
-            call("_line_art", vec![pos(float(o.line_radius)), pos(lin(o.outline_color))]),
+            call(
+                "_line_art",
+                vec![pos(float(o.line_radius)), pos(lin(o.outline_color))],
+            ),
         );
         b.if_(name("sc").attr("camera").is_none(), |t| {
-            t.assign(name("_out").at(s("warning")), s("Line Art needs a scene camera"));
+            t.assign(
+                name("_out").at(s("warning")),
+                s("Line Art needs a scene camera"),
+            );
         });
     }
 }
@@ -1048,7 +1363,10 @@ mod tests {
 
     #[test]
     fn scene_lighting_skips_the_key_sun_and_warns_outside_eevee() {
-        let src = render(&program(&Options { lighting: Lighting::Scene, ..opts() }));
+        let src = render(&program(&Options {
+            lighting: Lighting::Scene,
+            ..opts()
+        }));
         assert!(src.contains("sun = None"));
         assert!(!src.contains("sun.name"));
         assert!(src.contains("BLENDER_EEVEE"));
@@ -1056,14 +1374,20 @@ mod tests {
 
     #[test]
     fn remove_restores_without_rebuilding_the_look() {
-        let src = render(&program(&Options { remove: true, ..opts() }));
+        let src = render(&program(&Options {
+            remove: true,
+            ..opts()
+        }));
         assert!(src.contains("_remove_mat(m)"));
         assert!(!src.contains("ng = build_group()"));
     }
 
     #[test]
     fn zero_outline_adds_no_solidify_shell() {
-        let src = render(&program(&Options { outline: 0.0, ..opts() }));
+        let src = render(&program(&Options {
+            outline: 0.0,
+            ..opts()
+        }));
         assert!(!src.contains("SOLIDIFY"));
     }
 
@@ -1078,7 +1402,10 @@ mod tests {
     fn smooth_normals_are_opt_in() {
         let off = render(&program(&opts()));
         assert!(!off.contains("_out['outline_normals']"));
-        let on = render(&program(&Options { smooth_normals: true, ..opts() }));
+        let on = render(&program(&Options {
+            smooth_normals: true,
+            ..opts()
+        }));
         assert!(on.contains("_out['outline_normals'] = _on"));
         assert!(on.contains("import numpy as np"));
     }

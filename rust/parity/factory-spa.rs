@@ -389,41 +389,21 @@ fn bad_request() -> Result<Response, AssetError> {
 mod tests {
     use super::*;
     use std::error::Error;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     type TestResult = Result<(), Box<dyn Error>>;
 
-    struct TempTree(PathBuf);
-
-    impl TempTree {
-        fn new(name: &str) -> io::Result<Self> {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_nanos());
-            let path = std::env::temp_dir()
-                .join(format!("factory-spa-{name}-{}-{nanos}", std::process::id()));
-            std::fs::create_dir_all(&path)?;
-            Ok(Self(path))
-        }
-    }
-
-    impl Drop for TempTree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use tempfile::TempDir;
 
     /// `<tree>/dist` is the UI root; `<tree>/outside/secret.txt` lies beside it.
-    async fn fixture() -> Result<(TempTree, UiDist), Box<dyn Error>> {
-        let tree = TempTree::new("fixture")?;
-        let dist_dir = tree.0.join("dist");
+    async fn fixture() -> Result<(TempDir, UiDist), Box<dyn Error>> {
+        let tree = TempDir::new()?;
+        let dist_dir = tree.path().join("dist");
         std::fs::create_dir_all(dist_dir.join("assets"))?;
-        std::fs::create_dir_all(tree.0.join("outside"))?;
+        std::fs::create_dir_all(tree.path().join("outside"))?;
         std::fs::write(dist_dir.join("index.html"), "<main>shell</main>")?;
         std::fs::write(dist_dir.join("assets/app.js"), "console.log(1)")?;
         std::fs::write(dist_dir.join("logo.png"), b"png-bytes")?;
-        std::fs::write(tree.0.join("outside/secret.txt"), "secret")?;
+        std::fs::write(tree.path().join("outside/secret.txt"), "secret")?;
         let dist = UiDist::open(&dist_dir).await?;
         Ok((tree, dist))
     }
@@ -474,8 +454,8 @@ mod tests {
 
     #[tokio::test]
     async fn open_rejects_directory_without_index() -> TestResult {
-        let tree = TempTree::new("no-index")?;
-        let result = UiDist::open(&tree.0).await;
+        let tree = TempDir::new()?;
+        let result = UiDist::open(tree.path()).await;
         assert!(matches!(result, Err(UiDistError::MissingIndex)));
         Ok(())
     }
@@ -623,15 +603,15 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let text = body_text(response).await?;
         assert_eq!(text, INVALID_PATH_BODY);
-        assert!(!text.contains(&*tree.0.to_string_lossy()));
+        assert!(!text.contains(tree.path().to_str().unwrap()));
         Ok(())
     }
 
     #[tokio::test]
     async fn renamed_dist_does_not_switch_an_open_server_to_the_replacement() -> TestResult {
         let (tree, dist) = fixture().await?;
-        let original = tree.0.join("dist");
-        std::fs::rename(&original, tree.0.join("old-dist"))?;
+        let original = tree.path().join("dist");
+        std::fs::rename(&original, tree.path().join("old-dist"))?;
         std::fs::create_dir(&original)?;
         std::fs::write(original.join("index.html"), "replacement")?;
         let response = request(&dist, Method::GET, "/", None)
@@ -646,8 +626,8 @@ mod tests {
     async fn symlink_escaping_root_is_not_served() -> TestResult {
         let (tree, dist) = fixture().await?;
         std::os::unix::fs::symlink(
-            tree.0.join("outside/secret.txt"),
-            tree.0.join("dist/leak.txt"),
+            tree.path().join("outside/secret.txt"),
+            tree.path().join("dist/leak.txt"),
         )?;
         assert!(
             request(&dist, Method::GET, "/leak.txt", None)

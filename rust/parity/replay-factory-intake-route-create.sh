@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare intake creation refusals, ordering, and writes against the patched original.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
     exit 2
@@ -108,7 +110,7 @@ prepare_refusals
 recording=$proof/http
 mkdir -- "$recording"
 "$recorder" app record "$recording" --name factory-intake-route-create --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 jq -e '.error == "intake_route_limit"' "$recording/rust/app-cases/http/capped-board.body" >/dev/null
 jq -e '.error == "join_retired"' "$recording/rust/app-cases/http/join-before-board-lookup.body" >/dev/null
 prepare_refusals
@@ -209,7 +211,7 @@ SQL
     jq -S 'map(.targets[0].id = .targets[0].name) | sort_by(.targets[0].name)' "$dir/audit.raw" > "$dir/audit.json"
 }
 prepare
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$proof/original"
 stop_server
 prepare

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run against the warmed, loopback-only Factory parity lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
     exit 2
@@ -92,7 +94,7 @@ jq -cn --arg path "$path" --arg a "$a" --arg b "$b" --arg c "$c" '
 
 reset
 "$recorder" app record "$recording" --name factory-intake-route-reorder --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 jq -e '.canEdit and ([.intakeRoutes[].position] == [20,23])' "$cases/scoped-unchanged.body" >/dev/null
 for name in scoped-stale project-stale case-sensitive-identity unicode-at-limit board-at-limit project-at-limit; do
@@ -177,7 +179,7 @@ exercise() {
     for case in swap project; do normalize_snapshot "$dir/$case-db.raw" > "$dir/$case-db.json"; done
 }
 reset
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$proof/original"
 stop_server
 reset
