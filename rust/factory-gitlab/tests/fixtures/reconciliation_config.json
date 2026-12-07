@@ -85,5 +85,74 @@
    "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "0"
   },
   "result": null
+ },
+ {
+  "name": "unicode-bom-only-falls-to-legacy",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "﻿",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": 5000
+ },
+ {
+  "name": "unicode-bom-padded-valid",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "﻿1500﻿"
+  },
+  "result": 1500
+ },
+ {
+  "name": "unicode-nel-only-no-fallback",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": null
+ },
+ {
+  "name": "unicode-nel-padded-no-fallback",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "1500"
+  },
+  "result": null
+ },
+ {
+  "name": "unicode-mongolian-vowel-sep-no-fallback",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "᠎",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": null
+ },
+ {
+  "name": "unicode-line-sep-falls-to-legacy",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": " ",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": 5000
+ },
+ {
+  "name": "unicode-ideographic-space-padded-valid",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": "　1500　"
+  },
+  "result": 1500
+ },
+ {
+  "name": "unicode-nbsp-only-falls-to-legacy",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": " ",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": 5000
+ },
+ {
+  "name": "unicode-nnbsp-only-falls-to-legacy",
+  "env": {
+   "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS": " ",
+   "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS": "5000"
+  },
+  "result": 5000
  }
 ]

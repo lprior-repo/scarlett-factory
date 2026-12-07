@@ -61,6 +61,14 @@ pub struct SubscriptionBinding<'a> {
     pub thread_id: Option<&'a str>,
 }
 
+/// The ids a resolution is bound to, after the presence checks.
+#[derive(Clone, Copy)]
+struct Bound<'a> {
+    session_id: &'a str,
+    resource_id: &'a str,
+    thread_id: &'a str,
+}
+
 /// Port of `resolveSubscriptionSession`. `Ok(None)` means the bound thread no
 /// longer exists. `run_context` is the JS `runContext` option, called only when
 /// the session must switch thread. `warn` receives the messages the JS writes
@@ -83,6 +91,11 @@ pub fn resolve_subscription_session<C: SessionController>(
             subscription.id
         )));
     };
+    let bound = Bound {
+        session_id,
+        resource_id,
+        thread_id,
+    };
     let Some(thread) = controller.query_thread_by_id(thread_id)? else {
         return Ok(None);
     };
@@ -93,45 +106,73 @@ pub fn resolve_subscription_session<C: SessionController>(
             refresh_org(&mut live, sessions, session_id, label, warn)?;
             live
         }
-        None => {
-            let row = match sessions {
-                Some(lookup) => lookup.get_by_session_id(session_id)?,
-                None => None,
-            }
-            .ok_or_else(|| {
-                Failure(format!(
-                    "{label} subscription {} has no Factory session {session_id} to run as.",
-                    subscription.id
-                ))
-            })?;
-            let mut created = controller.create_session(NewSession {
-                id: session_id,
-                owner_id: row.user_id.as_deref(),
-                resource_id: owner_resource_id,
-                factory_project_id: resource_id,
-                project_repository_id: non_empty(row.project_repository_id.as_deref()),
-                organization_id: row.org_id.as_deref(),
-            })?;
-            seed(&mut created, row.org_id.as_deref(), warn);
-            created
-        }
+        None => create_row_owned(
+            controller,
+            sessions,
+            (subscription.id, label),
+            bound,
+            owner_resource_id,
+            warn,
+        )?,
     };
+    bind_thread(&mut session, (subscription.id, label), bound, run_context)?;
+    Ok(Some(session))
+}
 
-    if session.thread_id() != thread_id {
+/// The session created as the row owner when the live session is missing.
+fn create_row_owned<C: SessionController>(
+    controller: &C,
+    sessions: Option<&dyn SessionLookup>,
+    (subscription_id, label): (&str, &str),
+    bound: Bound<'_>,
+    owner_resource_id: &str,
+    warn: &dyn Fn(&str),
+) -> Result<C::Session, Failure> {
+    let row = match sessions {
+        Some(lookup) => lookup.get_by_session_id(bound.session_id)?,
+        None => None,
+    }
+    .ok_or_else(|| {
+        Failure(format!(
+            "{label} subscription {subscription_id} has no Factory session {} to run as.",
+            bound.session_id
+        ))
+    })?;
+    let mut created = controller.create_session(NewSession {
+        id: bound.session_id,
+        owner_id: row.user_id.as_deref(),
+        resource_id: owner_resource_id,
+        factory_project_id: bound.resource_id,
+        project_repository_id: non_empty(row.project_repository_id.as_deref()),
+        organization_id: row.org_id.as_deref(),
+    })?;
+    seed(&mut created, row.org_id.as_deref(), warn);
+    Ok(created)
+}
+
+/// Switches the session to the bound thread when it is on another one, then
+/// checks that the switch took.
+fn bind_thread<S: ControllerSession>(
+    session: &mut S,
+    (subscription_id, label): (&str, &str),
+    bound: Bound<'_>,
+    run_context: &dyn Fn() -> Result<Option<RequestUser>, Failure>,
+) -> Result<(), Failure> {
+    if session.thread_id() != bound.thread_id {
         let user = run_context()?.ok_or_else(|| {
             Failure(format!(
-                "{label} subscription {} has no resolvable tenant identity; not delivered.",
-                subscription.id
+                "{label} subscription {subscription_id} has no resolvable tenant identity; not delivered."
             ))
         })?;
-        session.switch_thread(thread_id, &user)?;
+        session.switch_thread(bound.thread_id, &user)?;
     }
-    if session.thread_id() != thread_id {
+    if session.thread_id() != bound.thread_id {
         return Err(Failure(format!(
-            "Session {session_id} did not bind thread {thread_id}."
+            "Session {} did not bind thread {}.",
+            bound.session_id, bound.thread_id
         )));
     }
-    Ok(Some(session))
+    Ok(())
 }
 
 /// The organization checks on a live session: an unresolved session looks its
@@ -158,9 +199,9 @@ fn refresh_org<S: ControllerSession>(
                 let org_id = row.and_then(|row| row.org_id);
                 seed(session, org_id.as_deref(), warn);
             }
-            Err(_) => {
+            Err(error) => {
                 warn(&format!(
-                    "[{label} webhook] Unable to resolve the session organization."
+                    "[{label} webhook] Unable to resolve the session organization. Error: {error}"
                 ));
                 seed(session, None, warn);
             }

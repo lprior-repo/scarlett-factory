@@ -1,9 +1,10 @@
 //! Replays every case of `fixtures/session_resolve.jsonl`, captured from the
 //! original `resolveSubscriptionSession` (see `rust/MAP.md`, "factory-integration-core
 //! capture method"). The controller, session, thread and source-control are
-//! recording fakes that log in the capture's shape; each case's call log and
-//! result are compared. The original's `console.warn` lines are not compared:
-//! the capture silences them.
+//! recording fakes that log in the capture's shape; each case's call log, result
+//! and warnings are compared. The JS `console.warn(message, error)` pair is
+//! compared as the port's single line `"{message} Error: {error}"` (the Node stack
+//! is not reproduced).
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -123,7 +124,10 @@ impl SessionController for FakeController {
 
     fn create_session(&self, session: NewSession<'_>) -> Result<FakeSession, Failure> {
         let mut tags = Map::new();
-        tags.insert("factoryProjectId".to_owned(), json!(session.factory_project_id));
+        tags.insert(
+            "factoryProjectId".to_owned(),
+            json!(session.factory_project_id),
+        );
         if let Some(repository) = session.project_repository_id {
             tags.insert("projectRepositoryId".to_owned(), json!(repository));
         }
@@ -176,7 +180,10 @@ fn session_row(row: &Value) -> Option<SessionRow> {
 fn request_user(user: &Value) -> Option<RequestUser> {
     (!user.is_null()).then(|| RequestUser {
         workos_id: user["workosId"].as_str().map(str::to_owned),
-        organization_id: user["organizationId"].as_str().unwrap_or_default().to_owned(),
+        organization_id: user["organizationId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
@@ -218,26 +225,60 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
         Ok(request_user(&input["user"]))
     };
 
+    let warnings = RefCell::new(Vec::<String>::new());
     let actual = match resolve_subscription_session(
         &controller,
         &subscription,
         "GitLab",
         lookup_ref,
         &run_context,
-        &|_: &str| {},
+        &|message: &str| warnings.borrow_mut().push(message.to_owned()),
     ) {
         Ok(Some(session)) => json!({ "kind": "session", "threadId": session.thread_id() }),
         Ok(None) => json!({ "kind": "undefined" }),
         Err(error) => json!({ "kind": "throw", "message": error.0 }),
     };
     let actual_log = Value::Array(log.borrow().clone());
-    if actual_log != case["log"] {
-        return Err(format!("{name}: log\n  actual:   {actual_log}\n  expected: {}", case["log"]).into());
-    }
-    if actual != case["result"] {
-        return Err(format!("{name}: result\n  actual:   {actual}\n  expected: {}", case["result"]).into());
-    }
+    let actual_warnings = json!(warnings.into_inner());
+    check_field(name, "log", &actual_log, &case["log"])?;
+    check_field(name, "result", &actual, &case["result"])?;
+    check_field(
+        name,
+        "warnings",
+        &actual_warnings,
+        &expected_warnings(case)?,
+    )?;
     Ok(())
+}
+
+fn check_field(
+    name: &str,
+    field: &str,
+    actual: &Value,
+    expected: &Value,
+) -> Result<(), Box<dyn Error>> {
+    if actual == expected {
+        return Ok(());
+    }
+    Err(format!("{name}: {field}\n  actual:   {actual}\n  expected: {expected}").into())
+}
+
+/// The port's single warning line per captured `console.warn(message, error)`:
+/// the error's message is appended after `Error: `, as the Node stack is not reproduced.
+fn expected_warnings(case: &Value) -> Result<Value, Box<dyn Error>> {
+    let warnings = case["warnings"].as_array().ok_or("case without warnings")?;
+    Ok(Value::Array(
+        warnings
+            .iter()
+            .map(|warning| {
+                let message = warning["message"].as_str().unwrap_or_default();
+                match warning["error"].as_str() {
+                    Some(error) => json!(format!("{message} Error: {error}")),
+                    None => json!(message),
+                }
+            })
+            .collect(),
+    ))
 }
 
 #[test]
