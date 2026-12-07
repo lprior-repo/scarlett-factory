@@ -139,12 +139,19 @@ async fn handle(
             response
         }
         Method::OPTIONS => factory_health::options(request.headers()),
-        _ => factory_request_gate::not_found(&request),
+        _ => not_found_with_cors(&request),
     }
 }
 
 async fn trailing_slash(request: Request) -> Response {
-    factory_request_gate::not_found(&request)
+    not_found_with_cors(&request)
+}
+
+// The pinned Hono CORS middleware decorates every response on the metadata path, including 404s.
+fn not_found_with_cors(request: &Request) -> Response {
+    let mut response = factory_request_gate::not_found(request);
+    add_cors(request.headers(), response.headers_mut());
+    response
 }
 
 // Unauthenticated MCP requests get the challenge; any Authorization header is token verification.
