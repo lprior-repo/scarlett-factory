@@ -11,6 +11,7 @@ mod notices;
 pub mod phase;
 mod rules;
 pub mod stored_board;
+mod work_seed;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
@@ -19,3 +20,4 @@ pub use stored_board::{
     MergedBoard, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
     merge_code_behaviour, stored_board_config,
 };
+pub use work_seed::work_seed_with_triage;
