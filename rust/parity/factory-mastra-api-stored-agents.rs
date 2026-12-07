@@ -918,18 +918,60 @@ async fn export_body(
     }
 }
 
+/// Zod-style type issue for one body field; absent fields are optional.
+fn type_issue(field: &str, kind: &str, value: &Value) -> Option<Value> {
+    let valid = if kind == "boolean" {
+        value.is_boolean()
+    } else {
+        value.is_string()
+    };
+    (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
+}
+
 /// Zod-style type issues for the listed body fields; absent fields are optional.
 fn body_type_issues(body: &serde_json::Map<String, Value>, fields: &[(&str, &str)]) -> Vec<Value> {
     fields
         .iter()
+        .filter_map(|(field, kind)| type_issue(field, kind, body.get(*field)?))
+        .collect()
+}
+
+/// `String.prototype.trim` (WhiteSpace + LineTerminator): Rust's `char::is_whitespace`
+/// adds U+0085 and omits U+FEFF.
+fn js_trim(value: &str) -> &str {
+    value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+/// zod's `string().trim().min(min?).max(max)` length issue; zod 4 counts code points.
+fn length_issue(field: &str, value: &Value, min: Option<usize>, max: usize) -> Option<Value> {
+    let len = js_trim(value.as_str()?).chars().count();
+    match min {
+        Some(min) if len < min => Some(json!({"field":field,"message":format!("Too small: expected string to have >={min} characters")})),
+        _ => (len > max).then(|| json!({"field":field,"message":format!("Too big: expected string to have <={max} characters")})),
+    }
+}
+
+/// Zod issues for the open-change-request body, in schema key order.
+fn change_request_issues(body: &serde_json::Map<String, Value>) -> Vec<Value> {
+    let fields: [(&str, &str); 5] = [
+        ("name", "string"),
+        ("description", "string"),
+        ("changeMessage", "string"),
+        ("userName", "string"),
+        ("inspectOnly", "boolean"),
+    ];
+    fields
+        .iter()
         .filter_map(|(field, kind)| {
             let value = body.get(*field)?;
-            let valid = if *kind == "boolean" {
-                value.is_boolean()
-            } else {
-                value.is_string()
-            };
-            (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
+            if let Some(issue) = type_issue(field, kind, value) {
+                return Some(issue);
+            }
+            match *field {
+                "changeMessage" => length_issue(field, value, None, 500),
+                "userName" => length_issue(field, value, Some(1), 120),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -941,16 +983,7 @@ async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) 
         Ok(body) => body,
         Err(response) => return response,
     };
-    let issues = body_type_issues(
-        &body,
-        &[
-            ("name", "string"),
-            ("description", "string"),
-            ("changeMessage", "string"),
-            ("userName", "string"),
-            ("inspectOnly", "boolean"),
-        ],
-    );
+    let issues = change_request_issues(&body);
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
