@@ -172,7 +172,6 @@ async fn record_owner_transfer_audit(
 
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
-    SessionRetirement,
     ThreadMovement,
     OwnerSignal,
 }
@@ -180,7 +179,6 @@ enum LiveDependencyBlocker {
 impl LiveDependencyBlocker {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::SessionRetirement => "session_retirement",
             Self::ThreadMovement => "thread_movement",
             Self::OwnerSignal => "owner_change_signal",
         }
@@ -295,8 +293,10 @@ async fn read_json(
     Ok((parts, value))
 }
 
-// Retirement without a sandbox: clear the board cards' references (revision bumped, as the
-// original's clearSessionReferences does) and delete the session row, in one transaction.
+// Retirement of a local session: clear the board cards' references (revision bumped, as the
+// original's clearSessionReferences does) and delete the session row, in one transaction. A
+// sandbox id needs no provider call: the original's local destroy of a session it never opened
+// stops no process and removes no directory.
 async fn retire_local_session(
     pool: &PgPool,
     session_id: &str,
@@ -332,18 +332,13 @@ async fn delete_preflight(
         return not_found(request.headers());
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
-        Ok(Some(session)) if session.user_id == LOCAL && session.value["sandboxId"].is_null() => {
+        Ok(Some(session)) if session.user_id == LOCAL => {
             match retire_local_session(&storage.pool, &session_id, &session).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
                     internal_error(request.headers(), "Native session deletion failed", &error)
                 }
             }
-        }
-        Ok(Some(session)) if session.user_id == LOCAL => {
-            // A sandbox teardown and live controller unload need the provider and controller
-            // handle, which native-only mode does not have.
-            unavailable(request.headers(), LiveDependencyBlocker::SessionRetirement)
         }
         Ok(_) => not_found(request.headers()),
         Err(error) => internal_error(

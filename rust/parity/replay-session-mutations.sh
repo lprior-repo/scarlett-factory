@@ -174,8 +174,10 @@ stop_native() {
   trap - EXIT
 }
 native_delete() {
-  curl -sS -o "$root/native-delete.body" -w '%{http_code}' -X DELETE -H 'host: factory.example.com' \
-    -H 'accept: application/json' "http://127.0.0.1:$native_port/web/user-sessions/parity-title-main"
+  local name=$1
+  shift
+  curl -sS -o "$root/native-$name.body" -w '%{http_code}' -X DELETE -H 'accept: application/json' "$@" \
+    "http://127.0.0.1:$native_port/web/user-sessions/parity-title-main"
 }
 load_fixtures
 report="$root/replay.json"
@@ -216,29 +218,71 @@ cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_sessio
   grep '^audit|' "$root/original-transfer-after.tsv" | grep -F '"Transfer bare fixture title"'
 } | sort >"$root/native-transfer-expected.tsv"
 sort "$root/native-transfer-after.tsv" | diff -u "$root/native-transfer-expected.tsv" -
-# The recorder runs each case twice and a removed session cannot answer the second DELETE, so the
-# original's single DELETE is run directly here, against the same lab dev server the recorder uses.
+# The recorder runs each case twice and a removed session cannot answer the second DELETE, so each
+# original DELETE is run directly here, against the same lab dev server the recorder uses.
+original_delete() {
+  local name=$1
+  shift
+  env PORT=$original_port npm --prefix "$lab" run dev >"$root/original-$name.log" 2>&1 &
+  original_server=$!
+  for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$original_port/health" >/dev/null 2>&1 && break; sleep 1; done
+  original_status=$(curl -sS -o "$root/original-$name.body" -w '%{http_code}' -X DELETE \
+    -H 'accept: application/json' "$@" "http://127.0.0.1:$original_port/web/user-sessions/parity-title-main")
+  kill -TERM "$original_server" 2>/dev/null || true
+  pkill -TERM -f -- "$lab/node_modules/" 2>/dev/null || true
+  pkill -TERM -f -- "$lab/.mastra/" 2>/dev/null || true
+  wait "$original_server" 2>/dev/null || true
+}
+set_sandbox_fixture() {
+  pg <<'SQL' >/dev/null
+UPDATE source_control_sessions SET sandbox_id = 'parity-sandbox-main', sandbox_workdir = '/work' WHERE session_id = 'parity-title-main';
+SQL
+}
 load_delete_fixtures
 mention_state >"$root/delete-before.tsv"
-env PORT=$original_port npm --prefix "$lab" run dev >"$root/original-delete.log" 2>&1 &
-original_server=$!
-for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$original_port/health" >/dev/null 2>&1 && break; sleep 1; done
-original_status=$(curl -sS -o "$root/original-delete.body" -w '%{http_code}' -X DELETE \
-  -H 'host: factory.example.com' -H 'accept: application/json' \
-  "http://127.0.0.1:$original_port/web/user-sessions/parity-title-main")
-kill -TERM "$original_server" 2>/dev/null || true
-pkill -TERM -f -- "$lab/" 2>/dev/null || true
-wait "$original_server" 2>/dev/null || true
-mention_state >"$root/original-delete-after.tsv"
+original_delete delete-main -H 'host: factory.example.com'
 [[ $original_status == 401 ]]
-[[ $(<"$root/original-delete.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+[[ $(<"$root/original-delete-main.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+mention_state >"$root/original-delete-after.tsv"
 cmp -- "$root/delete-before.tsv" "$root/original-delete-after.tsv"
 load_delete_fixtures
-mention_state | cmp -- - "$root/delete-before.tsv"
 start_native
-delete_status=$(native_delete)
+delete_status=$(native_delete delete-main -H 'host: factory.example.com')
 stop_native
 [[ $delete_status == 401 ]]
-[[ $(<"$root/native-delete.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+cmp -- "$root/original-delete-main.body" "$root/native-delete-main.body"
 mention_state | cmp -- - "$root/delete-before.tsv"
-printf 'PASS: exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; the non-local DELETE is refused with auth_required by both); owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
+# A non-loopback Host is refused before the handler even when a bearer carries the state secret.
+load_delete_fixtures
+original_delete delete-bearer -H 'host: factory.example.com' -H "authorization: Bearer $FACTORY_STATE_SECRET"
+[[ $original_status == 401 ]]
+[[ $(<"$root/original-delete-bearer.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+mention_state | cmp -- - "$root/delete-before.tsv"
+load_delete_fixtures
+start_native
+delete_status=$(native_delete delete-bearer -H 'host: factory.example.com' -H "authorization: Bearer $FACTORY_STATE_SECRET")
+stop_native
+[[ $delete_status == 401 ]]
+cmp -- "$root/original-delete-bearer.body" "$root/native-delete-bearer.body"
+mention_state | cmp -- - "$root/delete-before.tsv"
+# A local session with a sandbox id: the original destroys its cold sandbox by identity (a fresh
+# process holds no process or directory to stop or remove), then deletes the row and board reference.
+load_delete_fixtures
+set_sandbox_fixture
+mention_state >"$root/delete-sandbox-before.tsv"
+[[ $(grep -c '^source_control_sessions|' "$root/delete-sandbox-before.tsv") == 1 ]]
+grep -Fq 'parity-sandbox-main' "$root/delete-sandbox-before.tsv"
+original_delete delete-sandbox -H 'host: 127.0.0.1'
+[[ $original_status == 200 ]]
+[[ $(<"$root/original-delete-sandbox.body") == '{"removed":true}' ]]
+mention_state >"$root/original-delete-sandbox-after.tsv"
+[[ $(grep -c '^source_control_sessions|' "$root/original-delete-sandbox-after.tsv") == 0 ]]
+load_delete_fixtures
+set_sandbox_fixture
+start_native
+delete_status=$(native_delete delete-sandbox -H 'host: 127.0.0.1')
+stop_native
+[[ $delete_status == 200 ]]
+cmp -- "$root/original-delete-sandbox.body" "$root/native-delete-sandbox.body"
+mention_state | cmp -- - "$root/original-delete-sandbox-after.tsv"
+printf 'PASS: exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; a non-loopback DELETE, with or without the state-secret bearer, is refused with the original body by both); a loopback DELETE of a session with a sandbox id returns 200 and the same row and board-reference effects natively; owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
