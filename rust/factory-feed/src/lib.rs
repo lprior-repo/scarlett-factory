@@ -5,6 +5,7 @@
 
 pub mod board_changes;
 pub mod broker;
+pub mod dispatch_wake;
 pub mod event;
 pub mod feed;
 pub mod memory_broker;
