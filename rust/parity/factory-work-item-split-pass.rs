@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
-use super::factory_metrics_storage::{legacy_split_pending, set_split_pending, split_pending};
+use super::factory_metrics_storage::{SplitWindow, legacy_split_pending};
 use super::factory_work_item_split_migration::copy_legacy_row;
 use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
@@ -35,17 +35,23 @@ const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state \
     legacy_id = excluded.legacy_id, completed_at = excluded.completed_at";
 
 /// Decides the split window once at boot from the original's init rule (base.js:905-955).
-pub(crate) async fn begin_split_window(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn begin_split_window(
+    pool: &PgPool,
+    window: &SplitWindow,
+) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    set_split_pending(legacy_split_pending(&mut connection).await?);
+    window.set(legacy_split_pending(&mut connection).await?);
     Ok(())
 }
 
 /// Copies every legacy card still pending, then records the watermark read before the pass.
 /// A no-op once the marker names the newest legacy row.
-pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::Error> {
+pub(crate) async fn backfill_legacy_cards(
+    pool: &PgPool,
+    window: &SplitWindow,
+) -> Result<usize, sqlx::Error> {
     sqlx::query(STATE_DDL).execute(pool).await?;
-    if !split_pending() {
+    if !window.pending() {
         return Ok(0);
     }
     let mut connection = pool.acquire().await?;
@@ -54,7 +60,7 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
             .fetch_optional(&mut *connection)
             .await?
     else {
-        set_split_pending(false);
+        window.set(false);
         return Ok(0);
     };
     drop(connection);
@@ -74,7 +80,7 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
             ) else {
                 continue;
             };
-            if copy_legacy_row(pool, row).await? {
+            if copy_legacy_row(pool, window, row).await? {
                 copied += 1;
                 written.insert((org.to_owned(), project.to_owned()));
             }
@@ -92,8 +98,30 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
         .bind(watermark_id)
         .execute(pool)
         .await?;
-    set_split_pending(false);
+    window.set(false);
     Ok(copied)
+}
+
+/// split-backfill.js `backfillUntilDone`: runs the full backfill until a pass completes, waiting
+/// after each failure (5s, doubling, capped at 300s). Runs after the server listens, like factory.js:760-764.
+pub(crate) async fn run_split_backfill(pool: &PgPool, window: &SplitWindow) {
+    let mut delay = std::time::Duration::from_secs(5);
+    loop {
+        match backfill_legacy_cards(pool, window).await {
+            Ok(copied) => {
+                eprintln!("work item split backfill copied {copied} legacy card(s)");
+                return;
+            }
+            Err(error) => {
+                eprintln!(
+                    "[factory] work item split backfill failed: {error}; retrying in {}s",
+                    delay.as_secs()
+                );
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(std::time::Duration::from_secs(300));
+            }
+        }
+    }
 }
 
 const OPEN_PAGE_SIZE: i64 = 500;
@@ -103,9 +131,12 @@ const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects 
 /// factory.js:656-675 `migrateOpenLegacyCards`, run before the server listens: copies every
 /// legacy card its project board does not mark terminal (base.js:952-963). Terminal cards wait
 /// for the full backfill. Writes no marker, so the full backfill still runs after it.
-pub(crate) async fn migrate_open_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::Error> {
+pub(crate) async fn migrate_open_legacy_cards(
+    pool: &PgPool,
+    window: &SplitWindow,
+) -> Result<usize, sqlx::Error> {
     sqlx::query(STATE_DDL).execute(pool).await?;
-    if !split_pending() {
+    if !window.pending() {
         return Ok(0);
     }
     let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
@@ -140,7 +171,7 @@ pub(crate) async fn migrate_open_legacy_cards(pool: &PgPool) -> Result<usize, sq
             if terminal {
                 continue;
             }
-            if copy_legacy_row(pool, row).await? {
+            if copy_legacy_row(pool, window, row).await? {
                 copied += 1;
                 written.insert(key);
             }

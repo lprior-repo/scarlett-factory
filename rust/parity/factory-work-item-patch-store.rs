@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed};
 use super::factory_work_item_split_migration::{copy_legacy_card, copy_legacy_card_on};
@@ -52,6 +53,7 @@ struct Assignment<'a> {
 /// Lazily copies a legacy target before split-mode PATCH, like `get` in the shipped route.
 pub(super) async fn patch(
     pool: &PgPool,
+    window: &SplitWindow,
     org: &str,
     user: &str,
     id: &str,
@@ -64,7 +66,7 @@ pub(super) async fn patch(
     } else {
         // board-work-items.js:380-385 reads the card before applying its update; base.js:1598-1603
         // uses #cards, whose pending split copy is transactional (base.js:1005-1017).
-        copy_legacy_card(pool, org, id).await?;
+        copy_legacy_card(pool, window, org, id).await?;
     }
     // The original validates against an unlocked snapshot before updating. Even if the
     // locked row still has no board, a different revision must reject the assignment.
@@ -208,7 +210,7 @@ pub(super) async fn patch(
             Relation::Legacy => {
                 // update copies a missing legacy parent before validating the split project list
                 // (base.js:1020-1025, 3025-3028; split-migration.js:263-291).
-                copy_legacy_card_on(&mut tx, org, parent).await?;
+                copy_legacy_card_on(&mut tx, window, org, parent).await?;
                 match factory_work_item_parent::validate(&mut tx, org, &project, card_id, parent)
                     .await?
                 {
