@@ -520,7 +520,7 @@ struct ApplyStackArgs {
     blend: Option<PathBuf>,
 }
 
-/// Procedural sculpt ops; each `--op` is one `kind=value` step applied in order.
+/// Procedural sculpt ops; each `--ops` value is one `kind=value` step applied in order.
 #[derive(clap::Args)]
 struct SculptArgs {
     /// Mesh objects; default: selected, else visible meshes.
