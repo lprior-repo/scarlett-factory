@@ -44,3 +44,6 @@
 {"name":"get-raw-latest-version","method":"GET","path":"/api/stored/agents/oracle-agent/versions/@latest"}
 {"name":"dependents-percent-encoded-segment","method":"GET","path":"/api/stored/agents/oracle-agent/depend%65ents"}
 {"name":"activate-percent-encoded-segment","method":"POST","path":"/api/stored/agents/oracle-agent/versions/no-such-version/%61ctivate"}
+{"name":"change-request-no-provider","method":"POST","path":"/api/stored/agents/oracle-agent/change-request","headers":{"Content-Type":"application/json"},"body":"{\"name\":\"Oracle Agent\"}"}
+{"name":"change-request-bad-inspect-only","method":"POST","path":"/api/stored/agents/oracle-agent/change-request","headers":{"Content-Type":"application/json"},"body":"{\"inspectOnly\":\"yes\"}"}
+{"name":"change-request-bad-change-message","method":"POST","path":"/api/stored/agents/oracle-agent/change-request","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":5}"}

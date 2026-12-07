@@ -847,25 +847,11 @@ async fn export(
     request: Request,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let body = match read_body(request).await {
-        Ok(Value::Object(body)) => body,
-        Ok(other) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
-                headers,
-            );
-        }
-        Err(BodyError::Json) => return malformed_json(headers),
-        Err(BodyError::Read) => return invalid_body(headers),
+    let body = match export_body(request, headers).await {
+        Ok(body) => body,
+        Err(response) => return response,
     };
-    let issues = ["name", "description"]
-        .iter()
-        .filter_map(|field| {
-            let value = body.get(*field)?;
-            (!value.is_string()).then(|| json!({"field":field,"message":format!("Invalid input: expected string, received {}", received(value))}))
-        })
-        .collect::<Vec<_>>();
+    let issues = body_type_issues(&body, &[("name", "string"), ("description", "string")]);
     if !issues.is_empty() {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -912,6 +898,69 @@ async fn export(
             "content": content,
             "config": config,
         }),
+        headers,
+    )
+}
+
+async fn export_body(
+    request: Request,
+    headers: &axum::http::HeaderMap,
+) -> Result<serde_json::Map<String, Value>, Response> {
+    match read_body(request).await {
+        Ok(Value::Object(body)) => Ok(body),
+        Ok(other) => Err(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+            headers,
+        )),
+        Err(BodyError::Json) => Err(malformed_json(headers)),
+        Err(BodyError::Read) => Err(invalid_body(headers)),
+    }
+}
+
+/// Zod-style type issues for the listed body fields; absent fields are optional.
+fn body_type_issues(body: &serde_json::Map<String, Value>, fields: &[(&str, &str)]) -> Vec<Value> {
+    fields
+        .iter()
+        .filter_map(|(field, kind)| {
+            let value = body.get(*field)?;
+            let valid = if *kind == "boolean" {
+                value.is_boolean()
+            } else {
+                value.is_string()
+            };
+            (!valid).then(|| json!({"field":field,"message":format!("Invalid input: expected {kind}, received {}", received(value))}))
+        })
+        .collect()
+}
+
+/// Original: the body is validated by zod before the handler, then the handler throws
+/// HTTPException(400) because the shipped editor exposes no source-control provider.
+async fn open_change_request(request: Request, headers: &axum::http::HeaderMap) -> Response {
+    let body = match export_body(request, headers).await {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let issues = body_type_issues(
+        &body,
+        &[
+            ("name", "string"),
+            ("description", "string"),
+            ("changeMessage", "string"),
+            ("userName", "string"),
+            ("inspectOnly", "boolean"),
+        ],
+    );
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Source control provider cannot open change requests"}),
         headers,
     )
 }
@@ -1198,6 +1247,13 @@ pub(super) async fn handle(
             json!({"error":"Not Found"}),
             &headers,
         );
+    }
+    if segments.len() == 2
+        && segments[1] == "change-request"
+        && method == Method::POST
+        && !segments[0].is_empty()
+    {
+        return open_change_request(request, &headers).await;
     }
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
