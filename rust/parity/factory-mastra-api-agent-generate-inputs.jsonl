@@ -6,6 +6,7 @@
 {"name":"generate-get-method","method":"GET","path":"/api/agents/workflow-builder/generate","headers":{}}
 {"name":"generate-bad-json","method":"POST","path":"/api/agents/workflow-builder/generate","headers":{"content-type":"application/json"},"body":"{not json"}
 {"name":"generate-empty-messages","method":"POST","path":"/api/agents/workflow-builder/generate","headers":{"content-type":"application/json"},"body":"{\"messages\":[],\"model\":\"openai/gpt-4o-mini\",\"activeTools\":[]}"}
+{"name":"stream-empty-messages","method":"POST","path":"/api/agents/workflow-builder/stream","headers":{"content-type":"application/json"},"body":"{\"messages\":[],\"model\":\"openai/gpt-4o-mini\",\"activeTools\":[]}"}
 {"name":"generate-non-string-content","method":"POST","path":"/api/agents/workflow-builder/generate","headers":{"content-type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":5}],\"model\":\"openai/gpt-4o-mini\",\"activeTools\":[]}"}
 {"name":"generate-no-model","method":"POST","path":"/api/agents/workflow-builder/generate","headers":{"content-type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":\"Say hi exactly.\"}],\"activeTools\":[]}"}
 {"name":"generate-extra-path-segment","method":"POST","path":"/api/agents/workflow-builder/generate/extra","headers":{"content-type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":\"Say hi exactly.\"}],\"model\":\"openai/gpt-4o-mini\",\"activeTools\":[]}"}
