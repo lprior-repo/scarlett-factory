@@ -10,6 +10,7 @@ pub mod channel_start;
 pub mod channels_config;
 pub mod connect;
 pub mod event;
+pub mod integration_config;
 pub mod internal_thread;
 pub mod js;
 pub mod links;
