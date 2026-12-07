@@ -417,3 +417,31 @@ Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
 - Open dependency: `JiraRules.ingest` and `#ingestIssue` (project lookup, board load, legacy card copy, `storage.listShared`, rule timeout, `routeEventDecision`, `commitRuleEvaluation` with stale-revision retry, `commitObservedChange`) need boards, storage and factory-contract ports. Not ported. Likewise `createIssueReconciler`, `withIntakeDiscovery` and `attachJiraIssueReconciler`, plus `buildJiraAgentTools` (Mastra tool wiring).
 
 Not ported (open): `integration.js` (OAuth/config/status), `routes.js`, webhook/poll normalization, `routes/oauth.js` and `routes/surface.js` Jira parts, `rules.js` ingest orchestration (see above).
+
+## factory-linear (slice 14): Linear GraphQL client
+
+Source: `@mastra/factory/dist/integrations/linear/graphql.js` (installed under `scarlett-VelvetIntegrate-lab/node_modules`).
+Fixtures: `rust/factory-linear/tests/fixtures/linear-replay.json`, captured by running the original JS in `/tmp` under Node 20 with a stubbed `fetch` that records each request (url, headers, query, variables) and returns scripted responses. The capture script is not committed (zero-JS repo).
+
+Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`):
+- `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
+- Source-set cursors, dedupe, and error model (`linear_replay.rs`).
+
+Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issues` (the `list_issues_*` fixtures), `list_issue_comments`, `collect_issue_comments`.
+
+Deviations from the JS:
+- Results are `serde_json::Value` mirroring the JS shapes. Fields the JS read as `undefined` come back as `null`.
+- Replay compares query text with whitespace collapsed; indentation is not part of the contract.
+- A missing `commentCreate`/`issueUpdate` payload maps to `DidNotAcceptComment`/`DidNotAcceptIssueUpdate`. The JS threw a `TypeError` there.
+- Fixture anomaly: `list_issues_garbage_cursor` records one request but the JS makes zero. Not yet resolved.
+- Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
+
+OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/linear-oauth.json`):
+- Ported: `build_authorize_url`, `can_post_comments` (scope tokenized on commas/whitespace, grants `comments:create`/`write`/`admin`), `exchange_code`, `refresh`, and `fresh_access_token` (skew window, reauth on missing/expired/rejected connection, refresh-token rotation and clearing).
+- Capture: `/tmp/linear-oauth-capture/capture.mjs` run under Node v26 with `fetch`, `Date.now` and the connection store stubbed. Each scenario records the input (connection in epoch-ms form, `nowMs`, store row), every token request (url, content-type, form fields) and the result or error. The JS `Date` is built from `expiresAtMs` at the boundary, so the recorded input matches what the JS executed.
+- Replay checks each token request against the recording (URL, content type, form map) and fails on unused recorded requests.
+- Host dependency: `ConnectionStore` (load and atomic update of the connection row). It is the caller's persistence, not a port of the JS store.
+- Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
+- Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
+
+Not ported (open): the intake integration (`integration.js`, fixture `intake_list_sources`).
