@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State, rejection::PathRejection};
+use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::factory_catalog_custom_reads::url_problem;
 use super::factory_sandbox_env_input::factory_secret_read::read_secret;
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
-use super::{Original, ProjectReads, local_mutation_request, native_json, original};
+use super::{ProjectReads, native_json};
 
 #[path = "factory-custom-provider-check-client.rs"]
 mod check_client;
@@ -51,13 +51,6 @@ fn reserved_id(id: &str) -> bool {
     ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
 }
 
-fn native_mutation(original: &Original, storage: &ProjectReads, request: &Request) -> bool {
-    // Do not modify rows behind an original controller's in-memory cache.
-    matches!(original, Original::Disabled)
-        && storage.native_features
-        && local_mutation_request(request)
-}
-
 // Without FACTORY_CREDENTIAL_ENCRYPTION_KEY the original stores JSON text unencrypted
 // (createPlaintextFactorySecretEncryption).
 pub(super) fn encrypt_secret<T: serde::Serialize + ?Sized>(
@@ -85,13 +78,9 @@ fn hosted_on_platform() -> bool {
 }
 
 pub(super) async fn save(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if !native_mutation(&original, &storage, &request) {
-        return original::proxy(State(original), request).await;
-    }
     let key = storage.sandbox_env_key.as_ref();
     let (parts, body) = request.into_parts();
     let reply = |status, value| native_json(status, value, &parts.headers);
@@ -179,18 +168,21 @@ fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Res
 }
 
 pub(super) async fn remove(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    let Ok(Path(id)) = path else {
-        return original::proxy(State(original), request).await;
+    // Hono keeps a parameter that is not valid percent-encoded UTF-8 as its raw text.
+    let id = match path {
+        Ok(Path(id)) => id,
+        Err(_) => request
+            .uri()
+            .path()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
     };
-    // Comparison mode keeps the original's in-memory custom-provider cache coherent.
-    if !matches!(original, Original::Disabled) {
-        return original::proxy(State(original), request).await;
-    }
     let scope = form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
         .find(|(name, _)| name == "scope")
         .map(|(_, value)| value);

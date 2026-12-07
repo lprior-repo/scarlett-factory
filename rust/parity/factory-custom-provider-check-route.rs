@@ -2,7 +2,7 @@
 
 use axum::Extension;
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use reqwest::Client;
@@ -12,10 +12,7 @@ use sqlx::PgPool;
 use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
-use super::{
-    BODY_LIMIT, Original, ProjectReads, ProviderRow, SecretKey, native_json, native_mutation,
-    original, save_error,
-};
+use super::{BODY_LIMIT, ProjectReads, ProviderRow, SecretKey, native_json, save_error};
 
 pub(super) enum CheckError {
     Input(InputError),
@@ -54,16 +51,14 @@ impl CheckError {
 }
 
 pub(in super::super) async fn check(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some((key, client)) = mutation_key(&original, &storage, &request)
-        .zip(storage.provider_check_client.as_ref())
-        .filter(|_| request.uri().path() == "/web/config/custom-providers/check")
-    else {
-        return original::proxy(State(original), request).await;
-    };
+    if request.uri().path() != "/web/config/custom-providers/check" {
+        return super::super::factory_request_gate::not_found(&request);
+    }
+    let key = storage.sandbox_env_key.as_ref();
+    let client = &storage.provider_check_client;
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
