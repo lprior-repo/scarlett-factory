@@ -59,6 +59,9 @@ run_inner() {
     psql_q "insert into integration_subscriptions (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at)
       values (gen_random_uuid(), 'github', 'org_oracle', 'change-request:42:99:7', 'sess_oracle', 'prj_oracle', 'thread_oracle', 'open',
       '{\"installationExternalId\":\"42\",\"projectRepositoryId\":\"prj_repo\",\"repositoryExternalId\":\"99\",\"repositorySlug\":\"octo/repo\",\"changeRequestId\":\"7\",\"ownerId\":\"user_oracle\",\"source\":\"manual\",\"subscribedByUserId\":null}', now(), now())" >/dev/null
+    psql_q "insert into integration_subscriptions (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at)
+      values (gen_random_uuid(), 'github', 'org_oracle', 'change-request:42:99:7', NULL, NULL, NULL, 'open',
+      '{\"installationExternalId\":\"42\",\"repositoryExternalId\":\"99\",\"changeRequestId\":\"7\",\"source\":\"manual\"}', now(), now())" >/dev/null
     local name event action body sig status before after
     : >"$LAB/$kind.out"
     while IFS='|' read -r name event action; do

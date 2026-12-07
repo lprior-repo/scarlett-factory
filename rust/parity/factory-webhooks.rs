@@ -143,7 +143,7 @@ async fn github_ingress(
             resource_id.filter(|value| !value.is_empty()),
             thread_id.filter(|value| !value.is_empty()),
         ) else {
-            return Ok(GithubIngress::Proxy);
+            continue;
         };
         let thread_exists: bool = sqlx::query_scalar(THREAD_EXISTS_SQL)
             .bind(thread_id)
