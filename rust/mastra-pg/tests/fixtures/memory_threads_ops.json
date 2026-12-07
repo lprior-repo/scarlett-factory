@@ -36,5 +36,11 @@
  {"op":"deleteThread","args":{"threadId":"t-a"}},
  {"op":"deleteThread","args":{"threadId":"nope"}},
  {"op":"getThreadById","args":{"threadId":"t-a"}},
- {"op":"listThreads","args":{"page":0}}
+ {"op":"listThreads","args":{"page":0}},
+ {"op":"listThreads","args":{"page":0,"perPage":9007199254740992}},
+ {"op":"listThreads","args":{"page":9007199254740992,"perPage":0}},
+ {"op":"listThreads","args":{"page":-1,"perPage":-1}},
+ {"op":"listThreads","args":{"page":-1,"perPage":0}},
+ {"op":"listThreads","args":{"page":2,"perPage":0}},
+ {"op":"listThreads","args":{"page":9007199254740992,"perPage":1}}
 ]
