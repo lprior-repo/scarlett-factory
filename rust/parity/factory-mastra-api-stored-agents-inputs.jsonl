@@ -122,3 +122,13 @@
 {"name":"enhance-instructions-put","method":"PUT","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
 {"name":"tool-execute-list-agents-get","method":"GET","path":"/api/tools/list-available-agents/execute"}
 {"name":"tool-execute-list-agents-delete","method":"DELETE","path":"/api/tools/list-available-agents/execute"}
+{"name":"mem-not-ref","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":5}"}
+{"name":"mem-null","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":null}"}
+{"name":"mem-id-empty","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"type\":\"id\",\"memoryId\":\"\"}}"}
+{"name":"mem-id-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"type\":\"id\",\"memoryId\":\"m\"}}"}
+{"name":"mem-type-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"type\":\"other\"}}"}
+{"name":"mem-inline-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"type\":\"inline\",\"config\":{\"options\":{\"lastMessages\":5}}}}"}
+{"name":"mem-legacy-semantic-no-vector","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"options\":{\"semanticRecall\":true}}}"}
+{"name":"mem-legacy-semantic-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"vector\":\"v\",\"embedder\":\"e\",\"options\":{\"semanticRecall\":{\"topK\":3,\"messageRange\":2}}}}"}
+{"name":"mem-history-bad","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":{\"options\":{\"messageHistory\":{\"maxTokens\":5,\"atMaxRemoveTokens\":9}}}}"}
+{"name":"mem-variant-array","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"memory\":[{\"value\":{\"type\":\"id\",\"memoryId\":\"m\"}}]}"}

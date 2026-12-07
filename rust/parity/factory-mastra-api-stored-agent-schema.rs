@@ -768,10 +768,221 @@ fn default_options_issues(body: &Map<String, Value>) -> Vec<Issue> {
     })
 }
 
+/// `optional()`: an absent member passes; a present member must satisfy `valid`.
+fn optional(map: &Map<String, Value>, key: &str, valid: impl Fn(&Value) -> bool) -> bool {
+    map.get(key).is_none_or(valid)
+}
+
+/// `z.enum([...])` over string values.
+fn one_of(value: &Value, allowed: &[&str]) -> bool {
+    value.as_str().is_some_and(|text| allowed.contains(&text))
+}
+
+/// `z.number().nonnegative()`.
+fn nonnegative_number(value: &Value) -> bool {
+    value.as_f64().is_some_and(|number| number >= 0.0)
+}
+
+/// `z.number().int().nonnegative()`.
+fn nonnegative_integer(value: &Value) -> bool {
+    nonnegative_number(value) && value.as_f64().is_some_and(|number| number.fract() == 0.0)
+}
+
+/// `z.record(z.string(), z.record(z.string(), z.unknown()).optional())`.
+fn record_of_objects(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.values().all(Value::is_object))
+}
+
+/// `messageHistorySchema`: `maxTokens` is nonnegative and `atMaxRemoveTokens` cannot exceed it.
+fn message_history_valid(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.get("maxTokens")
+        .and_then(Value::as_f64)
+        .is_some_and(|tokens| tokens >= 0.0)
+        && optional(map, "atMaxRemoveTokens", |v| {
+            v.as_f64().is_some_and(|tokens| tokens >= 0.0)
+        })
+}
+
+/// `semanticRecallSchema`.
+fn semantic_recall_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.get("topK").is_some_and(Value::is_number)
+            && map.get("messageRange").is_some_and(|range| {
+                range.is_number()
+                    || range.as_object().is_some_and(|bounds| {
+                        bounds.get("before").is_some_and(Value::is_number)
+                            && bounds.get("after").is_some_and(Value::is_number)
+                    })
+            })
+            && optional(map, "scope", |v| one_of(v, &["thread", "resource"]))
+            && optional(map, "threshold", |v| {
+                v.as_f64().is_some_and(|n| (0.0..=1.0).contains(&n))
+            })
+            && optional(map, "indexName", Value::is_string)
+    })
+}
+
+/// `titleGenerationSchema`: a boolean or the object form.
+fn title_generation_valid(value: &Value) -> bool {
+    value.is_boolean()
+        || value.as_object().is_some_and(|map| {
+            optional(map, "model", Value::is_string)
+                && optional(map, "instructions", Value::is_string)
+                && optional(map, "minMessages", |v| {
+                    v.as_f64().is_some_and(|n| n >= 1.0 && n.fract() == 0.0)
+                })
+                && optional(map, "emitEvent", Value::is_boolean)
+        })
+}
+
+/// `serializedObservationConfigSchema`.
+fn observation_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        optional(map, "model", Value::is_string)
+            && optional(map, "messageTokens", Value::is_number)
+            && optional(map, "modelSettings", Value::is_object)
+            && optional(map, "providerOptions", record_of_objects)
+            && optional(map, "maxTokensPerBatch", Value::is_number)
+            && optional(map, "bufferTokens", |v| {
+                v.is_number() || v.as_bool() == Some(false)
+            })
+            && optional(map, "bufferActivation", Value::is_number)
+            && optional(map, "blockAfter", Value::is_number)
+    })
+}
+
+/// `serializedReflectionConfigSchema`.
+fn reflection_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        optional(map, "model", Value::is_string)
+            && optional(map, "observationTokens", Value::is_number)
+            && optional(map, "modelSettings", Value::is_object)
+            && optional(map, "providerOptions", record_of_objects)
+            && optional(map, "blockAfter", Value::is_number)
+            && optional(map, "bufferActivation", Value::is_number)
+    })
+}
+
+/// `serializedObservationalMemoryConfigSchema`: a boolean or the object form.
+fn observational_memory_valid(value: &Value) -> bool {
+    value.is_boolean()
+        || value.as_object().is_some_and(|map| {
+            optional(map, "model", Value::is_string)
+                && optional(map, "scope", |v| one_of(v, &["resource", "thread"]))
+                && optional(map, "shareTokenBudget", Value::is_boolean)
+                && optional(map, "observation", observation_config_valid)
+                && optional(map, "reflection", reflection_config_valid)
+        })
+}
+
+/// `serializedMemoryConfigSchema`: the shared fields plus `hasSemanticRecallDependencies`.
+fn memory_config_valid(map: &Map<String, Value>) -> bool {
+    optional(map, "options", |value| {
+        value.as_object().is_some_and(|options| {
+            optional(options, "readOnly", Value::is_boolean)
+                && optional(options, "lastMessages", |v| {
+                    v.as_bool() == Some(false) || nonnegative_integer(v)
+                })
+                && optional(options, "messageHistory", message_history_valid)
+                && optional(options, "semanticRecall", |v| {
+                    v.is_boolean() || semantic_recall_valid(v)
+                })
+                && optional(options, "generateTitle", title_generation_valid)
+        })
+    }) && optional(map, "vector", |v| {
+        v.as_bool() == Some(false) || v.is_string()
+    }) && optional(map, "embedder", Value::is_string)
+        && optional(map, "embedderOptions", Value::is_object)
+        && optional(map, "observationalMemory", observational_memory_valid)
+}
+
+/// `storedMemoryRefSchema` issues: a `type` discriminator selects the `id` or `inline` branch,
+/// and a legacy untagged config has no `type` key. Refinements report at `memory.options.*`.
+fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    let Some(value) = value else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    if value.is_null() {
+        return Vec::new();
+    }
+    let Some(map) = value.as_object() else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    match map.get("type") {
+        None => memory_config_issues(field, map),
+        Some(kind) if kind.as_str() == Some("id") => {
+            min_one_string_issues(&format!("{field}.memoryId"), map.get("memoryId"))
+        }
+        Some(kind) if kind.as_str() == Some("inline") => {
+            map.get("config").and_then(Value::as_object).map_or_else(
+                || vec![aborted_issue(field, "Invalid input")],
+                |config| memory_config_issues(field, config),
+            )
+        }
+        Some(_) => vec![aborted_issue(field, "Invalid input")],
+    }
+}
+
+/// A memory config: aborts when the shape is invalid, otherwise reports its refinements.
+fn memory_config_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
+    if !memory_config_valid(map) {
+        return vec![aborted_issue(field, "Invalid input")];
+    }
+    let Some(options) = map.get("options").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut issues = Vec::new();
+    let history_over_max = options
+        .get("messageHistory")
+        .and_then(Value::as_object)
+        .is_some_and(|history| {
+            match (
+                history.get("maxTokens").and_then(Value::as_f64),
+                history.get("atMaxRemoveTokens").and_then(Value::as_f64),
+            ) {
+                (Some(max), Some(at)) => at > max,
+                _ => false,
+            }
+        });
+    if history_over_max {
+        issues.push(soft_issue(
+            &format!("{field}.options.messageHistory"),
+            "atMaxRemoveTokens cannot exceed maxTokens",
+        ));
+    }
+    let semantic_enabled = options
+        .get("semanticRecall")
+        .is_some_and(|v| v.as_bool() == Some(true) || v.is_object());
+    let has_text = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    };
+    if semantic_enabled && !(has_text("vector") && has_text("embedder")) {
+        issues.push(soft_issue(
+            &format!("{field}.options.semanticRecall"),
+            "Semantic recall requires both vector and embedder to be configured",
+        ));
+    }
+    issues
+}
+
+/// `memory` as a conditional field: absent or `null` is valid, a single ref or a variant array.
+fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
+    body.get("memory").map_or_else(Vec::new, |value| {
+        conditional_issues("memory", value, memory_static_issues)
+    })
+}
+
 /// zod issues for the snapshot config fields of an export or change-request body, in
 /// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
-/// `toolProviders`, `inputProcessors`, `outputProcessors`, `memory`, `workspace`, and the
-/// `toolChoice` / `modelSettings` members of `defaultOptions`.
+/// `inputProcessors`, `outputProcessors`, `workspace`, and the `toolChoice` /
+/// `modelSettings` members of `defaultOptions`.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);
@@ -798,6 +1009,7 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     union_issue(&mut issues, body, "mcpClients", |value| {
         conditional_valid(value, mcp_tools_record_valid)
     });
+    push_issues(&mut issues, memory_issues(body));
     push_issues(&mut issues, scorers_issues(body));
     union_issue(&mut issues, body, "skills", |value| {
         conditional_valid(value, skill_record_valid)
