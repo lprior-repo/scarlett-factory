@@ -1,931 +1,5922 @@
 [
-  {
-    "name": "trusted_existing_shared",
-    "ok": true,
-    "threadResult": {
-      "resourceId": "project-123"
-    },
+ {
+  "name": "trusted_new_session",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
     "input": {
-      "orgId": "org-1",
-      "userId": "user-1",
-      "factoryProjectId": "project-123",
-      "sessionId": "session-test",
-      "workItem": {
-        "input": {
-          "metadata": null
-        }
-      },
-      "role": "develop",
-      "modelScope": "project",
-      "defaultModelId": "claude-3-sonnet",
-      "threadTitle": "Test thread",
-      "kickoffKey": "kickoff-1",
-      "destinationStage": null,
-      "startedBy": null,
-      "requestContext": null
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
     },
-    "result": {
-      "workItemId": "item-1",
-      "bindingId": "binding-1",
-      "threadId": "session-test",
-      "resourceId": "project-123",
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
       "sessionId": "session-test",
       "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
       "revision": 1,
-      "kickoffStatus": "sent",
-      "replayed": false
-    },
-    "controllerCalls": [
-      {
-        "prop": "queryThreadById",
-        "args": {
-          "threadId": "session-test"
-        }
-      },
-      {
-        "prop": "createSession",
-        "args": {
-          "id": "session-test",
-          "ownerId": "user-1",
-          "resourceId": "project-123",
-          "threadId": "session-test",
-          "requestContext": {
-            "user": {
-              "workosId": "user-1",
-              "organizationId": "org-1"
-            }
-          },
-          "tags": {
-            "factoryProjectId": "project-123",
-            "projectRepositoryId": "repo-1"
-          }
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryProjectId": "project-123",
-          "projectRepositoryId": "repo-1",
-          "factoryOrgId": "org-1",
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1",
-          "pluginInstructions": [
-            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
-          ]
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryOrgId": "org-1"
-        }
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1"
-        }
-      },
-      {
-        "prop": "permissions_setForTool",
-        "args": {
-          "toolName": "factory_report_outcome",
-          "policy": "allow"
-        }
-      },
-      {
-        "prop": "thread_rename",
-        "args": {
-          "title": "Test thread",
-          "pin": false
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factorySessionId",
-          "value": "session-test"
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factoryWorkItemId",
-          "value": "item-1"
-        }
-      }
-    ],
-    "storageCalls": [
-      {
-        "prop": "get_session",
-        "args": {
-          "sessionId": "session-test"
-        }
-      },
-      {
-        "prop": "get_project_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "repo-1"
-        }
-      },
-      {
-        "prop": "get_connection",
-        "args": {
-          "orgId": "org-1",
-          "id": "conn-1"
-        }
-      },
-      {
-        "prop": "list_connections",
-        "args": {
-          "orgId": "org-1"
-        }
-      },
-      {
-        "prop": "list_project_repositories",
-        "args": {
-          "orgId": "org-1",
-          "connectionId": "conn-1"
-        }
-      },
-      {
-        "prop": "get_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "gh-repo-1"
-        }
-      },
-      {
-        "prop": "prepare_run_start",
-        "args": {
-          "orgId": "org-1",
-          "userId": "user-1",
-          "factoryProjectId": "project-123",
-          "workItem": {
-            "input": {
-              "metadata": null
-            }
-          },
-          "session": {
-            "sessionId": "session-test",
-            "branch": "main",
-            "threadId": "session-test"
-          },
-          "resourceId": "project-123",
-          "kickoffKey": "kickoff-1",
-          "kickoffMessage": null
-        }
-      },
-      {
-        "prop": "mark_pending_start",
-        "args": {
-          "bindingId": "binding-1",
-          "status": "sent"
-        }
-      }
-    ],
-    "intakeCalls": [
-      {
-        "prop": "intake_getConfig",
-        "args": {
-          "orgId": "org-1",
-          "integrationIds": [
-            "linear"
-          ]
-        }
-      }
-    ],
-    "boardEngineCalls": []
-  },
-  {
-    "name": "untrusted_existing_shared",
-    "ok": true,
-    "threadResult": {
-      "resourceId": "project-123"
-    },
-    "input": {
-      "orgId": "org-1",
-      "userId": "user-1",
-      "factoryProjectId": "project-123",
-      "sessionId": "session-test",
-      "workItem": {
-        "input": {
-          "metadata": null,
-          "externalSource": {
-            "type": "pull-request"
-          }
-        }
-      },
-      "role": "develop",
-      "modelScope": "project",
-      "defaultModelId": "claude-3-sonnet",
-      "threadTitle": "Test thread",
-      "kickoffKey": "kickoff-1",
-      "destinationStage": null,
-      "startedBy": null,
-      "requestContext": null
-    },
-    "error": {
-      "name": "UntrustedSharedSessionError",
-      "message": "Session session-test already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session."
-    },
-    "controllerCalls": [
-      {
-        "prop": "queryThreadById",
-        "args": {
-          "threadId": "session-test"
-        }
-      }
-    ],
-    "storageCalls": [
-      {
-        "prop": "get_session",
-        "args": {
-          "sessionId": "session-test"
-        }
-      },
-      {
-        "prop": "get_project_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "repo-1"
-        }
-      },
-      {
-        "prop": "get_connection",
-        "args": {
-          "orgId": "org-1",
-          "id": "conn-1"
-        }
-      },
-      {
-        "prop": "list_connections",
-        "args": {
-          "orgId": "org-1"
-        }
-      },
-      {
-        "prop": "list_project_repositories",
-        "args": {
-          "orgId": "org-1",
-          "connectionId": "conn-1"
-        }
-      },
-      {
-        "prop": "get_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "gh-repo-1"
-        }
-      }
-    ],
-    "intakeCalls": [
-      {
-        "prop": "intake_getConfig",
-        "args": {
-          "orgId": "org-1",
-          "integrationIds": [
-            "linear"
-          ]
-        }
-      }
-    ],
-    "boardEngineCalls": []
-  },
-  {
-    "name": "untrusted_new_session",
-    "ok": true,
-    "threadResult": null,
-    "input": {
-      "orgId": "org-1",
-      "userId": "user-1",
-      "factoryProjectId": "project-123",
-      "sessionId": "session-test",
-      "workItem": {
-        "input": {
-          "metadata": null,
-          "externalSource": {
-            "type": "pull-request"
-          }
-        }
-      },
-      "role": "develop",
-      "modelScope": "project",
-      "defaultModelId": "claude-3-sonnet",
-      "threadTitle": "Test thread",
-      "kickoffKey": "kickoff-1",
-      "destinationStage": null,
-      "startedBy": null,
-      "requestContext": null
-    },
-    "result": {
-      "workItemId": "item-1",
-      "bindingId": "binding-1",
-      "threadId": "session-test",
-      "resourceId": "session-test",
-      "sessionId": "session-test",
-      "branch": "main",
-      "revision": 1,
-      "kickoffStatus": "sent",
-      "replayed": false
-    },
-    "controllerCalls": [
-      {
-        "prop": "queryThreadById",
-        "args": {
-          "threadId": "session-test"
-        }
-      },
-      {
-        "prop": "createSession",
-        "args": {
-          "id": "session-test",
-          "ownerId": "user-1",
-          "resourceId": "session-test",
-          "threadId": "session-test",
-          "requestContext": {
-            "user": {
-              "workosId": "user-1",
-              "organizationId": "org-1"
-            }
-          },
-          "tags": {
-            "factoryProjectId": "project-123",
-            "projectRepositoryId": "repo-1"
-          }
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryProjectId": "project-123",
-          "projectRepositoryId": "repo-1",
-          "factoryOrgId": "org-1",
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1",
-          "pluginInstructions": [
-            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
-          ],
-          "untrustedCheckout": true
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryOrgId": "org-1"
-        }
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1"
-        }
-      },
-      {
-        "prop": "permissions_setForTool",
-        "args": {
-          "toolName": "factory_report_outcome",
-          "policy": "allow"
-        }
-      },
-      {
-        "prop": "thread_rename",
-        "args": {
-          "title": "Test thread",
-          "pin": false
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factorySessionId",
-          "value": "session-test"
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factoryWorkItemId",
-          "value": "item-1"
-        }
-      }
-    ],
-    "storageCalls": [
-      {
-        "prop": "get_session",
-        "args": {
-          "sessionId": "session-test"
-        }
-      },
-      {
-        "prop": "get_project_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "repo-1"
-        }
-      },
-      {
-        "prop": "get_connection",
-        "args": {
-          "orgId": "org-1",
-          "id": "conn-1"
-        }
-      },
-      {
-        "prop": "list_connections",
-        "args": {
-          "orgId": "org-1"
-        }
-      },
-      {
-        "prop": "list_project_repositories",
-        "args": {
-          "orgId": "org-1",
-          "connectionId": "conn-1"
-        }
-      },
-      {
-        "prop": "get_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "gh-repo-1"
-        }
-      },
-      {
-        "prop": "prepare_run_start",
-        "args": {
-          "orgId": "org-1",
-          "userId": "user-1",
-          "factoryProjectId": "project-123",
-          "workItem": {
-            "input": {
-              "metadata": null,
-              "externalSource": {
-                "type": "pull-request"
-              }
-            }
-          },
-          "session": {
-            "sessionId": "session-test",
-            "branch": "main",
-            "threadId": "session-test"
-          },
-          "resourceId": "session-test",
-          "kickoffKey": "kickoff-1",
-          "kickoffMessage": null
-        }
-      },
-      {
-        "prop": "mark_pending_start",
-        "args": {
-          "bindingId": "binding-1",
-          "status": "sent"
-        }
-      }
-    ],
-    "intakeCalls": [
-      {
-        "prop": "intake_getConfig",
-        "args": {
-          "orgId": "org-1",
-          "integrationIds": [
-            "linear"
-          ]
-        }
-      }
-    ],
-    "boardEngineCalls": []
-  },
-  {
-    "name": "trusted_new_session",
-    "ok": true,
-    "threadResult": null,
-    "input": {
-      "orgId": "org-1",
-      "userId": "user-1",
-      "factoryProjectId": "project-123",
-      "sessionId": "session-test",
-      "workItem": {
-        "input": {
-          "metadata": null
-        }
-      },
-      "role": "develop",
-      "modelScope": "project",
-      "defaultModelId": "claude-3-sonnet",
-      "threadTitle": "Test thread",
-      "kickoffKey": "kickoff-1",
-      "destinationStage": null,
-      "startedBy": null,
-      "requestContext": null
-    },
-    "result": {
-      "workItemId": "item-1",
-      "bindingId": "binding-1",
-      "threadId": "session-test",
-      "resourceId": "project-123",
-      "sessionId": "session-test",
-      "branch": "main",
-      "revision": 1,
-      "kickoffStatus": "sent",
-      "replayed": false
-    },
-    "controllerCalls": [
-      {
-        "prop": "queryThreadById",
-        "args": {
-          "threadId": "session-test"
-        }
-      },
-      {
-        "prop": "createSession",
-        "args": {
-          "id": "session-test",
-          "ownerId": "user-1",
-          "resourceId": "project-123",
-          "threadId": "session-test",
-          "requestContext": {
-            "user": {
-              "workosId": "user-1",
-              "organizationId": "org-1"
-            }
-          },
-          "tags": {
-            "factoryProjectId": "project-123",
-            "projectRepositoryId": "repo-1"
-          }
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryProjectId": "project-123",
-          "projectRepositoryId": "repo-1",
-          "factoryOrgId": "org-1",
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1",
-          "pluginInstructions": [
-            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
-          ]
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryOrgId": "org-1"
-        }
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1"
-        }
-      },
-      {
-        "prop": "permissions_setForTool",
-        "args": {
-          "toolName": "factory_report_outcome",
-          "policy": "allow"
-        }
-      },
-      {
-        "prop": "thread_rename",
-        "args": {
-          "title": "Test thread",
-          "pin": false
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factorySessionId",
-          "value": "session-test"
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factoryWorkItemId",
-          "value": "item-1"
-        }
-      }
-    ],
-    "storageCalls": [
-      {
-        "prop": "get_session",
-        "args": {
-          "sessionId": "session-test"
-        }
-      },
-      {
-        "prop": "get_project_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "repo-1"
-        }
-      },
-      {
-        "prop": "get_connection",
-        "args": {
-          "orgId": "org-1",
-          "id": "conn-1"
-        }
-      },
-      {
-        "prop": "list_connections",
-        "args": {
-          "orgId": "org-1"
-        }
-      },
-      {
-        "prop": "list_project_repositories",
-        "args": {
-          "orgId": "org-1",
-          "connectionId": "conn-1"
-        }
-      },
-      {
-        "prop": "get_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "gh-repo-1"
-        }
-      },
-      {
-        "prop": "prepare_run_start",
-        "args": {
-          "orgId": "org-1",
-          "userId": "user-1",
-          "factoryProjectId": "project-123",
-          "workItem": {
-            "input": {
-              "metadata": null
-            }
-          },
-          "session": {
-            "sessionId": "session-test",
-            "branch": "main",
-            "threadId": "session-test"
-          },
-          "resourceId": "project-123",
-          "kickoffKey": "kickoff-1",
-          "kickoffMessage": null
-        }
-      },
-      {
-        "prop": "mark_pending_start",
-        "args": {
-          "bindingId": "binding-1",
-          "status": "sent"
-        }
-      }
-    ],
-    "intakeCalls": [
-      {
-        "prop": "intake_getConfig",
-        "args": {
-          "orgId": "org-1",
-          "integrationIds": [
-            "linear"
-          ]
-        }
-      }
-    ],
-    "boardEngineCalls": []
-  },
-  {
-    "name": "untrusted_existing_isolated",
-    "ok": true,
-    "threadResult": {
-      "resourceId": "session-test"
-    },
-    "input": {
-      "orgId": "org-1",
-      "userId": "user-1",
-      "factoryProjectId": "project-123",
-      "sessionId": "session-test",
-      "workItem": {
-        "input": {
-          "metadata": null,
-          "externalSource": {
-            "type": "pull-request"
-          }
-        }
-      },
-      "role": "develop",
-      "modelScope": "project",
-      "defaultModelId": "claude-3-sonnet",
-      "threadTitle": "Test thread",
-      "kickoffKey": "kickoff-1",
-      "destinationStage": null,
-      "startedBy": null,
-      "requestContext": null
-    },
-    "result": {
-      "workItemId": "item-1",
-      "bindingId": "binding-1",
-      "threadId": "session-test",
-      "resourceId": "session-test",
-      "sessionId": "session-test",
-      "branch": "main",
-      "revision": 1,
-      "kickoffStatus": "sent",
-      "replayed": false
-    },
-    "controllerCalls": [
-      {
-        "prop": "queryThreadById",
-        "args": {
-          "threadId": "session-test"
-        }
-      },
-      {
-        "prop": "createSession",
-        "args": {
-          "id": "session-test",
-          "ownerId": "user-1",
-          "resourceId": "session-test",
-          "threadId": "session-test",
-          "requestContext": {
-            "user": {
-              "workosId": "user-1",
-              "organizationId": "org-1"
-            }
-          },
-          "tags": {
-            "factoryProjectId": "project-123",
-            "projectRepositoryId": "repo-1"
-          }
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryProjectId": "project-123",
-          "projectRepositoryId": "repo-1",
-          "factoryOrgId": "org-1",
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1",
-          "pluginInstructions": [
-            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
-          ],
-          "untrustedCheckout": true
-        }
-      },
-      {
-        "prop": "state_get"
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryOrgId": "org-1"
-        }
-      },
-      {
-        "prop": "state_set",
-        "args": {
-          "factoryModelScope": "project",
-          "factoryOwnerUserId": "user-1"
-        }
-      },
-      {
-        "prop": "permissions_setForTool",
-        "args": {
-          "toolName": "factory_report_outcome",
-          "policy": "allow"
-        }
-      },
-      {
-        "prop": "thread_rename",
-        "args": {
-          "title": "Test thread",
-          "pin": false
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factorySessionId",
-          "value": "session-test"
-        }
-      },
-      {
-        "prop": "thread_setSetting",
-        "args": {
-          "key": "factoryWorkItemId",
-          "value": "item-1"
-        }
-      }
-    ],
-    "storageCalls": [
-      {
-        "prop": "get_session",
-        "args": {
-          "sessionId": "session-test"
-        }
-      },
-      {
-        "prop": "get_project_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "repo-1"
-        }
-      },
-      {
-        "prop": "get_connection",
-        "args": {
-          "orgId": "org-1",
-          "id": "conn-1"
-        }
-      },
-      {
-        "prop": "list_connections",
-        "args": {
-          "orgId": "org-1"
-        }
-      },
-      {
-        "prop": "list_project_repositories",
-        "args": {
-          "orgId": "org-1",
-          "connectionId": "conn-1"
-        }
-      },
-      {
-        "prop": "get_repository",
-        "args": {
-          "orgId": "org-1",
-          "id": "gh-repo-1"
-        }
-      },
-      {
-        "prop": "prepare_run_start",
-        "args": {
-          "orgId": "org-1",
-          "userId": "user-1",
-          "factoryProjectId": "project-123",
-          "workItem": {
-            "input": {
-              "metadata": null,
-              "externalSource": {
-                "type": "pull-request"
-              }
-            }
-          },
-          "session": {
-            "sessionId": "session-test",
-            "branch": "main",
-            "threadId": "session-test"
-          },
-          "resourceId": "session-test",
-          "kickoffKey": "kickoff-1",
-          "kickoffMessage": null
-        }
-      },
-      {
-        "prop": "mark_pending_start",
-        "args": {
-          "bindingId": "binding-1",
-          "status": "sent"
-        }
-      }
-    ],
-    "intakeCalls": [
-      {
-        "prop": "intake_getConfig",
-        "args": {
-          "orgId": "org-1",
-          "integrationIds": [
-            "linear"
-          ]
-        }
-      }
-    ],
-    "boardEngineCalls": []
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
   }
+ },
+ {
+  "name": "trusted_existing_shared",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": {
+     "resourceId": "project-123"
+    }
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "untrusted_new_session",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null,
+     "externalSource": {
+      "type": "pull-request"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "session-test",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null,
+       "externalSource": {
+        "type": "pull-request"
+       }
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "session-test",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "session-test",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "untrusted_existing_isolated",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null,
+     "externalSource": {
+      "type": "pull-request"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": {
+     "resourceId": "session-test"
+    }
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "session-test",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null,
+       "externalSource": {
+        "type": "pull-request"
+       }
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "session-test",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "session-test",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "untrusted_existing_shared",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null,
+     "externalSource": {
+      "type": "pull-request"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": {
+     "resourceId": "project-123"
+    }
+   }
+  ],
+  "error": {
+   "name": "UntrustedSharedSessionError",
+   "message": "Session session-test already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session."
+  }
+ },
+ {
+  "name": "repository_unlinked",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": {
+      "repository": "acme/other"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   }
+  ],
+  "error": {
+   "name": "WorkItemRepositoryError",
+   "message": "Repository acme/other is not linked to this Factory.",
+   "code": "repository_unlinked"
+  }
+ },
+ {
+  "name": "repository_mismatch",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": {
+      "repository": "acme/lib"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     },
+     {
+      "id": "repo-2",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-2",
+      "inEnvironment": false
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-2"
+    },
+    "ret": {
+     "id": "gh-2",
+     "externalId": "222",
+     "slug": "acme/lib"
+    }
+   }
+  ],
+  "error": {
+   "name": "WorkItemRepositoryError",
+   "message": "This run session is bound to a different repository than acme/lib.",
+   "code": "repository_mismatch"
+  }
+ },
+ {
+  "name": "repository_chosen_by_run",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": {
+      "repository": "acme/lib",
+      "repositoryChoice": {
+       "slug": "acme/lib"
+      }
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     },
+     {
+      "id": "repo-2",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-2",
+      "inEnvironment": false
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-2"
+    },
+    "ret": {
+     "id": "gh-2",
+     "externalId": "222",
+     "slug": "acme/lib"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/lib. Before editing files or creating a pull request, verify this session's checkout matches the target repository. This session is filed under acme/app, so pass `repository: acme/lib` to the source_control_* tools."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/lib. Before editing files or creating a pull request, verify this session's checkout matches the target repository. This session is filed under acme/app, so pass `repository: acme/lib` to the source_control_* tools."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": {
+        "repository": "acme/lib",
+        "repositoryChoice": {
+         "slug": "acme/lib"
+        }
+       }
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "source_session_not_found",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": null
+   }
+  ],
+  "error": {
+   "name": "Error",
+   "message": "Factory session not found"
+  }
+ },
+ {
+  "name": "source_session_other_project",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-999"
+    }
+   }
+  ],
+  "error": {
+   "name": "Error",
+   "message": "Factory session does not belong to this project"
+  }
+ },
+ {
+  "name": "source_session_without_repository",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": null,
+     "branch": "main"
+    }
+   }
+  ],
+  "error": {
+   "name": "Error",
+   "message": "Factory session repository not found"
+  }
+ },
+ {
+  "name": "trusted_existing_other_resource",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": {
+     "resourceId": "other-res"
+    }
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "other-res",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "other-res",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "other-res",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "destination_moved",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": "review",
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "boardEngine.requestMove",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123",
+     "workItemId": "item-1",
+     "board": "work",
+     "stage": "review",
+     "expectedRevision": 1,
+     "actor": {
+      "type": "human",
+      "id": "user-1"
+     },
+     "ingress": {
+      "type": "human",
+      "identity": "start:kickoff-1:transition"
+     },
+     "cause": "run_start"
+    },
+    "ret": {
+     "status": "moved",
+     "revision": 2
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 2,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "destination_rejected",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": "review",
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "boardEngine.requestMove",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123",
+     "workItemId": "item-1",
+     "board": "work",
+     "stage": "review",
+     "expectedRevision": 1,
+     "actor": {
+      "type": "human",
+      "id": "user-1"
+     },
+     "ingress": {
+      "type": "human",
+      "identity": "start:kickoff-1:transition"
+     },
+     "cause": "run_start"
+    },
+    "ret": {
+     "status": "rejected",
+     "reason": "stage locked"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "failed"
+    ]
+   }
+  ],
+  "error": {
+   "name": "FactoryStartTransitionError",
+   "message": "stage locked",
+   "result": {
+    "status": "rejected",
+    "reason": "stage locked"
+   }
+  }
+ },
+ {
+  "name": "destination_already_there",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": "build",
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "model_factory_scope",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "projects.getById",
+    "args": {
+     "id": "project-123"
+    },
+    "ret": {
+     "orgId": "org-1",
+     "modelScope": "factory",
+     "defaultModelId": "factory-model"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "factory",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "factory",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "factory",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "factory-model"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "factory-model",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "factory-model",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "factory-model",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "model_user_default",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": null,
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "projects.getById",
+    "args": {
+     "id": "project-123"
+    },
+    "ret": {
+     "orgId": "org-1",
+     "modelScope": "user"
+    }
+   },
+   {
+    "name": "modelDefaults.get",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1"
+    },
+    "ret": {
+     "modelId": "user-model"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "user",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "user",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "user",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "user-model"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "user-model",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "user-model",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "user-model",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "model_mode_default",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": null,
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.mode.resolve",
+    "args": [],
+    "ret": {
+     "defaultModelId": "mode-default"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "mode-default"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "mode-default",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "mode-default",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "mode-default",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "context_model_override",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "ctx-model"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "ctx-model",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "ctx-model",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "ctx-model",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "model_switch_refused",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet",
+    "throw": {
+     "name": "Error",
+     "message": "switch refused"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-1",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-1"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-1",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "stored_item_base_branch",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "id": "item-9",
+    "role": "develop",
+    "input": {
+     "metadata": null,
+     "externalSource": {
+      "type": "pull-request"
+     }
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "storage.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "item-9"
+    },
+    "ret": {
+     "id": "item-9",
+     "board": "work",
+     "stages": [
+      "build"
+     ],
+     "metadata": null,
+     "workItem": {
+      "metadata": {
+       "baseBranch": "release"
+      }
+     }
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "session-test",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true,
+     "baseRef": "release"
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true,
+     "baseRef": "release"
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "id": "item-9",
+      "input": {
+       "metadata": null,
+       "externalSource": {
+        "type": "pull-request"
+       }
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "session-test",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-9",
+      "revision": 1,
+      "stages": [
+       "build"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-9"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-9",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "session-test",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "review_attached_pr",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "id": "item-9",
+    "role": "review",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "storage.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "item-9"
+    },
+    "ret": {
+     "id": "item-9",
+     "board": "work",
+     "stages": [
+      "pr-review"
+     ],
+     "metadata": null,
+     "workItem": {
+      "metadata": {},
+      "sources": [
+       {
+        "sourceType": "pull-request",
+        "metadata": {}
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "boards.load",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "sessionId": "session-test",
+     "workItem": {
+      "id": "item-9",
+      "role": "review",
+      "input": {
+       "metadata": null
+      }
+     },
+     "modelScope": "project",
+     "defaultModelId": "claude-3-sonnet",
+     "threadTitle": "Test thread",
+     "kickoffKey": "kickoff-1",
+     "destinationStage": null,
+     "startedBy": null,
+     "requestContext": null
+    },
+    "ret": {}
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "session-test",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ],
+     "untrustedCheckout": true
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "id": "item-9",
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "review",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "session-test",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-9",
+      "revision": 1,
+      "stages": [
+       "pr-review"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-9"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-9",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "session-test",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ },
+ {
+  "name": "attached_pr_build_stage",
+  "input": {
+   "orgId": "org-1",
+   "userId": "user-1",
+   "factoryProjectId": "project-123",
+   "sessionId": "session-test",
+   "workItem": {
+    "id": "item-9",
+    "role": "develop",
+    "input": {
+     "metadata": null
+    }
+   },
+   "modelScope": "project",
+   "defaultModelId": "claude-3-sonnet",
+   "threadTitle": "Test thread",
+   "kickoffKey": "kickoff-1",
+   "destinationStage": null,
+   "startedBy": null,
+   "requestContext": null
+  },
+  "journal": [
+   {
+    "name": "sourceControl.sessions.getBySessionId",
+    "args": "session-test",
+    "ret": {
+     "sessionId": "session-test",
+     "orgId": "org-1",
+     "userId": "user-1",
+     "projectRepositoryId": "repo-1",
+     "branch": "main"
+    }
+   },
+   {
+    "name": "sourceControl.projectRepositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "repo-1"
+    },
+    "ret": {
+     "id": "repo-1",
+     "connectionId": "conn-1",
+     "repositoryId": "gh-1",
+     "inEnvironment": true
+    }
+   },
+   {
+    "name": "sourceControl.connections.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "conn-1"
+    },
+    "ret": {
+     "id": "conn-1",
+     "integrationId": "github",
+     "factoryProjectId": "project-123"
+    }
+   },
+   {
+    "name": "storage.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "item-9"
+    },
+    "ret": {
+     "id": "item-9",
+     "board": "work",
+     "stages": [
+      "execute"
+     ],
+     "metadata": null,
+     "workItem": {
+      "metadata": {},
+      "sources": [
+       {
+        "sourceType": "pull-request",
+        "metadata": {}
+       }
+      ]
+     }
+    }
+   },
+   {
+    "name": "intake.getConfig",
+    "args": {
+     "orgId": "org-1",
+     "integrationIds": [
+      "linear"
+     ]
+    }
+   },
+   {
+    "name": "sourceControl.connections.list",
+    "args": {
+     "orgId": "org-1",
+     "factoryProjectId": "project-123"
+    },
+    "ret": [
+     {
+      "id": "conn-1",
+      "integrationId": "github",
+      "factoryProjectId": "project-123"
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.projectRepositories.list",
+    "args": {
+     "orgId": "org-1",
+     "connectionId": "conn-1"
+    },
+    "ret": [
+     {
+      "id": "repo-1",
+      "connectionId": "conn-1",
+      "repositoryId": "gh-1",
+      "inEnvironment": true
+     }
+    ]
+   },
+   {
+    "name": "sourceControl.repositories.get",
+    "args": {
+     "orgId": "org-1",
+     "id": "gh-1"
+    },
+    "ret": {
+     "id": "gh-1",
+     "externalId": "111",
+     "slug": "acme/app"
+    }
+   },
+   {
+    "name": "controller.queryThreadById",
+    "args": {
+     "threadId": "session-test"
+    },
+    "ret": null
+   },
+   {
+    "name": "controller.createSession",
+    "args": {
+     "id": "session-test",
+     "ownerId": "user-1",
+     "resourceId": "project-123",
+     "threadId": "session-test",
+     "requestContext": {
+      "user": {
+       "workosId": "user-1",
+       "organizationId": "org-1"
+      }
+     },
+     "tags": {
+      "factoryProjectId": "project-123",
+      "projectRepositoryId": "repo-1"
+     }
+    }
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {}
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "credentials.ensureReady",
+    "args": []
+   },
+   {
+    "name": "credentials.listCredentials",
+    "args": [
+     "org-1",
+     "user-1"
+    ],
+    "ret": []
+   },
+   {
+    "name": "session.state.get",
+    "args": [],
+    "ret": {
+     "factoryProjectId": "project-123",
+     "projectRepositoryId": "repo-1",
+     "factoryOrgId": "org-1",
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1",
+     "pluginInstructions": [
+      "Target repository: acme/app. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+     ]
+    }
+   },
+   {
+    "name": "session.state.set",
+    "args": {
+     "factoryModelScope": "project",
+     "factoryOwnerUserId": "user-1"
+    }
+   },
+   {
+    "name": "session.model.switch",
+    "args": "claude-3-sonnet"
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "explore"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "plan"
+    }
+   },
+   {
+    "name": "session.subagents.model.set",
+    "args": {
+     "modelId": "claude-3-sonnet",
+     "agentType": "execute"
+    }
+   },
+   {
+    "name": "session.permissions.setForTool",
+    "args": {
+     "toolName": "factory_report_outcome",
+     "policy": "allow"
+    }
+   },
+   {
+    "name": "session.thread.requireId",
+    "args": [],
+    "ret": "session-test"
+   },
+   {
+    "name": "session.thread.rename",
+    "args": {
+     "title": "Test thread",
+     "pin": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factorySessionId",
+     "value": "session-test"
+    }
+   },
+   {
+    "name": "storage.prepareRunStart",
+    "args": {
+     "orgId": "org-1",
+     "userId": "user-1",
+     "factoryProjectId": "project-123",
+     "workItem": {
+      "id": "item-9",
+      "input": {
+       "metadata": null
+      }
+     },
+     "role": "develop",
+     "session": {
+      "sessionId": "session-test",
+      "branch": "main",
+      "threadId": "session-test"
+     },
+     "resourceId": "project-123",
+     "kickoffKey": "kickoff-1",
+     "kickoffMessage": null
+    },
+    "ret": {
+     "item": {
+      "id": "item-9",
+      "revision": 1,
+      "stages": [
+       "execute"
+      ],
+      "metadata": null
+     },
+     "binding": {
+      "id": "binding-1"
+     },
+     "pendingStart": {
+      "status": "pending"
+     },
+     "replayed": false
+    }
+   },
+   {
+    "name": "session.thread.setSetting",
+    "args": {
+     "key": "factoryWorkItemId",
+     "value": "item-9"
+    }
+   },
+   {
+    "name": "storage.markPendingStart",
+    "args": [
+     "binding-1",
+     "sent"
+    ]
+   }
+  ],
+  "result": {
+   "workItemId": "item-9",
+   "bindingId": "binding-1",
+   "threadId": "session-test",
+   "resourceId": "project-123",
+   "sessionId": "session-test",
+   "branch": "main",
+   "revision": 1,
+   "kickoffStatus": "sent",
+   "replayed": false
+  }
+ }
 ]
