@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start with the project storage fixtures loaded in the disposable network namespace.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -239,7 +241,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-session-fi
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-activity-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/work-item-filter-options-fixtures.sql"
 seed_versioned_board
-start_server original 4127 npm --prefix "$lab" run dev
+start_server original 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 activity_list=${path/000000000001/000000000041}
 curl -fsS --max-time 10 "$base${activity_list%/work-items}/boards" >/dev/null
 verify_activity original
@@ -256,7 +258,7 @@ cat -- "$source_dir/work-item-read-inputs.jsonl" "$source_dir/work-item-scopes-i
     "$source_dir/work-item-activity-inputs.jsonl" "$source_dir/work-item-filter-options-inputs.jsonl" \
     >"$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name work-item-scopes --http --no-traps \
-    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run only against the warmed disposable database inside an unshared loopback namespace.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -56,7 +58,7 @@ trap cleanup EXIT
 start() {
     local mode=$1
     if [[ $mode == original ]]; then
-        setsid env PORT="$port" npm --prefix "$lab" run dev >"$root/$mode.log" 2>&1 &
+        setsid env PORT="$port" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$root/$mode.log" 2>&1 &
     else
         setsid env PORT="$port" "$native" >"$root/$mode.log" 2>&1 &
     fi
@@ -100,7 +102,7 @@ chmod +x "$native"
 sql -f "$source_dir/decision-action-fixtures.sql"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name decision-action-refusals --http --no-traps \
-    --inputs "$source_dir/decision-action-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$source_dir/decision-action-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json >"$root/replay.json" || {
     cat "$root/replay.json"; exit 1;
 }

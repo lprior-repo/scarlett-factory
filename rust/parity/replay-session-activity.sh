@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Cold local GET /session-activity oracle and native-only replay; loopback + disposable DB only.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
   printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
   exit 2
@@ -95,7 +97,7 @@ verify_snapshot() {
 }
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-activity-fixtures.sql"
-start_server original 4127 npm --prefix "$lab" run dev
+start_server original 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 port=4127
 verify_snapshot original
 curl -fsS --max-time 10 \
@@ -109,7 +111,7 @@ chmod +x "$native"
 count=$(wc -l <"$source_dir/session-activity-inputs.jsonl")
 PORT=4127 "$recorder" app record "$recording" --name session-activity --http --no-traps \
   --inputs "$source_dir/session-activity-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 \
-  -- npm --prefix "$lab" run dev
+  -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording" --build "$native" --json >"$recording/replay.json" || {
   cat -- "$recording/replay.json"
   exit 1

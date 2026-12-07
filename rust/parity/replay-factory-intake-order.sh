@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside a warmed Factory lab's loopback-only namespace.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# < 3 || $# > 4)) || [[ ${4:---intake} != --intake && ${4:---intake} != --catalog ]]; then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR [--intake|--catalog]\n' "${0##*/}" >&2
     exit 2
@@ -33,7 +35,7 @@ chmod +x "$native"
 record() {
     mkdir -- "$recording"
     "$recorder" app record "$recording" --name factory-intake-order --http --no-traps \
-        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 "$@" -- npm --prefix "$lab" run dev
+        --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 "$@" -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 replay() {

@@ -53,7 +53,7 @@ trap cleanup EXIT
 start() {
   local mode=$1
   if [[ $mode == original ]]; then
-    setsid env HOST=127.0.0.1 PORT="$port" npm --prefix "$lab" run dev >"$root/$mode.log" 2>&1 &
+    setsid env HOST=127.0.0.1 PORT="$port" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$root/$mode.log" 2>&1 &
   else
     setsid env HOST=127.0.0.1 PORT="$port" SCARLETT_PARITY_NATIVE_ONLY=yes \
       RUST_ANYTHING_FALLBACK_JOURNAL="$root/native.journal" PATH=/nonexistent "$candidate" >"$root/$mode.log" 2>&1 &
@@ -103,7 +103,7 @@ start original; stop
 sql -f "$source_dir/automation-run-fixtures.sql"
 mkdir "$root/recording"
 PORT="$port" "$recorder" app record "$root/recording" --name automation-run-safe-refusals --http --no-traps \
-  --inputs "$source_dir/automation-run-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+  --inputs "$source_dir/automation-run-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 native=$root/run-without-node
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$candidate" >"$native"
 chmod +x "$native"

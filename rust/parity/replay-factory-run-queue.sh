@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the warmed Factory lab's loopback-only namespace.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -47,7 +49,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-run-queue-fi
 
 "$recorder" app record "$recording" --name factory-run-queue --http --no-traps \
     --inputs "$source_dir/factory-run-queue-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$app" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$app" run dev
 cases=$recording/rust/app-cases/http
 if grep -Fq '[..]' "$cases"/*.body; then
     printf 'The original run queue responses changed between recordings.\n' >&2

@@ -33,7 +33,7 @@ run_inner() {
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
-      setsid npm --prefix "$APP" run dev >"$log" 2>&1 &
+      setsid env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     server=$!
     while (( SECONDS < deadline )); do
       if curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1; then return; fi

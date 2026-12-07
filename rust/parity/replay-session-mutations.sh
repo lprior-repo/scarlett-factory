@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare database-only rejection and validation branches of user-session mutations.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
   printf 'Usage: %s ORIGINAL_LAB RECORDER NATIVE_CANDIDATE\n' "$0" >&2
   exit 2
@@ -90,7 +92,7 @@ load_fixtures
 snapshot >"$root/before.tsv"
 PORT=4137 "$recorder" app record "$root" --name session-mutations --http --no-traps \
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  npm --prefix "$lab" run dev
+  env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 snapshot >"$root/original-after.tsv"
 cmp -- "$root/before.tsv" "$root/original-after.tsv"
 http="$root/rust/app-cases/http"
@@ -144,7 +146,7 @@ load_fixtures
 transfer_state >"$root/transfer-before.tsv"
 PORT=4137 "$recorder" app record "$root" --name session-transfer --http --no-traps \
   --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  npm --prefix "$lab" run dev
+  env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 transfer_state >"$root/original-transfer-after.tsv"
 grep -Fxq "status = 200" "$http/owner-transfer-bare.toml"
 grep -Fxq "status = 200" "$http/owner-transfer.toml"

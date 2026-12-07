@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run only in the warmed, disposable Factory recording lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -31,7 +33,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
 cat "$source_dir/attention-get-local-inputs.jsonl" "$source_dir/attention-get-edge-inputs.jsonl" > "$root/inputs.jsonl"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-attention-list --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 
 http="$root/recording/rust/app-cases/http"
 jq -e '(.items | length) == 2 and all(.items[]; .title | startswith("aaaaaaaaaa"))' \

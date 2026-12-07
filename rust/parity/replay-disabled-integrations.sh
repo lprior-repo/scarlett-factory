@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the disposable lab without Linear, Jira, or Slack configured.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -29,7 +31,7 @@ inputs=$source_dir/disabled-integration-status-inputs.jsonl
 record() {
     mkdir -- "$1"
     "$recorder" app record "$1" --name integration-status --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 # Rust Anything writes its transport authority as Host; test the two custom

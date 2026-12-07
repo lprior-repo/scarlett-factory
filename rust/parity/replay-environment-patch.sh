@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Replay Factory environment PATCH refusals and compare stateful PATCH/GET effects.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -65,7 +67,7 @@ done
 curl -fsS --max-time 1 "$gitlab_url/api/v4/user" >/dev/null
 original_cmd=(env GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token
     GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token GITLAB_BASE_URL="$gitlab_url"
-    npm --prefix "$lab" run dev)
+    HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev)
 start_server() {
     local label=$1
     shift

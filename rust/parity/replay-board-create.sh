@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare guarded POST /boards with the original app and inspect its durable effects.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2
     exit 2
@@ -49,7 +51,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
         {key:"run",name:"Run",kind:"working",runner:{skill:"absent-parity-skill"}}]}|tojson))
 ' > "$proof/inputs.jsonl"
 "$recorder" app record "$proof" --name board-create --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$proof" --build "$wrapper" --json >"$proof/replay.json" || {
     cat "$proof/replay.json" >&2
     exit 1
@@ -163,7 +165,7 @@ CREATE TRIGGER reject_board_create_phase_fixture BEFORE INSERT ON factory_board_
 FOR EACH ROW EXECUTE FUNCTION reject_board_create_phase_fixture();
 SQL
 reset
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$proof/original"
 stop_server
 reset

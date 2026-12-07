@@ -103,7 +103,7 @@ jq -cn --arg p "$path" --arg card "${ids}1" --arg id "${requests}1" '
   post("long-unicode-cause";$url;($valid+{cause:("😀"*257)}|tojson))
 ' >"$root/refusals.jsonl"
 PORT="$port" "$recorder" app record "$root/recording" --name resting-move-refusals --http --no-traps \
-    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$root/refusals.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root/recording" --build "$native" --json >"$root/tool-replay.json" || { cat "$root/tool-replay.json"; exit 1; }
 jq -e '.total==10 and .passed==.total and .fallback.names==[]' "$root/tool-replay.json"
 
@@ -225,7 +225,7 @@ assert_legacy_snapshot() {
 
 for mode in original native; do
     if [[ $mode == original ]]; then
-        start "$mode" npm --prefix "$lab" run dev
+        start "$mode" env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     else
         sql -c "DELETE FROM audit_events WHERE factory_project_id='$project';
             DELETE FROM factory_deferred_decisions WHERE factory_project_id='$project';
@@ -271,7 +271,7 @@ SQL
     stop
     legacy_card
     if [[ $mode == original ]]; then
-        start "$mode" npm --prefix "$lab" run dev
+        start "$mode" env MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     else
         start "$mode" "$native"
     fi

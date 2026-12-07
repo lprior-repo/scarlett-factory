@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the disposable lab after loading the original schema and project fixture.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -72,7 +74,7 @@ capture() {
     stop
 }
 
-capture original npm --prefix "$lab" run dev
+capture original env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 capture candidate "$native"
 original=("$root/original/"*.json)
 native_cases=("$root/candidate/"*.json)
@@ -96,7 +98,7 @@ reset() {
 mkdir "$root/recording"
 reset
 "$recorder" app record "$root/recording" --name attention-bulk --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 reset
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     cat "$root/replay.json"

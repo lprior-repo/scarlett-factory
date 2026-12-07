@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Record unmatched board paths in the loopback-only disposable Factory lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -30,7 +32,7 @@ recording=$root/comparison
 native=$root/native
 mkdir -p -- "$recording" "$native/rust/app-cases/http"
 "$recorder" app record "$recording" --name board-paths --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases
 cp -- "$cases/rust-anything.json" "$native/rust/app-cases/"
 while read -r name; do
