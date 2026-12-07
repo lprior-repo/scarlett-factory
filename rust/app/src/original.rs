@@ -38,9 +38,21 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
-/// The original repo root: the `SCARLETT_PARITY_ORIGINAL_ROOT` override for parity labs, else the compiled-in root.
+/// The original repo root: the `SCARLETT_PARITY_ORIGINAL_ROOT` override in native-only parity launches, else the compiled-in root.
 pub(crate) fn root() -> PathBuf {
-    if let Some(root) = std::env::var_os("SCARLETT_PARITY_ORIGINAL_ROOT") {
+    root_for(
+        std::env::var_os("SCARLETT_PARITY_ORIGINAL_ROOT"),
+        native_only(),
+    )
+}
+
+/// Native-only parity launch: the `SCARLETT_PARITY_NATIVE_ONLY=yes` mode that the replay wrapper sets.
+pub(crate) fn native_only() -> bool {
+    std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes")
+}
+
+fn root_for(override_root: Option<OsString>, parity_only: bool) -> PathBuf {
+    if let Some(root) = override_root.filter(|_| parity_only) {
         return PathBuf::from(root);
     }
     PathBuf::from(match option_env!("RUST_ANYTHING_REPO") {
@@ -595,5 +607,29 @@ pub async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::root_for;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn override_is_ignored_outside_native_only_parity_launches() {
+        let compiled = root_for(None, false);
+        assert_eq!(
+            root_for(Some(OsString::from("/lab/original")), false),
+            compiled
+        );
+    }
+
+    #[test]
+    fn override_is_honored_in_native_only_parity_launches() {
+        assert_eq!(
+            root_for(Some(OsString::from("/lab/original")), true),
+            PathBuf::from("/lab/original")
+        );
     }
 }

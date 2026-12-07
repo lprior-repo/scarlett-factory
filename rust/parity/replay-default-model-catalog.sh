@@ -49,14 +49,16 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
     "$candidate" >"$root/run-native"
 chmod +x "$root/run-native"
 
+# Full native replay of a recorded profile: every case, with the same launch env the original recorded under.
 replay_native() {
-    local profile=$1
+    local profile=$1 expected=$2
+    shift 2
     local report=$root/$profile-native.json
-    if ! "${clean[@]}" "$recorder" app replay "$root/$profile" --build "$root/run-native" --json >"$report"; then
+    if ! "${clean[@]}" "SCARLETT_PARITY_ORIGINAL_ROOT=$lab" "$@" "$recorder" app replay "$root/$profile" --build "$root/run-native" --json >"$report"; then
         jq '{total,passed,fallback,failures}' "$report" >&2; return 1
     fi
-    jq -e --argjson n "$count" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
-    printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$count" "$count"
+    jq -e --argjson n "$expected" '.total == $n and .passed == .total and .fallback.cases == 0' "$report" >/dev/null
+    printf 'PASS: %s catalog, %s/%s exact native responses without the cold switch or fallback\n' "$profile" "$expected" "$expected"
 }
 
 # Empty-state requests include valid scopes, malformed scopes, invalid session addresses and missing projects.
@@ -78,7 +80,7 @@ done
 jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-user-scope.body" >/dev/null
 jq -e '. == {fallbackModelId:null,models:[]}' "$empty/catalog-org-scope.body" >/dev/null
 jq -e '. == {models:[]}' "$empty/catalog-unscoped.body" >/dev/null
-replay_native empty
+replay_native empty "$count"
 
 # Save only synthetic check:false credentials through the original; no provider is contacted.
 server=
@@ -115,9 +117,9 @@ jq -se '.[2] == {models:(.[0].models + .[1].models | sort_by(.id))}' \
 for name in catalog-unscoped catalog-user-scope catalog-org-scope catalog-first-valid-scope; do
     grep -Fxq 'status = 200' "$populated/$name.toml"
 done
-replay_native populated
+replay_native populated "$count"
 
-# Every runtime-state and launch-state branch is recorded from the original before the native run.
+# Every runtime-state and launch-state branch is recorded from the original, then replayed natively with the same env.
 single_profile() {
     local profile=$1 case_name=$2
     shift 2
@@ -125,17 +127,14 @@ single_profile() {
     jq -c --arg n "$case_name" 'select(.name == $n)' "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
     mkdir -p "$root/$profile"
     record "$profile" "$inputs" 1 "$@"
-    case_path=$root/$profile/rust/app-cases/http/$case_name
+    replay_native "$profile" 1 "$@"
 }
 mkdir -p "$root/authless-data"
 single_profile authless catalog-defaulted-session-address "MASTRA_APP_DATA_DIR=$root/authless-data"
-authless_case=$case_path
 mkdir -p "$root/authfree-data" "$root/authjson-data"
 single_profile authfree catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authfree-data"
-authfree_case=$case_path
 printf '{}\n' >"$root/authjson-data/auth.json"
 single_profile authjson catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authjson-data"
-authjson_case=$case_path
 
 native_port=4153
 native_base=http://127.0.0.1:$native_port
@@ -168,18 +167,6 @@ start_native() {
     return 1
 }
 
-response=$root/native-response.json
-request_recorded() {
-    local case=$1 path=$2 expected status
-    expected=$(sed -n 's/^status = //p' "$case.toml")
-    status=$(curl -q --noproxy '*' -sS --max-time 5 -o "$response" -w '%{http_code}' "$native_base$path")
-    if [[ $status != "$expected" ]]; then
-        printf '%s: expected recorded HTTP %s, got %s\n' "$path" "$expected" "$status" >&2
-        jq -c . "$response" >&2
-        return 1
-    fi
-    jq -e --slurpfile expected "$case.body" '. == $expected[0]' "$response" >/dev/null
-}
 live_request() {
     local base=$1 dir=$2 n=$3
     curl -q --noproxy '*' -sS --max-time 10 -o "$dir/$n.body" -w '%{http_code}' "$base/web/config/models" >"$dir/$n.status"
@@ -211,8 +198,6 @@ live_original() {
 live_original
 mkdir -p "$root/live-native-data"
 start_native auth-appears "MASTRA_APP_DATA_DIR=$root/live-native-data"
-request_recorded "$authfree_case" /web/config/models
-request_recorded "$authless_case" '/web/config/models?resourceId=resource&threadId=thread'
 live_sequence "$native_base" "$root/live-native" "$root/live-native-data"
 stop_native
 for n in 1 2 3; do
@@ -224,9 +209,6 @@ for prefix in 'MASTRA_GATEWAY_VERSION=v2' 'MASTRA_GATEWAY_API_KEY=synthetic-plac
     'MASTRA_DEPLOYMENT_ID=synthetic-placeholder'; do
     name=${prefix%%=*}
     single_profile "launch-${name,,}" catalog-unscoped "$prefix"
-    start_native "$name" "$prefix"
-    request_recorded "$case_path" /web/config/models
-    stop_native
 done
 
 # These paths must be relative to the original repo, not the Rust process's working directory.
@@ -234,9 +216,6 @@ for dotenv_file in .env .env.local .env.development; do
     (set -o noclobber; printf 'MASTRA_GATEWAY_VERSION=v2\n' >"$lab/$dotenv_file")
     fixture=$lab/$dotenv_file
     single_profile "dotenv-${dotenv_file#.}" catalog-unscoped
-    start_native "$dotenv_file"
-    request_recorded "$case_path" /web/config/models
-    stop_native
     rm -- "$fixture"
     fixture=
 done
