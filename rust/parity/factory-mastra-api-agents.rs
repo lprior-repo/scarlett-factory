@@ -129,6 +129,17 @@ pub(super) fn agent_is_registered(agent_id: &str) -> bool {
     registry().is_some_and(|r| r.get("agents").and_then(|map| map.get(agent_id)).is_some())
 }
 
+/// Whether the original's `getMemory()` throws for this agent when the schedule worker calls it
+/// with no tenant, recorded by `factory-mastra-registry.extract.mjs`.
+pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
+    registry().is_some_and(|r| {
+        r.get("memoryResolution")
+            .and_then(|map| map.get(agent_id))
+            .and_then(Value::as_str)
+            == Some("threw")
+    })
+}
+
 fn not_found(message: String, request: &Request) -> Response {
     native_json(
         StatusCode::NOT_FOUND,

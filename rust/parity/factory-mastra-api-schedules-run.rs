@@ -3,7 +3,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::super::factory_mastra_api_agents::agent_is_registered;
+use super::super::factory_mastra_api_agents::{agent_is_registered, agent_memory_resolution_threw};
 use super::super::factory_mastra_api_workflows::{WorkflowRunStart, start_workflow_run};
 use super::{ScheduleRow, database_error, native_json};
 
@@ -45,12 +45,12 @@ pub(super) async fn handle(pool: &PgPool, row: ScheduleRow, headers: HeaderMap) 
                 tracing::debug!(%error, "could not self-clean missing-agent schedule");
             }
             Some(format!("agent \"{agent_id}\" no longer registered"))
-        } else if has_resource_id && agent_id == "code-agent" {
-            // code-agent's memory is tenant-gated by @mastra/code-sdk: getMemory() runs
-            // prepareCredentialTenant, which throws unresolvedTenantError when no tenant
-            // resolves from the schedule worker's request context
-            // (code-sdk dist/agents/credential-resolver.js:44-53, worker-3v9MNKg9.js:283).
-            // The worker therefore records no trigger.
+        } else if thread_id.is_some() && has_resource_id && agent_memory_resolution_threw(agent_id)
+        {
+            // The worker calls getMemory() for a threaded run with a resource (worker-3v9MNKg9.js:283).
+            // The registry records the original's getMemory() throwing without a tenant (the
+            // tenant-gated memory of @mastra/code-sdk, credential-resolver.js:26-44); the error escapes
+            // the worker and no trigger is recorded.
             None
         } else if thread_id.is_some() && !has_resource_id {
             // The worker rejects a thread without a resource before calling getMemory
