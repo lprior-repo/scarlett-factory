@@ -156,19 +156,46 @@ pub fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks the display name: 1-64 characters of a-z, A-Z, 0-9, space and `_-.()`, starting with a
+/// letter or digit. Quotes, backslashes, control characters and newlines are rejected outright.
+pub fn validate_name(name: &str) -> Result<()> {
+    let ok_char = |c: char| c.is_ascii_alphanumeric() || " _-.()".contains(c);
+    let starts_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    if name.len() > 64 || !starts_ok || !name.chars().all(ok_char) {
+        bail!("display name {name:?} must be 1-64 characters of a-z, A-Z, 0-9, space, _ - . ( ) and start with a letter or digit");
+    }
+    Ok(())
+}
+
+/// Escapes a string for a TOML basic string or a Python double-quoted literal: backslash, quote
+/// and control characters (as `\uXXXX`, valid in both languages).
+pub fn escape_string_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Class-name prefix: the id without underscores, uppercased (`my_tool` -> `MYTOOL`).
 pub fn class_prefix(id: &str) -> String {
     id.replace('_', "").to_ascii_uppercase()
 }
 
-/// Renders `(relative path, contents)` for the package.
+/// Renders `(relative path, contents)` for the package. The name is validated first, then escaped
+/// for each literal context (the manifest is TOML, the modules are Python).
 pub fn render(args: &AddonArgs) -> Result<Vec<(&'static str, String)>> {
     validate_id(&args.id)?;
-    let fill = |src: &str| {
-        src.replace("__ID__", &args.id)
-            .replace("__PREFIX__", &class_prefix(&args.id))
-            .replace("__NAME__", &args.name)
-    };
+    validate_name(&args.name)?;
+    let id = &args.id;
+    let prefix = class_prefix(id);
+    let name = escape_string_literal(&args.name);
+    let fill = |src: &str| src.replace("__ID__", id).replace("__PREFIX__", &prefix).replace("__NAME__", &name);
     Ok(vec![
         ("blender_manifest.toml", fill(MANIFEST)),
         ("__init__.py", fill(INIT)),
@@ -214,5 +241,33 @@ mod tests {
         assert!(get("operators.py").contains("bl_idname = \"paint_bucket.offset_selected\""));
         assert!(get("__init__.py").contains("bpy.types.Scene.paint_bucket = "));
         assert!(!get("ui.py").contains("__ID__") && !get("ui.py").contains("__PREFIX__"));
+    }
+
+    #[test]
+    fn rejects_names_that_could_break_generated_code() {
+        for bad in ["a\"b", "a\\b", "a\nb", "a\"\"\"b", "'x'", "x;import os", "", " lead", "tab\tx"] {
+            assert!(validate_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn accepts_plain_display_names_and_writes_them_verbatim() {
+        let mut a = args("paint_bucket");
+        a.name = "My Tool (v2).x".into();
+        let files = render(&a).unwrap_or_default();
+        assert!(files.iter().any(|(p, b)| *p == "blender_manifest.toml" && b.contains("name = \"My Tool (v2).x\"")));
+    }
+
+    #[test]
+    fn escapes_quotes_backslashes_and_controls() {
+        assert_eq!(escape_string_literal("a\"b\\c"), "a\\\"b\\\\c");
+        assert_eq!(escape_string_literal("a\nb"), "a\\u000Ab");
+    }
+
+    #[test]
+    fn render_refuses_injected_names() {
+        let mut a = args("paint_bucket");
+        a.name = "x\"\"\"\nimport os".into();
+        assert!(render(&a).is_err());
     }
 }
