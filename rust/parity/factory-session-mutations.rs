@@ -759,3 +759,45 @@ pub(super) async fn visibility(
         ),
     }
 }
+
+const RECREATE_UNAVAILABLE: &str = "Recreating sandboxes is not available on this server.";
+
+/// source-control-sessions.js (`POST .../sandbox/recreate`). Scarlett's sandbox provider is
+/// `local`, so `sandboxRecreateSupported` is false and the original answers 503 once the
+/// session and permission checks pass; nothing is changed. Org-visible sessions owned by
+/// another user need the organization-admin check, which only the original's auth performs,
+/// so those hand the request back for delegation.
+pub(super) async fn sandbox_recreate(
+    storage: &ProjectReads,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, Request> {
+    if request.method() != Method::POST {
+        return Ok(method_not_found());
+    }
+    let Ok(Path(session_id)) = path else {
+        return Ok(not_found(request.headers()));
+    };
+    let session = match find_session(&storage.pool, storage.integrations, &session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Ok(not_found(request.headers())),
+        Err(error) => {
+            return Ok(internal_error(
+                request.headers(),
+                "Native sandbox recreate preflight failed",
+                &error,
+            ));
+        }
+    };
+    if session.user_id != LOCAL {
+        if session.visibility == "private" {
+            return Ok(not_found(request.headers()));
+        }
+        return Err(request);
+    }
+    Ok(error_response(
+        request.headers(),
+        RECREATE_UNAVAILABLE,
+        StatusCode::SERVICE_UNAVAILABLE,
+    ))
+}
