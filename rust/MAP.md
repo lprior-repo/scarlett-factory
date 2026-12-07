@@ -789,7 +789,7 @@ Covered:
 
 Gaps (no Rust counterpart found by grep):
 
-- `coAuthor: false`: `dist/factory.js` L1135 uses `??`, so `false` is kept and no co-author is added. No Rust counterpart.
+- `coAuthor: false`: `dist/factory.js` L1135 (`this.#config.coAuthor ?? { name: "mastra-platform[bot]" }`) passes the value to `prepareAgentControllerMount`. `??` keeps `false`. Downstream (`@mastra/code-sdk/dist/agents/instructions.js` L39-41, `@mastra/core/dist/coding-agent/index.js` L9-11, L66) `false` sets `omitCoAuthor`, which drops the sentence "Include `Co-Authored-By: <name> <<email>>` in the message body." from the Commits section of the base prompt. Default name `mastra-platform[bot]`, email `284800079+mastra-platform[bot]@users.noreply.github.com`. The prompt text is built by the Mastra agent, not by any Rust crate; grep finds no Rust PR or commit trailer builder. The only Rust-side trailer text is the skill-markdown rule in `parity/factory-skill-originals-assets/factory-review*` and `factory-rereview`, which is not code. Not ported.
 - `stateSecret` (`FACTORY_STATE_SECRET`): `dist/factory.js` L618 builds a state signer. Rust reads it only in parity scripts.
 - `GithubIntegration` and `GitLabIntegration` objects: not ported here (other slices).
 - `SANDBOX_ROOT` = `~/src/isoloated/scarlett`: the Rust app does not build this path. Root comes from `MASTRACODE_LOCAL_SANDBOX_ROOT` or the local default (`rust/mastra-sandbox/src/local_sandbox.rs`), so an unset variable does not reproduce Scarlett's root.
