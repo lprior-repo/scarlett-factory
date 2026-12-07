@@ -70,6 +70,7 @@ pub fn stored_board_config(board: &StoredBoard) -> BoardResult<BoardDecl> {
             next_phases: stored_next_phases(phase, &board.phases),
             runner: phase.runner_context.as_ref().map(|context| RunnerDecl {
                 context: Some(context.clone()),
+                ..RunnerDecl::default()
             }),
             auto_start: phase.auto_start.then_some(Flag::Bool(true)),
             auto_start_when: phase.auto_start_when,
