@@ -2,4 +2,4 @@
 src/mastra/factory-skills/skill-writer/references/gepa-site/
 # Blender skill scripts and the add-on template run only inside Blender's bundled Python (they import bpy); they have no Rust equivalent.
 src/mastra/factory-skills/blender-*/scripts/
-src/mastra/factory-skills/blender-addon-development/assets/addon_template/
+src/mastra/factory-skills/blender-addon-development/assets/addon_template/*.py
