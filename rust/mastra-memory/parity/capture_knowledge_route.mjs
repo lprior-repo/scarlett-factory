@@ -50,5 +50,6 @@ const pages = [
   [{ isScope: true, address: "", id: "p" }, { "": "empty" }],
 ];
 for (const [p, labels] of pages) rec("withDisplayLabel", [p, labels], () => h.withDisplayLabel(labelKn(labels), p));
+for (const v of ["123e4567-e89b-12d3-a456-426614174000", "123E4567-E89B-12D3-A456-426614174000", "123e4567-E89b-12d3-a456-426614174000", "123e4567-e89b-12d3-a456-42661417400g", " 123e4567-e89b-12d3-a456-426614174000", "123e4567-e89b-12d3-a456-4266141740000", "123e4567e89b12d3a456426614174000", "123e4567-e89b-12d3-a456-42661417400"]) rec("projectUuid", [v], () => h.UUID_RE.test(v));
 fs.writeFileSync(process.argv[2], out.map((r) => JSON.stringify(r)).join("\n") + "\n");
 console.log("records", out.length);

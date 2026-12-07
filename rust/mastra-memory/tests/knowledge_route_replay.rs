@@ -4,7 +4,7 @@ use std::{error::Error, io};
 
 use mastra_memory::knowledge_params::{
     ID_LIMIT, MAX_GRAPH_PAGES, MAX_PAGE_LIMIT, OutOfRange, SEARCH_QUERY_LIMIT, bounded_id,
-    bounded_limit,
+    bounded_limit, is_project_uuid,
 };
 use mastra_memory::knowledge_view::{ChangeEvent, visible_change, with_display_label};
 use serde_json::{Map, Value, json};
@@ -117,6 +117,17 @@ fn with_display_label_matches_original() -> TestResult {
             labels.get(address).and_then(Value::as_str).map(str::to_owned)
         });
         assert_eq!(got, row["ok"], "{row}");
+    }
+    Ok(())
+}
+
+#[test]
+fn project_uuid_matches_original() -> TestResult {
+    let rows = rows("projectUuid")?;
+    assert_eq!(rows.len(), 8);
+    for row in rows {
+        let text = args(&row)?.first().and_then(Value::as_str).unwrap_or_default();
+        assert_eq!(json!(is_project_uuid(text)), row["ok"], "{row}");
     }
     Ok(())
 }
