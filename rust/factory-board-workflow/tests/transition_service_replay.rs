@@ -2,7 +2,12 @@
 //! (`tests/fixtures/transition_service.json`): the result and the commit each request produces.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
+use factory_board_workflow::transition::evaluation::Evaluation;
+use factory_board_workflow::transition::policy::{
+    PolicyContext, PolicyVerdict, RuleFailure, TransitionPolicy,
+};
 use factory_board_workflow::transition::service::{
     InstalledBoard, TransitionCall, TransitionService,
 };
@@ -10,12 +15,12 @@ use factory_board_workflow::transition::store::{
     CommitInput, TransitionResult, TransitionStore, WorkItem,
 };
 use factory_board_workflow::transition::{
-    Ingress, TransitionActor, TransitionBoard, TransitionRequest,
+    Autonomy, Ingress, TransitionActor, TransitionBoard, TransitionRequest, rejection,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/transition_service.json");
-const SCENARIOS: usize = 5;
+const SCENARIOS: usize = 24;
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -116,16 +121,87 @@ fn call_from_json(value: &Value) -> Result<TransitionCall, String> {
     })
 }
 
-/// An in-memory store that records each commit as the JS store receives it.
+/// The revision-race rejection the storage answers with (`isRevisionConflict` text).
+const REVISION_CONFLICT: &str = "The work item changed before this transition committed.";
+
+/// An in-memory store that mirrors the JS fake in `/tmp/capture/transition_capture.mjs`: it
+/// records each commit as the JS store receives it, answers a stale revision, stores the
+/// result of each committed evaluation under its ingress identity, and applies accepted moves.
 struct MemoryStore {
     items: RefCell<Vec<WorkItem>>,
     commits: RefCell<Vec<Value>>,
+    results: RefCell<HashMap<String, TransitionResult>>,
     run_in_flight: bool,
 }
 
+impl MemoryStore {
+    fn new(items: Vec<WorkItem>, run_in_flight: bool) -> Self {
+        Self {
+            items: RefCell::new(items),
+            commits: RefCell::new(Vec::new()),
+            results: RefCell::new(HashMap::new()),
+            run_in_flight,
+        }
+    }
+
+    /// Applies a commit to the stored item, as `commitTransition` does.
+    /// Returns the result and whether the storage keeps it under the ingress identity.
+    fn apply(&self, input: &CommitInput) -> Option<(TransitionResult, bool)> {
+        let mut items = self.items.borrow_mut();
+        let item = items
+            .iter_mut()
+            .find(|item| item.id == input.work_item_id)?;
+        if item.revision != input.expected_revision {
+            let stale = rejection(
+                &input.transition_id,
+                &input.work_item_id,
+                "stale",
+                REVISION_CONFLICT,
+            );
+            return Some((TransitionResult::Rejected(stale), false));
+        }
+        let result = match &input.evaluation {
+            Evaluation::Rejected { code, reason } => TransitionResult::Rejected(rejection(
+                &input.transition_id,
+                &input.work_item_id,
+                code,
+                reason,
+            )),
+            Evaluation::Accepted { decisions, .. } => {
+                let crosses = input
+                    .destination_board
+                    .as_deref()
+                    .is_some_and(|board| item.board.as_deref() != Some(board));
+                if item.stages.first() != Some(&input.destination_stage) || crosses {
+                    item.revision += 1;
+                }
+                item.stages = vec![input.destination_stage.clone()];
+                if let Some(board) = &input.destination_board {
+                    item.board = Some(board.clone());
+                }
+                match input.autonomy {
+                    Some(Autonomy::Arm) => {
+                        item.autonomy_armed_at = json!("2026-01-01T00:00:00.000Z")
+                    }
+                    Some(Autonomy::Disarm) => item.autonomy_armed_at = Value::Null,
+                    None => {}
+                }
+                TransitionResult::Accepted {
+                    transition_id: input.transition_id.clone(),
+                    item_id: input.work_item_id.clone(),
+                    revision: item.revision,
+                    stage: input.destination_stage.clone(),
+                    decisions: decisions.iter().map(|d| d.to_json()).collect(),
+                }
+            }
+        };
+        Some((result, true))
+    }
+}
+
 impl TransitionStore for MemoryStore {
-    fn result_by_ingress(&self, _identity: &str) -> Option<TransitionResult> {
-        None
+    fn result_by_ingress(&self, identity: &str) -> Option<TransitionResult> {
+        self.results.borrow().get(identity).cloned()
     }
 
     fn get(&self, work_item_id: &str) -> Option<WorkItem> {
@@ -137,37 +213,14 @@ impl TransitionStore for MemoryStore {
     }
 
     fn commit(&self, input: CommitInput) -> Option<TransitionResult> {
-        let json = input.to_json();
-        self.commits.borrow_mut().push(json);
-        let mut items = self.items.borrow_mut();
-        let item = items
-            .iter_mut()
-            .find(|item| item.id == input.work_item_id)?;
-        Some(match &input.evaluation {
-            factory_board_workflow::transition::evaluation::Evaluation::Accepted {
-                accepted_intent: _,
-                decisions,
-            } => {
-                item.revision += 1;
-                item.stages = vec![input.destination_stage.clone()];
-                TransitionResult::Accepted {
-                    transition_id: input.transition_id.clone(),
-                    item_id: input.work_item_id.clone(),
-                    revision: item.revision,
-                    stage: input.destination_stage.clone(),
-                    decisions: decisions.iter().map(|d| d.to_json()).collect(),
-                }
-            }
-            factory_board_workflow::transition::evaluation::Evaluation::Rejected {
-                code,
-                reason,
-            } => TransitionResult::Rejected(factory_board_workflow::transition::rejection(
-                &input.transition_id,
-                &input.work_item_id,
-                code,
-                reason,
-            )),
-        })
+        self.commits.borrow_mut().push(input.to_json());
+        let (result, stored) = self.apply(&input)?;
+        if stored {
+            self.results
+                .borrow_mut()
+                .insert(input.ingress_identity.clone(), result.clone());
+        }
+        Some(result)
     }
 
     fn card_busy(&self, _work_item_id: &str) -> bool {
@@ -175,33 +228,73 @@ impl TransitionStore for MemoryStore {
     }
 }
 
-fn replay_scenario(scenario: &Value, boards_json: &Value) -> Result<(), String> {
-    let name = str_field(scenario, "name")?;
-    let input = scenario.get("input").ok_or("missing input")?;
-    let mut boards = Vec::new();
-    for id in input
+/// A captured board policy: the `policies` entry of a scenario, answering as the JS fake does
+/// (`throw` fails with `boom`; `hang` never answers, which the rule timeout reports).
+struct FixturePolicy(Value);
+
+impl TransitionPolicy for FixturePolicy {
+    fn evaluate(&self, _context: &PolicyContext<'_>) -> Result<PolicyVerdict, RuleFailure> {
+        match self.0.get("type").and_then(Value::as_str) {
+            Some("allow") => Ok(PolicyVerdict::Allow),
+            Some("reject") => Ok(PolicyVerdict::Reject {
+                code: self
+                    .0
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                reason: self
+                    .0
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            }),
+            Some("throw") => Err(RuleFailure::Error("boom".to_owned())),
+            Some("hang") => Err(RuleFailure::Timeout),
+            _ => Err(RuleFailure::Error("unknown policy".to_owned())),
+        }
+    }
+}
+
+/// Installs the scenario's boards; `policies` line up with the boards after `work`.
+fn installed_boards(input: &Value, boards_json: &Value) -> Result<Vec<InstalledBoard>, String> {
+    let policies = input
+        .get("policies")
+        .and_then(Value::as_array)
+        .ok_or("policies")?;
+    let mut installed = Vec::new();
+    for (index, id) in input
         .get("boards")
         .and_then(Value::as_array)
         .ok_or("boards")?
+        .iter()
+        .enumerate()
     {
         let id = id.as_str().ok_or("board id")?;
         let board =
             TransitionBoard::from_json(boards_json.get(id).ok_or(format!("no board {id}"))?)?;
-        boards.push(InstalledBoard {
-            board,
-            policy: None,
-        });
+        let policy = index
+            .checked_sub(1)
+            .and_then(|extra| policies.get(extra))
+            .filter(|policy| !policy.is_null())
+            .map(|policy| Box::new(FixturePolicy(policy.clone())) as Box<dyn TransitionPolicy>);
+        installed.push(InstalledBoard { board, policy });
     }
+    Ok(installed)
+}
+
+fn replay_scenario(scenario: &Value, boards_json: &Value) -> Result<(), String> {
+    let name = str_field(scenario, "name")?;
+    let input = scenario.get("input").ok_or("missing input")?;
+    let boards = installed_boards(input, boards_json)?;
     let items: Vec<WorkItem> = serde_json::from_value(input.get("items").cloned().ok_or("items")?)
         .map_err(|e| e.to_string())?;
-    let store = MemoryStore {
-        items: RefCell::new(items),
-        commits: RefCell::new(Vec::new()),
-        run_in_flight: input
-            .get("runInFlight")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-    };
+    let run_in_flight = input
+        .get("runInFlight")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let store = MemoryStore::new(items, run_in_flight);
     let mint = || "tr-minted".to_owned();
     let service = TransitionService::new(boards, &store, &mint);
     let requests = input
@@ -215,6 +308,11 @@ fn replay_scenario(scenario: &Value, boards_json: &Value) -> Result<(), String> 
     let want_results = scenario.get("results").cloned().ok_or("results")?;
     let want_commits = scenario.get("commits").cloned().ok_or("commits")?;
     let commits = Value::Array(store.commits.borrow().clone());
+    let want_final = scenario.get("finalItems").cloned().ok_or("finalItems")?;
+    let final_items = serde_json::to_value(&*store.items.borrow()).map_err(|e| e.to_string())?;
+    if final_items != want_final {
+        return Err(format!("{name}: finalItems {final_items} != {want_final}"));
+    }
     if Value::Array(results.clone()) != want_results {
         return Err(format!(
             "{name}: results {} != {want_results}",

@@ -65,12 +65,8 @@ impl<'s> TransitionService<'s> {
             .clone()
             .unwrap_or_else(|| (self.mint_id)());
         let Some(item) = self.store.get(&call.work_item_id) else {
-            return TransitionResult::Rejected(rejection(
-                &transition_id,
-                &call.work_item_id,
-                "invalid_transition",
-                "Work item not found.",
-            ));
+            let refusal = refuse("invalid_transition", "Work item not found.");
+            return self.refused(&call, &transition_id, refusal);
         };
         let request = &mut call.request;
         if request.is_human_transition() && !request.event_route && request.to_board.is_none() {
