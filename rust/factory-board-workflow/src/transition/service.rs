@@ -29,6 +29,9 @@ pub struct TransitionCall {
     pub causal_chain: Vec<String>,
     pub plan_approved: bool,
     pub completed_tool: Option<String>,
+    /// Set by the board engine that stopped the card's run for this move (`markRunInterrupted`):
+    /// a move within its board isn't refused as `card_busy`.
+    pub run_interrupted: bool,
 }
 
 /// The transition service over the installed boards and a store.

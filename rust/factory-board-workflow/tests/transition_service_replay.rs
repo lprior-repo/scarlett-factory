@@ -83,6 +83,10 @@ fn call_from_json(value: &Value) -> Result<TransitionCall, String> {
             .get("completedTool")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        run_interrupted: value
+            .get("runInterrupted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 

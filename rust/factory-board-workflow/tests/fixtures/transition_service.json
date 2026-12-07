@@ -5243,6 +5243,378 @@
           ]
         }
       ]
+    },
+    {
+      "name": "human_move_busy_card_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "h1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:h",
+              "transitionId": "tr-h"
+            },
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": true,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-h",
+          "itemId": "w1",
+          "code": "card_busy",
+          "reason": "Another run can't start while this card is busy."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "h1",
+          "ingress": {
+            "identity": "ing:h",
+            "transitionId": "tr-h"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "card_busy",
+            "reason": "Another run can't start while this card is busy."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "human_move_busy_card_interrupted_accepted",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "h1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:h",
+              "transitionId": "tr-h"
+            },
+            "board": "report",
+            "stage": "polish",
+            "runInterrupted": true
+          }
+        ],
+        "runInFlight": true,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-h",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "polish",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:h:polish:factory-polish",
+              "role": "work",
+              "skillName": "factory-polish",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the build stage to the polish stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "h1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "h1",
+          "ingress": {
+            "identity": "ing:h",
+            "transitionId": "tr-h"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:h:polish:factory-polish",
+                "role": "work",
+                "skillName": "factory-polish",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the build stage to the polish stage.",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "polish"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "human_move_idle_card_accepted",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "human",
+              "id": "h1"
+            },
+            "ingress": {
+              "type": "human",
+              "identity": "ing:h",
+              "transitionId": "tr-h"
+            },
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-h",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "polish",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:h:polish:factory-polish",
+              "role": "work",
+              "skillName": "factory-polish",
+              "arguments": "Item w1",
+              "precedingMessage": "This work was moved from the build stage to the polish stage.",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "autonomy": "arm",
+          "consentedBy": "h1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "h1",
+          "ingress": {
+            "identity": "ing:h",
+            "transitionId": "tr-h"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:h:polish:factory-polish",
+                "role": "work",
+                "skillName": "factory-polish",
+                "arguments": "Item w1",
+                "precedingMessage": "This work was moved from the build stage to the polish stage.",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "polish"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

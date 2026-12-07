@@ -231,6 +231,9 @@ pub(super) fn busy_check_applies(call: &TransitionCall, route: &Route<'_>) -> bo
     if route.crosses {
         return true;
     }
+    if call.run_interrupted {
+        return false;
+    }
     request.cause.as_deref() != Some("run_start")
         && (route.from_stage != request.stage || request.reenter)
         && may_start_run(route.board, &request.stage)
