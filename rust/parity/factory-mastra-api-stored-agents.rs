@@ -771,6 +771,86 @@ fn has_own(value: &Value, key: &str) -> bool {
     }
 }
 
+/// Hono's routed path: `decodeURI` with `%25` protected, so reserved escapes such as `%2F` keep their segment.
+fn hono_routed_path(raw: &str) -> String {
+    decode_percent(&raw.replace("%25", "%2525"), is_uri_reserved)
+}
+
+/// Hono's `tryDecodeURIComponent` applied to one route param.
+fn hono_param(raw: &str) -> String {
+    decode_percent(raw, never_keep)
+}
+
+fn is_uri_reserved(byte: u8) -> bool {
+    matches!(
+        byte,
+        b';' | b'/' | b'?' | b':' | b'@' | b'&' | b'=' | b'+' | b'$' | b',' | b'#'
+    )
+}
+
+fn never_keep(_: u8) -> bool {
+    false
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    u8::try_from(char::from(byte).to_digit(16)?).ok()
+}
+
+/// Value of the `%XX` escape starting at `at`, if one starts there.
+fn escape_at(bytes: &[u8], at: usize) -> Option<u8> {
+    let [b'%', high, low, ..] = bytes.get(at..)? else {
+        return None;
+    };
+    Some((hex_value(*high)? << 4) | hex_value(*low)?)
+}
+
+/// Decodes maximal `%XX` runs like JavaScript `tryDecode`: a run that is not
+/// valid UTF-8 stays literal.
+fn decode_percent(raw: &str, keep_escape: fn(u8) -> bool) -> String {
+    if !raw.contains('%') {
+        return raw.to_owned();
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let mut end = index;
+        while escape_at(bytes, end).is_some() {
+            end += 3;
+        }
+        if end == index {
+            out.push(bytes[index]);
+            index += 1;
+            continue;
+        }
+        let run = &bytes[index..end];
+        match decode_run(run, keep_escape) {
+            Some(decoded) => out.extend_from_slice(&decoded),
+            None => out.extend_from_slice(run),
+        }
+        index = end;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+/// Decodes one run of escapes; `None` when the decoded bytes are not UTF-8.
+fn decode_run(run: &[u8], keep_escape: fn(u8) -> bool) -> Option<Vec<u8>> {
+    let values = run
+        .chunks_exact(3)
+        .map(|escape| escape_at(escape, 0))
+        .collect::<Option<Vec<u8>>>()?;
+    std::str::from_utf8(&values).ok()?;
+    let mut out = Vec::with_capacity(run.len());
+    for (escape, value) in run.chunks_exact(3).zip(values) {
+        if keep_escape(value) {
+            out.extend_from_slice(escape);
+        } else {
+            out.push(value);
+        }
+    }
+    Some(out)
+}
+
 pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -791,7 +871,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    let path = request.uri().path().to_owned();
+    let path = hono_routed_path(request.uri().path());
     if ensure_tables(&storage.pool, &readiness).await.is_err() {
         return response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -820,7 +900,7 @@ pub(super) async fn handle(
         && !segments[0].is_empty()
         && method == Method::GET
     {
-        return dependents(&storage.pool, segments[0], &headers).await;
+        return dependents(&storage.pool, &hono_param(segments[0]), &headers).await;
     }
     if segments.len() == 2
         && segments[1] == "favorite"
@@ -838,9 +918,11 @@ pub(super) async fn handle(
     {
         return original::proxy(State(original_state), request).await;
     }
-    let Some(id) = segments.first().filter(|value| !value.is_empty()).copied() else {
+    let Some(raw_id) = segments.first().filter(|value| !value.is_empty()).copied() else {
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
+    let id_param = hono_param(raw_id);
+    let id = id_param.as_str();
     if segments.len() == 1 {
         let status = request
             .uri()
