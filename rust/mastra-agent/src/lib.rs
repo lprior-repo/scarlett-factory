@@ -1,0 +1,11 @@
+//! Native tool-invocation boundary of the Mastra Factory runtime: the pure decisions behind
+//! the Factory tool registry (shell reading, permission grants, phase-run decisions, side
+//! session summaries, review verdict gates and environment repository selection).
+
+pub mod environment_repository;
+pub mod js_text;
+pub mod phase_runner;
+pub mod review_verdict;
+pub mod shell_commands;
+pub mod side_sessions;
+pub mod tool_permissions;
