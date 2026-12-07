@@ -8,14 +8,14 @@ use std::sync::Arc;
 
 use axum::{
     Extension,
-    extract::{Request, State},
+    extract::Request,
     http::{Method, StatusCode},
     response::Response,
 };
 use serde_json::{Value, json};
 
 use super::{
-    CustomProviders, Original, ProjectReads, factory_catalog_routes::local_origin,
+    CustomProviders, ProjectReads, factory_catalog_routes::local_origin,
     factory_controller_catalog_runtime as runtime, factory_health,
     factory_model_projection as projection, factory_model_reasoning, factory_projects,
     local_auth_host, native_json,
@@ -54,7 +54,6 @@ impl ModelScope {
 
 #[tracing::instrument(skip_all)]
 pub(super) async fn models(
-    State(original): State<Original>,
     Extension(domain): Extension<Arc<CustomProviders>>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
@@ -63,8 +62,7 @@ pub(super) async fn models(
         form_urlencoded::parse(query.as_bytes())
             .any(|(key, _)| matches!(key.as_ref(), "resourceId" | "threadId" | "sessionId"))
     }) {
-        return super::factory_model_catalog::handle(State(original), Extension(projects), request)
-            .await;
+        return super::factory_model_catalog::handle(Extension(projects), request).await;
     }
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
@@ -145,6 +143,12 @@ pub(super) async fn models(
         (vec![ModelScope::User, ModelScope::Org], false)
     };
 
+    if projects.native_features
+        && !projects.cold_model_catalog
+        && !super::factory_model_catalog::default_catalog_available(&projects).await
+    {
+        return super::factory_model_catalog::unavailable(headers);
+    }
     let (credentials, custom_providers) = match domain.model_catalog_data().await {
         Ok(data) => data,
         Err(_) => {
