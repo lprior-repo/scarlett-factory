@@ -699,7 +699,8 @@ fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
 }
 
 /// `defaultOptionsSchema` (passthrough): the `runId`, `savePerStep`, `maxSteps`,
-/// `activeTools`, and `maxProcessorRetries` members, in schema key order.
+/// `activeTools`, `maxProcessorRetries`, `toolChoice`, and `modelSettings` members, in schema
+/// key order. A bad `toolChoice` or `modelSettings` aborts the whole field, as zod does.
 fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![expected_issue(field, "object", value)];
