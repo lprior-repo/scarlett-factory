@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use super::factory_intake_init::{
-    run_serializable, selection_enabled, selection_source_ids, unsupported,
+    ensure_intake_ready, run_serializable, selection_enabled, selection_source_ids, unsupported,
 };
 
 const SEED_GITHUB_MIGRATION: &str = "seed_github_issue_sources_from_linked_repositories";
@@ -45,8 +45,16 @@ JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.or
 WHERE i.integration_id = 'github' AND i.external_id = $1 \
 ORDER BY i.ctid, r.ctid, pr.ctid";
 
-/// Run both source migrations in the original's order, logging a failure without propagating it.
-pub(super) async fn run_source_migrations(pool: &PgPool) {
+/// Run the intake storage init, then both source migrations, at Factory boot in the original's
+/// order (`factory.js` `prepare.storage.init`, then `addSourcesOnce`). When the intake init fails,
+/// the original logs it and leaves intake unavailable, so neither migration runs.
+pub(crate) async fn run_boot_source_migrations(pool: &PgPool) {
+    if let Err(error) = ensure_intake_ready(pool).await {
+        eprintln!(
+            "[factory] storage domain \"intake\" failed to initialize; features that use it stay unavailable until it does: {error}"
+        );
+        return;
+    }
     if let Err(error) = seed_github_issue_sources(pool).await {
         eprintln!(
             "[factory] Failed to select linked GitHub repositories for issue intake; retrying next boot: {error}"

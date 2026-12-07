@@ -10,8 +10,6 @@
 //!    (`mergeIntakeSelections`).
 //! 4. Copy legacy `intake_source_bindings` into `intake_source_subscriptions` once, in a
 //!    serializable transaction that also writes the marker row.
-//! 5. Run the `addSourcesOnce` source migrations (`factory-intake-sources.rs`): seed linked
-//!    GitHub repositories into issue intake, then select Vanta vulnerabilities.
 //!
 //! The original caches a successful `ensureReady` per FactoryStorage instance, so this does too,
 //! keyed by database: each database initializes once per process. A failure is returned to the
@@ -23,9 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::PgConnectOptions;
 use tokio::sync::OnceCell;
-
-use super::factory_intake_sources::run_source_migrations;
 
 const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
 /// `@mastra/pg` retries a serializable transaction that fails with 40001 up to this many attempts.
@@ -219,7 +216,7 @@ static READY: Mutex<BTreeMap<String, Arc<OnceCell<()>>>> = Mutex::new(BTreeMap::
 /// Run the intake domain's `init()` once per database per process. Callers run this before any
 /// intake read that the original would have preceded with `intake.ensureReady()`.
 pub(super) async fn ensure_intake_ready(pool: &PgPool) -> Result<(), sqlx::Error> {
-    initialize_once(&READY, database_key(pool), || init(pool)).await
+    initialize_once(&READY, database_key(&pool.connect_options()), || init(pool)).await
 }
 
 /// Run `run` for `key` unless it already succeeded for that key. Concurrent callers for one key
@@ -241,15 +238,17 @@ where
     Ok(())
 }
 
-/// Identifies the database a pool is connected to: role, server, and database name.
-fn database_key(pool: &PgPool) -> String {
-    let options = pool.connect_options();
+/// Identifies the endpoint a pool connects to: role, host, port, Unix socket path, and database.
+/// Endpoints that differ in any of these are separate databases for readiness.
+fn database_key(options: &PgConnectOptions) -> String {
+    let socket = options.get_socket().map(|path| path.display().to_string());
     format!(
-        "{}@{}:{}/{}",
+        "{}@{}:{}/{}?socket={}",
         options.get_username(),
         options.get_host(),
         options.get_port(),
-        options.get_database().unwrap_or_default()
+        options.get_database().unwrap_or_default(),
+        socket.unwrap_or_default()
     )
 }
 
@@ -265,7 +264,6 @@ async fn init(pool: &PgPool) -> Result<(), sqlx::Error> {
     if has_legacy_bindings {
         copy_legacy_bindings(pool).await?;
     }
-    run_source_migrations(pool).await;
     Ok(())
 }
 
@@ -592,7 +590,21 @@ mod tests {
             PgPoolOptions::new().connect_lazy("postgres://scarlett@localhost:5432/first")?;
         let second =
             PgPoolOptions::new().connect_lazy("postgres://scarlett@localhost:5432/second")?;
-        assert_ne!(database_key(&first), database_key(&second));
+        assert_ne!(
+            database_key(&first.connect_options()),
+            database_key(&second.connect_options())
+        );
         Ok(())
+    }
+
+    #[test]
+    fn readiness_key_separates_unix_socket_endpoints() {
+        let first = PgConnectOptions::new()
+            .socket("/run/postgresql-a")
+            .database("app");
+        let second = PgConnectOptions::new()
+            .socket("/run/postgresql-b")
+            .database("app");
+        assert_ne!(database_key(&first), database_key(&second));
     }
 }
