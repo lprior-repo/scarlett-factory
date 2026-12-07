@@ -36,10 +36,12 @@ original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 record() {
     local profile=$1 cases_file=$2 expected=$3
     shift 3
+    rm -f -- "$lab/.mastra/dev.lock"
     "${original_env[@]}" "$@" "$recorder" app record "$root/$profile" --name default-model-catalog --http --no-traps \
-        --port "$port" --inputs "$cases_file" --ready 'GET /health' --ready-timeout 32 --json -- \
+        --port "$port" --inputs "$cases_file" --ready 'GET /health' --ready-timeout 120 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
     jq -e --argjson n "$expected" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null
+    rm -f -- "$lab/.mastra/dev.lock"
     "${original_env[@]}" "$@" "$recorder" app replay "$root/$profile" --json >"$root/$profile-original.json"
     jq -e --argjson n "$expected" '.total == $n and .passed == .total' "$root/$profile-original.json" >/dev/null
 }
@@ -155,9 +157,10 @@ trap cleanup EXIT
 start_native() {
     local label=$1 i
     shift
+    [[ -z $(ss -Hln "sport = :$native_port") ]] || { printf "Port %s is occupied before %s.\n" "$native_port" "$label" >&2; return 1; }
     "${clean[@]}" env "PORT=$native_port" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
-    for ((i=0;i<100;i++)); do
-        curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && return 0
+    for ((i=0;i<600;i++)); do
+        curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && ss -Hlnp "sport = :$native_port" | grep -q "pid=$native_pid," && return 0
         kill -0 "$native_pid" 2>/dev/null || break
         sleep .1
     done

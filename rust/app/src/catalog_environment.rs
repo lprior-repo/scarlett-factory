@@ -1,24 +1,106 @@
-//! Detect when the original may have loaded local configuration files.
+//! Detect how the original was launched, from process environment and local configuration files.
 
+use std::collections::HashMap;
 use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// What the original serves from the model catalog, fixed when it boots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CatalogState {
+    /// No credentials are configured and no auth file exists: the catalog is empty.
+    Uncredentialed,
+    /// A gateway key is configured: the bundled gateway catalog is listed as keyed.
+    GatewayKey,
+    /// A platform deployment is configured: the catalog lists no models.
+    Deployment,
+    /// The v2 gateway is selected without a key: every model catalog read fails.
+    GatewayV2NoKey,
+    /// The launch configuration is not answered natively.
+    Unavailable,
+}
+
+impl CatalogState {
+    pub(crate) fn serves_models(self) -> bool {
+        self != Self::Unavailable
+    }
+}
+
 /// The original reads local configuration once at boot and keeps it in memory, so files that
 /// appear later do not change what it serves.
-pub(crate) async fn uncredentialed_at_boot(repo_root: &Path) -> bool {
-    if !has_uncredentialed_process_configuration() {
-        return false;
+pub(crate) async fn catalog_state(repo_root: &Path) -> CatalogState {
+    if env::args_os().nth(1).is_some() {
+        return CatalogState::Unavailable;
     }
     let Some(root) = absolute_root(repo_root) else {
+        return CatalogState::Unavailable;
+    };
+    let Some(dotenv) = dotenv_values(&root).await else {
+        return CatalogState::Unavailable;
+    };
+    let deployment = setting("MASTRA_DEPLOYMENT_ID", &dotenv).is_some();
+    let key = setting("MASTRA_GATEWAY_API_KEY", &dotenv).is_some();
+    let v2 = setting("MASTRA_GATEWAY_VERSION", &dotenv).as_deref() == Some("v2");
+    match (deployment, key, v2) {
+        (true, false, false) => CatalogState::Deployment,
+        (false, true, false) => CatalogState::GatewayKey,
+        (false, false, true) => CatalogState::GatewayV2NoKey,
+        (false, false, false) if no_configuration_files(&root).await => {
+            CatalogState::Uncredentialed
+        }
+        _ => CatalogState::Unavailable,
+    }
+}
+
+/// Process environment wins over the dotenv files, as with the original's dotenv loading.
+fn setting(name: &str, dotenv: &HashMap<String, String>) -> Option<String> {
+    env::var_os(name)
+        .map(|value| value.to_string_lossy().into_owned())
+        .or_else(|| dotenv.get(name).cloned())
+}
+
+/// Later files override earlier ones; a file that exists but cannot be read is unknown.
+async fn dotenv_values(root: &Path) -> Option<HashMap<String, String>> {
+    let mut values = HashMap::new();
+    for path in dotenv_paths(root) {
+        match tokio::fs::read_to_string(&path).await {
+            Ok(content) => values.extend(parse_dotenv(&content)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    Some(values)
+}
+
+fn parse_dotenv(content: &str) -> impl Iterator<Item = (String, String)> + '_ {
+    content.lines().filter_map(|line| {
+        let line = line.trim();
+        if line.starts_with('#') {
+            return None;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim();
+        let value = match value.chars().next() {
+            Some(quote @ ('"' | '\'')) => value
+                .strip_prefix(quote)
+                .and_then(|rest| rest.strip_suffix(quote))
+                .unwrap_or(value),
+            _ => value.split(" #").next().unwrap_or(value).trim_end(),
+        };
+        Some((key.trim().to_owned(), value.to_owned()))
+    })
+}
+
+async fn no_configuration_files(root: &Path) -> bool {
+    let Some(data) = app_data_dir(root) else {
         return false;
     };
-    let Some(data) = app_data_dir(&root) else {
-        return false;
-    };
-    let [dotenv, local, development] = dotenv_paths(&root);
-    for path in [dotenv, local, development, data.join("auth.json")] {
+    for path in dotenv_paths(root)
+        .into_iter()
+        .chain([data.join("auth.json")])
+    {
         if !is_absent(&path).await {
             return false;
         }
@@ -57,13 +139,6 @@ impl<const N: usize> RuntimeFiles<N> {
 
 pub(crate) fn dotenv_paths(root: &Path) -> [PathBuf; 3] {
     [".env", ".env.local", ".env.development"].map(|name| root.join(name))
-}
-
-fn has_uncredentialed_process_configuration() -> bool {
-    env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
-        && env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
-        && env::var_os("MASTRA_GATEWAY_VERSION").as_deref() != Some(std::ffi::OsStr::new("v2"))
-        && env::args_os().nth(1).is_none()
 }
 
 pub(crate) fn absolute_root(repo_root: &Path) -> Option<PathBuf> {
