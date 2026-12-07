@@ -39,7 +39,7 @@ impl fmt::Display for StreamError {
 
 impl std::error::Error for StreamError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ControllerEvent {
     AgentStart,
     DisplayStateChanged,
@@ -60,7 +60,7 @@ pub enum ControllerEvent {
         id: String,
     },
     UsageUpdate {
-        usage: Vec<(String, u64)>,
+        usage: Vec<(String, f64)>,
     },
     Error {
         message: String,

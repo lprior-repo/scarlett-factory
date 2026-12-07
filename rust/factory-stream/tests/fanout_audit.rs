@@ -115,13 +115,29 @@ fn topics_are_isolated_and_a_repeated_subscription_is_called_twice() -> TestResu
     ensure_eq("repeated", &json!(take(&log)?), &repeated["deliveries"])
 }
 
+/// `Value` with every number as an `f64`: factory-feed enables serde_json's
+/// `arbitrary_precision`, which compares numbers by their text, not their value.
+fn numeric(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(items) => Value::Array(items.iter().map(numeric).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, inner)| (key.clone(), numeric(inner)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 #[test]
 fn run_end_usage_matches_the_original_audit_records() -> TestResult {
     let records = load_fixture("run-audit.jsonl")?;
     for record in &records {
         let scenario = record["scenario"].as_str().unwrap_or_default();
         let reason = record["reason"].as_str().unwrap_or_default();
-        let steps: Vec<Vec<(String, u64)>> = record["steps"]
+        let steps: Vec<Vec<(String, f64)>> = record["steps"]
             .as_array()
             .map(|steps| steps.iter().map(usage_counts).collect())
             .unwrap_or_default();
@@ -135,7 +151,11 @@ fn run_end_usage_matches_the_original_audit_records() -> TestResult {
             _ => return Err(format!("{scenario}: expected one ended entry").into()),
         };
         ensure_eq(scenario, &entry["reason"], &json!(reason))?;
-        ensure_eq(scenario, &run_usage(&steps).to_json(), &entry["usage"])?;
+        ensure_eq(
+            scenario,
+            &numeric(&run_usage(&steps).to_json()),
+            &numeric(&entry["usage"]),
+        )?;
     }
     Ok(())
 }

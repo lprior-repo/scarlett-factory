@@ -77,9 +77,9 @@ fn completed_run_persists_its_message_usage_and_terminal() -> TestResult {
         "usage",
         &transcript.usage.into_iter().collect::<Vec<_>>(),
         &vec![
-            ("completionTokens".to_owned(), 2),
-            ("promptTokens".to_owned(), 3),
-            ("totalTokens".to_owned(), 5),
+            ("completionTokens".to_owned(), 2.0),
+            ("promptTokens".to_owned(), 3.0),
+            ("totalTokens".to_owned(), 5.0),
         ],
     )?;
     ensure_eq(
@@ -151,8 +151,12 @@ fn concurrent_sessions_reduce_independently() -> TestResult {
     let b = reduce(&records, "two_sessions", "s-two-b")?;
     ensure_eq("a text", &a.messages[0].text, &"AAA".to_owned())?;
     ensure_eq("b text", &b.messages[0].text, &"BBB".to_owned())?;
-    ensure_eq("a total", &a.usage.get("totalTokens").copied(), &Some(7))?;
-    ensure_eq("b prompt", &b.usage.get("promptTokens").copied(), &Some(6))
+    ensure_eq("a total", &a.usage.get("totalTokens").copied(), &Some(7.0))?;
+    ensure_eq(
+        "b prompt",
+        &b.usage.get("promptTokens").copied(),
+        &Some(6.0),
+    )
 }
 
 #[test]

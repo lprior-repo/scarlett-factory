@@ -12,5 +12,7 @@ pub mod feed_touch;
 pub mod hub;
 pub mod reconnect;
 pub mod run_audit;
+pub mod run_audit_session;
+pub mod run_ledger;
 pub mod sse;
 pub mod transcript;

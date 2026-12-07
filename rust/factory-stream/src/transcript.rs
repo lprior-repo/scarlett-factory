@@ -20,7 +20,7 @@ pub struct Terminal {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct RunTranscript {
     /// Assistant messages in the order they ended. Empty or partial text is
     /// kept: a cancelled message is persisted with what it had streamed.
@@ -28,7 +28,7 @@ pub struct RunTranscript {
     /// The open assistant message, cleared on its `message_end`.
     open: Option<PersistedMessage>,
     /// Per-field sums over every `usage_update` (`runUsage` totals).
-    pub usage: BTreeMap<String, u64>,
+    pub usage: BTreeMap<String, f64>,
     /// Number of `usage_update` events, one per model step.
     pub steps: u64,
     pub error: Option<String>,
@@ -65,7 +65,7 @@ impl RunTranscript {
             ControllerEvent::UsageUpdate { usage } => {
                 self.steps += 1;
                 for (field, value) in usage {
-                    *self.usage.entry(field.clone()).or_insert(0) += value;
+                    *self.usage.entry(field.clone()).or_insert(0.0) += value;
                 }
             }
             ControllerEvent::Error { message } => self.error = Some(message.clone()),
