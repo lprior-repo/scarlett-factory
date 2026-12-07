@@ -1,0 +1,570 @@
+{
+  "successes": [
+    {
+      "label": "implicit_next_all_others",
+      "input": {
+        "key": "work",
+        "name": "Work",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting"
+          },
+          {
+            "key": "planning",
+            "name": "Planning",
+            "kind": "working",
+            "runner": {
+              "context": "planning"
+            },
+            "nextPhases": [
+              "intake",
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "work",
+          "name": "Work",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "planning",
+                "done"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "planning",
+              "name": "Planning",
+              "kind": "working",
+              "nextPhases": [
+                "intake",
+                "done"
+              ],
+              "role": "planning",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "terminal_defaults_empty",
+      "input": {
+        "key": "t1",
+        "name": "T1",
+        "phases": [
+          {
+            "key": "a",
+            "name": "A",
+            "kind": "resting",
+            "nextPhases": [
+              "b"
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "t1",
+          "name": "T1",
+          "initialPhase": "a",
+          "phases": [
+            {
+              "key": "a",
+              "name": "A",
+              "kind": "resting",
+              "nextPhases": [
+                "b"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "b",
+              "name": "B",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "working_auto_start_role",
+      "input": {
+        "key": "t2",
+        "name": "T2",
+        "phases": [
+          {
+            "key": "q",
+            "name": "Queue",
+            "kind": "resting",
+            "nextPhases": [
+              "w"
+            ]
+          },
+          {
+            "key": "w",
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "context": "w"
+            },
+            "autoStart": true,
+            "nextPhases": [
+              "q",
+              "x"
+            ]
+          },
+          {
+            "key": "x",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "t2",
+          "name": "T2",
+          "initialPhase": "q",
+          "phases": [
+            {
+              "key": "q",
+              "name": "Queue",
+              "kind": "resting",
+              "nextPhases": [
+                "w"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "w",
+              "name": "Work",
+              "kind": "working",
+              "nextPhases": [
+                "q",
+                "x"
+              ],
+              "role": "w",
+              "autoStart": true
+            },
+            {
+              "key": "x",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "single_resting_phase",
+      "input": {
+        "key": "solo",
+        "name": "Solo",
+        "phases": [
+          {
+            "key": "only",
+            "name": "Only",
+            "kind": "resting"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "solo",
+          "name": "Solo",
+          "initialPhase": "only",
+          "phases": [
+            {
+              "key": "only",
+              "name": "Only",
+              "kind": "resting",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "explicit_empty_next",
+      "input": {
+        "key": "t3",
+        "name": "T3",
+        "phases": [
+          {
+            "key": "a",
+            "name": "A",
+            "kind": "resting",
+            "nextPhases": []
+          },
+          {
+            "key": "z",
+            "name": "Z",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "t3",
+          "name": "T3",
+          "initialPhase": "a",
+          "phases": [
+            {
+              "key": "a",
+              "name": "A",
+              "kind": "resting",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "z",
+              "name": "Z",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "label": "no_phases",
+      "input": {
+        "key": "none",
+        "name": "None",
+        "phases": []
+      },
+      "expected": {
+        "err": "A board must define at least one phase.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "duplicate_phase_key",
+      "input": {
+        "key": "dup",
+        "name": "Dup",
+        "phases": [
+          {
+            "key": "a",
+            "name": "A",
+            "kind": "resting"
+          },
+          {
+            "key": "a",
+            "name": "A2",
+            "kind": "resting"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Board \"dup\" declares phase \"a\" more than once.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "initial_must_rest",
+      "input": {
+        "key": "ir",
+        "name": "IR",
+        "phases": [
+          {
+            "key": "w",
+            "name": "W",
+            "kind": "working",
+            "runner": {
+              "context": "w"
+            }
+          },
+          {
+            "key": "d",
+            "name": "D",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Initial phase \"w\" must be a resting phase.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "bad_board_id",
+      "input": {
+        "key": "bad id",
+        "name": "Bad",
+        "phases": [
+          {
+            "key": "a",
+            "name": "A",
+            "kind": "resting"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Board id must be a valid board identifier.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "unknown_next_phase",
+      "input": {
+        "key": "unk",
+        "name": "Unk",
+        "phases": [
+          {
+            "key": "a",
+            "name": "A",
+            "kind": "resting",
+            "nextPhases": [
+              "ghost"
+            ]
+          },
+          {
+            "key": "b",
+            "name": "B",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Phase \"a\" targets undefined phase \"ghost\".",
+        "name": "BoardDefinitionError"
+      }
+    }
+  ],
+  "conflicts": [
+    {
+      "label": "edit_keeps_moves",
+      "input": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": []
+    },
+    {
+      "label": "first_phase_moved",
+      "input": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "resting",
+            "nextPhases": [
+              "intake",
+              "done"
+            ]
+          },
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": [
+        "Cards on board \"code-board\" start in \"intake\"; keep it the first phase.",
+        "Phase \"plan\" must stay working; its code behaviour depends on it."
+      ]
+    },
+    {
+      "label": "phase_removed",
+      "input": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": [
+        "Phase \"intake\": Factory's code moves cards from it to \"plan\"; keep it in nextPhases.",
+        "Phase \"plan\" has code behaviour on board \"code-board\"; it can't be removed."
+      ]
+    },
+    {
+      "label": "kind_changed",
+      "input": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": [
+        "Phase \"plan\" must stay working; its code behaviour depends on it."
+      ]
+    },
+    {
+      "label": "code_move_dropped",
+      "input": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": [
+        "Phase \"intake\": Factory's code moves cards from it to \"done\"; keep it in nextPhases."
+      ]
+    }
+  ],
+  "code": {
+    "key": "code-board",
+    "name": "Code",
+    "phases": [
+      {
+        "key": "intake",
+        "name": "Intake",
+        "kind": "resting",
+        "nextPhases": [
+          "plan",
+          "done"
+        ]
+      },
+      {
+        "key": "plan",
+        "name": "Plan",
+        "kind": "working",
+        "runner": {
+          "context": "plan"
+        },
+        "nextPhases": [
+          "done"
+        ]
+      },
+      {
+        "key": "done",
+        "name": "Done",
+        "kind": "terminal"
+      }
+    ]
+  }
+}
