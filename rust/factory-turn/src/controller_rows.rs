@@ -85,15 +85,18 @@ pub fn result_part(call_id: &str, name: &str, args: &Value, result: &Value) -> V
     }})
 }
 
-/// A tool call part once its result is in, as stored.
+/// A tool call part once its result is in, as stored. `asked` marks a call
+/// the user approved; yolo calls run without an approval request, so they
+/// carry none.
 pub fn stored_tool_part(
     call_id: &str,
     name: &str,
     args: &Value,
     result: &Value,
     now: &str,
+    asked: bool,
 ) -> Value {
-    json!({
+    let mut part = json!({
         "type": "tool-invocation",
         "toolInvocation": {
             "state": "result",
@@ -101,10 +104,13 @@ pub fn stored_tool_part(
             "toolCallId": call_id,
             "toolName": name,
             "args": args,
-            "approval": {"id": call_id, "approved": true},
         },
         "updatedAt": now,
-    })
+    });
+    if asked {
+        part["toolInvocation"]["approval"] = json!({"id": call_id, "approved": true});
+    }
+    part
 }
 
 /// A tool call part the user declined, as the stream reports it.

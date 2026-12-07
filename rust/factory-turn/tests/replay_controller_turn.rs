@@ -295,11 +295,21 @@ fn turn_config(fixture: &Value) -> TurnConfig {
             .unwrap_or_default()
             .to_owned(),
         tools: fixture["tools"].as_array().cloned().unwrap_or_default(),
+        max_steps: JS_DEFAULT_MAX_STEPS,
+        yolo: false,
     }
 }
 
+/// The `@mastra/core` AgentController default when `maxSteps` is unset.
+const JS_DEFAULT_MAX_STEPS: usize = 1000;
+
 fn replay_case(fixture: &Value, case: &Value) -> TestResult {
-    let config = turn_config(fixture);
+    let mut config = turn_config(fixture);
+    config.max_steps = match case["maxSteps"].as_u64() {
+        Some(max) => usize::try_from(max)?,
+        None => JS_DEFAULT_MAX_STEPS,
+    };
+    config.yolo = case["yolo"].as_bool().ok_or("yolo is not a bool")?;
     let input = case["input"].as_str().ok_or("input is not a string")?;
     let abort_flag = Rc::new(Cell::new(false));
     let provider = ScriptedProvider {

@@ -69,6 +69,10 @@ pub struct TurnConfig {
     pub thread_id: String,
     pub resource_id: String,
     pub tools: Vec<Value>,
+    /// Provider requests one turn may make (the JS controller's `maxSteps`).
+    pub max_steps: usize,
+    /// Runs every tool without asking, as the JS `yolo` session state does.
+    pub yolo: bool,
 }
 
 /// The dependencies a turn draws on.
@@ -100,6 +104,8 @@ pub fn send<'a>(
         deps,
         events: Vec::new(),
         rows: Vec::new(),
+        open: None,
+        response: String::new(),
     }
     .run(text)
 }
@@ -130,10 +136,19 @@ struct Turn<'a> {
     deps: TurnDeps<'a>,
     events: Vec<Value>,
     rows: Vec<Value>,
+    /// The assistant message a yolo turn leaves open across tool steps.
+    open: Option<Open>,
+    /// The response id of the step being streamed.
+    response: String,
 }
 
-fn message_id(slot: &mut Option<String>, ids: &mut dyn IdSource) -> String {
-    slot.get_or_insert_with(|| ids.next_id()).clone()
+/// An assistant message left open across the steps of one response.
+struct Open {
+    mid: String,
+    response: String,
+    parts: Vec<Value>,
+    /// Text and tool parts so far; step starts are not counted.
+    live: usize,
 }
 
 impl Turn<'_> {
@@ -158,6 +173,7 @@ impl Turn<'_> {
             json!({"role": "system", "content": self.config.instructions}),
             json!({"role": "user", "content": text}),
         ];
+        let mut steps = 0;
         let reason = loop {
             let request = build_chat_request(&self.config.model, &chat, &self.config.tools);
             match self.deps.provider.stream(&request)? {
@@ -171,11 +187,17 @@ impl Turn<'_> {
                     break "error";
                 }
                 ChatReply::Stream(chunks) => match self.step(chunks, &mut chat)? {
-                    Next::Tools => {}
+                    Next::Tools => {
+                        steps += 1;
+                        if steps == self.config.max_steps {
+                            break "complete";
+                        }
+                    }
                     Next::Finish(reason) => break reason,
                 },
             }
         };
+        self.close_open();
         self.events
             .push(json!({"type": "agent_end", "reason": reason}));
         self.deps.sink.save(&self.rows)?;
@@ -204,8 +226,13 @@ impl Turn<'_> {
         let mut text = String::new();
         let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
         let mut aborted = false;
+        let mut first = true;
         for chunk in chunks {
-            let delta = parse_chunk(&chunk?)?;
+            let chunk = chunk?;
+            if std::mem::take(&mut first) {
+                self.begin_step(&chunk);
+            }
+            let delta = parse_chunk(&chunk)?;
             self.apply_text(&delta, &mut message, &mut text)?;
             self.apply_tool_calls(&delta, &mut message, &mut calls)?;
             if self.deps.abort.requested() {
@@ -217,19 +244,21 @@ impl Turn<'_> {
             return self.finish_aborted(message, &text);
         }
         if !calls.is_empty() {
-            let mid = message_id(&mut message, self.deps.ids);
+            let mid = self.message_for(&mut message);
             self.finish_tools(&mid, &text, calls, chat)?;
             return Ok(Next::Tools);
         }
         if let Some(mid) = message {
             let now = self.now();
             self.events.push(json!({"type": "message_end", "id": mid}));
+            let mut parts = self.take_open_parts();
+            parts.push(text_part(&text, &now));
             let row = stored_assistant(
                 &mid,
                 &self.config.thread_id,
                 &self.config.resource_id,
                 &now,
-                vec![text_part(&text, &now)],
+                parts,
                 Some(&text),
                 Some(self.assistant_meta()),
             );
@@ -248,18 +277,11 @@ impl Turn<'_> {
             return Ok(());
         };
         if message.is_none() {
-            let id = self.deps.ids.next_id();
-            let now = self.now();
-            let start = assistant_start(
-                &id,
-                &self.config.thread_id,
-                &now,
-                vec![empty_text_part()],
-                self.assistant_meta(),
-            );
-            self.events
-                .push(json!({"type": "message_start", "message": start}));
-            *message = Some(id);
+            let open = self.open.as_ref().map(|open| open.mid.clone());
+            *message = Some(match open {
+                Some(mid) => mid,
+                None => self.start_message(),
+            });
         }
         text.push_str(piece);
         let id = message.as_deref().unwrap_or_default();
@@ -278,7 +300,7 @@ impl Turn<'_> {
         calls: &mut BTreeMap<u64, CallAcc>,
     ) -> Result<(), FactoryError> {
         for call in &delta.tool_calls {
-            let mid = message_id(message, self.deps.ids);
+            let mid = self.message_for(message);
             let acc = match calls.entry(call.index) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
@@ -328,12 +350,14 @@ impl Turn<'_> {
             let now = self.now();
             self.events.push(json!({"type": "message_end", "id": mid}));
             let partial = self.deps.ids.next_id();
+            let mut parts = self.take_open_parts();
+            parts.push(text_part(text, &now));
             self.rows.push(stored_assistant(
                 &partial,
                 &self.config.thread_id,
                 &self.config.resource_id,
                 &now,
-                vec![text_part(text, &now)],
+                parts,
                 Some(text),
                 None,
             ));
@@ -354,14 +378,17 @@ impl Turn<'_> {
         let now = self.now();
         let thread = self.config.thread_id.clone();
         let ready = self.ready_calls(&thread, mid, calls)?;
-        let base = usize::from(!text.is_empty());
+        let (mut stored_parts, live) = match self.open.take() {
+            Some(open) => (open.parts, open.live),
+            None => (Vec::with_capacity(ready.len() + 2), 0),
+        };
+        let base = live + usize::from(!text.is_empty());
         if base == 0 {
             self.start_call_message(mid, &thread, &now, &ready);
         } else {
             self.announce_calls(mid, base, &ready);
         }
-        let mut stored_parts = Vec::with_capacity(ready.len() + 2);
-        if base == 1 {
+        if !text.is_empty() {
             stored_parts.push(text_part(text, &now));
         }
         let mut wire_calls = Vec::with_capacity(ready.len());
@@ -380,11 +407,19 @@ impl Turn<'_> {
                 "content": done.wire,
             }));
         }
-        self.events.push(json!({"type": "message_end", "id": mid}));
-
-        let content = (base == 1).then_some(text);
+        let content = (!text.is_empty()).then_some(text);
         chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
         chat.extend(tool_rows);
+        if self.config.yolo {
+            self.open = Some(Open {
+                mid: mid.to_owned(),
+                response: self.response.clone(),
+                parts: stored_parts,
+                live: base + ready.len(),
+            });
+            return Ok(());
+        }
+        self.events.push(json!({"type": "message_end", "id": mid}));
         stored_parts.push(step_start_part(&now));
         let metadata = json!({
             "modelId": self.config.model,
@@ -401,6 +436,77 @@ impl Turn<'_> {
             Some(metadata),
         ));
         Ok(())
+    }
+
+    /// Draws a fresh assistant message id and announces its start.
+    fn start_message(&mut self) -> String {
+        let id = self.deps.ids.next_id();
+        let now = self.now();
+        let start = assistant_start(
+            &id,
+            &self.config.thread_id,
+            &now,
+            vec![empty_text_part()],
+            self.assistant_meta(),
+        );
+        self.events
+            .push(json!({"type": "message_start", "message": start}));
+        id
+    }
+
+    /// The step's message id: the one already in `slot`, else the open
+    /// message's when a step continues it, else a fresh one.
+    fn message_for(&mut self, slot: &mut Option<String>) -> String {
+        if let Some(mid) = slot {
+            return mid.clone();
+        }
+        let mid = match self.open.as_ref().map(|open| open.mid.clone()) {
+            Some(mid) => mid,
+            None => self.deps.ids.next_id(),
+        };
+        *slot = Some(mid.clone());
+        mid
+    }
+
+    /// Begins a streamed step. A response id matching the open message
+    /// continues it with a step start; any other step closes it.
+    fn begin_step(&mut self, chunk: &Value) {
+        let response = chunk.get("id").and_then(Value::as_str).unwrap_or_default();
+        self.response = response.to_owned();
+        let now = self.now();
+        let part = json!({
+            "type": "step-start",
+            "createdAt": now,
+            "model": format!("{}/{}", self.config.provider, self.config.model),
+        });
+        match self.open.as_mut() {
+            Some(open) if open.response == response => open.parts.push(part),
+            _ => self.close_open(),
+        }
+    }
+
+    /// Ends the open message, if any, with the parts it has so far.
+    fn close_open(&mut self) {
+        let Some(open) = self.open.take() else {
+            return;
+        };
+        let now = self.now();
+        self.events
+            .push(json!({"type": "message_end", "id": open.mid}));
+        self.rows.push(stored_assistant(
+            &open.mid,
+            &self.config.thread_id,
+            &self.config.resource_id,
+            &now,
+            open.parts,
+            None,
+            Some(self.assistant_meta()),
+        ));
+    }
+
+    /// Takes the open message's parts for the message that ends it.
+    fn take_open_parts(&mut self) -> Vec<Value> {
+        self.open.take().map(|open| open.parts).unwrap_or_default()
     }
 
     /// Starts a message whose parts are the step's calls.
@@ -473,6 +579,9 @@ impl Turn<'_> {
             "toolName": call.name,
             "args": call.args,
         }));
+        if self.config.yolo {
+            return self.run_approved(thread, mid, index, call, now, false);
+        }
         self.events.push(json!({
             "type": "tool_approval_required",
             "threadId": thread,
@@ -481,7 +590,7 @@ impl Turn<'_> {
             "args": call.args,
         }));
         match self.deps.approval.decide(&call.id, &call.name, &call.args) {
-            ApprovalDecision::Approved => self.run_approved(thread, mid, index, call, now),
+            ApprovalDecision::Approved => self.run_approved(thread, mid, index, call, now, true),
             ApprovalDecision::Denied { reason } => {
                 Ok(self.deny_call(thread, mid, index, call, &reason, now))
             }
@@ -496,6 +605,7 @@ impl Turn<'_> {
         index: usize,
         call: &ReadyCall,
         now: &str,
+        asked: bool,
     ) -> Result<CallDone, FactoryError> {
         let result = self.deps.tools.run(&call.name, &call.args)?;
         self.events.push(json!({
@@ -515,7 +625,7 @@ impl Turn<'_> {
             "isError": false,
         }));
         Ok(CallDone {
-            stored: stored_tool_part(&call.id, &call.name, &call.args, &result, now),
+            stored: stored_tool_part(&call.id, &call.name, &call.args, &result, now, asked),
             wire: result.to_string(),
         })
     }
