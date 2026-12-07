@@ -6,14 +6,18 @@ use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 
+use super::github_collaborator::GithubAppAuth;
 use super::{Original, ProjectReads, native_json, original};
-use factory_github::classify::classify;
+use factory_github::classify::{Notification, classify};
+use factory_github::identity::GithubAppIdentity;
 use factory_github::js::js_number_string;
 use factory_github::metadata::normalize;
 use factory_github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
-use factory_github::sender::AUTHOR_GATED_KINDS;
+use factory_github::sender::{
+    AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender,
+};
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
@@ -78,7 +82,7 @@ pub(super) async fn github(
     let metadata =
         normalize_github_webhook_metadata(&parsed.event, &parsed.delivery_id, &parsed.payload);
     eprintln!("[GitHub Webhook] {metadata}");
-    match github_ingress(&projects.pool, &parsed).await {
+    match github_ingress(&projects.pool, projects.github_app.as_deref(), &parsed).await {
         Ok(GithubIngress::Acknowledged(ignored)) => {
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
@@ -87,10 +91,11 @@ pub(super) async fn github(
 }
 
 /// Settles the deliveries that need no side effects natively. Pushes, project-linked
-/// repositories, author-gated kinds, and subscriptions bound to a live thread stay with
-/// the original, which owns those effects.
+/// repositories, and subscriptions bound to a live thread stay with the original, which
+/// owns those effects. Author-gated kinds are settled here by the sender gate.
 async fn github_ingress(
     pool: &PgPool,
+    app: Option<&GithubAppAuth>,
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, sqlx::Error> {
     if parsed.event == "push" {
@@ -113,8 +118,10 @@ async fn github_ingress(
     let Some(notification) = classify(parsed) else {
         return Ok(GithubIngress::Acknowledged(true));
     };
-    if AUTHOR_GATED_KINDS.contains(&notification.kind.as_str()) {
-        return Ok(GithubIngress::Proxy);
+    if AUTHOR_GATED_KINDS.contains(&notification.kind.as_str())
+        && !sender_authorized(app, &notification).await
+    {
+        return Ok(GithubIngress::Acknowledged(true));
     }
     let target = &notification.target;
     let target_key = format!(
@@ -147,6 +154,53 @@ async fn github_ingress(
         }
     }
     Ok(GithubIngress::Acknowledged(false))
+}
+
+/// Whether the author gate lets `notification` through. Factory's own App and bots on the
+/// authorized list pass without a lookup; a human sender gets one collaborator lookup, and
+/// any lookup failure leaves them unauthorized.
+async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notification<'_>) -> bool {
+    let slug = app.map(|app| app.slug.as_str());
+    let identity = GithubAppIdentity::new(slug);
+    if is_authorized_sender(
+        notification,
+        Some(&GithubContext {
+            identity: &identity,
+            slug,
+            extra_authorized_bots: &[],
+            permissions: &Prefetched(None),
+        }),
+    ) {
+        return true;
+    }
+    let (Some(app), Some(repository), Some(sender)) = (
+        app,
+        notification.metadata.repository.as_deref(),
+        notification.metadata.sender.as_deref(),
+    ) else {
+        return false;
+    };
+    let looked_up = app
+        .collaborator_permission(notification.target.installation_id, repository, sender)
+        .await;
+    is_authorized_sender(
+        notification,
+        Some(&GithubContext {
+            identity: &identity,
+            slug,
+            extra_authorized_bots: &[],
+            permissions: &Prefetched(looked_up),
+        }),
+    )
+}
+
+/// A collaborator permission resolved ahead of the synchronous sender gate.
+struct Prefetched(Option<String>);
+
+impl CollaboratorPermissions for Prefetched {
+    fn collaborator_permission(&self, _: f64, _: &str, _: &str) -> Option<String> {
+        self.0.clone()
+    }
 }
 
 pub(super) async fn gitlab(

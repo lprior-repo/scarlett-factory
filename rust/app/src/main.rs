@@ -332,6 +332,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 _ => String::new(),
             },
+            github_app: match &source_control_config.github {
+                Some(environment::GithubAuth::App {
+                    app_id,
+                    private_key,
+                    slug,
+                    ..
+                }) => Some(Arc::new(units::github_collaborator::GithubAppAuth::new(
+                    app_id.clone(),
+                    private_key.clone(),
+                    slug.clone(),
+                )?)),
+                _ => None,
+            },
             gitlab_webhook_secret: source_control_config
                 .gitlab
                 .as_ref()

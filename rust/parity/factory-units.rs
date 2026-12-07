@@ -361,6 +361,8 @@ mod factory_work_item_wire;
 mod factory_work_item_working_pr;
 #[path = "factory-workspace-fs.rs"]
 mod factory_workspace_fs;
+#[path = "github-collaborator.rs"]
+pub(crate) mod github_collaborator;
 #[path = "factory-gitlab.rs"]
 pub(crate) mod gitlab;
 
@@ -421,6 +423,7 @@ pub struct ProjectReads {
     pub provider_check_client: Option<reqwest::Client>,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
     pub github_webhook_secret: String,
+    pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,
 }
 

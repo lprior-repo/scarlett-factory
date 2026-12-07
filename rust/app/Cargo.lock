@@ -517,6 +517,7 @@ dependencies = [
  "indexmap",
  "mastra-contracts",
  "reqwest",
+ "ring",
  "rustix",
  "ryu-js",
  "saphyr",
