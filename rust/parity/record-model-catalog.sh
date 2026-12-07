@@ -174,7 +174,7 @@ trap - EXIT
 for fixture in project-storage transcript session-storage; do
     "${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/$fixture-fixtures.sql"
 done
-"${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f "$source_dir/model-catalog-session-fixtures.sql"
+"${clean_env[@]}" psql -Xq -v ON_ERROR_STOP=1 "$expected_db" -f <(. "$source_dir/sql/model-catalog-session-fixtures.sh"; model_catalog_session_fixtures_sql)
 record populated "$populated_inputs"
 replay_native populated
 jq -e '.fallbackModelId == null

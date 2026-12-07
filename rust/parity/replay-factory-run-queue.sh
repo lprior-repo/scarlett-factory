@@ -43,7 +43,7 @@ COMMIT;
 SQL
 }
 trap cleanup EXIT
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/factory-run-queue-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/factory-run-queue-fixtures.sh"; factory_run_queue_fixtures_sql)
 
 "$recorder" app record "$recording" --name factory-run-queue --http --no-traps \
     --inputs "$source_dir/factory-run-queue-inputs.jsonl" --ready 'GET /health' \

@@ -26,7 +26,7 @@ root=$(mktemp -d "$lab/skill-catalog-replay.XXXXXX")
 printf 'Skill catalog replay: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/skill-overrides-read-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/skill-overrides-read-fixtures.sh"; skill_overrides_read_fixtures_sql)
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-skill-catalog --http --no-traps \
     --inputs "$source_dir/factory-skill-catalog-inputs.jsonl" \

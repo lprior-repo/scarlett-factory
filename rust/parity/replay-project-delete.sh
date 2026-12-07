@@ -65,7 +65,7 @@ sql() {
 # Every original/candidate scenario starts from the same fixed fixture, including mutations.
 reset_fixture() {
     sql -c 'DROP TRIGGER IF EXISTS scarlett_delete_replay ON factory_projects' >/dev/null
-    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/project-delete-fixtures.sql"
+    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/project-delete-fixtures.sh"; project_delete_fixtures_sql)
     if [[ $1 == late-failure ]]; then
         sql <<SQL
 CREATE OR REPLACE FUNCTION scarlett_delete_replay_failure() RETURNS trigger LANGUAGE plpgsql AS \$\$

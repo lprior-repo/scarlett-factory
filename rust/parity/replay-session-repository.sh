@@ -23,7 +23,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-repository-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/session-repository-fixtures.sh"; session_repository_fixtures_sql)
 
 replay=$(mktemp -d "$lab/session-repository-replay.XXXXXX")
 project=a1000000-0000-4000-8000-000000000031
