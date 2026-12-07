@@ -17,12 +17,21 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
+use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::OnceLock;
+
 use super::{Original, local_mutation_request, native_json, original};
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
 /// Registry views that carry each agent's resolved instructions.
 const INSTRUCTION_VIEWS: [&str; 3] = ["agents", "partialAgents", "agentDetails"];
+const COMMON_BINARIES: [&str; 20] = [
+    "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
+    "wget", "docker", "make", "gcc", "g++", "go", "rustc", "cargo",
+];
+static COMMON_BINARIES_LINE: OnceLock<String> = OnceLock::new();
 
 /// The generated registry, with each agent prompt dated today.
 ///
@@ -32,6 +41,7 @@ const INSTRUCTION_VIEWS: [&str; 3] = ["agents", "partialAgents", "agentDetails"]
 pub(super) fn registry() -> Option<Value> {
     let mut registry: Value = serde_json::from_str(REGISTRY).ok()?;
     let today = chrono::Utc::now().date_naive().to_string();
+    let binaries = common_binaries_line();
     for view in INSTRUCTION_VIEWS {
         let Some(agents) = registry.get_mut(view).and_then(Value::as_object_mut) else {
             continue;
@@ -39,10 +49,64 @@ pub(super) fn registry() -> Option<Value> {
         for agent in agents.values_mut() {
             if let Some(Value::String(instructions)) = agent.get_mut("instructions") {
                 date_prompt(instructions, &today);
+                set_common_binaries(instructions, binaries);
             }
         }
     }
     Some(registry)
+}
+
+/// Resolves common executable locations once per process.
+fn common_binaries_line() -> &'static str {
+    COMMON_BINARIES_LINE
+        .get_or_init(|| binaries_line(std::env::var_os("PATH").as_deref()))
+        .as_str()
+}
+
+fn binaries_line(path: Option<&OsStr>) -> String {
+    let paths: Option<Vec<_>> = path.map(std::env::split_paths).map(Iterator::collect);
+    COMMON_BINARIES
+        .iter()
+        .map(|name| {
+            let resolved = paths
+                .as_ref()
+                .and_then(|dirs| {
+                    dirs.iter().find_map(|dir| {
+                        let candidate = dir.join(name);
+                        let metadata = std::fs::metadata(&candidate).ok()?;
+                        (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+                            .then_some(candidate)
+                    })
+                })
+                .map(|candidate| {
+                    let basename = candidate.file_name().map(OsStr::to_os_string);
+                    match (candidate.parent(), basename) {
+                        (Some(parent), Some(name)) => match std::fs::canonicalize(parent) {
+                            Ok(directory) => directory.join(name),
+                            Err(_) => candidate,
+                        },
+                        _ => candidate,
+                    }
+                });
+            match resolved {
+                Some(path) => format!("{name}: {}", path.display()),
+                None => format!("{name}: not found"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn set_common_binaries(instructions: &mut String, line: &str) {
+    const START: &str = "\nCommon binaries: ";
+    const END: &str = "\nDate: ";
+    let Some(start) = instructions.find(START).map(|at| at + START.len()) else {
+        return;
+    };
+    let Some(relative_end) = instructions[start..].find(END) else {
+        return;
+    };
+    instructions.replace_range(start..start + relative_end, line);
 }
 
 /// Rewrites the prompt's `Date: YYYY-MM-DD` line to `today`, leaving any other text alone.
@@ -1143,5 +1207,60 @@ mod tests {
         let mut text = String::from(original);
         super::date_prompt(&mut text, "2026-12-07");
         assert_eq!(text, original);
+    }
+
+    #[test]
+    fn set_common_binaries_replaces_only_the_segment() {
+        let mut text = String::from("before\nCommon binaries: old, stale\nDate: 2026-12-06\nafter");
+        super::set_common_binaries(&mut text, "git: /usr/bin/git");
+        assert_eq!(
+            text,
+            "before\nCommon binaries: git: /usr/bin/git\nDate: 2026-12-06\nafter"
+        );
+    }
+
+    #[test]
+    fn set_common_binaries_is_a_noop_without_both_markers() {
+        for original in [
+            "before\nDate: 2026-12-06",
+            "before\nCommon binaries: stale\nafter",
+        ] {
+            let mut text = String::from(original);
+            super::set_common_binaries(&mut text, "git: /usr/bin/git");
+            assert_eq!(text, original);
+        }
+    }
+
+    #[test]
+    fn binaries_line_uses_executables_and_realpaths_the_directory() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "scarlett-common-binaries-{}-{suffix}",
+            std::process::id()
+        ));
+        let real_dir = root.join("real");
+        let alias = root.join("alias");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        symlink(&real_dir, &alias).unwrap();
+        let git = real_dir.join("git");
+        std::fs::write(&git, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let node = real_dir.join("node");
+        std::fs::write(&node, b"not executable").unwrap();
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let line = super::binaries_line(Some(alias.as_os_str()));
+        let expected_git = std::fs::canonicalize(&real_dir)
+            .map(|dir| dir.join("git"))
+            .unwrap();
+        assert!(line.contains(&format!("git: {}", expected_git.display())));
+        assert!(line.contains("node: not found"));
+        assert_eq!(line.split(", ").count(), super::COMMON_BINARIES.len());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
