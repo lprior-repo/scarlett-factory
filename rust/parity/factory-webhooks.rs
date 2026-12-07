@@ -5,24 +5,40 @@ use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 use super::{Original, ProjectReads, native_json, original};
+use factory_github::classify::classify;
+use factory_github::js::js_number_string;
+use factory_github::metadata::normalize;
+use factory_github::request::{
+    DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
+};
+use factory_github::sender::AUTHOR_GATED_KINDS;
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
 };
+use sqlx::PgPool;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
-const GITHUB_EVENTS: [&str; 6] = [
-    "issues",
-    "issue_comment",
-    "pull_request",
-    "pull_request_review",
-    "pull_request_review_comment",
-    "push",
-];
+const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+const LINKED_REPOSITORY_SQL: &str = r#"SELECT EXISTS (SELECT 1 FROM source_control_installations i
+    JOIN source_control_repositories r ON r.installation_id = i.id::text AND r.external_id = $3
+    JOIN factory_project_repositories pr ON pr.repository_id = r.id::text
+    JOIN factory_project_source_control_connections c ON c.id::text = pr.connection_id
+      AND c.integration_id = i.integration_id AND c.installation_id = i.id::text
+    JOIN factory_projects p ON p.id::text = c.factory_project_id AND p.org_id = i.org_id
+    WHERE i.integration_id = $1 AND i.external_id = $2)"#;
+const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
+    FROM integration_subscriptions
+    WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
+    ORDER BY created_at ASC"#;
+const THREAD_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM mastra_threads WHERE id = $1)";
+
+enum GithubIngress {
+    Acknowledged(bool),
+    Proxy,
+}
 
 pub(super) async fn github(
     State(original): State<Original>,
@@ -30,7 +46,6 @@ pub(super) async fn github(
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let secret = projects.github_webhook_secret.as_str();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => {
@@ -41,19 +56,97 @@ pub(super) async fn github(
             );
         }
     };
-    match parse_github(secret, &parts.headers, &body) {
-        Ok((event, delivery, payload)) if GITHUB_EVENTS.contains(&event.as_str()) => {
-            let metadata = normalize_github_webhook_metadata(&event, &delivery, &payload);
-            eprintln!("[GitHub Webhook] {metadata}");
-            route_to_ingress(original, parts, body).await
-        }
-        Ok(_) => response(
-            StatusCode::ACCEPTED,
-            json!({"ok":true,"ignored":true}),
-            &parts.headers,
-        ),
-        Err((status, body)) => response(status, body, &parts.headers),
+    let raw: &[u8] = &body;
+    let raw = raw.strip_prefix(UTF8_BOM).unwrap_or(raw);
+    let headers = DeliveryHeaders {
+        event: header_text(&parts.headers, "x-github-event"),
+        delivery_id: header_text(&parts.headers, "x-github-delivery"),
+        signature: header_text(&parts.headers, "x-hub-signature-256"),
+    };
+    let parsed =
+        match parse_github_webhook(Some(projects.github_webhook_secret.as_str()), headers, raw) {
+            Ok(parsed) => parsed,
+            Err(rejection) => {
+                let status =
+                    StatusCode::from_u16(rejection.status).unwrap_or(StatusCode::BAD_REQUEST);
+                return response(status, rejection.body, &parts.headers);
+            }
+        };
+    if !is_supported_event(&parsed.event) {
+        return response(StatusCode::ACCEPTED, acknowledged(true), &parts.headers);
     }
+    let metadata =
+        normalize_github_webhook_metadata(&parsed.event, &parsed.delivery_id, &parsed.payload);
+    eprintln!("[GitHub Webhook] {metadata}");
+    match github_ingress(&projects.pool, &parsed).await {
+        Ok(GithubIngress::Acknowledged(ignored)) => {
+            response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
+        }
+        Ok(GithubIngress::Proxy) | Err(_) => route_to_ingress(original, parts, body).await,
+    }
+}
+
+/// Settles the deliveries that need no side effects natively. Pushes, project-linked
+/// repositories, author-gated kinds, and subscriptions bound to a live thread stay with
+/// the original, which owns those effects.
+async fn github_ingress(
+    pool: &PgPool,
+    parsed: &ParsedWebhook,
+) -> Result<GithubIngress, sqlx::Error> {
+    if parsed.event == "push" {
+        return Ok(GithubIngress::Proxy);
+    }
+    let metadata = normalize(&parsed.event, &parsed.delivery_id, &parsed.payload);
+    if let (Some(installation_id), Some(repository_id)) =
+        (metadata.installation_id, metadata.repository_id)
+    {
+        let linked: bool = sqlx::query_scalar(LINKED_REPOSITORY_SQL)
+            .bind("github")
+            .bind(js_number_string(installation_id))
+            .bind(js_number_string(repository_id))
+            .fetch_one(pool)
+            .await?;
+        if linked {
+            return Ok(GithubIngress::Proxy);
+        }
+    }
+    let Some(notification) = classify(parsed) else {
+        return Ok(GithubIngress::Acknowledged(true));
+    };
+    if AUTHOR_GATED_KINDS.contains(&notification.kind.as_str()) {
+        return Ok(GithubIngress::Proxy);
+    }
+    let target = &notification.target;
+    let target_key = format!(
+        "change-request:{}:{}:{}",
+        js_number_string(target.installation_id),
+        js_number_string(target.repository_id),
+        js_number_string(target.pull_request_number),
+    );
+    let include_terminal = notification.action == "reopened";
+    let subscriptions: Vec<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(PULL_REQUEST_SUBSCRIPTIONS_SQL)
+            .bind(target_key)
+            .bind(include_terminal)
+            .fetch_all(pool)
+            .await?;
+    for (session_id, resource_id, thread_id) in subscriptions {
+        let (Some(_), Some(_), Some(thread_id)) = (
+            session_id.filter(|value| !value.is_empty()),
+            resource_id.filter(|value| !value.is_empty()),
+            thread_id.filter(|value| !value.is_empty()),
+        ) else {
+            return Ok(GithubIngress::Proxy);
+        };
+        let thread_exists: bool = sqlx::query_scalar(THREAD_EXISTS_SQL)
+            .bind(thread_id)
+            .fetch_one(pool)
+            .await?;
+        if thread_exists {
+            return Ok(GithubIngress::Proxy);
+        }
+    }
+    Ok(GithubIngress::Acknowledged(false))
 }
 
 pub(super) async fn gitlab(
@@ -127,63 +220,6 @@ fn error_response(status: StatusCode, message: &str, headers: &HeaderMap) -> Res
     )
 }
 
-fn parse_github(
-    secret: &str,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> Result<(String, String, Value), (StatusCode, Value)> {
-    if secret.is_empty() {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"GitHub webhook secret is not configured"}),
-        ));
-    }
-    let event = header_text(headers, "x-github-event");
-    let delivery = header_text(headers, "x-github-delivery");
-    let signature = header_text(headers, "x-hub-signature-256");
-    let Some(event) = nonempty(event) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Missing x-github-event header"}),
-        ));
-    };
-    let Some(delivery) = nonempty(delivery) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Missing x-github-delivery header"}),
-        ));
-    };
-    let Some(signature) = nonempty(signature) else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"Missing x-hub-signature-256 header"}),
-        ));
-    };
-    let body = body
-        .strip_prefix(b"\xef\xbb\xbf")
-        .map_or(body, std::convert::identity);
-    let body_text = String::from_utf8_lossy(body);
-    if !verify_signature(body_text.as_bytes(), signature, secret) {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            json!({"error":"unauthorized","message":"Invalid GitHub webhook signature"}),
-        ));
-    }
-    let payload: Value = serde_json::from_str(&body_text).map_err(|_| {
-        (
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Malformed JSON payload"}),
-        )
-    })?;
-    if !payload.is_object() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            json!({"error":"bad_request","message":"Payload must be a JSON object"}),
-        ));
-    }
-    Ok((event.to_owned(), delivery.to_owned(), payload))
-}
-
 fn parse_gitlab(
     secret: &str,
     headers: &HeaderMap,
@@ -205,55 +241,14 @@ fn parse_gitlab(
     )
 }
 
-fn verify_signature(body: &[u8], signature: &str, secret: &str) -> bool {
-    let Some(hex) = signature.strip_prefix("sha256=") else {
-        return false;
-    };
-    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return false;
-    }
-    let mut key = [0_u8; 64];
-    let secret = secret.as_bytes();
-    if secret.len() > key.len() {
-        key[..32].copy_from_slice(&Sha256::digest(secret));
-    } else {
-        key[..secret.len()].copy_from_slice(secret);
-    }
-    let mut inner = [0x36_u8; 64];
-    let mut outer = [0x5c_u8; 64];
-    inner
-        .iter_mut()
-        .zip(key)
-        .for_each(|(pad, byte)| *pad ^= byte);
-    outer
-        .iter_mut()
-        .zip(key)
-        .for_each(|(pad, byte)| *pad ^= byte);
-    let mut inner_hash = Sha256::new();
-    inner_hash.update(inner);
-    inner_hash.update(body);
-    let mut outer_hash = Sha256::new();
-    outer_hash.update(outer);
-    outer_hash.update(inner_hash.finalize());
-    let expected = outer_hash.finalize();
-    let received: [u8; 32] = std::array::from_fn(|index| {
-        let pair = &hex.as_bytes()[index * 2..index * 2 + 2];
-        let digit = |byte: u8| {
-            if byte.is_ascii_digit() {
-                byte - b'0'
-            } else {
-                byte.to_ascii_lowercase() - b'a' + 10
-            }
-        };
-        digit(pair[0]) * 16 + digit(pair[1])
-    });
-    bool::from(received.as_slice().ct_eq(expected.as_ref()))
-}
-
 fn gitlab_event_supported(event: &ParsedGitLabWebhook) -> bool {
     ["Issue Hook", "Note Hook", "Merge Request Hook", "Push Hook"].contains(&event.event.as_str())
 }
-fn normalize_github_webhook_metadata(event: &str, delivery: &str, payload: &Value) -> Value {
+fn normalize_github_webhook_metadata(
+    event: &str,
+    delivery: &str,
+    payload: &Map<String, Value>,
+) -> Value {
     let repository = payload.get("repository").and_then(Value::as_object);
     let issue = payload.get("issue").and_then(Value::as_object);
     let pull_request = payload.get("pull_request").and_then(Value::as_object);
@@ -362,16 +357,6 @@ fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
 
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
-}
-
-fn nonempty(value: Option<&str>) -> Option<&str> {
-    value
-        .map(|value| {
-            value.trim_matches(|character: char| {
-                character.is_whitespace() || character == '\u{feff}'
-            })
-        })
-        .filter(|value| !value.is_empty())
 }
 
 fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
