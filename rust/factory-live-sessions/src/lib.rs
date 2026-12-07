@@ -3,7 +3,8 @@
 //! of materialized sessions and their parked/running state (`session/live-sessions.js`),
 //! and the memoized session sandbox with its setup gates (`sandbox/session-sandbox.js`).
 //!
-//! Thread attach decisions of `@mastra/core` `AgentController.createSession` (`session_attach`).
+//! Thread attach decisions of `@mastra/core` `AgentController.createSession` (`session_attach`),
+//! the teardown order of `deleteSession` (`session_teardown`) and the session state store (`session_state`).
 //!
 //! Not ported here (host-owned, see `rust/MAP.md`): the AgentController create/delete
 //! calls, the async retirement coordinator, feed touching, and sandbox providers.
@@ -13,4 +14,5 @@ pub mod org_seed;
 pub mod session_attach;
 pub mod session_sandbox;
 pub mod session_setup;
+pub mod session_state;
 pub mod session_teardown;
