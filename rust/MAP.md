@@ -187,7 +187,9 @@ Dispatcher lanes (slice 8) are classified by `decision_lane` in `mastra-contract
 Covered by the replay: the age cutoff (a young binding is not judged), keep, a missing card (stale), an already-revoked row left unchanged, and the revoke fence on `status = 'active'`. A second replay, `parity/factory-run-bindings-live-cards.json` (`tests/factory_run_bindings.rs`, `sweep_keeps_live_cards_and_matches_shipped_card_rules`), seeds cards with the shipped `WorkItemsStorage.upsert` and covers live cards (kept, including a kept-by-keep old binding that still reads its card), a terminal `done` card, two stages, a card in another project, a card in another org, and a missing card. Not covered: a failed card read, which is checked against the JS by reading.
 
 Ported: `#withLease` renewal (`mastra-pg/src/factory_dispatch_lease_renewal.rs`, `with_lease`, renew every `lease_ms / 3`, a lost lease or renewal error reported after the effect ends, the effect's own error winning). Its five outcomes are captured from `dist` under Node 20 (`/tmp/lease-capture`, uncommitted) and asserted at a scaled-down 60 ms lease in `tests/factory_dispatch_lease_renewal.rs`. `tests/factory_dispatch_leases.rs::with_lease_keeps_a_claimed_decision_leased_while_it_runs` runs it on a claimed row against PostgreSQL. `with_lease` reads the wall clock, so that test runs on real time.
-Not ported: `#dispatchDecision` execution, `#executeDecision` (board, session and Linear effects), the body of `reconcileToolResults`, the `boards.load` and `boardForWorkItem` lookups in `boards/semantics.js`, and the Jira reconciler attach composition. The bookkeeping decrement after settle is not ported.
+Ported: `#dispatchDecision` settle core (`mastra-pg/src/factory_dispatch_settle.rs`: execute, propose on approval, complete, retry and backoff, lease-lost handling), against narrow `DecisionStore` and `DecisionEffects` traits and replayed from eight scenarios captured from the installed dispatcher (`tests/factory_dispatch_settle_replay.rs`). The bookkeeping decrement after settle is `Cycle::settle` in `mastra-contracts/src/factory_dispatch_cycle.rs`: it releases the pool's slot and reports whether the loop wakes (every pool but background), replayed from `tests/dispatcher_pool_original.json` by `tests/dispatcher_pool_replay.rs`. The owed tool-result reconcile state is in `factory_dispatch_owed.rs`.
+
+Not ported: the board, session and Linear implementations behind `DecisionEffects` (the traits are narrow and unwired), the body of `reconcileToolResults`, the `boards.load` and `boardForWorkItem` lookups in `boards/semantics.js`, the Jira reconciler attach composition, the claim loop's concurrent interleaving, and `supersedeFailureOnSettledCard`.
 
 ## Skill and parity helper scripts
 
@@ -324,7 +326,7 @@ Not ported (refused, or silently not modelled, as stated):
 - Runner `goal` is passed through as declared and no stored replay covers it; `agentId` is not modelled.
 - `transitionPolicy` semantics (accepted as a function, never called).
 - The original deduplicates deprecation warnings per board id for the process lifetime; the port returns the warning per call and holds no process state.
-- Triage board (`workSeedWithTriage`, `dist/boards/work-seeds.js`): not ported. It needs `workBoard`'s stored definition, including runner `skill`, `instructions` and `goal`, which the port does not model. Triage behaviour is unverified; `triageTypes` is in `board_gaps.json` only as a reference list.
+- Triage board (`workSeedWithTriage`, `dist/boards/work-seeds.js`): ported in `factory-boards/src/work_seed.rs` as the stored Work board with runner `skill`, `instructions` and `goal`, plus the Triage phase after Intake. It is replayed against a capture of the installed seed (`tests/work_seed_replay.rs`). The runtime behaviour of the Triage runner is unverified; `triageTypes` is in `board_gaps.json` only as a reference list.
 
 ## factory-github: GitHub webhook receiver (pure layers)
 

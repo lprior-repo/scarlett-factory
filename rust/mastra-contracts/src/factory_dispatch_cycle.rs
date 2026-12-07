@@ -140,6 +140,33 @@ impl SlotsInUse {
     }
 }
 
+/// The pool a tracked dispatch was added to (`#track`). Background passes such as the tool-result
+/// reconcile hold no slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pool {
+    Run,
+    Interactive,
+    Bookkeeping,
+    Background,
+}
+
+impl Cycle {
+    /// `#track`'s settle handler: gives back the slot a dispatch held, then reports whether the loop
+    /// is woken. Every pool wakes the loop except background, which never does.
+    pub fn settle(&mut self, pool: Pool) -> bool {
+        let slot = match pool {
+            Pool::Run => Some(Slot::Run),
+            Pool::Interactive => Some(Slot::Interactive),
+            Pool::Bookkeeping => Some(Slot::Bookkeeping),
+            Pool::Background => None,
+        };
+        if let Some(slot) = slot {
+            self.in_use.release(slot);
+        }
+        pool != Pool::Background
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
