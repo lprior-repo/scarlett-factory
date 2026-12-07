@@ -365,7 +365,7 @@ impl RunAudit {
             .with("ownerId", owner.into())
             .with("heartbeatAt", now.into())
             .with("startedAt", now.into());
-        *took = self.ledger.take_over(lost, &resume)?;
+        *took = self.ledger.take_over(lost, &resume, now)?;
         if !*took {
             return Ok(());
         }

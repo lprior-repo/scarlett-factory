@@ -317,7 +317,7 @@ impl OpenRunLedger for Handle {
         .map(|_| ())
     }
 
-    fn take_over(&mut self, lost: &[Run], resume: &Run) -> Result<bool, String> {
+    fn take_over(&mut self, lost: &[Run], resume: &Run, at: i64) -> Result<bool, String> {
         let args = json!({"lost": runs_json(lost), "resume": resume.to_json()});
         self.call("ledger.takeOver", args, |world| {
             let still_held = lost.iter().all(|run| {
@@ -335,7 +335,7 @@ impl OpenRunLedger for Handle {
                 if let Some(row) = world.row_mut(run.kickoff_id()) {
                     row.end = Some(RunEnd {
                         reason: "aborted".to_owned(),
-                        ended_at: NOW,
+                        ended_at: at,
                     });
                 }
             }

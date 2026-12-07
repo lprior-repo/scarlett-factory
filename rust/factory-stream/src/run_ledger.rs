@@ -119,7 +119,8 @@ pub trait OpenRunLedger {
     fn get(&mut self, kickoff_id: &str) -> Result<Option<RowView>, String>;
     fn end(&mut self, kickoff_id: &str, reason: &str, ended_at: i64) -> Result<bool, String>;
     fn close(&mut self, run: &Run, at: i64) -> Result<(), String>;
-    fn take_over(&mut self, lost: &[Run], resume: &Run) -> Result<bool, String>;
+    /// Ends `lost` as aborted at `at` and opens `resume` (`created_at` and the end are `at`).
+    fn take_over(&mut self, lost: &[Run], resume: &Run, at: i64) -> Result<bool, String>;
 }
 
 /// `isOpenRunLiveElsewhere`: another owner renewed it within the stale window.
