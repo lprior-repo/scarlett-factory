@@ -258,6 +258,187 @@
           ]
         }
       }
+    },
+    {
+      "label": "numeric_keys_stored_next",
+      "input": {
+        "key": "numeric",
+        "name": "Numeric",
+        "phases": [
+          {
+            "key": "b",
+            "name": "b",
+            "kind": "resting",
+            "nextPhases": [
+              "10",
+              "2",
+              "done"
+            ]
+          },
+          {
+            "key": "10",
+            "name": "10",
+            "kind": "working",
+            "runner": {
+              "context": "10"
+            },
+            "nextPhases": [
+              "done",
+              "2"
+            ]
+          },
+          {
+            "key": "2",
+            "name": "2",
+            "kind": "working",
+            "runner": {
+              "context": "2"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "numeric",
+          "name": "Numeric",
+          "initialPhase": "b",
+          "phases": [
+            {
+              "key": "2",
+              "name": "2",
+              "kind": "working",
+              "nextPhases": [
+                "done"
+              ],
+              "role": "2",
+              "autoStart": false
+            },
+            {
+              "key": "10",
+              "name": "10",
+              "kind": "working",
+              "nextPhases": [
+                "done",
+                "2"
+              ],
+              "role": "10",
+              "autoStart": false
+            },
+            {
+              "key": "b",
+              "name": "b",
+              "kind": "resting",
+              "nextPhases": [
+                "10",
+                "2",
+                "done"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "label": "numeric_keys_default_next",
+      "input": {
+        "key": "numeric2",
+        "name": "Numeric2",
+        "phases": [
+          {
+            "key": "b",
+            "name": "b",
+            "kind": "resting"
+          },
+          {
+            "key": "10",
+            "name": "10",
+            "kind": "working",
+            "runner": {
+              "context": "10"
+            }
+          },
+          {
+            "key": "2",
+            "name": "2",
+            "kind": "working",
+            "runner": {
+              "context": "2"
+            }
+          },
+          {
+            "key": "done",
+            "name": "done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "numeric2",
+          "name": "Numeric2",
+          "initialPhase": "b",
+          "phases": [
+            {
+              "key": "2",
+              "name": "2",
+              "kind": "working",
+              "nextPhases": [
+                "b",
+                "10",
+                "done"
+              ],
+              "role": "2",
+              "autoStart": false
+            },
+            {
+              "key": "10",
+              "name": "10",
+              "kind": "working",
+              "nextPhases": [
+                "b",
+                "2",
+                "done"
+              ],
+              "role": "10",
+              "autoStart": false
+            },
+            {
+              "key": "b",
+              "name": "b",
+              "kind": "resting",
+              "nextPhases": [
+                "10",
+                "2",
+                "done"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ]
+        }
+      }
     }
   ],
   "refusals": [
@@ -533,6 +714,97 @@
       },
       "conflicts": [
         "Phase \"intake\": Factory's code moves cards from it to \"done\"; keep it in nextPhases."
+      ]
+    },
+    {
+      "label": "numeric_code_order_conflicts",
+      "input": {
+        "key": "numeric-code",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "b",
+            "name": "b",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "2",
+            "name": "2",
+            "kind": "working",
+            "runner": {
+              "context": "2"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "1",
+            "name": "1",
+            "kind": "working",
+            "runner": {
+              "context": "1"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "code": {
+        "key": "numeric-code",
+        "name": "NumCode",
+        "phases": [
+          {
+            "key": "b",
+            "name": "b",
+            "kind": "resting",
+            "nextPhases": [
+              "done",
+              "2"
+            ]
+          },
+          {
+            "key": "2",
+            "name": "2",
+            "kind": "working",
+            "runner": {
+              "context": "2"
+            },
+            "nextPhases": [
+              "done",
+              "1"
+            ]
+          },
+          {
+            "key": "1",
+            "name": "1",
+            "kind": "working",
+            "runner": {
+              "context": "1"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "done",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "conflicts": [
+        "Phase \"2\": Factory's code moves cards from it to \"1\"; keep it in nextPhases.",
+        "Phase \"b\": Factory's code moves cards from it to \"2\"; keep it in nextPhases."
       ]
     }
   ],

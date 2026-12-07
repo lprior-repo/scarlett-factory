@@ -145,11 +145,12 @@ fn stored_refusals_match_the_original_message() -> TestResult {
 #[test]
 fn stored_edits_report_the_original_code_conflicts() -> TestResult {
     let fixture = fixture()?;
-    let code = compile_stored_board(&stored_from_json(&fixture["code"])?)?;
     let cases = fixture["conflicts"].as_array().ok_or("no conflicts")?;
     for case in cases {
         let label = text_of(case, "label")?;
         let stored = stored_from_json(&case["input"])?;
+        let code_json = case.get("code").unwrap_or(&fixture["code"]);
+        let code = compile_stored_board(&stored_from_json(code_json)?)?;
         let actual = code_behaviour_conflicts(&stored, &code);
         let expected: Vec<String> = case["conflicts"]
             .as_array()

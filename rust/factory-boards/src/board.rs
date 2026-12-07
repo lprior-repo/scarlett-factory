@@ -73,7 +73,8 @@ pub struct Board {
 
 impl Board {
     /// Validates and resolves a declaration, refusing it with the original's first failing check.
-    pub fn define(decl: &BoardDecl) -> BoardResult<Self> {
+    pub fn define(declared: &BoardDecl) -> BoardResult<Self> {
+        let decl = &in_object_order(declared);
         if !is_board_identifier(&decl.id) {
             return refuse("Board id must be a valid board identifier.");
         }
@@ -195,6 +196,28 @@ impl Board {
     pub fn starts_automatically(&self, key: &str) -> bool {
         self.phase(key)
             .is_some_and(|phase| phase.kind == PhaseKind::Working && phase.auto_start)
+    }
+}
+
+/// The array-index value of a property key (canonical digits below 2^32 - 1), as JS orders object keys.
+fn array_index(key: &str) -> Option<u64> {
+    let canonical = key == "0" || key.starts_with(|c: char| ('1'..='9').contains(&c));
+    if !canonical || !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    key.parse::<u64>()
+        .ok()
+        .filter(|index| *index < u64::from(u32::MAX))
+}
+
+/// The declaration with its phases in the order the original's `phases` object iterates: array-index
+/// keys ascending, then the rest in declaration order.
+fn in_object_order(decl: &BoardDecl) -> BoardDecl {
+    let mut phases = decl.phases.clone();
+    phases.sort_by_key(|(key, _)| array_index(key).map_or((1u8, 0u64), |index| (0, index)));
+    BoardDecl {
+        phases,
+        ..decl.clone()
     }
 }
 
