@@ -355,7 +355,7 @@ Connect fidelity (JS truthiness and coercion are mirrored, pinned by the 23 conn
 - The JWT payload decode follows Node's lenient base64 (both alphabets, trailing-sextet and padding-in-middle refusals as in the fixtures) and lossy UTF-8 (invalid bytes become U+FFFD).
 - `exp` is read only as a JSON number, as in the JS; an overflowing literal such as `1e400` is `Infinity` and is accepted (crate enables serde_json `arbitrary_precision`).
 
-Dispatch fidelity (`slack_route.jsonl`, 20 cases): the public URL is the first truthy of `MASTRACODE_PUBLIC_URL` and `MASTRACODE_CHANNELS_PUBLIC_URL`, so an empty value is unset; a linked default factory is used only when it is a non-empty id that still exists; a sole org factory is stamped onto the link; a missing org id skips the directory listing; `addressed` defaults to true; an unlinked DM card omits the mention.
+Dispatch fidelity (`slack_route.jsonl`, 20 cases): the public URL is `MASTRACODE_PUBLIC_URL ?? MASTRACODE_CHANNELS_PUBLIC_URL` (nullish, as in `webPublicUrl`), then kept only when non-empty at the callers' `if (publicUrl)` check, so an empty `MASTRACODE_PUBLIC_URL` blocks the fallback and yields no URL; a linked default factory is used only when it is a non-empty id that still exists; a sole org factory is stamped onto the link; a missing org id skips the directory listing; `addressed` defaults to true; an unlinked DM card omits the mention.
 
 Caller contracts (not checked by the oracle):
 - `ReplyThread::post_ephemeral_card` must post with `fallbackToDM: true`, as the JS does; the replay double records this.
@@ -366,6 +366,9 @@ Caller contracts (not checked by the oracle):
 
 - `slack_thread_id.jsonl` (4 cases, `tests/thread_id_replay.rs`) captures `createChannelThreadIdResolver` (`/tmp/slack-capture/thread/threadid.mjs`, installed dist). `resolve_channel_thread_id` is `started ?? default`; an empty started id still wins.
 - `threadBranch` is ported as `event::thread_branch`; `rawTeamId` as `slack_dispatch::raw_team_id`.
+
+Routing (`slack_routing.rs`, `slack_handlers.jsonl`, 16 cases, `tests/slack_routing_replay.rs`). Captured from `createHandlers` (`/tmp/slack-capture/gate/handlers.mjs`, Node 20 via mise, against the installed `slack.js` copy in `/tmp/slack-capture/gate/dist`, which adds one export line `export { createHandlers };` and is otherwise unchanged). The replay compares the default-handler run, patches, reactions, typing acks, posts, and internal-thread lookups. Ordering encoded: subscribed handler checks `aside` (no lookup), looks up the internal thread, drops a muted plain message before the gate, then runs the gate; a mute command is applied after the gate and only on a mention. A subscribed message whose internal thread is missing is a pre-dispatch error (the JS `requireInternalThread` throw). Mention and DM dispatch with `mark_new_channel` when the thread is not subscribed (matches the second `other` write in the captured `sets`). `onMention` ignores mute and unmute commands.
+- Modelling choice: for a missing internal thread the error is checked before the gate. Every captured case has a linked sender, so the blocked-sender-with-no-thread order is not captured and is untested.
 
 Residual deviations:
 
@@ -378,9 +381,6 @@ Open dependencies (narrow traits defined in the crate; implementations are other
 - `SessionStore`, `ThreadStore`, `RunBindings` (association): the session and thread persistence and the run binding table.
 - `SourceControl` (channel resolver): the per-provider reads (`has_connections`, `has_linked_repository`, `primary_repository`) and the session store (`session_for_branch`, `create_session`). The implementations are the source-control and session slices' work.
 - Thread mute (`slack_threads.rs`): `ThreadMemory::patch_metadata` and `Reactions::add_reaction` are the I/O traits. Thread memory's `store` absence branch is not modelled (the trait always exists).
-
-Routing (`slack_routing.rs`, `slack_handlers.jsonl`, 16 cases, `tests/slack_routing_replay.rs`). Captured from `createHandlers` (`/tmp/slack-capture/gate/handlers.mjs`, Node 20 via mise, against the installed `slack.js` copy in `/tmp/slack-capture/gate/dist`, which adds one export line `export { createHandlers };` and is otherwise unchanged). The replay compares the default-handler run, patches, reactions, typing acks, posts, and internal-thread lookups. Ordering encoded: subscribed handler checks `aside` (no lookup), looks up the internal thread, drops a muted plain message before the gate, then runs the gate; a mute command is applied after the gate and only on a mention. A subscribed message whose internal thread is missing is a pre-dispatch error (the JS `requireInternalThread` throw). Mention and DM dispatch with `mark_new_channel` when the thread is not subscribed (matches the second `other` write in the captured `sets`). `onMention` ignores mute and unmute commands.
-- Modelling choice: for a missing internal thread the error is checked before the gate. Every captured case has a linked sender, so the blocked-sender-with-no-thread order is not captured and is untested.
 
 Not ported (no behavior is stubbed here):
 - The Chat SDK message handlers, the thread posting adapter, and logging: depend on the Chat SDK, the sessions and runs slices, and the event fan-out. The `slack.js` dispatch decision is ported as described above.
