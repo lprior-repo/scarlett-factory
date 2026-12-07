@@ -115,14 +115,7 @@ start() {
     echo "Native startup failed; inspect $root/$label.log" >&2; return 1
 }
 status() { curl -q --noproxy '*' -sS --max-time 4 -o "$response" -w '%{http_code}' "$@"; }
-delegates() {
-    local code
-    code=$(status "$@")
-    [[ $code == 501 ]] || fail "expected 501 for $*, got $code" "$response"
-    jq -e '. == {error:"native_route_unavailable"}' "$response" >/dev/null \
-        || fail "expected native_route_unavailable body for $*" "$response"
-}
-# Without an issuer, a blank issuer, or with dotenv uncertainty, do not invent metadata.
+# Without an issuer or a blank issuer, do not invent metadata.
 start disabled
 [[ $(status "$base/") == 200 ]] || fail "SPA root is not 200" "$response"
 cmp -s "$root/ui/index.html" "$response" || fail "SPA root body differs from the fixture" "$response"
@@ -138,21 +131,19 @@ start guarded "$issuer_env"
 [[ $(status -H 'Accept: text/html' "$base/mcp") == 401 ]] || fail "guarded unauthenticated /mcp is not 401" "$response"
 [[ $(status -X POST "$base$route") == 404 ]] || fail "guarded metadata POST is not 404" "$response"
 [[ $(status "$base$route/") == 404 ]] || fail "guarded metadata trailing slash is not 404" "$response"
-# Runtime configuration may stay in the original process after a file is removed.
+# Dotenv files are a startup snapshot: a file created while the original runs is not read.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.local" ) \
     || fail "could not create the runtime dotenv fixture"
 dotenv=$lab/.env.local
-delegates "$base$route"
-delegates "$base/web/config/features"
+[[ $(status "$base$route") == 200 ]] || fail "metadata with a runtime dotenv file is not 200" "$response"
+jq -e '.resource == "http://localhost:4111/mcp"' "$response" >/dev/null \
+    || fail "a runtime dotenv file changed the boot metadata origin" "$response"
 rm -- "$dotenv"; dotenv=
-delegates "$base$route"
-delegates "$base/web/config/features"
 stop
+# A startup dotenv file is read by the original, so its recorded metadata is replayed natively.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.development" ) \
     || fail "could not create the startup dotenv fixture"
 dotenv=$lab/.env.development
-start initial-dotenv "$issuer_env"
-delegates "$base$route"
-delegates "$base/web/config/features"
-stop
-printf 'PASS: disabled and blank issuer, other metadata methods and paths, and startup/runtime dotenv delegation\n'
+replay startup-dotenv http://changed.example.invalid/mcp
+rm -- "$dotenv"; dotenv=
+printf 'PASS: disabled and blank issuer, other metadata methods and paths, runtime dotenv snapshot, and startup dotenv replay\n'

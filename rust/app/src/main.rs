@@ -1,6 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
+mod launch_environment;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
@@ -91,7 +92,7 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
 /// failure stops startup.
 fn build_source_control_config() -> Result<environment::SourceControlConfig, String> {
     environment::build_source_control_config(
-        |name| std::env::var(name).ok(),
+        launch_environment::var,
         environment::gh_cli_auth_token,
     )
 }
@@ -194,6 +195,7 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    launch_environment::load(generated_original::root())?;
     let database_url = disposable_database_url()?;
     let port = match std::env::var("PORT") {
         Ok(port) => port.parse()?,
@@ -262,20 +264,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
-        std::env::var("MASTRA_DEPLOYMENT_ID")
-            .is_ok_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
+        launch_environment::var("MASTRA_DEPLOYMENT_ID")
+            .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
     let native_only = generated_original::native_only();
-    let mcp_configuration = units::mcp_metadata::discover(&generated_original::root()).await;
-    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let mcp_configuration = units::mcp_metadata::discover();
+    let native_features =
+        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let catalog_state = if native_features {
-        catalog_environment::catalog_state(&generated_original::root()).await
+        catalog_environment::catalog_state()
     } else {
         catalog_environment::CatalogState::Unavailable
     };
     let gitlab = (native_only
         && native_features
-        && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+        && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
     .then(|| {
         let gitlab_auth = source_control_config
@@ -338,14 +341,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             sandbox_env_key,
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
-                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
-                && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
-                && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
+                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
+                && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
+                && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
             catalog_state,
             gitlab,
             provider_check_client: (native_only
                 && native_features
-                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
                 && std::env::var("SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS").as_deref() == Ok("yes"))
             .then(|| {
                 reqwest::Client::builder()
@@ -355,7 +358,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     .build()
             })
             .transpose()?,
-            local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
+            local_factory_settings: launch_environment::var("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
         },
         feed,

@@ -1,8 +1,6 @@
 //! Public OAuth protected-resource metadata for Scarlett's local Factory MCP endpoint.
 
 use std::convert::Infallible;
-use std::env;
-use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
@@ -14,7 +12,7 @@ use axum::routing::any;
 use serde::Serialize;
 
 use super::{Original, add_cors, factory_health, factory_js_text, factory_request_gate, original};
-use crate::catalog_environment::{RuntimeFiles, absolute_root, dotenv_paths};
+use crate::launch_environment;
 
 const METADATA_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
 const MCP_PATH: &str = "/mcp";
@@ -29,41 +27,34 @@ struct ProtectedResource<'a> {
 
 pub(crate) struct Configuration {
     pub(super) mcp_enabled: bool,
-    pub(super) dotenv: RuntimeFiles<3>,
     metadata: Option<Bytes>,
     challenge: Option<HeaderValue>,
 }
 
-pub(crate) async fn discover(original_root: &Path) -> Option<Arc<Configuration>> {
-    // Scarlett uses LocalFactoryAuth (no implicit Platform issuer). If the
-    // original loads any dotenv file, leave the process configuration to it.
-    let issuer = match env::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER") {
-        Ok(issuer) => issuer,
-        Err(env::VarError::NotPresent) => String::new(),
-        Err(env::VarError::NotUnicode(_)) => return None,
-    };
+pub(crate) fn discover() -> Option<Arc<Configuration>> {
+    // Scarlett uses LocalFactoryAuth (no implicit Platform issuer).
+    let issuer =
+        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").unwrap_or_default();
     let issuer = issuer.trim_matches(factory_js_text::is_whitespace);
     let mcp_enabled = !issuer.is_empty();
-    let root = absolute_root(original_root)?;
-    let dotenv = RuntimeFiles::load(dotenv_paths(&root)).await;
-    let (metadata, challenge) = match (mcp_enabled, public_origin()) {
-        (true, Some(origin)) => (metadata_body(issuer, &origin), challenge_header(&origin)),
-        _ => (None, None),
+    let (metadata, challenge) = if mcp_enabled {
+        let origin = public_origin();
+        (metadata_body(issuer, &origin), challenge_header(&origin))
+    } else {
+        (None, None)
     };
     Some(Arc::new(Configuration {
         mcp_enabled,
-        dotenv,
         metadata,
         challenge,
     }))
 }
 
-fn public_origin() -> Option<String> {
-    match env::var("MASTRACODE_PUBLIC_URL") {
-        Ok(value) => Some(value.trim_end_matches('/').to_owned()),
-        Err(env::VarError::NotPresent) => Some(String::from("http://localhost:4111")),
-        Err(env::VarError::NotUnicode(_)) => None,
-    }
+fn public_origin() -> String {
+    launch_environment::var("MASTRACODE_PUBLIC_URL").map_or_else(
+        || String::from("http://localhost:4111"),
+        |value| value.trim_end_matches('/').to_owned(),
+    )
 }
 
 fn metadata_body(issuer: &str, public_origin: &str) -> Option<Bytes> {
@@ -106,13 +97,13 @@ pub(crate) fn mount(
     router
         .route(
             METADATA_PATH,
-            any(handle).with_state((metadata, config.clone(), original.clone())),
+            any(handle).with_state((metadata, original.clone())),
         )
         // The original router is non-strict about a trailing slash, but it never serves metadata there.
         .route(&format!("{METADATA_PATH}/"), any(trailing_slash))
         .route(
             MCP_PATH,
-            any(mcp_challenge).with_state((challenge, config, original)),
+            any(mcp_challenge).with_state((challenge, original)),
         )
 }
 
@@ -126,10 +117,10 @@ fn duplicate_origin(request: &Request) -> bool {
 }
 
 async fn handle(
-    State((metadata, configuration, original)): State<(Bytes, Arc<Configuration>, Original)>,
+    State((metadata, original)): State<(Bytes, Original)>,
     request: Request,
 ) -> Response {
-    if duplicate_origin(&request) || !configuration.dotenv.still_absent().await {
+    if duplicate_origin(&request) {
         return original::proxy(State(original), request).await;
     }
     match *request.method() {
@@ -162,13 +153,10 @@ fn not_found_with_cors(request: &Request) -> Response {
 
 // Unauthenticated MCP requests get the challenge; any Authorization header is token verification.
 async fn mcp_challenge(
-    State((challenge, configuration, original)): State<(HeaderValue, Arc<Configuration>, Original)>,
+    State((challenge, original)): State<(HeaderValue, Original)>,
     request: Request,
 ) -> Response {
-    if request.headers().contains_key(header::AUTHORIZATION)
-        || duplicate_origin(&request)
-        || !configuration.dotenv.still_absent().await
-    {
+    if request.headers().contains_key(header::AUTHORIZATION) || duplicate_origin(&request) {
         return original::proxy(State(original), request).await;
     }
     let mut response = (
