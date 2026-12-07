@@ -32,7 +32,7 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-mcp-metadata)
 original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 issuer=https://issuer.example.invalid/realm/
-printf -v issuer_env 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=\u00a0%s\t ' "$issuer"
+printf -v issuer_env 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=\xc2\xa0%s\t ' "$issuer"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
     "$candidate" >"$root/run-native"
 chmod +x "$root/run-native"
