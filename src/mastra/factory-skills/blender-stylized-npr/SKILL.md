@@ -13,14 +13,14 @@ The execution model is in `blender-core`. Base colors still come from `blender-p
 
 ## One call each
 ```
-scripts/toon_setup.py -- --objects Hero Sword --bands 2 --rim 0.4 --outline 0.004
-scripts/toon_setup.py -- --objects Hero --bands 3 --spec 0.3 --smooth-normals      # + engine outline data
-scripts/toon_setup.py -- --objects Hero --lighting scene                           # EEVEE: all lights + cast shadows
-scripts/toon_setup.py -- --line-art --outline 0                                    # scene-wide Line Art
-scripts/toon_setup.py -- --objects Hero Sword --remove --line-art                  # exact restore
+blender-tools-b toon-setup --objects Hero Sword --bands 2 --rim 0.4 --outline 0.004
+blender-tools-b toon-setup --objects Hero --bands 3 --spec 0.3 --smooth-normals      # + engine outline data
+blender-tools-b toon-setup --objects Hero --lighting scene                           # EEVEE: all lights + cast shadows
+blender-tools-b toon-setup --line-art --outline 0                                    # scene-wide Line Art
+blender-tools-b toon-setup --objects Hero Sword --remove --line-art                  # exact restore
 ```
 
-## toon_setup.py
+## toon-setup
 - Inserts an `NPR_Toon` emission group between each material's Principled base color and the output, and records the original surface link for `--remove`. Re-running updates values in place.
 - **`--lighting key`** (default, Cycles + EEVEE): shading = N·L against one sun (`--light`; `NPR_Key` is created if there's none). Drivers follow the sun's rotation, so rotate the sun to art-direct the shadow shape. This is how engine toon shaders work, and the look matches after export.
 - **`--lighting scene`**: Shader to RGB on a white diffuse, so every light and cast shadow shapes the bands. **EEVEE only.** Measured: in Cycles, Shader to RGB returns a constant regardless of light (identical render at 0, 3 and 10 W/m² sun).

@@ -30,6 +30,7 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+use skills::toon_setup;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -75,6 +76,8 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+    /// Toon/cel look: banded shading, shadow tint, rim, outlines, smooth normals, Line Art; reversible.
+    ToonSetup(ToonSetupArgs),
 }
 
 #[derive(clap::Args)]
@@ -552,6 +555,60 @@ struct SimSetupArgs {
     blend: Option<PathBuf>,
 }
 
+/// Toon/cel look: banded shading, shadow tint, rim, outlines, smooth normals, Line Art; reversible.
+#[derive(clap::Args)]
+struct ToonSetupArgs {
+    /// Objects to style; default: selected meshes, else all meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Shading bands: 2 or 3.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(2..=3))]
+    bands: u8,
+    /// sRGB shadow multiplier (R G B).
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.6, 0.55, 0.75])]
+    shadow_tint: Vec<f64>,
+    #[arg(long, default_value_t = 0.0)]
+    threshold: f64,
+    #[arg(long, default_value_t = 0.02)]
+    softness: f64,
+    #[arg(long, default_value_t = 0.0)]
+    rim: f64,
+    #[arg(long, default_value_t = 0.0)]
+    spec: f64,
+    /// key: N.L against one sun through drivers; scene: EEVEE Shader to RGB.
+    #[arg(long, value_enum, default_value = "key")]
+    lighting: toon_setup::Lighting,
+    /// Sun object for key lighting (default: first sun, created if missing).
+    #[arg(long)]
+    light: Option<String>,
+    /// Outline width in metres; 0 disables outlines.
+    #[arg(long, default_value_t = 0.004)]
+    outline: f64,
+    /// sRGB outline and Line Art colour (R G B).
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.05, 0.04, 0.06])]
+    outline_color: Vec<f64>,
+    /// Vertex group scaling the outline width.
+    #[arg(long)]
+    outline_group: Option<String>,
+    /// Smoothed outline normals into NPR_OutlineNormal (needs a UV map).
+    #[arg(long)]
+    smooth_normals: bool,
+    /// Grease Pencil Line Art pass.
+    #[arg(long)]
+    line_art: bool,
+    #[arg(long, default_value_t = 0.002)]
+    line_radius: f64,
+    /// Restore materials, slots, modifiers and view transform instead of applying the look.
+    #[arg(long)]
+    remove: bool,
+    /// Save the .blend after the run.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to style (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -831,6 +888,38 @@ fn main() -> ExitCode {
                 a.blend.as_deref(),
             )
         })),
+        Cmd::ToonSetup(a) => print_result(
+            <[f64; 3]>::try_from(a.shadow_tint.as_slice())
+                .map_err(|_| anyhow::anyhow!("--shadow-tint takes 3 values"))
+                .and_then(|shadow_tint| {
+                    <[f64; 3]>::try_from(a.outline_color.as_slice())
+                        .map_err(|_| anyhow::anyhow!("--outline-color takes 3 values"))
+                        .and_then(|outline_color| {
+                            toon_setup::run(
+                                &toon_setup::Options {
+                                    objects: a.objects,
+                                    bands: a.bands,
+                                    shadow_tint,
+                                    threshold: a.threshold,
+                                    softness: a.softness,
+                                    rim: a.rim,
+                                    spec: a.spec,
+                                    lighting: a.lighting,
+                                    light: a.light,
+                                    outline: a.outline,
+                                    outline_color,
+                                    outline_group: a.outline_group,
+                                    smooth_normals: a.smooth_normals,
+                                    line_art: a.line_art,
+                                    line_radius: a.line_radius,
+                                    remove: a.remove,
+                                    save: a.save,
+                                },
+                                a.blend.as_deref(),
+                            )
+                        })
+                }),
+        ),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
