@@ -352,6 +352,26 @@ fn check_tool_runs(case: &Value, runs: usize) -> TestResult {
 
 /// Compares the wire bodies, events and stored rows with the capture, and
 /// checks that every captured id was drawn.
+/// Drops the `state_changed` the capture emits when `yolo` is set up before
+/// the turn. The Rust turn takes yolo as config and does not emit it; this is
+/// the documented drop (see rust/MAP.md).
+fn without_yolo_setup(events: &Value) -> Value {
+    let kept = events
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|event| {
+                    !(event["type"] == json!("state_changed")
+                        && event["changedKeys"] == json!(["yolo"]))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Value::Array(kept)
+}
+
 fn check_outputs(
     case: &Value,
     bodies: &[Value],
@@ -372,7 +392,7 @@ fn check_outputs(
     )?;
     assert_eq_json(
         &normalize(&Value::Array(events), EVENT_MASKS),
-        &normalize(&case["events"], EVENT_MASKS),
+        &normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS),
     )?;
     assert_eq_json(
         &normalize(&Value::Array(rows), ROW_MASKS),
@@ -388,9 +408,14 @@ fn check_outputs(
     Ok(())
 }
 
+/// Replays a case's turns on one thread: its `input`, then its `second` message
+/// when it has one. The second turn reads the first turn's stored rows as history.
 fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     let config = case_config(fixture, case)?;
-    let input = case["input"].as_str().ok_or("input is not a string")?;
+    let mut inputs = vec![case["input"].as_str().ok_or("input is not a string")?];
+    if let Some(second) = case.get("second") {
+        inputs.push(second.as_str().ok_or("second is not a string")?);
+    }
     let abort_flag = Rc::new(Cell::new(false));
     let provider = ScriptedProvider {
         steps: case["steps"].as_array().cloned().unwrap_or_default(),
@@ -406,31 +431,32 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     let mut approval = CaseDecision {
         decline: case["decision"].as_str() == Some("decline"),
     };
-    let abort = FlagAbort(abort_flag);
-    let mut sink = SavedRows::default();
-    let record = send(
-        &config,
-        input,
-        TurnDeps {
-            provider: &provider,
-            ids: &mut ids,
-            clock: &FixedClock,
-            tools: &mut tools,
-            approval: &mut approval,
-            abort: &abort,
-            history: &NoHistory,
-            sink: &mut sink,
-        },
-    )?;
+    let abort = FlagAbort(Rc::clone(&abort_flag));
+    let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
+    for input in inputs {
+        abort_flag.set(false);
+        let history = StoredRows(stored.clone());
+        let mut sink = SavedRows::default();
+        let record = send(
+            &config,
+            input,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut tools,
+                approval: &mut approval,
+                abort: &abort,
+                history: &history,
+                sink: &mut sink,
+            },
+        )?;
+        events.extend(record.events);
+        rows.extend(record.rows);
+        stored.extend(sink.0);
+    }
     check_tool_runs(case, tools.runs)?;
-    check_outputs(
-        case,
-        &provider.bodies.borrow(),
-        record.events,
-        record.rows,
-        &sink.0,
-        &ids,
-    )
+    check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
 }
 
 fn assert_eq_json(actual: &Value, expected: &Value) -> TestResult {
@@ -453,15 +479,6 @@ fn replays_every_captured_turn() -> TestResult {
         replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
     Ok(())
-}
-
-/// A thread with no stored rows.
-struct NoHistory;
-
-impl ThreadHistory for NoHistory {
-    fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
-        Ok(Vec::new())
-    }
 }
 
 /// A thread whose stored rows the capture recorded after turn one.

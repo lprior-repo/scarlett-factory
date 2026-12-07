@@ -12,7 +12,7 @@ use std::thread;
 
 use factory_turn::controller_chat::{ChatProvider, ChatReply};
 use factory_turn::http_provider::HttpChatProvider;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -182,6 +182,28 @@ fn streams_captured_turn_over_http() -> TestResult {
         }]
     );
     assert_eq!(received, chunks);
+    Ok(())
+}
+
+#[test]
+fn joins_multi_line_data_into_one_event() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let payload = "data: {\"id\":\"a\",\ndata: \"x\":1}\n\ndata: [DONE]\n\n".to_owned();
+    let server = serve_once(listener, "HTTP/1.1 200 OK", "text/event-stream", payload);
+
+    let provider = HttpChatProvider::new(&base, API_KEY);
+    let reply = provider
+        .stream(&json!({"model": "m"}))
+        .map_err(|e| format!("{e:?}"))?;
+    let ChatReply::Stream(iter) = reply else {
+        return Err("expected a stream reply".into());
+    };
+    let received = iter
+        .collect::<Result<Vec<Value>, _>>()
+        .map_err(|e| format!("{e:?}"))?;
+    server.join().map_err(|_| "stub thread panicked")??;
+    assert_eq!(received, vec![json!({"id": "a", "x": 1})]);
     Ok(())
 }
 

@@ -1,8 +1,10 @@
 //! The thread's stored rows, read back as the provider chat messages a turn
 //! sends before its new user message. Ports how `@mastra/core` turns stored
 //! thread messages into the next model call's history for the row shapes the
-//! controller stores: user signals, assistant text, and tool invocations with
-//! their results. Any other stored shape is refused rather than guessed.
+//! controller stores: user signals, assistant text, tool invocations with
+//! their results or denials, step boundaries, and provider error parts (which
+//! the original does not send). Any other stored shape is refused rather than
+//! guessed.
 
 use serde_json::{Value, json};
 
@@ -12,6 +14,10 @@ use crate::FactoryError;
 pub trait ThreadHistory {
     fn stored_rows(&self) -> Result<Vec<Value>, FactoryError>;
 }
+
+/// The tool message content the original sends for a call the user declined
+/// without a stored reason.
+const DEFAULT_DENIAL: &str = "Tool call was not approved by the user";
 
 /// Maps stored rows, oldest first by `createdAt`, to chat messages.
 pub fn chat_history(rows: &[Value]) -> Result<Vec<Value>, FactoryError> {
@@ -37,8 +43,7 @@ fn row_messages(row: &Value) -> Result<Vec<Value>, FactoryError> {
     let parts = &row["content"]["parts"];
     match row["role"].as_str() {
         Some("signal") if row["type"] == "user" => {
-            let (text, _) = split_parts(parts, false)?;
-            Ok(vec![json!({"role": "user", "content": text})])
+            Ok(vec![json!({"role": "user", "content": user_text(parts)?})])
         }
         Some("assistant") => assistant_messages(parts),
         other => Err(FactoryError::new(format!(
@@ -47,63 +52,75 @@ fn row_messages(row: &Value) -> Result<Vec<Value>, FactoryError> {
     }
 }
 
-/// One assistant row: its text, then each tool call with a tool message after.
-fn assistant_messages(parts: &Value) -> Result<Vec<Value>, FactoryError> {
-    let (text, invocations) = split_parts(parts, true)?;
-    let mut calls = Vec::new();
-    let mut results = Vec::new();
-    for invocation in &invocations {
+/// One step of an assistant row: its text, its calls, and their tool messages.
+#[derive(Default)]
+struct Step {
+    text: String,
+    calls: Vec<Value>,
+    results: Vec<Value>,
+}
+
+impl Step {
+    /// Adds a finished call (`result`) or a declined one (`output-denied`).
+    fn push_call(&mut self, invocation: &Value) -> Result<(), FactoryError> {
         let id = str_field(invocation, "toolCallId")?;
         let name = str_field(invocation, "toolName")?;
-        calls.push(json!({
+        let content = match invocation["state"].as_str() {
+            Some("result") => invocation["result"].to_string(),
+            Some("output-denied") => invocation["approval"]["reason"]
+                .as_str()
+                .unwrap_or(DEFAULT_DENIAL)
+                .to_owned(),
+            other => {
+                return Err(FactoryError::new(format!("unported tool state: {other:?}")));
+            }
+        };
+        self.calls.push(json!({
             "id": id,
             "type": "function",
             "function": {"name": name, "arguments": invocation["args"].to_string()},
         }));
-        results.push(json!({
+        self.results.push(json!({
             "role": "tool",
             "tool_call_id": id,
-            "content": invocation["result"].to_string(),
+            "content": content,
         }));
+        Ok(())
     }
-    let content = if text.is_empty() && !calls.is_empty() {
-        Value::Null
-    } else {
-        Value::String(text)
-    };
-    let mut message = json!({"role": "assistant", "content": content});
-    if !calls.is_empty() {
-        message["tool_calls"] = Value::Array(calls);
+
+    /// Emits the step as an assistant message, then its tool messages. A step
+    /// with neither text nor calls emits nothing.
+    fn flush(&mut self, messages: &mut Vec<Value>) {
+        if self.text.is_empty() && self.calls.is_empty() {
+            return;
+        }
+        let content = if self.text.is_empty() && !self.calls.is_empty() {
+            Value::Null
+        } else {
+            Value::String(std::mem::take(&mut self.text))
+        };
+        let mut message = json!({"role": "assistant", "content": content});
+        if !self.calls.is_empty() {
+            message["tool_calls"] = Value::Array(std::mem::take(&mut self.calls));
+        }
+        messages.push(message);
+        messages.append(&mut self.results);
     }
-    let mut messages = vec![message];
-    messages.extend(results);
-    Ok(messages)
 }
 
-/// Joins the text parts and collects the finished tool invocations. A tool
-/// invocation that is not a finished result is refused, as is any other part
-/// type; `step-start` markers carry no content and are skipped. Without
-/// `allow_tools`, a tool invocation is refused.
-fn split_parts(parts: &Value, allow_tools: bool) -> Result<(String, Vec<Value>), FactoryError> {
-    let list = parts
-        .as_array()
-        .ok_or_else(|| FactoryError::new("stored row has no parts array"))?;
-    let mut text = String::new();
-    let mut invocations = Vec::new();
-    for part in list {
+/// An assistant row as one assistant message per step. A `step-start` marker
+/// ends a step, so a step's calls share one message and each later step is
+/// its own message.
+fn assistant_messages(parts: &Value) -> Result<Vec<Value>, FactoryError> {
+    let mut messages = Vec::new();
+    let mut step = Step::default();
+    for part in part_list(parts)? {
         match part["type"].as_str() {
-            Some("text") => text.push_str(str_field(part, "text")?),
-            Some("step-start") => {}
-            Some("tool-invocation") if allow_tools => {
-                let invocation = &part["toolInvocation"];
-                if invocation["state"] != "result" {
-                    return Err(FactoryError::new(format!(
-                        "unported tool state: {}",
-                        invocation["state"]
-                    )));
-                }
-                invocations.push(invocation.clone());
-            }
+            Some("text") => step.text.push_str(str_field(part, "text")?),
+            Some("step-start") => step.flush(&mut messages),
+            Some("tool-invocation") => step.push_call(&part["toolInvocation"])?,
+            // A provider error is stored on the thread but never sent back.
+            Some("error") => {}
             other => {
                 return Err(FactoryError::new(format!(
                     "unported stored part: {other:?}"
@@ -111,7 +128,33 @@ fn split_parts(parts: &Value, allow_tools: bool) -> Result<(String, Vec<Value>),
             }
         }
     }
-    Ok((text, invocations))
+    step.flush(&mut messages);
+    Ok(messages)
+}
+
+/// A user signal's text. `step-start` markers carry no content and are skipped;
+/// any other part type is refused.
+fn user_text(parts: &Value) -> Result<String, FactoryError> {
+    let mut text = String::new();
+    for part in part_list(parts)? {
+        match part["type"].as_str() {
+            Some("text") => text.push_str(str_field(part, "text")?),
+            Some("step-start") => {}
+            other => {
+                return Err(FactoryError::new(format!(
+                    "unported stored part: {other:?}"
+                )));
+            }
+        }
+    }
+    Ok(text)
+}
+
+fn part_list(parts: &Value) -> Result<&[Value], FactoryError> {
+    parts
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| FactoryError::new("stored row has no parts array"))
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, FactoryError> {

@@ -96,7 +96,8 @@ impl ChatProvider for HttpChatProvider {
     }
 }
 
-/// Parses `data:` lines of a server-sent event stream, lazily.
+/// Parses server-sent events lazily. An event is the `data:` lines before a
+/// blank line, joined with `\n` as the SSE spec requires; it is parsed once.
 struct SseChunks<R: BufRead> {
     lines: R,
     done: bool,
@@ -109,6 +110,7 @@ impl<R: BufRead> Iterator for SseChunks<R> {
         if self.done {
             return None;
         }
+        let mut data: Option<String> = None;
         let mut line = String::new();
         loop {
             line.clear();
@@ -118,23 +120,38 @@ impl<R: BufRead> Iterator for SseChunks<R> {
                     return Some(Err(FactoryError::new(format!("transport: {e}"))));
                 }
                 Ok(0) => {
+                    // An event cut off before its blank line is discarded, per the SSE spec.
                     self.done = true;
                     return None;
                 }
                 Ok(_) => {}
             }
-            let Some(data) = line.trim_end().strip_prefix("data:") else {
-                continue;
-            };
-            let data = data.trim_start();
-            if data == "[DONE]" {
-                self.done = true;
-                return None;
+            let text = line.trim_end_matches(['\r', '\n']);
+            if text.is_empty() {
+                let Some(event) = data.take() else {
+                    continue;
+                };
+                if event == "[DONE]" {
+                    self.done = true;
+                    return None;
+                }
+                return Some(event_value(&event));
             }
-            return Some(
-                serde_json::from_str(data)
-                    .map_err(|e| FactoryError::new(format!("stream chunk: {e}"))),
-            );
+            if let Some(value) = text.strip_prefix("data:") {
+                let value = value.strip_prefix(' ').unwrap_or(value);
+                match data.as_mut() {
+                    Some(joined) => {
+                        joined.push('\n');
+                        joined.push_str(value);
+                    }
+                    None => data = Some(value.to_owned()),
+                }
+            }
         }
     }
+}
+
+/// The parsed JSON of one event's data. Data that is not JSON is an error.
+fn event_value(data: &str) -> Result<Value, FactoryError> {
+    serde_json::from_str(data).map_err(|e| FactoryError::new(format!("stream chunk: {e}")))
 }

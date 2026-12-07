@@ -107,7 +107,6 @@ pub fn send<'a>(
         events: Vec::new(),
         rows: Vec::new(),
         open: None,
-        response: String::new(),
     }
     .run(text)
 }
@@ -140,14 +139,11 @@ struct Turn<'a> {
     rows: Vec<Value>,
     /// The assistant message a yolo turn leaves open across tool steps.
     open: Option<Open>,
-    /// The response id of the step being streamed.
-    response: String,
 }
 
 /// An assistant message left open across the steps of one response.
 struct Open {
     mid: String,
-    response: String,
     parts: Vec<Value>,
     /// Text and tool parts so far; step starts are not counted.
     live: usize,
@@ -188,12 +184,13 @@ impl Turn<'_> {
                     break "error";
                 }
                 ChatReply::Stream(chunks) => match self.step(chunks, &mut chat)? {
-                    Next::Tools => {
+                    Next::Tools if self.config.yolo => {
                         steps += 1;
                         if steps == self.config.max_steps {
                             break "complete";
                         }
                     }
+                    Next::Tools => {}
                     Next::Finish(reason) => break reason,
                 },
             }
@@ -231,7 +228,7 @@ impl Turn<'_> {
         for chunk in chunks {
             let chunk = chunk?;
             if std::mem::take(&mut first) {
-                self.begin_step(&chunk);
+                self.begin_step();
             }
             let delta = parse_chunk(&chunk)?;
             self.apply_text(&delta, &mut message, &mut text)?;
@@ -277,12 +274,20 @@ impl Turn<'_> {
         let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) else {
             return Ok(());
         };
-        if message.is_none() {
-            let open = self.open.as_ref().map(|open| open.mid.clone());
-            *message = Some(match open {
-                Some(mid) => mid,
-                None => self.start_message(),
+        if text.is_empty() && self.open.is_none() {
+            let id = message.take().unwrap_or_else(|| self.deps.ids.next_id());
+            self.start_message(&id);
+            *message = Some(id);
+        } else if message.is_none() {
+            *message = self.open.as_ref().map(|open| open.mid.clone());
+        }
+        if let Some(open) = self.open.as_ref().filter(|_| text.is_empty()) {
+            let event = json!({
+                "type": "message_update",
+                "id": open.mid,
+                "event": {"type": "part", "index": open.live, "part": {"type": "text", "text": ""}},
             });
+            self.events.push(event);
         }
         text.push_str(piece);
         let id = message.as_deref().unwrap_or_default();
@@ -411,17 +416,30 @@ impl Turn<'_> {
         let content = (!text.is_empty()).then_some(text);
         chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
         chat.extend(tool_rows);
+        self.store_step(mid, &now, stored_parts, content, base + ready.len());
+        Ok(())
+    }
+
+    /// Keeps a yolo turn's message open for its next step; otherwise ends the
+    /// message now, with a response boundary.
+    fn store_step(
+        &mut self,
+        mid: &str,
+        now: &str,
+        mut parts: Vec<Value>,
+        content: Option<&str>,
+        live: usize,
+    ) {
         if self.config.yolo {
             self.open = Some(Open {
                 mid: mid.to_owned(),
-                response: self.response.clone(),
-                parts: stored_parts,
-                live: base + ready.len(),
+                parts,
+                live,
             });
-            return Ok(());
+            return;
         }
         self.events.push(json!({"type": "message_end", "id": mid}));
-        stored_parts.push(step_start_part(&now));
+        parts.push(step_start_part(now));
         let metadata = json!({
             "modelId": self.config.model,
             "provider": self.config.provider,
@@ -429,22 +447,20 @@ impl Turn<'_> {
         });
         self.rows.push(stored_assistant(
             mid,
-            &thread,
+            &self.config.thread_id,
             &self.config.resource_id,
-            &now,
-            stored_parts,
+            now,
+            parts,
             content,
             Some(metadata),
         ));
-        Ok(())
     }
 
-    /// Draws a fresh assistant message id and announces its start.
-    fn start_message(&mut self) -> String {
-        let id = self.deps.ids.next_id();
+    /// Announces a message's start; its only part is an empty text part.
+    fn start_message(&mut self, id: &str) {
         let now = self.now();
         let start = assistant_start(
-            &id,
+            id,
             &self.config.thread_id,
             &now,
             vec![empty_text_part()],
@@ -452,7 +468,6 @@ impl Turn<'_> {
         );
         self.events
             .push(json!({"type": "message_start", "message": start}));
-        id
     }
 
     /// The step's message id: the one already in `slot`, else the open
@@ -469,20 +484,20 @@ impl Turn<'_> {
         mid
     }
 
-    /// Begins a streamed step. A response id matching the open message
-    /// continues it with a step start; any other step closes it.
-    fn begin_step(&mut self, chunk: &Value) {
-        let response = chunk.get("id").and_then(Value::as_str).unwrap_or_default();
-        self.response = response.to_owned();
-        let now = self.now();
+    /// Begins a streamed step. In a yolo turn, a step after tool calls
+    /// continues the open message with a step start; provider response ids
+    /// do not split the message.
+    fn begin_step(&mut self) {
+        if self.open.is_none() {
+            return;
+        }
         let part = json!({
             "type": "step-start",
-            "createdAt": now,
+            "createdAt": self.now(),
             "model": format!("{}/{}", self.config.provider, self.config.model),
         });
-        match self.open.as_mut() {
-            Some(open) if open.response == response => open.parts.push(part),
-            _ => self.close_open(),
+        if let Some(open) = self.open.as_mut() {
+            open.parts.push(part);
         }
     }
 
