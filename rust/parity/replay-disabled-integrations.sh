@@ -34,10 +34,9 @@ record() {
         --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
-# Rust Anything writes its transport authority as Host; test the two custom
-# Host cases with curl below.
-jq -c 'select(.name | contains("-nonloopback-") | not)' "$inputs" > "$recording/native-inputs.jsonl"
-record "$recording/native" "$recording/native-inputs.jsonl"
+# Every input, including the custom-Host cases, is recorded against the original
+# and compared with the native replay below; no native-only expectation is used.
+record "$recording/native" "$inputs"
 cases=$recording/native/rust/app-cases/http
 jq -e '.reason == "missing_config" and .diagnostics == {linearAppConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}' "$cases/linear-status-absent-loopback.body" >/dev/null
 jq -e '.reason == "missing_config" and .diagnostics == {jiraConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}' "$cases/jira-status-absent-loopback.body" >/dev/null
@@ -53,10 +52,10 @@ chmod +x "$native"
     cat "$recording/native.json"
     exit 1
 }
-count=$(wc -l < "$recording/native-inputs.jsonl")
+count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/native.json"
 
-comparison_inputs=$recording/native-inputs.jsonl
+comparison_inputs=$inputs
 record "$recording/comparison" "$comparison_inputs"
 SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes "$recorder" app replay "$recording/comparison" \
     --build "$candidate" --json > "$recording/comparison.json" || {
@@ -65,23 +64,3 @@ SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS=yes "$recorder" app replay "$recording
 }
 count=$(wc -l < "$comparison_inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$recording/comparison.json"
-
-# Exercise the actual authority guard with no Node process to mask a fallback.
-direct_port=$(comm -23 <(seq 20000 60000) <(ss -Htan | awk '{print $4}' | grep -o '[0-9]*$' | sort -u) | shuf -n1)
-PORT=$direct_port "$native" > "$recording/direct.log" 2>&1 &
-server=$!
-stop() {
-    kill -TERM "$server"
-    wait "$server"
-}
-trap stop EXIT
-url=http://127.0.0.1:$direct_port
-curl -fsS --retry 60 --retry-delay 1 --retry-connrefused --retry-max-time 60 \
-    --max-time 2 "$url/health" >/dev/null
-while IFS=$'\t' read -r name path host accept; do
-    status=$(curl -sS --max-time 2 -o "$recording/$name.body" -w '%{http_code}' \
-        -H "Host: $host" -H "Accept: $accept" "$url$path")
-    [[ $status == 200 ]]
-    jq -e '. == {enabled:false,connected:false,workspace:null,reason:"missing_config",diagnostics:{linearAppConfigured:false,factoryAuthEnabled:true,appDbConfigured:true}}' "$recording/$name.body" >/dev/null
-    printf '%s: %s\n' "$name" "$status"
-done < <(jq -r 'select(.name | contains("-nonloopback-")) | [.name, .path, .headers.Host, .headers.Accept] | @tsv' "$inputs")
