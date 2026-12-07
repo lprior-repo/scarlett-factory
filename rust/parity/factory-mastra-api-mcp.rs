@@ -15,12 +15,14 @@
 //! lists request-context-authorized tools, serves HTTP transport, and executes live tools.
 
 use axum::{
+    body::{Body, to_bytes},
     extract::{Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     response::Response,
 };
 use serde_json::{Value, json};
 
+use super::factory_mastra_api_builder::{json_parse_message, plain_not_found};
 use super::{Original, factory_health, local_auth_host, native_json, original};
 
 fn a2a_agent_id(path: &str) -> Option<&str> {
@@ -242,6 +244,165 @@ fn server_scoped_not_found(path: &str, headers: &axum::http::HeaderMap) -> Optio
     ))
 }
 
+const POST_BODY_LIMIT: usize = 4_718_592;
+
+/// Body validation that the shipped MCP handlers run before the server lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PostSchema {
+    None,
+    Emit,
+    FindTask,
+    TaskInput,
+    ResourceRead,
+}
+
+/// Classifies a POST route under `/api/mcp/{server_id}/` and formats its unknown-server 404.
+/// `messages` uses the transport wording; the other routes use the server-ID wording.
+fn post_route(path: &str) -> Option<(PostSchema, String)> {
+    let (id, route) = path.strip_prefix("/api/mcp/")?.split_once('/')?;
+    if id.is_empty() || route.split('/').any(str::is_empty) {
+        return None;
+    }
+    let segments: Vec<&str> = route.split('/').collect();
+    let (schema, message) = match segments.as_slice() {
+        ["messages"] => (PostSchema::None, format!("MCP server '{id}' not found")),
+        ["resources", "read"] => (
+            PostSchema::ResourceRead,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        ["events", _, "poll"] | ["tasks", _, "cancel"] | ["tools", _, "execute"] => (
+            PostSchema::None,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        ["events", _, "emit"] => (
+            PostSchema::Emit,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        ["tasks", "find"] => (
+            PostSchema::FindTask,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        ["tasks", _, "input"] => (
+            PostSchema::TaskInput,
+            format!("MCP server with ID '{id}' not found"),
+        ),
+        _ => return None,
+    };
+    Some((schema, message))
+}
+
+/// Zod's name for the received value in `Invalid input: expected X, received Y`.
+fn received(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+fn invalid_input(expected: &str, field: &str, value: Option<&Value>) -> Value {
+    json!({
+        "field": field,
+        "message": format!("Invalid input: expected {expected}, received {}", received(value)),
+    })
+}
+
+fn schema_issues(schema: PostSchema, body: &Value) -> Vec<Value> {
+    match schema {
+        PostSchema::None => Vec::new(),
+        PostSchema::Emit => match body.get("data") {
+            Some(Value::Object(_)) => Vec::new(),
+            other => vec![invalid_input("record", "data", other)],
+        },
+        PostSchema::ResourceRead => match body.get("uri") {
+            Some(Value::String(_)) => Vec::new(),
+            other => vec![invalid_input("string", "uri", other)],
+        },
+        PostSchema::FindTask => match body.get("taskId") {
+            Some(Value::String(task_id)) => match task_id.encode_utf16().count() {
+                0 => vec![
+                    json!({"field": "taskId", "message": "Too small: expected string to have >=1 characters"}),
+                ],
+                length if length > 512 => {
+                    vec![
+                        json!({"field": "taskId", "message": "Too big: expected string to have <=512 characters"}),
+                    ]
+                }
+                _ => Vec::new(),
+            },
+            other => vec![invalid_input("string", "taskId", other)],
+        },
+        PostSchema::TaskInput => match body.get("inputResponses") {
+            Some(Value::Object(responses)) => responses
+                .iter()
+                .filter(|(_, value)| !value.is_object())
+                .map(|(key, value)| {
+                    invalid_input("record", &format!("inputResponses.{key}"), Some(value))
+                })
+                .collect(),
+            other => vec![invalid_input("record", "inputResponses", other)],
+        },
+    }
+}
+
+/// Answers the POST routes the way the original does: the body is read and validated before the
+/// server lookup, so a valid body gets the unknown-server 404 and a bad body gets 400 issues.
+async fn post_server_not_found(original_state: Original, request: Request) -> Response {
+    let Some((schema, not_found)) = post_route(request.uri().path()) else {
+        return original::proxy(State(original_state), request).await;
+    };
+    let (parts, body) = request.into_parts();
+    let bytes = match to_bytes(body, POST_BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": not_found}),
+                &parts.headers,
+            );
+        }
+    };
+    let body = if bytes.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(body) => body,
+            Err(error) => {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({
+                        "error": "Invalid request body",
+                        "issues": [{"field": "body", "message": json_parse_message(&bytes, &error)}],
+                    }),
+                    &parts.headers,
+                );
+            }
+        }
+    };
+    if schema != PostSchema::None && !body.is_object() {
+        // A top-level non-object body has no shipped-error shape captured yet; keep it on the original.
+        let request = Request::from_parts(parts, Body::from(bytes));
+        return original::proxy(State(original_state), request).await;
+    }
+    let issues = schema_issues(schema, &body);
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid request body", "issues": issues}),
+            &parts.headers,
+        );
+    }
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": not_found}),
+        &parts.headers,
+    )
+}
+
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
@@ -257,6 +418,12 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
         // MCP transport: POST /api/mcp/{server_id}/mcp
         if let Some(response) = transport_not_found(request.uri().path(), request.headers()) {
             return response;
+        }
+        if request.method() == Method::POST {
+            return post_server_not_found(original_state, request).await;
+        }
+        if post_route(request.uri().path()).is_some() {
+            return plain_not_found(request.headers());
         }
         return original::proxy(State(original_state), request).await;
     }
@@ -312,6 +479,9 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             json!({"error": format!("MCP server with ID '{id}' not found")}),
             request.headers(),
         );
+    }
+    if post_route(path).is_some() {
+        return plain_not_found(request.headers());
     }
     if let Some(response) = server_scoped_not_found(path, request.headers()) {
         return response;

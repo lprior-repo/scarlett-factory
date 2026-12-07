@@ -43,7 +43,7 @@ fn invalid_body(fields: &[&str]) -> Value {
     json!({"error": "Invalid request body", "issues": issues})
 }
 
-fn plain_not_found(headers: &HeaderMap) -> Response {
+pub(super) fn plain_not_found(headers: &HeaderMap) -> Response {
     let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -54,7 +54,7 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
 }
 
 /// V8 `JSON.parse` wording for the malformed bodies the shipped app reports.
-fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
+pub(super) fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
     if body == b"{" {
         return "Expected property name or '}' in JSON at position 1 (line 1 column 2)".to_owned();
     }
@@ -72,6 +72,16 @@ fn json_parse_message(body: &[u8], error: &serde_json::Error) -> String {
         return format!(
             "Expected double-quoted property name in JSON at position {position} (line {line} column {})",
             error.column()
+        );
+    }
+    if error.classify() == serde_json::error::Category::Syntax
+        && error.line() == 1
+        && let Some(token) = body.get(error.column().saturating_sub(1))
+    {
+        return format!(
+            "Unexpected token '{}', \"{}\" is not valid JSON",
+            char::from(*token),
+            String::from_utf8_lossy(body)
         );
     }
     "Invalid JSON".to_owned()
