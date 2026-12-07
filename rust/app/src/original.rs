@@ -28,7 +28,7 @@ SOFTWARE.
 use std::ffi::OsString;
 use std::io::Write;
 use std::net::{Ipv6Addr, SocketAddr, TcpListener};
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,10 +38,16 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
-pub(crate) const ROOT: &str = match option_env!("RUST_ANYTHING_REPO") {
-    Some(root) => root,
-    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
-};
+/// The original repo root: the `SCARLETT_PARITY_ORIGINAL_ROOT` override for parity labs, else the compiled-in root.
+pub(crate) fn root() -> PathBuf {
+    if let Some(root) = std::env::var_os("SCARLETT_PARITY_ORIGINAL_ROOT") {
+        return PathBuf::from(root);
+    }
+    PathBuf::from(match option_env!("RUST_ANYTHING_REPO") {
+        Some(root) => root,
+        None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+    })
+}
 const RUN: &[&str] = &["npm", "run", "dev"];
 const FALLBACK_LOG: &str = "RUST_ANYTHING_FALLBACK_LOG";
 const READY: Option<&str> = None;
@@ -51,7 +57,7 @@ fn resolve(word: &str, port: u16) -> OsString {
     if word.starts_with('-') {
         return word.into();
     }
-    let path = Path::new(ROOT).join(&word);
+    let path = root().join(&word);
     let looks_like_path = word.contains('/') || word.contains('\\') || path.is_file();
     if looks_like_path && path.exists() {
         return std::path::absolute(&path).unwrap_or(path).into_os_string();
@@ -163,7 +169,7 @@ impl Original {
             command
                 .args(rest.iter().map(|w| resolve(w, port)))
                 .args(std::env::args_os().skip(1))
-                .current_dir(ROOT)
+                .current_dir(root())
                 .env("PORT", port.to_string())
                 .env_remove(FALLBACK_LOG)
                 .env_remove(journal::ENV)

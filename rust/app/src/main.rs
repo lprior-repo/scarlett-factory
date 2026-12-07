@@ -16,7 +16,6 @@ mod mastra_schemas;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -250,11 +249,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .is_ok_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
     let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
-    let mcp_configuration =
-        units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
+    let mcp_configuration = units::mcp_metadata::discover(&generated_original::root()).await;
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
     let catalog_state = if native_features {
-        catalog_environment::catalog_state(Path::new(generated_original::ROOT)).await
+        catalog_environment::catalog_state(&generated_original::root()).await
     } else {
         catalog_environment::CatalogState::Unavailable
     };
