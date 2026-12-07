@@ -58,6 +58,24 @@ enum Route {
         rule: Option<String>,
         fragment: String,
     },
+    #[route("/factories/:project_id/work/config")]
+    WorkConfig { project_id: String },
+    #[route("/factories/:project_id/work/config/:phase_key")]
+    WorkConfigPhase {
+        project_id: String,
+        phase_key: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config")]
+    BoardConfig {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/config/:phase_key")]
+    BoardConfigPhase {
+        project_id: String,
+        board_id: String,
+        phase_key: String,
+    },
     #[route("/factories/:project_id/boards/:board_id/settings?:phase_key")]
     BoardSettings {
         project_id: String,
@@ -72,6 +90,14 @@ enum Route {
     Attention { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
+    #[route("/factories/:project_id/settings")]
+    SettingsIndex { project_id: String },
+    #[route("/factories/:project_id/settings/board?:new&:board")]
+    SettingsBoard {
+        project_id: String,
+        new: Option<String>,
+        board: Option<String>,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
@@ -85,6 +111,8 @@ enum Route {
         project_id: String,
         thread_id: String,
     },
+    #[route("/threads/:thread_id")]
+    ChannelThread { thread_id: String },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -303,6 +331,60 @@ fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
+fn WorkConfig(project_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: None } }
+}
+
+#[component]
+fn WorkConfigPhase(project_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id: "work".to_string(), phase_key: Some(phase_key) } }
+}
+
+#[component]
+fn BoardConfig(project_id: String, board_id: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: None } }
+}
+
+#[component]
+fn BoardConfigPhase(project_id: String, board_id: String, phase_key: String) -> Element {
+    rsx! { BoardSettings { project_id, board_id, phase_key: Some(phase_key) } }
+}
+
+#[component]
+fn SettingsIndex(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
+}
+
+/// `settings/board` sends `?new` to the board creator and anything else to the named board (default `work`).
+#[component]
+fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>) -> Element {
+    let to = if new.is_some() {
+        Route::CreateBoard { project_id }
+    } else {
+        board_route(&project_id, board.as_deref().unwrap_or("work"), None)
+    };
+    rsx! { Redirect { to } }
+}
+
+/// A bare `/threads/:id` link opens the thread in the first factory's channel workspace.
+#[component]
+fn ChannelThread(thread_id: String) -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::WorkspaceSession {
+                project_id: project.id.clone(),
+                workspace_id: "channel".into(),
+                thread_id,
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
+}
+
+#[component]
 fn Settings(project_id: String, section: String) -> Element {
     rsx! { settings::SettingsPage { project_id, section } }
 }
@@ -403,9 +485,55 @@ fn form_text(event: &FormEvent, name: &str) -> Option<String> {
 
 #[component]
 fn NotFound(segments: Vec<String>) -> Element {
-    rsx! { main { class: "center",
-        h1 { "Page not found" }
-        p { "No Scarlett page at /{segments.join(\"/\")}" }
-        Link { to: Route::Home {}, "Scarlett home" }
-    } }
+    // Unknown addresses open Scarlett home, as the shipped client does.
+    let _ = segments;
+    rsx! { Redirect { to: Route::Home {} } }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::Route;
+
+    fn route(path: &str) -> Route {
+        Route::from_str(path).unwrap_or_else(|error| panic!("{path} should parse: {error}"))
+    }
+
+    #[test]
+    fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/factories/f1/settings"),
+            Route::SettingsIndex { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?new=1"),
+            Route::SettingsBoard { new: Some(_), .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/board?board=ops"),
+            Route::SettingsBoard { board: Some(board), .. } if board == "ops"
+        ));
+        assert!(matches!(
+            route("/factories/f1/settings/models"),
+            Route::Settings { section, .. } if section == "models"
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config"),
+            Route::WorkConfig { .. }
+        ));
+        assert!(matches!(
+            route("/factories/f1/work/config/build"),
+            Route::WorkConfigPhase { phase_key, .. } if phase_key == "build"
+        ));
+        assert!(matches!(
+            route("/factories/f1/boards/ops/config/review"),
+            Route::BoardConfigPhase { board_id, phase_key, .. } if board_id == "ops" && phase_key == "review"
+        ));
+        assert!(matches!(
+            route("/threads/abc"),
+            Route::ChannelThread { thread_id } if thread_id == "abc"
+        ));
+        assert!(matches!(route("/nowhere/at/all"), Route::NotFound { .. }));
+    }
 }
