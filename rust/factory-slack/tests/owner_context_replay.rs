@@ -179,5 +179,5 @@ fn owner_context_matches_original() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 13, "fixture row count changed");
+    assert_eq!(cases, 15, "fixture row count changed");
 }

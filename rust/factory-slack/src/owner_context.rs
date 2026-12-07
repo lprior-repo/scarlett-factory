@@ -139,7 +139,8 @@ pub fn prepare_existing_session_owner(
     if is_other_members_private_session(row.as_ref(), request) {
         return Ok(OwnerStatus::AccessDenied);
     }
-    let Some(org_id) = request.expected_org_id else {
+    // JS `if (!options.expectedOrgId)`: an empty organization is as absent as a missing one.
+    let Some(org_id) = request.expected_org_id.filter(|org| !org.is_empty()) else {
         return Err(OwnerError::NoOrganization { session_id });
     };
     let Some(row) = row else {
