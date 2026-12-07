@@ -333,7 +333,7 @@ fn replay_scenario(scenario: &Value, boards_json: &Value) -> Result<(), String> 
 }
 
 #[test]
-fn first_scenarios_match_js() -> Result<(), String> {
+fn every_captured_scenario_matches_js() -> Result<(), String> {
     let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
     let boards = fixture.get("boards").ok_or("boards")?;
     let scenarios = fixture
