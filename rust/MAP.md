@@ -342,3 +342,20 @@ Open dependencies (not ported, no behavior stubbed):
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
 - Tool annotations table (18 names): owned by the tool-definition slice.
+
+## factory-board-engine: board-engine phase semantics (slice 10)
+
+Ported: `boards/phase-automation.js` (`phase_automation.rs`, see its replay test), `boards/transition-policy.js` (`transition_policy.rs`), `boards/phase-outcomes.js` via the shared `mastra-contracts::factory_phase_outcomes::pending_phase_outcome` (reused, not duplicated; the replay pins it to the original), and the pure event helpers of `@mastra/factory` factory-contract (`board_events.rs`): `authorTrusted`, `trustedPullRequestSource`, `closeReason`, `eventMovesCard`, `arrivalKinds`, `combineChanges`, `listChange`, `updateEventFacts`, `combineUpdates`, `eventRuleFacts`, `routeEventsProblem`.
+
+Oracles (JSON only, committed under `rust/factory-board-engine/tests/fixtures/`): `phase_automation.json`, `phase_outcomes.json` (13 rows), `transition_policy.json` (35 rows), `board_events.json` (75 rows across the 11 functions above). Captured by a throwaway script `/tmp/bdcap/capture.mjs` run under node 20.20.2 (mise) that imports the installed `@mastra/factory/dist` modules and records each function's output for success and refusal inputs; every captured output was checked as non-null where the function returns a value. Not committed. `cargo test -p factory-board-engine` replays all fixtures with exact JSON comparison.
+
+Decisions:
+- Reason length (`transition-policy.js`): zod 4.6.7 counts code points for string `min`/`max`, not UTF-16 units. The captured rows settle it (256 emoji accepted; 512 BMP plus one emoji refused). The Rust port counts `chars()`.
+- `routeEventsProblem` takes the `when` as a typed condition tree; a `null` `when` is absent, as in JS.
+- `ExternalId` accepts strings and integers only (JS stringifies any value; the provider sends ints or strings).
+- `UpdateEvent.pullRequest` is `Option<Value>`: an explicit JSON `null` is read as absent, where JS would treat it as present. No fixture sends `null`.
+
+Not ported (owned by other slices or not covered by the oracle, no behavior stubbed):
+- `board-engine/engine.js` orchestration (the run loop and side effects): the crate has only the decisions.
+- factory-contract helpers beyond the 11 above: `kindsTakenWhole`, `placesArrivals`, `endsInCatchAll`, `workingPullRequest`, `pullRequestSources`, `closedUnmerged`, `isPullRequestCard`, `externallyAuthored`, and the route-facts builders. Not captured, so not ported.
+- `reportedStatus`/`isSettledChangeRequest` (status normalization): owned by the source-state slice.
