@@ -352,8 +352,8 @@ Oracles (JSON only, committed under `rust/factory-board-engine/tests/fixtures/`)
 Decisions:
 - Reason length (`transition-policy.js`): zod 4.6.7 counts code points for string `min`/`max`, not UTF-16 units. The captured rows settle it (256 emoji accepted; 512 BMP plus one emoji refused). The Rust port counts `chars()`.
 - `routeEventsProblem` takes the `when` as a typed condition tree; a `null` `when` is absent, as in JS.
-- `ExternalId` accepts strings and integers only (JS stringifies any value; the provider sends ints or strings).
-- `UpdateEvent.pullRequest` is `Option<Value>`: an explicit JSON `null` is read as absent, where JS would treat it as present. No fixture sends `null`.
+- External ids: a pull request source's `externalId` is any JSON value, rendered as the JS template literal renders it (`null`, numbers as `f64` JS text, arrays joined by `,`, objects `[object Object]`, missing as `undefined`). Replay: `fixtures/board_events_gaps.json`, 21 rows from the original.
+- `UpdateEvent.pullRequest`: an explicit JSON `null` is present, as the original's `!== void 0` treats it; absence is `None`. Replay: `fixtures/board_events_gaps.json` (6 combine rows).
 
 Not ported (owned by other slices or not covered by the oracle, no behavior stubbed):
 - `board-engine/engine.js` orchestration (the run loop and side effects): the crate has only the decisions.

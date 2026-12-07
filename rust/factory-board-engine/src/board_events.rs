@@ -2,7 +2,7 @@
 //! trust are folded from events, which events move a card, and which route definitions are
 //! rejected. Every function here is pure; the only inputs are the event and route facts.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
@@ -75,7 +75,11 @@ pub struct UpdateEvent {
     pub labels: Option<Change>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignees: Option<Change>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
     pub pull_request: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_trusted: Option<bool>,
@@ -119,29 +123,55 @@ pub enum ArrivalKind {
     PullRequest,
 }
 
-/// A pull request source's external id, as the provider reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
-pub enum ExternalId {
-    Text(String),
-    Number(i64),
+/// Reads a JSON value that is present, `null` included. A field the JSON omits stays `None` through
+/// `#[serde(default)]`, so `null` and absence are distinct, as they are in the original's `!== void 0`.
+fn present_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
-impl std::fmt::Display for ExternalId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Text(text) => f.write_str(text),
-            Self::Number(number) => write!(f, "{number}"),
-        }
+/// `Number.prototype.toString` for a finite number. JSON numbers are read as `f64`, as the
+/// original's `JSON.parse` does, so integers past 2^53 lose precision the same way.
+fn js_number(value: f64) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    ryu_js::Buffer::new().format_finite(value).to_owned()
+}
+
+/// The string a JavaScript template literal renders for a JSON value: `null`, booleans, numbers,
+/// strings as they are, arrays joined by commas (a `null` element renders as nothing), and any
+/// object as `[object Object]`.
+pub fn js_string(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(number) => number
+            .as_f64()
+            .map_or_else(|| number.to_string(), js_number),
+        Value::String(text) => text.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                if item.is_null() {
+                    String::new()
+                } else {
+                    js_string(item)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_owned(),
     }
 }
 
-/// The provider and external id of a pull request source.
+/// The provider and external id of a pull request source. The id is any JSON value the provider
+/// sent; `None` is a source that omitted it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSource {
     pub provider: String,
-    pub external_id: ExternalId,
+    #[serde(default, deserialize_with = "present_value")]
+    pub external_id: Option<Value>,
 }
 
 /// Whether a card's author is trusted: a write-access author, or Factory's own pull request.
@@ -150,12 +180,22 @@ pub fn author_trusted(metadata: Option<&Map<String, Value>>) -> bool {
     flag("authorTrusted") || flag("factoryAuthored")
 }
 
+/// The `<provider>:<externalId>` key a pull request source is listed under, rendered as the
+/// original's template literal does; a source without an external id renders `undefined`.
+pub fn pull_request_trust_key(source: &PullRequestSource) -> String {
+    let external_id = source
+        .external_id
+        .as_ref()
+        .map_or_else(|| "undefined".to_owned(), js_string);
+    format!("{}:{external_id}", source.provider)
+}
+
 /// Whether a pull request attached to the card was opened by a trusted author.
 pub fn trusted_pull_request_source(
     metadata: Option<&Map<String, Value>>,
     source: &PullRequestSource,
 ) -> bool {
-    let key = format!("{}:{}", source.provider, source.external_id);
+    let key = pull_request_trust_key(source);
     let listed = metadata
         .and_then(|m| m.get(UNTRUSTED_PULL_REQUESTS_KEY))
         .and_then(Value::as_array)
