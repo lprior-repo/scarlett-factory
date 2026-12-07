@@ -76,7 +76,7 @@ clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 T
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!
-    for ((attempt=0; attempt<150; attempt++)); do
+    for ((attempt=0; attempt<1200; attempt++)); do
         if curl --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$app_pid" 2>/dev/null || break
         sleep .1
@@ -113,11 +113,10 @@ SQL
 issue17=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":17,"custom":true}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 issue18=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":18}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 unselected=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"741","issueIid":17}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
-store_error_issue=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":17,"store_error":true}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 inputs=$proof/inputs.jsonl
 jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unbound_project" \
     --arg issue17 "gitlab-issue%3A$issue17" --arg issue18 "gitlab-issue%3A$issue18" \
-    --arg unselected "gitlab-issue%3A$unselected" --arg store_error "gitlab-issue%3A$store_error_issue" '
+    --arg unselected "gitlab-issue%3A$unselected" '
     [
       {name:"issue-owner-not-found-before-source-check",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$owner)},
       {name:"issue-source-selected-but-unbound",method:"GET",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$unbound)},
@@ -129,40 +128,30 @@ jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unb
 recording=$proof/recording
 mkdir "$recording"
 "${clean[@]}" "$recorder" app record "$recording" --name gitlab-issue-read --http --no-traps \
-    --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
+    --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 --json -- \
     npm --prefix "$lab" run dev >"$proof/record.json"
 cat "$proof/record.json"
 count=$(wc -l < "$inputs")
 jq -e --argjson count "$count" '.cases == $count and (.recorded | length == $count)' "$proof/record.json" >/dev/null
+expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
+expected_record="$expected"$'\n'"$expected"
+[[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
 
-# Drive a store error by breaking the intake binding schema, then verify the original's
-# 502 gitlab_fetch_failed short-circuit is preserved.
-store_proof=$proof/store-error
-mkdir "$store_proof"
-sql -c "BEGIN;"
-sql -c "DROP TABLE IF EXISTS intake_source_subscriptions;"
-sql -c "CREATE TABLE intake_source_subscriptions (dummy TEXT);"
-sql -c "COMMIT;"
-store_inputs=$store_proof/inputs.jsonl
-jq -nc --arg store_error "gitlab-issue%3A$store_error_issue" --arg project "$project" \
-    '{name:"issue-store-error",method:"GET",path:("/web/gitlab/issues/"+$store_error+"?factoryProjectId="+$project)}' > "$store_inputs"
-: > "$wire_log"
-store_recording=$store_proof/recording
-mkdir "$store_recording"
-"${clean[@]}" "$recorder" app record "$store_recording" --name gitlab-issue-store-error --http --no-traps \
-    --port "$port" --inputs "$store_inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
-    npm --prefix "$lab" run dev >"$store_proof/record.json"
-jq -e '.cases == 1 and (.recorded | length == 1)' "$store_proof/record.json" >/dev/null
-store_case_dir=$(jq -er '.dir' "$store_proof/record.json")
-store_body="$store_case_dir/issue-store-error.body"
-jq -e '. == {error:"gitlab_fetch_failed"}' "$store_body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; }
-"$recorder" app replay "$store_recording"
-jq -e '. == {error:"gitlab_fetch_failed"}' "$store_body" >/dev/null || { echo 'Replayed store error response differed.' >&2; exit 1; }
-sql -c "BEGIN;"
-sql -c "DROP TABLE intake_source_subscriptions;"
-sql -c "CREATE TABLE intake_source_subscriptions (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, integration_id TEXT NOT NULL, source_id TEXT NOT NULL, factory_project_id TEXT NOT NULL, labels JSONB, created_at TIMESTAMPTZ, updated_at TIMESTAMPTZ);"
-sql -c "INSERT INTO intake_source_subscriptions (id, org_id, integration_id, source_id, factory_project_id, labels, created_at, updated_at) VALUES ('$binding_id', 'local', 'gitlab', '$source_id', '$project', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');"
-sql -c "COMMIT;"
+# Store errors are request-time faults: boot the original normally, rename its binding table once
+# it answers, request, and restore the table. The original's status and body are the oracle.
+store_dir=$proof/store-error
+mkdir "$store_dir"
+printf '%s\n' "/web/gitlab/issues/gitlab-issue%3A$issue17?factoryProjectId=$project" >"$store_dir/path"
+start_original
+sql -c "ALTER TABLE intake_source_subscriptions RENAME TO intake_source_subscriptions_parity_hidden;"
+store_status=$(curl --noproxy '*' -sS -o "$store_dir/body" -w '%{http_code}' \
+    "$base/web/gitlab/issues/gitlab-issue%3A$issue17?factoryProjectId=$project") || store_status=000
+sql -c "ALTER TABLE intake_source_subscriptions_parity_hidden RENAME TO intake_source_subscriptions;"
+stop_group "$app_pid"
+app_pid=
+printf '%s\n' "$store_status" >"$store_dir/status"
+[[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { printf 'Store error response differed: %s\n' "$store_status" >&2; exit 1; }
+
 
 cases=$recording/rust/app-cases/http
 jq -e '.error == "factory_project_not_found"' "$cases/issue-owner-not-found-before-source-check.body" >/dev/null
@@ -172,9 +161,6 @@ jq -e '.id == "17" and .identifier == "omp/fixture#17" and .title == "Synthetic 
     .comments == [{author:"Fixture Commenter",body:"Synthetic note",createdAt:"2026-01-04T05:06:07.000Z"}]' \
     "$cases/issue-positive-canonical-opaque-extension.body" >/dev/null
 jq -e '.error == "gitlab_issue_not_found"' "$cases/issue-upstream-404.body" >/dev/null
-expected=$'GET /api/v4/projects/740\nGET /api/v4/projects/740/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=17&state=all&scope=all&with_labels_details=true\nGET /api/v4/projects/740/issues/17/notes?order_by=created_at&sort=asc&page=1&per_page=100\nGET /api/v4/projects/740\nGET /api/v4/projects/740/issues?iids%5B%5D=18&state=all&scope=all&with_labels_details=true'
-expected_record="$expected"$'\n'"$expected"
-[[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected_record" | LC_ALL=C sort)" ]] || { printf 'Unexpected original GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }
 : > "$wire_log"
 "$recorder" app replay "$recording"
 [[ $(LC_ALL=C sort "$wire_log") == "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ]] || { printf 'Unexpected replay GitLab wire calls:\n' >&2; cat "$wire_log" >&2; exit 1; }

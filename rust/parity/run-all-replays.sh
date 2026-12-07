@@ -49,6 +49,8 @@ mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_ro
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_root/output/gitlab-projects-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
+rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
+rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -216,6 +218,33 @@ run_case() {
     replay-gitlab-status.sh)
       replay_gitlab_recording record-gitlab-status.sh "$script" gitlab-status-oracle \
         "$RUN_ROOT/output/gitlab-status-fixture" "$RUN_ROOT/logs/$key.record.log"
+      ;;
+    replay-gitlab-issue-read.sh)
+      bash "$PARITY_DIR/record-gitlab-issue-read.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      RECORDER="$RECORDER" bash "$script" "$recording" "$RUN_ROOT/output/gitlab-issue-read-fixture" "$CANDIDATE"
+      ;;
+    replay-gitlab-merge-request-read.sh)
+      bash "$PARITY_DIR/record-gitlab-merge-request-read.sh" "$LAB" "$RECORDER" "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local recording
+      recording=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      RECORDER="$RECORDER" bash "$script" "$recording" "$RUN_ROOT/output/gitlab-merge-request-read-fixture" "$CANDIDATE"
+      ;;
+    replay-gitlab-subscriptions.sh)
+      bash "$PARITY_DIR/record-gitlab-subscriptions.sh" "$LAB" "$RECORDER" >"$RUN_ROOT/logs/$key.record.log" 2>&1 || {
+        tail -n 80 "$RUN_ROOT/logs/$key.record.log" >&2
+        return 1
+      }
+      local proof
+      proof=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
+      RECORDER="$RECORDER" bash "$script" "$proof" "$CANDIDATE"
       ;;
     replay-provider-capability-source.sh)
       bash "$script"

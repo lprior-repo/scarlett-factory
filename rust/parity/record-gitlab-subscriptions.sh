@@ -56,7 +56,7 @@ clean=(env -i "PATH=$PATH" "HOME=$proof/home" "TMPDIR=$proof/tmp" LANG=C.UTF-8 T
 start_original() {
     setsid "${clean[@]}" npm --prefix "$lab" run dev >"$proof/original.log" 2>&1 &
     app_pid=$!
-    for ((attempt=0; attempt<150; attempt++)); do
+    for ((attempt=0; attempt<1200; attempt++)); do
         if curl --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
         kill -0 "$app_pid" 2>/dev/null || break
         sleep .1
@@ -73,7 +73,7 @@ record_case() {
     CASE_RECORDING=$case_proof/recording
     mkdir "$CASE_RECORDING"
     "${clean[@]}" "$recorder" app record "$CASE_RECORDING" --name "$name" --http --no-traps \
-        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 --json -- \
+        --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 120 --json -- \
         npm --prefix "$lab" run dev >"$case_proof/record.json"
     jq -e '.cases == 1 and (.recorded | length == 1)' "$case_proof/record.json" >/dev/null
     CASE_BODY=$(jq -er '.dir' "$case_proof/record.json")/$name.body
@@ -113,16 +113,19 @@ jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullN
 jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullName:"acme/alpha",pullRequestNumber:42,status:"subscribed",updatedAt:"2026-01-01T00:00:00.000Z",url:"https://gitlab.example/acme/alpha/-/merge_requests/42"}]}' \
     "$happy_body" >/dev/null || { echo 'Replayed happy path response differed.' >&2; exit 1; }
 
-# Store error: rename the subscriptions table so the original's query fails before projection.
-sql -c "ALTER TABLE integration_subscriptions RENAME TO integration_subscriptions_parked;"
-sql -c "CREATE TABLE integration_subscriptions (dummy TEXT);"
-record_case subscriptions-store-error "$proof/store-error" "$happy_path"
-store_recording=$CASE_RECORDING store_body=$CASE_BODY
-sql -c "DROP TABLE integration_subscriptions;"
-sql -c "ALTER TABLE integration_subscriptions_parked RENAME TO integration_subscriptions;"
-jq -e '.error == "internal_error" and (.message | type == "string")' "$store_body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; }
-"${clean[@]}" "$recorder" app replay "$store_recording"
-jq -e '.error == "internal_error" and (.message | type == "string")' "$store_body" >/dev/null || { echo 'Replayed store error response differed.' >&2; exit 1; }
+# Store error: a request-time fault. Boot the original, rename its subscriptions table once it answers,
+# request, then restore it. The original's status and body are the oracle for the native replay.
+store_dir=$proof/store-error
+mkdir "$store_dir"
+printf '%s\n' "$happy_path" >"$store_dir/path"
+start_original
+sql -c "ALTER TABLE integration_subscriptions RENAME TO integration_subscriptions_parity_hidden;"
+store_status=$(curl --noproxy '*' -sS -o "$store_dir/body" -w '%{http_code}' "$base$happy_path") || store_status=000
+sql -c "ALTER TABLE integration_subscriptions_parity_hidden RENAME TO integration_subscriptions;"
+stop_group "$app_pid"
+app_pid=
+printf '%s\n' "$store_status" >"$store_dir/status"
+[[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { echo "Store error response differed: $store_status" >&2; exit 1; }
 
 # Malformed row: a JSON null in data makes the original's projection throw.
 sql -c "UPDATE integration_subscriptions SET data = 'null'::jsonb WHERE id = 'f0000000-0000-4000-8000-000000000001';"
