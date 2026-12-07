@@ -48,7 +48,7 @@ replay() {
     shift 2
     # Given an issuer and a public URL profile, record the actual shipped route.
     mkdir -- "$root/$profile"
-    "${original_env[@]}" "$issuer_env" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
+    "${original_env[@]}" "MASTRACODE_UI_DIST=$root/ui" "$issuer_env" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 60 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
     jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null \
@@ -77,7 +77,7 @@ replay_unmounted() {
     local profile=$1
     shift
     mkdir -- "$root/$profile"
-    "${original_env[@]}" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
+    "${original_env[@]}" "MASTRACODE_UI_DIST=$root/ui" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 60 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
     jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null \
