@@ -414,11 +414,8 @@ Ported: decision applicability (`decisionRetryable`, `decisionOvertaken`, `overt
 Oracle fixtures in `factory-decisions/tests/fixtures/`, captured under Node 20 by throwaway scripts in `/tmp` (outside the repo; no JS committed):
 - `decisions_original.json`: `capture_frozen.mjs` imports the real `rules/decision-applicability.js`, `boards/legacy-plan-role.js`, and `work-items/decision-actions.js`, with `Date` frozen at 2026-12-07T12:00:00Z. Cases cover success and refusal paths (retry refused for non-retryable code, not failed, overtaken; resolve results).
 - `automation_handler.json`: `probe3.mjs` imports the real `routes/automation-runs.js` (`buildAutomationRunRoutes`) and drives its handler with fake deps. Rows include `committed` (202) and refusal outcomes with audit trails.
-- `automation_original.json`: `replayMatchesRequest` and `boardSeatsRole` are extracted verbatim from `routes/automation-runs.js` source text (the functions are not exported) and run via `new Function`; `decisionQuery` comes from `cap_decision_query.mjs`, which runs the real `decisionQuerySchema.safeParse`. Every capture asserts non-null outputs before writing.
-
-Caveats on the oracle:
-- `boardSeatsRole` is extracted from source, not imported. Its committed cases use a `facts` form (`hasWorkLane`, `workingContexts`) that the Rust fake reads, and that shape was reconstructed by hand from the `/tmp` capture, which used a `board` form. The `result` values are the JS output for the stated facts, but the facts-form regeneration step has no script in `/tmp`. Treat these cases as weaker than the other fixtures.
-- `automation_original.json` is the product of three scripts run in sequence, so the file is not a single capture run.
+- `automation_original.json`: `replayMatchesRequest` and `boardSeatsRole` are re-captured by `/tmp/decisions-capture/export_automation_capture.mjs` under Node 20.20.2. That script copies the shipped `dist` to `/tmp/decisions-capture/dist-export` and appends one export line to `routes/automation-runs.js` (the helpers are not exported upstream). Every `facts` value is derived from real boards: the shipped `workBoard`, plus two custom boards built with the shipped `defineBoard` (one with a working phase, one without). `replayMatchesRequest` inputs are the 12 cases in `/tmp/decisions-capture/replay_inputs.json`. `decisionQuery` comes from `cap_decision_query.mjs`, which runs the real `decisionQuerySchema.safeParse`. Every capture asserts non-null outputs before writing.
+- The handler test (`tests/automation_replay.rs`) resolves seats from the recorded `boardSeatsRole` cases, because `automation_handler.json` was captured against the real `work` board.
 
 Not ported:
 - Postgres-backed decision and automation-run stores.

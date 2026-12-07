@@ -68,10 +68,8 @@ struct Seats {
 
 impl BoardSeats for Seats {
     fn has_work_lane(&self, _board_id: &str, role: &str) -> Option<bool> {
-        self.facts
-            .get("hasWorkLane")
-            .and_then(Value::as_bool)
-            .map(|_| role != "nobody")
+        let _ = role;
+        self.facts.get("hasWorkLane").and_then(Value::as_bool)
     }
 
     fn working_contexts(&self, _board_id: &str) -> Option<Vec<String>> {
@@ -84,10 +82,36 @@ impl BoardSeats for Seats {
     }
 }
 
-/// The work-board seat facts the handler fixture was captured against.
-fn work_board_seats() -> Seats {
-    Seats {
-        facts: json!({"hasWorkLane": true, "workingContexts": ["work", "work", "review"]}),
+/// Seats resolved from the recorded `boardSeatsRole` cases. The handler fixture ran against the
+/// real `work` board, so each role's seat comes from the case captured for that role.
+struct FixtureSeats {
+    cases: Vec<Value>,
+}
+
+impl FixtureSeats {
+    fn case(&self, board_id: &str, role: &str) -> Option<&Value> {
+        self.cases.iter().find(|case| {
+            case["input"]["boardId"] == board_id
+                && (role.is_empty() || case["input"]["role"] == role)
+                && !case["facts"].is_null()
+        })
+    }
+}
+
+impl BoardSeats for FixtureSeats {
+    fn has_work_lane(&self, board_id: &str, role: &str) -> Option<bool> {
+        self.case(board_id, role)?["facts"]["hasWorkLane"].as_bool()
+    }
+
+    fn working_contexts(&self, board_id: &str) -> Option<Vec<String>> {
+        self.case(board_id, "")?["facts"]["workingContexts"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
     }
 }
 
@@ -181,6 +205,10 @@ fn replay_replay_matches_request() -> TestResult {
     Ok(())
 }
 
+fn doc_seats() -> Result<Value, String> {
+    Ok(parse_fixture(AUTOMATION)?["boardSeatsRole"].clone())
+}
+
 #[test]
 fn replay_automation_handler() -> TestResult {
     let cases: Vec<Value> = parse_fixture(HANDLER)?
@@ -193,7 +221,9 @@ fn replay_automation_handler() -> TestResult {
             commit: case.get("commit").cloned().unwrap_or(Value::Null),
             log: RefCell::new(Vec::new()),
         };
-        let seats = work_board_seats();
+        let seats = FixtureSeats {
+            cases: cases_list(&doc_seats()?)?,
+        };
         let context = RunContext {
             store: &recorder,
             seats: &seats,

@@ -306,7 +306,7 @@
   ],
   "boardSeatsRole": [
     {
-      "name": "work role seats work board",
+      "name": "work board, role work",
       "input": {
         "boardId": "work",
         "role": "work"
@@ -322,7 +322,7 @@
       "result": true
     },
     {
-      "name": "plan alias seats work board",
+      "name": "work board, role plan",
       "input": {
         "boardId": "work",
         "role": "plan"
@@ -338,7 +338,7 @@
       "result": true
     },
     {
-      "name": "review role seats via working phase context",
+      "name": "work board, role review",
       "input": {
         "boardId": "work",
         "role": "review"
@@ -354,7 +354,7 @@
       "result": true
     },
     {
-      "name": "triage has no working phase",
+      "name": "work board, role triage",
       "input": {
         "boardId": "work",
         "role": "triage"
@@ -370,7 +370,7 @@
       "result": true
     },
     {
-      "name": "unknown role",
+      "name": "work board, role nobody",
       "input": {
         "boardId": "work",
         "role": "nobody"
@@ -386,7 +386,47 @@
       "result": false
     },
     {
-      "name": "unknown board",
+      "name": "custom board, role review",
+      "input": {
+        "boardId": "custom",
+        "role": "review"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": [
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "custom board, role work",
+      "input": {
+        "boardId": "custom",
+        "role": "work"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": [
+          "review"
+        ]
+      },
+      "result": false
+    },
+    {
+      "name": "idle board, role work",
+      "input": {
+        "boardId": "idle",
+        "role": "work"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": []
+      },
+      "result": false
+    },
+    {
+      "name": "nope board, role work",
       "input": {
         "boardId": "nope",
         "role": "work"
