@@ -536,3 +536,15 @@ Integration notes (checked against the installed JS, not guessed):
 - Subscription sessions: `subscription-session.js` is consumed by the GitHub, GitLab and Slack integrations, not by Linear. Linear has no subscription-session dependency; the pure session logic (`hasResolvedOrg`, `seedSessionOrg`, `prepareSessionRunContext` outcomes `session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`, and the `subscriptionRunContext` fallback) belongs to the slice that owns those integrations and is not ported here.
 
 Not ported: `intake` routes that depend on the host's persistence (connection row load and update), and the single-flight refresh noted above.
+
+## factory-feed: live-board pubsub, project feed SSE route, board and dispatch wakes (slice 17, partial)
+
+Ported in `rust/factory-feed`: topic names, the `Event` envelope, a `Broker` trait (publish and subscribe) with an in-memory fake (`MemoryBroker`), the feed route's access gate (tenant, organization, project existence), SSE framing (text frames and a 25 s keepalive `PING`), `announce_move`, board-change publish and subscribe with origin filtering, and dispatch-wake publish and subscribe with origin filtering.
+
+Oracle: `rust/factory-feed/tests/fixtures/{feed_route,board_changes,dispatch_wake,publish_side}.jsonl`, 15 + 7 + 4 + 2 records. Captured from the installed `@mastra/factory` `dist` (`feed-events.js`, `board-changes.js`, `dispatch-wake.js`, `routes/feed-events.js`) with the installed `@mastra/core` `EventEmitterPubSub` and the Hono `streamSSE` route, under Node v20.20.2 via mise. The throwaway harness is `/tmp/feed-capture/capture.mjs` (not committed). It replaces `setInterval` to record the keepalive delay (25000 ms) without waiting, and uses 15 ms ticks. Re-running it reproduces the four fixture files byte for byte. Each replay compares exact values: `cargo test -p factory-feed` runs `feed_route_fixtures_replay_exactly` (feed route), `publish_envelopes_replay_exactly`, `publish_failures_return_errors_for_the_caller_to_log`, `board_change_fixtures_replay_exactly` and `dispatch_wake_fixtures_replay_exactly` (publish side). Success and refusal paths are both covered: no tenant is 401, tenant without org and empty org are rejected, unknown project is 404, and a project of another org is 404 (the lookup is scoped by org, as `feed-events.js` does).
+
+Not ported or not verified:
+- The production pubsub backend. The original takes a `PubSub` object; the port defines only the trait and the in-memory fake, so delivery durability and topology across replicas are not verified.
+- `Last-Event-ID` resume. The original has none (no reference in `feed-events.js` or `routes/feed-events.js`); the stream is live-only, and the port matches that.
+- HTTP transport. Only SSE text framing is compared; chunking, headers on the wire and connection handling are not replayed.
+- Real auth and project storage. Tenant and project lookups are the `TenantContext` and `ProjectLookup` traits; their real implementations are in other slices and are not ported here.
