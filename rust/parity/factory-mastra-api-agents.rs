@@ -129,6 +129,17 @@ pub(super) fn agent_is_registered(agent_id: &str) -> bool {
     registry().is_some_and(|r| r.get("agents").and_then(|map| map.get(agent_id)).is_some())
 }
 
+/// Whether the original's `getMemory()` throws for this agent when the schedule worker calls it
+/// with no tenant, recorded by `factory-mastra-registry.extract.mjs`.
+pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
+    registry().is_some_and(|r| {
+        r.get("memoryResolution")
+            .and_then(|map| map.get(agent_id))
+            .and_then(Value::as_str)
+            == Some("threw")
+    })
+}
+
 fn not_found(message: String, request: &Request) -> Response {
     native_json(
         StatusCode::NOT_FOUND,
@@ -724,6 +735,15 @@ pub(super) async fn list_agent_providers(
 /// `@mastra/core/dist/provider-registry.json`, parsed once.
 static PROVIDERS: std::sync::LazyLock<Option<Value>> =
     std::sync::LazyLock::new(|| serde_json::from_str::<Value>(PROVIDER_REGISTRY).ok());
+
+/// The `models.dev` gateway's provider config for `provider`, as mastra's `ModelsDevGateway` keeps it.
+pub(super) fn models_dev_provider(provider: &str) -> Option<&'static Value> {
+    PROVIDERS
+        .as_ref()?
+        .get("providers")?
+        .get(provider)
+        .filter(|config| config.get("gateway").and_then(Value::as_str) == Some("models.dev"))
+}
 
 fn provider_listing() -> Option<Value> {
     let providers = PROVIDERS.as_ref()?.get("providers")?.as_object()?;
