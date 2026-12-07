@@ -69,13 +69,13 @@ schema_mode=native
 schema_sql=
 if [[ ! -f $repo/rust/parity/factory-fresh-schema.rs ]] || ! grep -q 'ensure_public_schema' "$repo/rust/app/src/main.rs"; then
   schema_mode=sql-fallback
-  schema_sql=${SCARLETT_SCHEMA_SQL:-"$repo/rust/parity/whole-schema.sql"}
-  schema_sql=$(realpath -e -- "$schema_sql") || {
-    printf 'Native startup schema bootstrap is absent and the fallback SQL was not found.\n' >&2
-    printf 'Expected: %s/rust/parity/whole-schema.sql (or set SCARLETT_SCHEMA_SQL).\n' "$repo" >&2
-    exit 2
-  }
-  printf 'NOTE: native fresh-schema startup is absent; using replay-only whole-schema.sql fallback: %s\n' "$schema_sql" >&2
+  if [[ -n ${SCARLETT_SCHEMA_SQL:-} ]]; then
+    schema_sql=$(realpath -e -- "$SCARLETT_SCHEMA_SQL") || {
+      printf 'SCARLETT_SCHEMA_SQL does not name a file: %s\n' "$SCARLETT_SCHEMA_SQL" >&2
+      exit 2
+    }
+  fi
+  printf 'NOTE: native fresh-schema startup is absent; using replay-only whole-schema fallback: %s\n' "${schema_sql:-sql/whole-schema.sh}" >&2
 fi
 
 case_dir=$(mktemp -d "${TMPDIR:-$HOME/.cache/tmp}/scarlett-rust-anything-app-replay.XXXXXX")
@@ -86,6 +86,10 @@ trap cleanup EXIT
 cp -a "$source_cases" "$case_dir/repo/rust/"
 
 if [[ $schema_mode == sql-fallback ]]; then
+  if [[ -z $schema_sql ]]; then
+    schema_sql="$case_dir/whole-schema.sql"
+    (. "$repo/rust/parity/sql/whole-schema.sh"; whole_schema_sql) >"$schema_sql"
+  fi
   reset=$(jq -er '.effects.db_reset' "$case_dir/repo/rust/app-cases/rust-anything.json")
   printf -v quoted_schema '%q' "$schema_sql"
   reset+=" && psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -f $quoted_schema"
