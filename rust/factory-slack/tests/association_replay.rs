@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use factory_slack::association::{
     Resolved, RunBindings, SessionRow, SessionStore, ThreadRef, ThreadStore, Visibility,
-    slack_thread_session_id,
+    memory_resource_of, slack_thread_session_id,
 };
 use serde_json::Value;
 
@@ -142,4 +142,26 @@ fn thread_fixtures_replay_against_original_js() {
         checked += 1;
     }
     assert_eq!(checked, 10);
+}
+
+const MEMORY_FIXTURES: &str = include_str!("fixtures/memory_resource.jsonl");
+
+#[test]
+fn memory_resource_fixtures_replay_against_original_js() {
+    let mut checked = 0;
+    for line in MEMORY_FIXTURES
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+    {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let name = text(&case, "name");
+        let session = session_row(&case["session"]);
+        let own = case["own"].as_str().filter(|own| !own.is_empty());
+        let run_bound = case["runBound"].as_bool().unwrap();
+        let got = memory_resource_of(&session, own, run_bound);
+        let want = case["expected"]["resource"].as_str().unwrap();
+        assert_eq!(got, want, "memory resource mismatch: {name}");
+        checked += 1;
+    }
+    assert_eq!(checked, 6, "fixture file lost cases");
 }
