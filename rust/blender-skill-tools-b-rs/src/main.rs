@@ -21,6 +21,7 @@ use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
 use skills::shapekeys;
 use skills::retopo_uv;
+use skills::sculpt_ops;
 use skills::geometry_nodes;
 use skills::hair_grooming;
 use skills::hardsurface_stack;
@@ -60,6 +61,8 @@ enum Cmd {
     ApplyStack(ApplyStackArgs),
     /// Look-dev scene: framed camera, studio/HDRI light rig, optional backdrop, looping turntable.
     Turntable(TurntableArgs),
+    /// Procedural sculpt ops on objects (remesh, mirror, multires, displace, smooth, apply).
+    Sculpt(SculptArgs),
     /// Metal/rough Principled material from texture files or a measured preset.
     PbrMaterial(PbrMaterialArgs),
     /// Batch over files: inventory, re-export, or run a subcommand once per `.blend`.
@@ -451,6 +454,24 @@ struct ApplyStackArgs {
     blend: Option<PathBuf>,
 }
 
+/// Procedural sculpt ops; each `--op` is one `kind=value` step applied in order.
+#[derive(clap::Args)]
+struct SculptArgs {
+    /// Mesh objects; default: selected, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Ops in order: remesh=<size>, mirror=<axis>, multires=<levels>, displace=<strength>,
+    /// smooth=<factor>, apply, ...
+    #[arg(long = "op", value_name = "OP")]
+    ops: Vec<String>,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -678,6 +699,18 @@ fn main() -> ExitCode {
             },
             a.blend.as_deref(),
         )),
+        Cmd::Sculpt(a) => print_result(
+            a.ops
+                .iter()
+                .map(|raw| sculpt_ops::Op::parse(raw))
+                .collect::<anyhow::Result<Vec<_>>>()
+                .and_then(|ops| {
+                    sculpt_ops::run(
+                        &sculpt_ops::Options { objects: a.objects, ops, save: a.save },
+                        a.blend.as_deref(),
+                    )
+                }),
+        ),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,

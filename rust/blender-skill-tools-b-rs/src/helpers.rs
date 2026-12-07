@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::py::{Block, boolean, call, comp, kw, list, name, pos, s, tuple};
+use crate::py::{Block, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple};
 
 /// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
 pub fn prelude() -> Block {
@@ -159,4 +159,33 @@ pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
         None => std::env::current_dir()?,
     };
     Ok(base.join(rest))
+}
+
+/// `_ctx(ob)`: a temp-override context with `ob` as the only selection.
+pub fn def_ctx(b: &mut Block) {
+    b.def("_ctx", &["ob"], |d| {
+        d.ret(name("bpy").attr("context").method(
+            "temp_override",
+            vec![
+                kw("object", name("ob")),
+                kw("active_object", name("ob")),
+                kw("selected_objects", list(vec![name("ob")])),
+                kw("selected_editable_objects", list(vec![name("ob")])),
+            ],
+        ));
+    });
+}
+
+/// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.
+pub fn select_only(b: &mut Block, objs: &str) {
+    b.for_(name("_o"), name("bpy").attr("context").attr("view_layer").attr("objects"), |g| {
+        g.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
+    });
+    b.for_(name("_o"), name(objs), |g| {
+        g.expr(name("_o").method("select_set", vec![pos(boolean(true))]));
+    });
+    b.assign(
+        name("bpy").attr("context").attr("view_layer").attr("objects").attr("active"),
+        ternary(name(objs), name(objs).at(int(0)), none()),
+    );
 }
