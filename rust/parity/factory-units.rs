@@ -420,6 +420,8 @@ pub struct ProjectReads {
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: Option<reqwest::Client>,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub github_webhook_secret: String,
+    pub gitlab_webhook_secret: String,
 }
 
 #[derive(serde::Deserialize)]

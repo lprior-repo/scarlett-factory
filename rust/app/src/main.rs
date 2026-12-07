@@ -326,6 +326,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
             catalog_state,
             gitlab,
+            github_webhook_secret: match &source_control_config.github {
+                Some(environment::GithubAuth::App { webhook_secret, .. }) => {
+                    webhook_secret.clone().unwrap_or_default()
+                }
+                _ => String::new(),
+            },
+            gitlab_webhook_secret: source_control_config
+                .gitlab
+                .as_ref()
+                .and_then(|gitlab| gitlab.webhook_secret.clone())
+                .unwrap_or_default(),
             provider_check_client: (native_only
                 && native_features
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()

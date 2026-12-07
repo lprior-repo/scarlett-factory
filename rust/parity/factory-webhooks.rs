@@ -1,14 +1,14 @@
 //! Native GitHub and GitLab webhook verification and event acknowledgment.
 
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use super::{Original, native_json, original};
+use super::{Original, ProjectReads, native_json, original};
 use mastra_contracts::gitlab_webhook_metadata::normalize_gitlab_webhook_metadata;
 use mastra_contracts::gitlab_webhook_request::{
     GitLabWebhookHeaders, GitLabWebhookRequestError, ParsedGitLabWebhook, parse_gitlab_webhook,
@@ -24,11 +24,13 @@ const GITHUB_EVENTS: [&str; 6] = [
     "push",
 ];
 
-pub(super) async fn github(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn github(
+    State(original): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
-    let secret = environment_secret("GITHUB_APP_WEBHOOK_SECRET")
-        .trim()
-        .to_owned();
+    let secret = projects.github_webhook_secret.as_str();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => {
@@ -39,7 +41,7 @@ pub(super) async fn github(State(original): State<Original>, request: Request) -
             );
         }
     };
-    match parse_github(&secret, &parts.headers, &body) {
+    match parse_github(secret, &parts.headers, &body) {
         Ok((event, delivery, payload)) if GITHUB_EVENTS.contains(&event.as_str()) => {
             let metadata = normalize_github_webhook_metadata(&event, &delivery, &payload);
             eprintln!("[GitHub Webhook] {metadata}");
@@ -54,9 +56,13 @@ pub(super) async fn github(State(original): State<Original>, request: Request) -
     }
 }
 
-pub(super) async fn gitlab(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn gitlab(
+    State(original): State<Original>,
+    Extension(projects): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
-    let secret = environment_secret("GITLAB_WEBHOOK_SECRET");
+    let secret = projects.gitlab_webhook_secret.as_str();
     let body = match to_bytes(body, WEBHOOK_BODY_LIMIT).await {
         Ok(body) => body,
         Err(_) => {
@@ -67,7 +73,7 @@ pub(super) async fn gitlab(State(original): State<Original>, request: Request) -
             );
         }
     };
-    match parse_gitlab(&secret, &parts.headers, &body) {
+    match parse_gitlab(secret, &parts.headers, &body) {
         Ok(event) if gitlab_event_supported(&event) => {
             let metadata = normalize_gitlab_webhook_metadata(&json!({
                 "event": &event.event,
@@ -345,9 +351,6 @@ fn finite_number(value: &Value) -> bool {
         .as_number()
         .and_then(|number| number.as_f64())
         .is_some_and(f64::is_finite)
-}
-fn environment_secret(name: &str) -> String {
-    std::env::var_os(name).map_or_else(String::new, |secret| secret.to_string_lossy().into_owned())
 }
 
 fn gitlab_error_status(error: GitLabWebhookRequestError) -> StatusCode {
