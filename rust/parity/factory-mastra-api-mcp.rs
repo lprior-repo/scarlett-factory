@@ -430,7 +430,7 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
         if post_route(request.uri().path()).is_some() {
             return plain_not_found(request.headers());
         }
-        return original::proxy(State(original_state), request).await;
+        return plain_not_found(request.headers());
     }
     if !super::factory_catalog_routes::local_origin(request.headers()) {
         return native_json(

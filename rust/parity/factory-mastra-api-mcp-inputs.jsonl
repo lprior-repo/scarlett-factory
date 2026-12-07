@@ -75,3 +75,8 @@
 {"name":"post-find-string-body","method":"POST","path":"/api/mcp/no-such-server/tasks/find","headers":{"Content-Type":"application/json"},"body":"\"x\""}
 {"name":"post-input-array-body","method":"POST","path":"/api/mcp/no-such-server/tasks/t1/input","headers":{"Content-Type":"application/json"},"body":"[1]"}
 {"name":"post-resources-read-number-body","method":"POST","path":"/api/mcp/no-such-server/resources/read","headers":{"Content-Type":"application/json"},"body":"1"}
+{"name":"post-unknown-subpath-local","method":"POST","path":"/api/mcp/no-such-server/unknown","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"delete-registry-local","method":"DELETE","path":"/api/mcp/v0/servers"}
+{"name":"put-server-detail-local","method":"PUT","path":"/api/mcp/v0/servers/no-such-server"}
+{"name":"get-unknown-subpath-local","method":"GET","path":"/api/mcp/no-such-server/unknown"}
+{"name":"get-unknown-registry-local","method":"GET","path":"/api/mcp/v0/unknown/deeper"}
