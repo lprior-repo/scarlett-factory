@@ -1068,8 +1068,99 @@ fn memory_config_issues(field: &str, path: &str, map: &Map<String, Value>) -> Ve
     issues
 }
 
-/// `workspaceRefSchema`: `id` and `provider` are checked; the `inline` config (the full
-/// `snapshotConfigSchema$5`) is only checked to be an object.
+/// `optional(valid)`: an absent key passes; a present `null` or any other value must satisfy `valid`.
+fn optional_valid(map: &Map<String, Value>, key: &str, valid: fn(&Value) -> bool) -> bool {
+    map.get(key).is_none_or(valid)
+}
+
+/// `z.record(z.string(), valid)`: a plain object whose every value satisfies `valid`.
+fn record_valid(value: &Value, valid: fn(&Value) -> bool) -> bool {
+    value.as_object().is_some_and(|map| map.values().all(valid))
+}
+
+/// `z.array(z.string())`.
+fn string_array_valid(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().all(Value::is_string))
+}
+
+/// `filesystemConfigSchema` and `sandboxConfigSchema`: a `provider` string and a `config` record.
+fn provider_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        string_field(map, "provider") && map.get("config").is_some_and(Value::is_object)
+    })
+}
+
+/// `bm25`: a boolean, or an object with optional numeric `k1` and `b`.
+fn bm25_valid(value: &Value) -> bool {
+    value.is_boolean()
+        || value.as_object().is_some_and(|bm25| {
+            optional_valid(bm25, "k1", Value::is_number)
+                && optional_valid(bm25, "b", Value::is_number)
+        })
+}
+
+/// `searchConfigSchema`: every key is optional.
+fn search_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        [
+            "vectorProvider",
+            "embedderProvider",
+            "embedderModel",
+            "searchIndexName",
+        ]
+        .iter()
+        .all(|key| optional_valid(map, key, Value::is_string))
+            && optional_valid(map, "vectorConfig", Value::is_object)
+            && optional_valid(map, "embedderConfig", Value::is_object)
+            && optional_valid(map, "bm25", bm25_valid)
+            && optional_valid(map, "autoIndexPaths", string_array_valid)
+    })
+}
+
+/// `workspaceToolConfigSchema`: optional boolean flags.
+fn workspace_tool_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        ["enabled", "requireApproval", "requireReadBeforeWrite"]
+            .iter()
+            .all(|key| optional_valid(map, key, Value::is_boolean))
+    })
+}
+
+/// `workspaceToolsConfigSchema`: optional defaults and a record of per-tool overrides.
+fn workspace_tools_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        optional_valid(map, "enabled", Value::is_boolean)
+            && optional_valid(map, "requireApproval", Value::is_boolean)
+            && optional_valid(map, "tools", |tools| {
+                record_valid(tools, workspace_tool_config_valid)
+            })
+    })
+}
+
+/// `snapshotConfigSchema`, the inline workspace config: `name` is required, every other key optional.
+/// Unknown keys are stripped by zod, so they are accepted.
+fn snapshot_config_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        string_field(map, "name")
+            && optional_valid(map, "description", Value::is_string)
+            && optional_valid(map, "filesystem", provider_config_valid)
+            && optional_valid(map, "sandbox", provider_config_valid)
+            && optional_valid(map, "mounts", |mounts| {
+                record_valid(mounts, provider_config_valid)
+            })
+            && optional_valid(map, "search", search_config_valid)
+            && optional_valid(map, "skills", string_array_valid)
+            && optional_valid(map, "tools", workspace_tools_config_valid)
+            && optional_valid(map, "autoSync", Value::is_boolean)
+            && optional_valid(map, "operationTimeout", Value::is_number)
+    })
+}
+
+/// `workspaceRefSchema`: `id` and `provider` are checked; the `inline` config is the full
+/// `snapshotConfigSchema`. zod reports every nested failure as one `Invalid input` at `workspace`,
+/// because the outer conditional union has no non-aborting option.
 fn workspace_ref_valid(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
@@ -1080,7 +1171,7 @@ fn workspace_ref_valid(value: &Value) -> bool {
             map.get("provider").is_some_and(Value::is_string)
                 && map.get("config").is_some_and(Value::is_object)
         }
-        Some("inline") => map.get("config").is_some_and(Value::is_object),
+        Some("inline") => map.get("config").is_some_and(snapshot_config_valid),
         _ => false,
     }
 }
