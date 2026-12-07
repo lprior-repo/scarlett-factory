@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::js_text::js_trim;
+use crate::locale_order::{catalog_order, collator};
 use crate::provider_ids::{credential_label, get_auth_provider_id};
 
 /// A failed external read (controller listing, gateway fetch, custom provider listing).
@@ -216,53 +217,62 @@ fn has_non_blank_key(key: &str) -> bool {
     !js_trim(key).is_empty()
 }
 
+fn has_model_key(models: &[ModelEntry], provider: &str) -> bool {
+    models
+        .iter()
+        .any(|m| m.provider == provider && m.has_api_key)
+}
+
+fn tenant_access(
+    ports: &impl CatalogPorts,
+    records: &[TenantRecord],
+    models: &[ModelEntry],
+    deployment_providers: &BTreeSet<String>,
+    provider: &str,
+) -> Option<Access> {
+    if is_deployment_model_provider(provider) {
+        return (deployment_providers.contains(provider) && has_model_key(models, provider))
+            .then_some(Access::ApiKey);
+    }
+    match granting_record(records, get_auth_provider_id(provider)).map(|r| &r.credential) {
+        Some(TenantCredential::OAuth) => return Some(Access::OAuth),
+        Some(TenantCredential::ApiKey { key }) if has_non_blank_key(key) => {
+            return Some(Access::ApiKey);
+        }
+        _ => {}
+    }
+    (provider == "mastra" && ports.gateway_api_key().is_some_and(|key| !key.is_empty()))
+        .then_some(Access::ApiKey)
+}
+
+fn local_access(ports: &impl CatalogPorts, models: &[ModelEntry], provider: &str) -> Option<Access> {
+    let auth_id = get_auth_provider_id(provider);
+    if ports.stored_credential(auth_id) == Some(StoredCredential::OAuth) {
+        return Some(Access::OAuth);
+    }
+    if ports.has_stored_api_key(provider) {
+        return Some(Access::ApiKey);
+    }
+    if let Some(StoredCredential::ApiKey { key }) = ports.stored_credential(provider)
+        && has_non_blank_key(&key)
+    {
+        return Some(Access::ApiKey);
+    }
+    has_model_key(models, provider).then_some(Access::ApiKey)
+}
+
 fn access_from_models(
     ports: &impl CatalogPorts,
     models: &[ModelEntry],
     mode: Mode<'_>,
     deployment_providers: &BTreeSet<String>,
 ) -> BTreeMap<String, Option<Access>> {
-    let has_model_key = |provider: &str| {
-        models
-            .iter()
-            .any(|m| m.provider == provider && m.has_api_key)
-    };
     let access_level = |provider: &str| -> Option<Access> {
-        let auth_id = get_auth_provider_id(provider);
         match mode {
             Mode::Tenant(records) => {
-                if is_deployment_model_provider(provider) {
-                    return (deployment_providers.contains(provider) && has_model_key(provider))
-                        .then_some(Access::ApiKey);
-                }
-                match granting_record(records, auth_id).map(|r| &r.credential) {
-                    Some(TenantCredential::OAuth) => return Some(Access::OAuth),
-                    Some(TenantCredential::ApiKey { key }) if has_non_blank_key(key) => {
-                        return Some(Access::ApiKey);
-                    }
-                    _ => {}
-                }
-                if provider == "mastra"
-                    && ports.gateway_api_key().is_some_and(|key| !key.is_empty())
-                {
-                    return Some(Access::ApiKey);
-                }
-                None
+                tenant_access(ports, records, models, deployment_providers, provider)
             }
-            Mode::Local => {
-                if ports.stored_credential(auth_id) == Some(StoredCredential::OAuth) {
-                    return Some(Access::OAuth);
-                }
-                if ports.has_stored_api_key(provider) {
-                    return Some(Access::ApiKey);
-                }
-                if let Some(StoredCredential::ApiKey { key }) = ports.stored_credential(provider)
-                    && has_non_blank_key(&key)
-                {
-                    return Some(Access::ApiKey);
-                }
-                has_model_key(provider).then_some(Access::ApiKey)
-            }
+            Mode::Local => local_access(ports, models, provider),
         }
     };
     let mut access: BTreeMap<String, Option<Access>> = FIXED_ACCESS_PROVIDERS
@@ -335,58 +345,69 @@ pub fn build_model_catalog(
     let built_in: Vec<CatalogModel> = models
         .iter()
         .filter(|m| usable(&m.provider))
-        .map(|m| {
-            let (credential_label, credential_holder) = tenant_model_credential(mode, &m.provider);
-            CatalogModel {
-                id: m.id.clone(),
-                provider: m.provider.clone(),
-                model_name: m.model_name.clone(),
-                release_date: m.release_date.clone(),
-                has_api_key: true,
-                reasoning_options: ports.reasoning_options(&m.id),
-                credential_label,
-                credential_holder,
-            }
-        })
+        .map(|m| built_in_model(ports, mode, m))
         .collect();
     let mut catalog = with_codex_fast_models(built_in, codex_oauth);
 
     let mut known: BTreeSet<String> = catalog.iter().map(|m| m.id.clone()).collect();
     if let Ok(records) = ports.custom_providers() {
         for record in records {
-            let holder = match mode {
-                Mode::Tenant(_) => Some(if record.user_id.is_none() {
-                    "organization"
-                } else {
-                    "personal"
-                }),
-                Mode::Local => None,
-            };
-            for model in record.models {
-                let id = format!("{}/{}", record.provider_id, model);
-                if !known.insert(id.clone()) {
-                    continue;
-                }
-                catalog.push(CatalogModel {
-                    id,
-                    provider: record.provider_id.clone(),
-                    model_name: model,
-                    release_date: None,
-                    has_api_key: true,
-                    reasoning_options: None,
-                    credential_label: None,
-                    credential_holder: holder,
-                });
-            }
+            push_custom_models(&mut catalog, &mut known, mode, record);
         }
     }
 
-    catalog.sort_by(|a, b| {
-        if a.provider == b.provider {
-            a.id.cmp(&b.id)
-        } else {
-            a.provider.cmp(&b.provider)
-        }
-    });
+    let collation = collator()?;
+    catalog.sort_by(|a, b| catalog_order(collation, &a.provider, &a.id, &b.provider, &b.id));
     Ok(catalog)
+}
+
+fn built_in_model(ports: &impl CatalogPorts, mode: Mode<'_>, model: &ModelEntry) -> CatalogModel {
+    let (credential_label, credential_holder) = tenant_model_credential(mode, &model.provider);
+    CatalogModel {
+        id: model.id.clone(),
+        provider: model.provider.clone(),
+        model_name: model.model_name.clone(),
+        release_date: model.release_date.clone(),
+        has_api_key: true,
+        reasoning_options: ports.reasoning_options(&model.id),
+        credential_label,
+        credential_holder,
+    }
+}
+
+/// The holder of a custom provider's models: org-wide records have no `user_id`.
+fn custom_holder(mode: Mode<'_>, record: &CustomProviderRecord) -> Option<&'static str> {
+    match mode {
+        Mode::Tenant(_) => Some(if record.user_id.is_none() {
+            "organization"
+        } else {
+            "personal"
+        }),
+        Mode::Local => None,
+    }
+}
+
+fn push_custom_models(
+    catalog: &mut Vec<CatalogModel>,
+    known: &mut BTreeSet<String>,
+    mode: Mode<'_>,
+    record: CustomProviderRecord,
+) {
+    let holder = custom_holder(mode, &record);
+    for model in record.models {
+        let id = format!("{}/{}", record.provider_id, model);
+        if !known.insert(id.clone()) {
+            continue;
+        }
+        catalog.push(CatalogModel {
+            id,
+            provider: record.provider_id.clone(),
+            model_name: model,
+            release_date: None,
+            has_api_key: true,
+            reasoning_options: None,
+            credential_label: None,
+            credential_holder: holder,
+        });
+    }
 }

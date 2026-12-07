@@ -4,6 +4,7 @@
 
 pub mod environment_repository;
 pub mod js_text;
+pub mod locale_order;
 pub mod model_catalog;
 pub mod phase_runner;
 pub mod provider_ids;
