@@ -409,6 +409,8 @@ Replay: `tests/transition_service_replay.rs` replays all 32 scenarios in `tests/
 
 Fixture capture (`tests/fixtures/transition_service.json`): the original JS under node 20 (mise) from a throwaway `transition_capture.mjs` in /tmp, not committed. It runs `FactoryTransitionService` over the real Work board and a `defineBoard()` board with a fake store that mirrors the `commitTransition` contract (stale on revision mismatch, rejected evaluations recorded as ingress results, accepted moves restage and bump revision). The script throws if any result is null, then writes the JSON.
 
+Rule-decision validation (`src/transition/decision_validation/`, `validateFactoryRuleDecision` and `validateFactoryRuleDecisions` from `rules/validation.js`) returns the normalized decision or the exact JS error message. `tests/decision_validation_replay.rs` compares every row of `tests/fixtures/decision_validation.json` (7,298 single-decision calls and 45 list calls, captured from the installed dist under Node 20.20.2 by a `/tmp` driver, not committed) on full output or on the exact error message, including five `__proto__` inputs. Coverage is limited to what the generator produces; the rejection messages the fixture reaches are not a proof that every branch is reached.
+
 Not ported / not covered:
 - `exitToolSucceeded` in the approval gate; `autoApprovedExitTool` and `plansAutoApproved`; the policy snapshot's `triageType`.
 - `validateFactoryRuleDecisions`: a policy whose decisions fail validation is not modelled; the Rust side does not reproduce the JS rule-error path for it.
