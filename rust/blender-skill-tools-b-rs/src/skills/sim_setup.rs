@@ -325,7 +325,7 @@ fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
         &["MESH"],
     );
     b.for_(name("_ob"), name(var), |f| {
-        f.if_(name("_ob").attr("rigid_body").is_none(), |t| {
+        f.if_(name("_ob").attr("rigid_body").identical_none(), |t| {
             t.with_(call("_ctx", vec![pos(name("_ob"))]), None, |w| {
                 w.expr(
                     name("bpy")
@@ -379,7 +379,7 @@ fn rigid_loop(b: &mut Block, o: &Options, var: &str, kind: &str) {
 }
 
 fn rigid_section(b: &mut Block, o: &Options) {
-    b.if_(name("_sc").attr("rigidbody_world").is_none(), |t| {
+    b.if_(name("_sc").attr("rigidbody_world").identical_none(), |t| {
         t.with_(
             name("bpy")
                 .attr("context")
@@ -396,7 +396,7 @@ fn rigid_section(b: &mut Block, o: &Options) {
         );
     });
     b.set("_rbw", name("_sc").attr("rigidbody_world"));
-    b.if_(name("_rbw").attr("collection").is_none(), |t| {
+    b.if_(name("_rbw").attr("collection").identical_none(), |t| {
         t.assign(
             name("_rbw").attr("collection"),
             name("bpy")
@@ -530,7 +530,7 @@ fn gn_section(b: &mut Block, o: &Options, obj: &str) {
         b.if_(
             name("_col")
                 .attr("name")
-                .is_in(name("_sc").attr("collection").attr("children"))
+                .in_(name("_sc").attr("collection").attr("children"))
                 .not(),
             |t| {
                 t.expr(
@@ -601,7 +601,7 @@ fn colliders_section(b: &mut Block, o: &Options) {
             f.if_(
                 name("_c")
                     .attr("name")
-                    .is_in(name("_colx").attr("objects"))
+                    .in_(name("_colx").attr("objects"))
                     .not(),
                 |t| {
                     t.expr(
@@ -843,12 +843,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn set_entries_need_a_value_separator() {
+    fn set_entries_need_a_value_separator() -> anyhow::Result<()> {
         assert_eq!(
-            parse_set("Bendiness=0.5").unwrap(),
+            parse_set("Bendiness=0.5")?,
             ("Bendiness".to_owned(), "0.5".to_owned())
         );
         assert!(parse_set("Bendiness").is_err());
+        Ok(())
     }
 
     #[test]

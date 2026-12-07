@@ -15,11 +15,26 @@ use crate::runner::run_program;
 /// Bone role -> name pattern, tried against the bone name with side suffixes and DEF-/ORG-/MCH- stripped.
 /// Order is not preference: the Blender side prefers `_fk` controls, then DEF bones, then shorter names.
 pub const ROLES: [(&str, &str); 6] = [
-    ("upper_arm", r"^(upper_arm_fk|upper_arm|upperarm|arm|leftarm|rightarm|(left|right)upperarm|mixamorig:(left|right)arm)"),
-    ("forearm", r"^(forearm_fk|forearm|lowerarm|(left|right)lowerarm|(left|right)forearm|mixamorig:(left|right)forearm)"),
-    ("thigh", r"^(thigh_fk|thigh|upperleg|upleg|(left|right)upperleg|(left|right)upleg|mixamorig:(left|right)upleg)"),
-    ("shin", r"^(shin_fk|shin|calf|lowerleg|leg|(left|right)lowerleg|(left|right)leg|mixamorig:(left|right)leg)"),
-    ("spine", r"^(torso|spine_fk\.001|spine\.002|spine_02|spine2|uppertorso|mixamorig:spine1)$"),
+    (
+        "upper_arm",
+        r"^(upper_arm_fk|upper_arm|upperarm|arm|leftarm|rightarm|(left|right)upperarm|mixamorig:(left|right)arm)",
+    ),
+    (
+        "forearm",
+        r"^(forearm_fk|forearm|lowerarm|(left|right)lowerarm|(left|right)forearm|mixamorig:(left|right)forearm)",
+    ),
+    (
+        "thigh",
+        r"^(thigh_fk|thigh|upperleg|upleg|(left|right)upperleg|(left|right)upleg|mixamorig:(left|right)upleg)",
+    ),
+    (
+        "shin",
+        r"^(shin_fk|shin|calf|lowerleg|leg|(left|right)lowerleg|(left|right)leg|mixamorig:(left|right)leg)",
+    ),
+    (
+        "spine",
+        r"^(torso|spine_fk\.001|spine\.002|spine_02|spine2|uppertorso|mixamorig:spine1)$",
+    ),
     ("head", r"^(head|mixamorig:head)$"),
 ];
 
@@ -38,40 +53,110 @@ pub const POSES: [(u32, &[Rotation]); 6] = [
     (
         10,
         &[
-            Rotation { role: "upper_arm", side: Some("L"), axis: [0.0, 1.0, 0.0], deg: -70.0 },
-            Rotation { role: "upper_arm", side: Some("R"), axis: [0.0, 1.0, 0.0], deg: 70.0 },
+            Rotation {
+                role: "upper_arm",
+                side: Some("L"),
+                axis: [0.0, 1.0, 0.0],
+                deg: -70.0,
+            },
+            Rotation {
+                role: "upper_arm",
+                side: Some("R"),
+                axis: [0.0, 1.0, 0.0],
+                deg: 70.0,
+            },
         ],
     ),
     (
         20,
         &[
-            Rotation { role: "upper_arm", side: Some("L"), axis: [0.0, 0.0, 1.0], deg: -60.0 },
-            Rotation { role: "upper_arm", side: Some("R"), axis: [0.0, 0.0, 1.0], deg: 60.0 },
-            Rotation { role: "forearm", side: Some("L"), axis: [0.0, 0.0, 1.0], deg: -130.0 },
-            Rotation { role: "forearm", side: Some("R"), axis: [0.0, 0.0, 1.0], deg: 130.0 },
+            Rotation {
+                role: "upper_arm",
+                side: Some("L"),
+                axis: [0.0, 0.0, 1.0],
+                deg: -60.0,
+            },
+            Rotation {
+                role: "upper_arm",
+                side: Some("R"),
+                axis: [0.0, 0.0, 1.0],
+                deg: 60.0,
+            },
+            Rotation {
+                role: "forearm",
+                side: Some("L"),
+                axis: [0.0, 0.0, 1.0],
+                deg: -130.0,
+            },
+            Rotation {
+                role: "forearm",
+                side: Some("R"),
+                axis: [0.0, 0.0, 1.0],
+                deg: 130.0,
+            },
         ],
     ),
     (
         30,
         &[
-            Rotation { role: "thigh", side: Some("L"), axis: [1.0, 0.0, 0.0], deg: -90.0 },
-            Rotation { role: "shin", side: Some("L"), axis: [1.0, 0.0, 0.0], deg: 120.0 },
+            Rotation {
+                role: "thigh",
+                side: Some("L"),
+                axis: [1.0, 0.0, 0.0],
+                deg: -90.0,
+            },
+            Rotation {
+                role: "shin",
+                side: Some("L"),
+                axis: [1.0, 0.0, 0.0],
+                deg: 120.0,
+            },
         ],
     ),
     (
         40,
         &[
-            Rotation { role: "thigh", side: Some("L"), axis: [1.0, 0.0, 0.0], deg: -100.0 },
-            Rotation { role: "thigh", side: Some("R"), axis: [1.0, 0.0, 0.0], deg: -100.0 },
-            Rotation { role: "shin", side: Some("L"), axis: [1.0, 0.0, 0.0], deg: 130.0 },
-            Rotation { role: "shin", side: Some("R"), axis: [1.0, 0.0, 0.0], deg: 130.0 },
+            Rotation {
+                role: "thigh",
+                side: Some("L"),
+                axis: [1.0, 0.0, 0.0],
+                deg: -100.0,
+            },
+            Rotation {
+                role: "thigh",
+                side: Some("R"),
+                axis: [1.0, 0.0, 0.0],
+                deg: -100.0,
+            },
+            Rotation {
+                role: "shin",
+                side: Some("L"),
+                axis: [1.0, 0.0, 0.0],
+                deg: 130.0,
+            },
+            Rotation {
+                role: "shin",
+                side: Some("R"),
+                axis: [1.0, 0.0, 0.0],
+                deg: 130.0,
+            },
         ],
     ),
     (
         50,
         &[
-            Rotation { role: "spine", side: None, axis: [0.0, 0.0, 1.0], deg: 45.0 },
-            Rotation { role: "head", side: None, axis: [0.0, 0.0, 1.0], deg: 70.0 },
+            Rotation {
+                role: "spine",
+                side: None,
+                axis: [0.0, 0.0, 1.0],
+                deg: 45.0,
+            },
+            Rotation {
+                role: "head",
+                side: None,
+                axis: [0.0, 0.0, 1.0],
+                deg: 70.0,
+            },
         ],
     ),
 ];
@@ -98,8 +183,10 @@ impl StressPosesArgs {
     }
 
     fn program_args(&self, blend: Option<&Path>) -> Result<Value> {
-        let roles: serde_json::Map<String, Value> =
-            ROLES.iter().map(|(r, p)| (r.to_string(), Value::String(p.to_string()))).collect();
+        let roles: serde_json::Map<String, Value> = ROLES
+            .iter()
+            .map(|(r, p)| (r.to_string(), Value::String(p.to_string())))
+            .collect();
         let poses: Vec<Value> = POSES
             .iter()
             .map(|(frame, rots)| {
@@ -124,7 +211,12 @@ impl StressPosesArgs {
     }
 }
 
-pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &StressPosesArgs) -> Result<Value> {
+pub fn run(
+    exe: &Path,
+    blend: Option<&Path>,
+    user_prefs: bool,
+    args: &StressPosesArgs,
+) -> Result<Value> {
     let program = bpy::program(&args.program_args(blend)?, BODY);
     run_program(exe, blend, user_prefs, &program)
 }
@@ -222,12 +314,23 @@ mod tests {
     use super::*;
 
     fn args() -> StressPosesArgs {
-        StressPosesArgs { armature: "RIG".into(), clear: false, save: None }
+        StressPosesArgs {
+            armature: "RIG".into(),
+            clear: false,
+            save: None,
+        }
     }
 
     #[test]
     fn validate_rejects_blank_armature() {
-        assert!(StressPosesArgs { armature: "  ".into(), ..args() }.validate().is_err());
+        assert!(
+            StressPosesArgs {
+                armature: "  ".into(),
+                ..args()
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[test]
@@ -240,14 +343,22 @@ mod tests {
     fn every_rotation_names_a_known_role() {
         for (_, rots) in POSES {
             for r in rots {
-                assert!(ROLES.iter().any(|(name, _)| *name == r.role), "unknown role {}", r.role);
+                assert!(
+                    ROLES.iter().any(|(name, _)| *name == r.role),
+                    "unknown role {}",
+                    r.role
+                );
             }
         }
     }
 
     #[test]
     fn program_args_carry_poses_and_clear_flag() -> Result<()> {
-        let v = StressPosesArgs { clear: true, ..args() }.program_args(None)?;
+        let v = StressPosesArgs {
+            clear: true,
+            ..args()
+        }
+        .program_args(None)?;
         assert_eq!(v["clear"], true);
         assert_eq!(v["poses"].as_array().map(Vec::len), Some(6));
         assert_eq!(v["poses"][2]["rotations"][3]["side"], "R");

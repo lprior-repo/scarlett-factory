@@ -50,7 +50,10 @@ pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
         return Ok(PathBuf::from(raw));
     };
     let base = match blend {
-        Some(b) => std::path::absolute(b)?.parent().map(Path::to_path_buf).unwrap_or_default(),
+        Some(b) => std::path::absolute(b)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default(),
         None => std::env::current_dir()?,
     };
     Ok(base.join(rest))
@@ -67,7 +70,9 @@ mod tests {
         assert!(p.starts_with("import json"));
         assert!(p.contains("emit({'ok': True})"));
         let arg = p.split('\'').nth(1).unwrap_or_default();
-        let raw = base64::engine::general_purpose::STANDARD.decode(arg).unwrap_or_default();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(arg)
+            .unwrap_or_default();
         let parsed: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
         assert_eq!(parsed["body"], "Body");
         assert_eq!(parsed["zmin"], 1.0);
@@ -76,16 +81,28 @@ mod tests {
     #[test]
     fn abspath_resolves_double_slash_against_blend_directory() -> Result<()> {
         let blend = Path::new("/proj/shots/a.blend");
-        assert_eq!(abspath("//maps/rig.json", Some(blend))?, PathBuf::from("/proj/shots/maps/rig.json"));
-        assert_eq!(abspath("//../maps/rig.json", Some(blend))?, PathBuf::from("/proj/shots/../maps/rig.json"));
+        assert_eq!(
+            abspath("//maps/rig.json", Some(blend))?,
+            PathBuf::from("/proj/shots/maps/rig.json")
+        );
+        assert_eq!(
+            abspath("//../maps/rig.json", Some(blend))?,
+            PathBuf::from("/proj/shots/../maps/rig.json")
+        );
         Ok(())
     }
 
     #[test]
     fn abspath_keeps_absolute_and_plain_relative_paths() -> Result<()> {
         let blend = Path::new("/proj/shots/a.blend");
-        assert_eq!(abspath("/etc/rig.json", Some(blend))?, PathBuf::from("/etc/rig.json"));
-        assert_eq!(abspath("maps/rig.json", Some(blend))?, PathBuf::from("maps/rig.json"));
+        assert_eq!(
+            abspath("/etc/rig.json", Some(blend))?,
+            PathBuf::from("/etc/rig.json")
+        );
+        assert_eq!(
+            abspath("maps/rig.json", Some(blend))?,
+            PathBuf::from("maps/rig.json")
+        );
         Ok(())
     }
 
@@ -93,7 +110,10 @@ mod tests {
     fn abspath_uses_cwd_without_blend_and_absolutizes_relative_blend() -> Result<()> {
         let cwd = std::env::current_dir()?;
         assert_eq!(abspath("//m.json", None)?, cwd.join("m.json"));
-        assert_eq!(abspath("//m.json", Some(Path::new("proj/a.blend")))?, cwd.join("proj/m.json"));
+        assert_eq!(
+            abspath("//m.json", Some(Path::new("proj/a.blend")))?,
+            cwd.join("proj/m.json")
+        );
         Ok(())
     }
 }

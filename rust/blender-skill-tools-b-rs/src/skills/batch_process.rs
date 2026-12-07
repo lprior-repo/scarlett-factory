@@ -259,7 +259,7 @@ fn def_import(b: &mut Block) {
     b.def("_import", &["path", "ext"], |d| {
         for (exts, op) in IMPORTERS {
             let items = exts.iter().map(|e| s(e)).collect();
-            d.if_(name("ext").is_in(tuple(items)), |t| {
+            d.if_(name("ext").in_(tuple(items)), |t| {
                 t.expr(call(
                     op_path(op).as_str(),
                     vec![kw("filepath", name("path"))],
@@ -599,12 +599,13 @@ mod tests {
     }
 
     #[test]
-    fn set_values_are_booleans_case_insensitively() {
-        let parsed = parse_set(&["a=TRUE".into(), "b=False".into(), "c=x=y".into()]).unwrap();
+    fn set_values_are_booleans_case_insensitively() -> anyhow::Result<()> {
+        let parsed = parse_set(&["a=TRUE".into(), "b=False".into(), "c=x=y".into()])?;
         assert_eq!(parsed[0], ("a".into(), SetVal::Bool(true)));
         assert_eq!(parsed[1], ("b".into(), SetVal::Bool(false)));
         assert_eq!(parsed[2], ("c".into(), SetVal::Text("x=y".into())));
         assert!(parse_set(&["novalue".into()]).is_err());
+        Ok(())
     }
 
     #[test]
@@ -617,9 +618,10 @@ mod tests {
     }
 
     #[test]
-    fn shard_takes_every_nth_file_from_offset() {
+    fn shard_takes_every_nth_file_from_offset() -> anyhow::Result<()> {
         let files: Vec<PathBuf> = (0..5).map(|i| PathBuf::from(i.to_string())).collect();
-        let got = apply_shard(files, Some("1/2")).unwrap();
+        let got = apply_shard(files, Some("1/2"))?;
         assert_eq!(got, vec![PathBuf::from("1"), PathBuf::from("3")]);
+        Ok(())
     }
 }

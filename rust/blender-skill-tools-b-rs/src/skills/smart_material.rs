@@ -151,172 +151,6 @@ fn rgba(c: [f64; 4]) -> Expr {
     tuple(c.iter().map(|v| float(*v)).collect())
 }
 
-/// `_set`, `_math`, `_mrange`, `_mix`, `_noise`: the node-building helpers, as in the Python `_G`.
-fn def_node_helpers(b: &mut Block) {
-    b.def("_set", &["nt", "sock", "v"], |d| {
-        d.if_else(
-            call(
-                "isinstance",
-                vec![
-                    pos(name("v")),
-                    pos(name("bpy").attr("types").attr("NodeSocket")),
-                ],
-            ),
-            |t| {
-                t.expr(
-                    name("nt")
-                        .attr("links")
-                        .method("new", vec![pos(name("v")), pos(name("sock"))]),
-                );
-            },
-            |e| {
-                e.if_(name("v").is_not_none(), |u| {
-                    u.assign(name("sock").attr("default_value"), name("v"));
-                });
-            },
-        );
-    });
-    b.def("_math", &["nt", "op", "a", "b", "c", "clamp"], |d| {
-        d.set(
-            "m",
-            name("nt")
-                .attr("nodes")
-                .method("new", vec![pos(s("ShaderNodeMath"))]),
-        );
-        d.assign(name("m").attr("operation"), name("op"));
-        d.assign(name("m").attr("use_clamp"), name("clamp"));
-        d.for_(
-            tuple(vec![name("i"), name("v")]),
-            call(
-                "enumerate",
-                vec![pos(tuple(vec![name("a"), name("b"), name("c")]))],
-            ),
-            |l| {
-                l.expr(call(
-                    "_set",
-                    vec![
-                        pos(name("nt")),
-                        pos(name("m").attr("inputs").at(name("i"))),
-                        pos(name("v")),
-                    ],
-                ));
-            },
-        );
-        d.ret(name("m").attr("outputs").at(int(0)));
-    });
-    b.def("_mrange", &["nt", "v", "a", "b", "lo", "hi"], |d| {
-        d.set(
-            "m",
-            name("nt")
-                .attr("nodes")
-                .method("new", vec![pos(s("ShaderNodeMapRange"))]),
-        );
-        d.assign(name("m").attr("clamp"), boolean(true));
-        d.for_(
-            tuple(vec![name("i"), name("x")]),
-            call(
-                "enumerate",
-                vec![pos(tuple(vec![
-                    name("v"),
-                    name("a"),
-                    name("b"),
-                    name("lo"),
-                    name("hi"),
-                ]))],
-            ),
-            |l| {
-                l.expr(call(
-                    "_set",
-                    vec![
-                        pos(name("nt")),
-                        pos(name("m").attr("inputs").at(name("i"))),
-                        pos(name("x")),
-                    ],
-                ));
-            },
-        );
-        d.ret(name("m").attr("outputs").at(int(0)));
-    });
-    b.def("_mix", &["nt", "kind", "fac", "a", "b"], |d| {
-        d.set(
-            "m",
-            name("nt")
-                .attr("nodes")
-                .method("new", vec![pos(s("ShaderNodeMix"))]),
-        );
-        d.assign(name("m").attr("data_type"), name("kind"));
-        // FLOAT: A/B at 2/3, result 0. RGBA: A/B at 6/7, result 2.
-        d.set("is_float", name("kind").eq(s("FLOAT")));
-        d.set("ia", ternary(name("is_float"), int(2), int(6)));
-        d.set("ib", ternary(name("is_float"), int(3), int(7)));
-        d.set("io", ternary(name("is_float"), int(0), int(2)));
-        d.expr(call(
-            "_set",
-            vec![
-                pos(name("nt")),
-                pos(name("m").attr("inputs").at(int(0))),
-                pos(name("fac")),
-            ],
-        ));
-        d.expr(call(
-            "_set",
-            vec![
-                pos(name("nt")),
-                pos(name("m").attr("inputs").at(name("ia"))),
-                pos(name("a")),
-            ],
-        ));
-        d.expr(call(
-            "_set",
-            vec![
-                pos(name("nt")),
-                pos(name("m").attr("inputs").at(name("ib"))),
-                pos(name("b")),
-            ],
-        ));
-        d.ret(name("m").attr("outputs").at(name("io")));
-    });
-    b.def("_noise", &["nt", "vec", "scale", "detail", "rough"], |d| {
-        d.set(
-            "n",
-            name("nt")
-                .attr("nodes")
-                .method("new", vec![pos(s("ShaderNodeTexNoise"))]),
-        );
-        d.expr(call(
-            "_set",
-            vec![
-                pos(name("nt")),
-                pos(name("n").attr("inputs").at(s("Vector"))),
-                pos(name("vec")),
-            ],
-        ));
-        d.expr(call(
-            "_set",
-            vec![
-                pos(name("nt")),
-                pos(name("n").attr("inputs").at(s("Scale"))),
-                pos(name("scale")),
-            ],
-        ));
-        d.assign(
-            name("n")
-                .attr("inputs")
-                .at(s("Detail"))
-                .attr("default_value"),
-            name("detail"),
-        );
-        d.assign(
-            name("n")
-                .attr("inputs")
-                .at(s("Roughness"))
-                .attr("default_value"),
-            name("rough"),
-        );
-        d.ret(name("n").attr("outputs").at(s("Factor")));
-    });
-}
-
 /// Group sockets: (name, kind, default). Colours are linear RGBA.
 enum Dv {
     F(f64),
@@ -349,6 +183,7 @@ const OUTPUTS: [(&str, &str); 4] = [
     ("Wear Mask", "Float"),
 ];
 
+/// A node created on the group tree: `ng.nodes.new(kind)`.
 /// A node created on the group tree: `ng.nodes.new(kind)`.
 fn node(kind: &str) -> Expr {
     name("ng").attr("nodes").method("new", vec![pos(s(kind))])
@@ -1018,7 +853,7 @@ fn def_apply_mat(b: &mut Block) {
                     );
                     l.set("x", name("bsdf").attr("location").attr("x").sub(int(280)));
                     l.set("y", name("bsdf").attr("location").attr("y"));
-                    l.if_(name("gn").is_none(), |t| {
+                    l.if_(name("gn").identical_none(), |t| {
                         t.set("rec", dict(vec![]));
                         t.for_(name("k"), name("WRAPPED"), |u| {
                             u.assign(
@@ -1049,8 +884,8 @@ fn def_apply_mat(b: &mut Block) {
                         |u| {
                             u.if_else(
                                 s("node")
-                                    .is_in(name("src"))
-                                    .and(name("src").at(s("node")).is_in(name("nt").attr("nodes"))),
+                                    .in_(name("src"))
+                                    .and(name("src").at(s("node")).in_(name("nt").attr("nodes"))),
                                 |t| {
                                     t.expr(name("nt").attr("links").method(
                                         "new",
@@ -1195,7 +1030,7 @@ fn def_remove_mat(b: &mut Block) {
                         .attr("nodes")
                         .method("get", vec![pos(name("bname"))]),
                 );
-                l.if_(name("bsdf").is_none(), |t| {
+                l.if_(name("bsdf").identical_none(), |t| {
                     t.cont();
                 });
                 l.for_(
@@ -1216,8 +1051,8 @@ fn def_remove_mat(b: &mut Block) {
                         );
                         u.if_else(
                             s("node")
-                                .is_in(name("src"))
-                                .and(name("src").at(s("node")).is_in(name("nt").attr("nodes"))),
+                                .in_(name("src"))
+                                .and(name("src").at(s("node")).in_(name("nt").attr("nodes"))),
                             |t| {
                                 t.expr(name("nt").attr("links").method(
                                     "new",
@@ -1232,7 +1067,7 @@ fn def_remove_mat(b: &mut Block) {
                                 ));
                             },
                             |t| {
-                                t.if_(s("value").is_in(name("src")), |v| {
+                                t.if_(s("value").in_(name("src")), |v| {
                                     v.assign(
                                         name("sk").attr("default_value"),
                                         name("src").at(s("value")),
@@ -1264,7 +1099,7 @@ fn def_remove_mat(b: &mut Block) {
                 );
             },
         );
-        d.if_(name("KEY").is_in(name("mat")), |t| {
+        d.if_(name("KEY").in_(name("mat")), |t| {
             t.expr(name("mat").method("pop", vec![pos(name("KEY")), pos(none())]));
         });
     });
@@ -1310,7 +1145,7 @@ pub fn program(o: &Options) -> Block {
                     .attr("material")
                     .and(name("sl").attr("material").attr("node_tree")),
                 |t| {
-                    t.if_(name("sl").attr("material").is_in(name("mats")).not(), |v| {
+                    t.if_(name("sl").attr("material").in_(name("mats")).not(), |v| {
                         v.expr(
                             name("mats").method("append", vec![pos(name("sl").attr("material"))]),
                         );
@@ -1337,7 +1172,7 @@ pub fn program(o: &Options) -> Block {
         });
         b.for_(name("ob"), name("obs"), |l| {
             l.if_(
-                name("ATTR").is_in(name("ob").attr("data").attr("attributes")),
+                name("ATTR").in_(name("ob").attr("data").attr("attributes")),
                 |t| {
                     t.expr(name("ob").attr("data").attr("attributes").method(
                         "remove",

@@ -16,7 +16,13 @@ pub fn parse_engines(probe_error: &str) -> Vec<String> {
         None => probe_error,
     };
     tail.split(',')
-        .map(|s| s.trim().trim_end_matches(')').trim().trim_matches('\'').to_string())
+        .map(|s| {
+            s.trim()
+                .trim_end_matches(')')
+                .trim()
+                .trim_matches('\'')
+                .to_string()
+        })
         .filter(|s| !s.is_empty())
         .collect()
 }
@@ -94,8 +100,12 @@ mod tests {
 
     #[test]
     fn engines_come_from_the_probe_error_list() {
-        let msg = "enum \"__probe__\" not found in ('BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES')";
-        assert_eq!(parse_engines(msg), vec!["BLENDER_EEVEE", "BLENDER_WORKBENCH", "CYCLES"]);
+        let msg =
+            "enum \"__probe__\" not found in ('BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES')";
+        assert_eq!(
+            parse_engines(msg),
+            vec!["BLENDER_EEVEE", "BLENDER_WORKBENCH", "CYCLES"]
+        );
     }
 
     #[test]

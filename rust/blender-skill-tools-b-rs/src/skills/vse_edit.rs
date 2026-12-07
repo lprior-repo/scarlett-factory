@@ -75,7 +75,7 @@ fn def_frames(b: &mut Block) {
             f.set("files", call("sorted", vec![pos(images)]));
             f.ret(name("files").or(none()));
         });
-        d.if_(s("#").is_in(name("p")), |f| {
+        d.if_(s("#").in_(name("p")), |f| {
             let pattern = call("re.sub", vec![pos(s("#+")), pos(s("*")), pos(name("p"))]);
             f.set(
                 "files",
@@ -318,7 +318,7 @@ fn body(b: &mut Block) {
             None,
         ),
         |f| {
-            f.if_(name("nm").is_in(name("sed").attr("strips")), |g| {
+            f.if_(name("nm").in_(name("sed").attr("strips")), |g| {
                 g.expr(name("sed").attr("strips").method(
                     "remove",
                     vec![pos(name("sed").attr("strips").at(name("nm")))],
@@ -358,7 +358,9 @@ fn body(b: &mut Block) {
                 ]),
             );
             f.if_(
-                name("prev").is_not_none().and(name("crossfade").gt(int(0))),
+                name("prev")
+                    .not_identical_none()
+                    .and(name("crossfade").gt(int(0))),
                 |g| {
                     let prev_len = name("prev")
                         .attr("right_handle")
@@ -570,7 +572,7 @@ fn body(b: &mut Block) {
         ),
     );
     b.if_(
-        name("ws").is_not_none().and(call(
+        name("ws").not_identical_none().and(call(
             "hasattr",
             vec![pos(name("ws")), pos(s("sequencer_scene"))],
         )),
@@ -672,6 +674,7 @@ pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::py::render;
+    use anyhow::Context as _;
 
     fn base() -> Options {
         Options {
@@ -700,16 +703,17 @@ mod tests {
     }
 
     #[test]
-    fn video_output_sets_media_type_before_file_format() {
+    fn video_output_sets_media_type_before_file_format() -> anyhow::Result<()> {
         let src = render(&program(&base()));
         let media = src
             .find("st.media_type = 'VIDEO'")
-            .expect("video media type");
+            .context("video media type")?;
         let format = src
             .find("st.file_format = 'FFMPEG'")
-            .expect("ffmpeg format");
+            .context("ffmpeg format")?;
         assert!(media < format, "Blender 5.0 needs media_type first");
         assert!(src.contains("'H264'") && src.contains("'AAC'"));
+        Ok(())
     }
 
     #[test]
@@ -732,13 +736,14 @@ mod tests {
     }
 
     #[test]
-    fn save_happens_before_the_result_is_emitted() {
+    fn save_happens_before_the_result_is_emitted() -> anyhow::Result<()> {
         let mut o = base();
         o.save = Some("//edit.blend".into());
         let src = render(&program(&o));
-        let save = src.find("save_as_mainfile").expect("save");
-        let emit = src.rfind("_emit(_out)").expect("emit");
+        let save = src.find("save_as_mainfile").context("save")?;
+        let emit = src.rfind("_emit(_out)").context("emit")?;
         assert!(save < emit);
         assert!(src.contains("_out['saved'] = '//edit.blend'"));
+        Ok(())
     }
 }

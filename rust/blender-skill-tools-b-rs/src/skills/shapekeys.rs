@@ -179,12 +179,15 @@ pub fn program(o: &Options) -> Result<Block> {
         "_ob",
         name("bpy").attr("data").attr("objects").at(s(&o.mesh)),
     );
-    b.if_(name("_ob").attr("data").attr("shape_keys").is_none(), |t| {
-        t.expr(name("_ob").method(
-            "shape_key_add",
-            vec![kw("name", s("Basis")), kw("from_mix", boolean(false))],
-        ));
-    });
+    b.if_(
+        name("_ob").attr("data").attr("shape_keys").identical_none(),
+        |t| {
+            t.expr(name("_ob").method(
+                "shape_key_add",
+                vec![kw("name", s("Basis")), kw("from_mix", boolean(false))],
+            ));
+        },
+    );
     b.set(
         "_kbs",
         name("_ob")
@@ -211,7 +214,7 @@ pub fn program(o: &Options) -> Result<Block> {
                 name("n"),
                 name("n"),
                 list(names.iter().map(|n| s(n)).collect()),
-                Some(name("n").is_in(name("_kbs")).not()),
+                Some(name("n").in_(name("_kbs")).not()),
             ),
         );
         b.for_(name("n"), name("_made"), |f| {
@@ -352,7 +355,7 @@ pub fn program(o: &Options) -> Result<Block> {
         b.if_(
             name("_ctrl")
                 .attr("name")
-                .is_in(name("bpy").attr("context").attr("scene").attr("objects"))
+                .in_(name("bpy").attr("context").attr("scene").attr("objects"))
                 .not(),
             |t| {
                 t.expr(
@@ -473,7 +476,7 @@ pub fn program(o: &Options) -> Result<Block> {
                     name("n"),
                     name("n"),
                     list(ARKIT.iter().map(|n| s(n)).collect()),
-                    Some(name("n").is_in(name("_kbs")).not()),
+                    Some(name("n").in_(name("_kbs")).not()),
                 ),
             );
         } else {
@@ -484,7 +487,7 @@ pub fn program(o: &Options) -> Result<Block> {
                         name("k"),
                         name("k"),
                         list(ARKIT.iter().map(|n| s(n)).collect()),
-                        Some(name("k").is_in(name("_kbs"))),
+                        Some(name("k").in_(name("_kbs"))),
                     ))],
                 ),
                 |t| {
@@ -494,7 +497,7 @@ pub fn program(o: &Options) -> Result<Block> {
                             name("n"),
                             name("n"),
                             list(ARKIT.iter().map(|n| s(n)).collect()),
-                            Some(name("n").is_in(name("_kbs")).not()),
+                            Some(name("n").in_(name("_kbs")).not()),
                         ),
                     );
                 },
@@ -520,11 +523,12 @@ mod tests {
     use crate::py::render;
 
     #[test]
-    fn mirror_swaps_side_marker() {
-        assert_eq!(mirror_target("browDownLeft").unwrap(), "browDownRight");
-        assert_eq!(mirror_target("browDownRight").unwrap(), "browDownLeft");
-        assert_eq!(mirror_target("eye.L").unwrap(), "eye.R");
-        assert_eq!(mirror_target("eye.R").unwrap(), "eye.L");
+    fn mirror_swaps_side_marker() -> anyhow::Result<()> {
+        assert_eq!(mirror_target("browDownLeft")?, "browDownRight");
+        assert_eq!(mirror_target("browDownRight")?, "browDownLeft");
+        assert_eq!(mirror_target("eye.L")?, "eye.R");
+        assert_eq!(mirror_target("eye.R")?, "eye.L");
+        Ok(())
     }
 
     #[test]
@@ -545,7 +549,7 @@ mod tests {
     }
 
     #[test]
-    fn split_program_uses_clamped_falloff_width() {
+    fn split_program_uses_clamped_falloff_width() -> anyhow::Result<()> {
         let o = Options {
             mesh: "Head".into(),
             create: None,
@@ -557,17 +561,18 @@ mod tests {
             style: Style::Arkit,
             save: None,
         };
-        let src = render(&program(&o).unwrap());
+        let src = render(&program(&o)?);
         assert!(
             src.contains("_wl = np.clip((0.5 + (_x / 0.000002)), 0, 1)"),
             "{src}"
         );
         assert!(src.contains("_basis = _co(_kbs[0])"), "{src}");
         assert!(src.contains("_x = _basis[:, 0]"), "{src}");
+        Ok(())
     }
 
     #[test]
-    fn report_is_default_when_no_action_flag() {
+    fn report_is_default_when_no_action_flag() -> anyhow::Result<()> {
         let o = Options {
             mesh: "Head".into(),
             create: None,
@@ -579,6 +584,7 @@ mod tests {
             style: Style::Arkit,
             save: None,
         };
-        assert!(render(&program(&o).unwrap()).contains("'unsculpted'"));
+        assert!(render(&program(&o)?).contains("'unsculpted'"));
+        Ok(())
     }
 }

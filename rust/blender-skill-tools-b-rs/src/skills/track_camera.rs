@@ -35,10 +35,10 @@ fn check(o: &Options) -> Result<()> {
         bail!("clip is required");
     }
     for (label, v) in [("focal", o.focal), ("sensor", o.sensor)] {
-        if let Some(v) = v {
-            if !(v > 0.0) {
-                bail!("{label} must be positive, got {v}");
-            }
+        if let Some(v) = v
+            && (v.is_nan() || v <= 0.0)
+        {
+            bail!("{label} must be positive, got {v}");
         }
     }
     Ok(())
@@ -89,7 +89,7 @@ fn def_clip_area(b: &mut Block) {
                 none(),
             )),
         );
-        d.if_(name("win").is_none(), |g| {
+        d.if_(name("win").identical_none(), |g| {
             g.raise(runtime_error(
                 "motion tracking needs a window: run in a live session (blender-mcp/UI), not -b",
             ));
@@ -403,39 +403,43 @@ mod tests {
     }
 
     #[test]
-    fn live_program_solves_and_never_exits_the_session() {
-        let src = live_source(&base()).unwrap();
+    fn live_program_solves_and_never_exits_the_session() -> anyhow::Result<()> {
+        let src = live_source(&base())?;
         assert!(src.contains("bpy.ops.clip.solve_camera()"));
         assert!(src.contains("bpy.ops.clip.setup_tracking_scene()"));
         assert!(!src.contains("sys.exit"));
         assert!(src.contains("'C:/shots/sh010.mp4'"));
+        Ok(())
     }
 
     #[test]
-    fn focal_unset_lets_the_solver_refine_intrinsics() {
+    fn focal_unset_lets_the_solver_refine_intrinsics() -> anyhow::Result<()> {
         let mut o = base();
         o.focal = None;
         o.sensor = None;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(src.contains("refine_intrinsics_focal_length = True"));
         assert!(!src.contains("tr.camera.focal_length = "));
+        Ok(())
     }
 
     #[test]
-    fn tripod_switches_to_rotation_only_solve() {
+    fn tripod_switches_to_rotation_only_solve() -> anyhow::Result<()> {
         let mut o = base();
         o.tripod = true;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(src.contains("use_tripod_solver = True"));
         assert!(src.contains("use_keyframe_selection = False"));
+        Ok(())
     }
 
     #[test]
-    fn setup_scene_flag_controls_the_scene_setup_call() {
+    fn setup_scene_flag_controls_the_scene_setup_call() -> anyhow::Result<()> {
         let mut o = base();
         o.setup_scene = false;
-        let src = live_source(&o).unwrap();
+        let src = live_source(&o)?;
         assert!(!src.contains("setup_tracking_scene"));
+        Ok(())
     }
 
     #[test]

@@ -1343,11 +1343,12 @@ mod cli_tests {
     use super::*;
 
     #[test]
-    fn decal_without_at_is_a_parse_error_not_a_panic() {
+    fn decal_without_at_is_a_parse_error_not_a_panic() -> anyhow::Result<()> {
         let err = Cli::try_parse_from(["bst", "decal", "--target", "Wall"])
             .err()
-            .expect("missing --at must be rejected by the parser");
+            .ok_or_else(|| anyhow::anyhow!("missing --at must be rejected by the parser"))?;
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        Ok(())
     }
 
     #[test]
@@ -1367,24 +1368,26 @@ mod cli_tests {
     }
 
     #[test]
-    fn lightning_frames_takes_zero_or_more_values() {
-        match parse(&["lightning", "--frames"]).unwrap() {
+    fn lightning_frames_takes_zero_or_more_values() -> anyhow::Result<()> {
+        match parse(&["lightning", "--frames"])? {
             Cmd::Lightning(a) => assert!(a.frames.is_empty()),
-            _ => panic!("not lightning"),
+            _ => anyhow::bail!("not lightning"),
         }
-        match parse(&["lightning", "--frames", "40", "90"]).unwrap() {
+        match parse(&["lightning", "--frames", "40", "90"])? {
             Cmd::Lightning(a) => assert_eq!(a.frames, vec![40, 90]),
-            _ => panic!("not lightning"),
+            _ => anyhow::bail!("not lightning"),
         }
+        Ok(())
     }
 
     #[test]
-    fn sculpt_flag_is_plural_ops() {
-        match parse(&["sculpt", "--ops", "remesh=0.1", "apply"]).unwrap() {
+    fn sculpt_flag_is_plural_ops() -> anyhow::Result<()> {
+        match parse(&["sculpt", "--ops", "remesh=0.1", "apply"])? {
             Cmd::Sculpt(a) => assert_eq!(a.ops, vec!["remesh=0.1", "apply"]),
-            _ => panic!("not sculpt"),
+            _ => anyhow::bail!("not sculpt"),
         }
         assert!(parse(&["sculpt", "--op", "apply"]).is_err());
+        Ok(())
     }
 
     #[test]

@@ -411,7 +411,7 @@ fn def_key_light(b: &mut Block) {
                 ),
             )),
         );
-        d.if_(name("sun").is_none(), |t| {
+        d.if_(name("sun").identical_none(), |t| {
             t.set(
                 "sun",
                 name("bpy").attr("data").attr("objects").method(
@@ -504,7 +504,7 @@ fn def_apply_mat(b: &mut Block) {
             "bsdf",
             call("_node", vec![pos(name("nt")), pos(s("BSDF_PRINCIPLED"))]),
         );
-        d.if_(name("out").is_none(), |t| {
+        d.if_(name("out").identical_none(), |t| {
             t.ret(boolean(false));
         });
         d.set(
@@ -514,7 +514,7 @@ fn def_apply_mat(b: &mut Block) {
                 .method("get", vec![pos(s(&format!("{TAG}toon")))]),
         );
         d.set("surf", name("out").attr("inputs").at(s("Surface")));
-        d.if_(name("gn").is_none(), |t| {
+        d.if_(name("gn").identical_none(), |t| {
             t.set("rec", dict(vec![(s("out"), name("out").attr("name"))]));
             t.if_(name("surf").attr("is_linked"), |u| {
                 u.assign(
@@ -554,7 +554,7 @@ fn def_apply_mat(b: &mut Block) {
                 ]),
             );
         });
-        d.if_(name("bsdf").is_not_none(), |t| {
+        d.if_(name("bsdf").not_identical_none(), |t| {
             t.set("bc", name("bsdf").attr("inputs").at(s("Base Color")));
             t.if_else(
                 name("bc").attr("is_linked"),
@@ -598,7 +598,7 @@ fn def_apply_mat(b: &mut Block) {
                 );
             },
         );
-        d.if_(name("sun").is_not_none(), |t| {
+        d.if_(name("sun").not_identical_none(), |t| {
             t.expr(call(
                 "_drive_light",
                 vec![
@@ -650,7 +650,7 @@ fn def_remove_mat(b: &mut Block) {
                     name("nd")
                         .attr("inputs")
                         .method("get", vec![pos(s("Light Direction"))])
-                        .is_not_none(),
+                        .not_identical_none(),
                     |u| {
                         u.expr(
                             name("nd")
@@ -669,13 +669,13 @@ fn def_remove_mat(b: &mut Block) {
         );
         d.if_(
             name("out")
-                .is_not_none()
-                .and(s("from").is_in(name("rec")))
+                .not_identical_none()
+                .and(s("from").in_(name("rec")))
                 .and(
                     name("rec")
                         .at(s("from"))
                         .at(int(0))
-                        .is_in(name("nt").attr("nodes")),
+                        .in_(name("nt").attr("nodes")),
                 ),
             |t| {
                 t.expr(name("nt").attr("links").method(
@@ -691,7 +691,7 @@ fn def_remove_mat(b: &mut Block) {
                 ));
             },
         );
-        d.if_(s(KEY).is_in(name("mat")), |t| {
+        d.if_(s(KEY).in_(name("mat")), |t| {
             t.expr(name("mat").method("pop", vec![pos(s(KEY)), pos(none())]));
         });
     });
@@ -707,7 +707,7 @@ fn def_line_art(b: &mut Block) {
                 .attr("objects")
                 .method("get", vec![pos(s(LINEART))]),
         );
-        d.if_(name("ob").is_none(), |t| {
+        d.if_(name("ob").identical_none(), |t| {
             t.set(
                 "gp",
                 name("bpy")
@@ -763,7 +763,7 @@ fn def_line_art(b: &mut Block) {
         d.if_(
             name("mat")
                 .attr("name")
-                .is_in(name("gp").attr("materials"))
+                .in_(name("gp").attr("materials"))
                 .not(),
             |t| {
                 t.expr(
@@ -990,7 +990,7 @@ fn collect_mats(b: &mut Block) {
                 mat()
                     .and(mat().attr("node_tree"))
                     .and(mat().attr("name").ne(s(OUTLINE_MAT)))
-                    .and(mat().is_in(name("mats")).not()),
+                    .and(mat().in_(name("mats")).not()),
                 |h| {
                     h.expr(name("mats").method("append", vec![pos(mat())]));
                 },
@@ -1046,7 +1046,7 @@ fn remove_section(b: &mut Block, o: &Options) {
             );
         });
     });
-    b.if_(s(KEY).is_in(name("sc")), |t| {
+    b.if_(s(KEY).in_(name("sc")), |t| {
         t.assign(
             name("sc").attr("view_settings").attr("view_transform"),
             name("sc").at(s(KEY)),
@@ -1139,7 +1139,7 @@ fn apply_section(b: &mut Block, o: &Options) {
             )),
         ),
     );
-    b.if_(s(KEY).is_in(name("sc")).not(), |t| {
+    b.if_(s(KEY).in_(name("sc")).not(), |t| {
         t.assign(
             name("sc").at(s(KEY)),
             name("sc").attr("view_settings").attr("view_transform"),
@@ -1239,7 +1239,7 @@ fn apply_section(b: &mut Block, o: &Options) {
                 f.assign(
                     name("md").attr("vertex_group"),
                     ternary(
-                        s(group).is_in(name("ob").attr("vertex_groups")),
+                        s(group).in_(name("ob").attr("vertex_groups")),
                         s(group),
                         s(""),
                     ),
@@ -1284,7 +1284,7 @@ fn apply_section(b: &mut Block, o: &Options) {
                 vec![pos(float(o.line_radius)), pos(lin(o.outline_color))],
             ),
         );
-        b.if_(name("sc").attr("camera").is_none(), |t| {
+        b.if_(name("sc").attr("camera").identical_none(), |t| {
             t.assign(
                 name("_out").at(s("warning")),
                 s("Line Art needs a scene camera"),

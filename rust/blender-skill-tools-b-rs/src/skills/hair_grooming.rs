@@ -142,7 +142,7 @@ fn def_common(b: &mut Block) {
                 name("n"),
                 name("n"),
                 name("_ASSETS"),
-                Some(name("n").is_in(bpy_data("node_groups")).not()),
+                Some(name("n").in_(bpy_data("node_groups")).not()),
             ),
         );
         d.if_(name("_need"), |t| {
@@ -625,7 +625,7 @@ fn def_common(b: &mut Block) {
                             "nrm",
                             call("Vector", vec![pos(tuple(vec![int(0), int(0), int(1)]))]),
                         );
-                        u.if_(name("sev").is_not_none(), |v| {
+                        u.if_(name("sev").not_identical_none(), |v| {
                             v.set(
                                 "sinv",
                                 name("surf").attr("matrix_world").method("inverted", vec![]),
@@ -772,7 +772,7 @@ fn def_common(b: &mut Block) {
                     .method("get", vec![pos(name("me").attr("name"))]),
             );
             d.if_else(
-                name("ob").is_none(),
+                name("ob").identical_none(),
                 |t| {
                     t.assign(
                         name("ob"),
@@ -864,7 +864,10 @@ fn def_common(b: &mut Block) {
                     );
                     let phase = name("t")
                         .mul(name("rng").method("uniform", vec![pos(int(4)), pos(int(9))]))
-                        .add(name("rng").method("uniform", vec![pos(int(0)), pos(float(6.28))]));
+                        .add(
+                            name("rng")
+                                .method("uniform", vec![pos(int(0)), pos(float(628.0 / 100.0))]),
+                        );
                     u.set(
                         "wave",
                         float(0.04)
@@ -1246,7 +1249,7 @@ fn groom_program(o: &Options, surface: &str) -> Block {
     });
     if let Some(mask) = &o.mask {
         b.if_(
-            s(mask).is_in(name("_surf").attr("vertex_groups")).not(),
+            s(mask).in_(name("_surf").attr("vertex_groups")).not(),
             |t| {
                 t.raise(call(
                     "KeyError",
@@ -1302,7 +1305,7 @@ fn groom_program(o: &Options, surface: &str) -> Block {
                     bpy_data("objects"),
                     Some(
                         name("o")
-                            .is_in(name("_before"))
+                            .in_(name("_before"))
                             .not()
                             .and(name("o").attr("type").eq(s("CURVES"))),
                     ),
