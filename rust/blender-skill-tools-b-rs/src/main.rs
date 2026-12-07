@@ -20,6 +20,7 @@ use skills::export_asset::{self, Preset, Request};
 use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
 use skills::shapekeys;
+use skills::retopo_uv;
 use skills::geometry_nodes;
 use skills::hair_grooming;
 use skills::hardsurface_stack;
@@ -45,6 +46,12 @@ enum Cmd {
     MakeLods(MakeLodsArgs),
     /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
     ShapeKeys(ShapeKeysArgs),
+    /// Auto retopo: low-poly copy at a triangle budget (Quadriflow, Decimate, planar).
+    AutoRetopo(AutoRetopoArgs),
+    /// Texel density: measure px/m per island; optionally scale to a target and repack.
+    TexelDensity(TexelDensityArgs),
+    /// Unwrap (smart, seams, min_stretch) and pack UV islands, optional lightmap layer.
+    UvPack(UvPackArgs),
     /// Geometry-nodes trees from a JSON spec; apply as a modifier; describe node sockets.
     GeometryNodes(GeometryNodesArgs),
     /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
@@ -230,6 +237,87 @@ struct ShapeKeysArgs {
     /// Side naming style for `--split`.
     #[arg(long, value_enum, default_value = "arkit")]
     style: shapekeys::Style,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct AutoRetopoArgs {
+    /// Objects to retopologize; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Retopology method.
+    #[arg(long, value_enum, default_value = "quadriflow")]
+    method: retopo_uv::Method,
+    /// Triangle budget of the result.
+    #[arg(long, default_value_t = 10000)]
+    tris: i64,
+    /// Voxel size for quadriflow's pre-remesh; 0 derives it from --tris.
+    #[arg(long, default_value_t = 0.0)]
+    voxel: f64,
+    /// Quadriflow symmetry along X.
+    #[arg(long)]
+    symmetry: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct TexelDensityArgs {
+    /// Objects to measure; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Texture resolution the density is measured against.
+    #[arg(long, default_value_t = 2048)]
+    res: i64,
+    /// Target px/m: scale every island to it, then repack; 0 or absent only measures.
+    #[arg(long)]
+    set: Option<f64>,
+    /// Pixel margin between islands.
+    #[arg(long, default_value_t = 8)]
+    margin_px: i64,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct UvPackArgs {
+    /// Objects to unwrap and pack; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Unwrap method.
+    #[arg(long, value_enum, default_value = "smart")]
+    method: retopo_uv::UvMethod,
+    /// Angle limit in degrees for smart projection and the unwrap fallback.
+    #[arg(long, default_value_t = 66.0)]
+    angle: f64,
+    /// Mark seams on edges sharper than this angle (degrees) before unwrapping.
+    #[arg(long)]
+    seams_from_sharp: Option<f64>,
+    /// Texture resolution the margin is measured against.
+    #[arg(long, default_value_t = 2048)]
+    res: i64,
+    /// Pixel margin between islands.
+    #[arg(long, default_value_t = 8)]
+    margin_px: i64,
+    /// Also pack a UVMap_Lightmap layer.
+    #[arg(long)]
+    lightmap: bool,
+    /// Packing shape: AABB is fast; CONCAVE is tightest but slow headless.
+    #[arg(long, value_enum, default_value = "AABB")]
+    shape: retopo_uv::Shape,
     /// Save the .blend after the edits.
     #[arg(long)]
     save: Option<String>,
@@ -496,6 +584,41 @@ fn main() -> ExitCode {
                 drivers: a.drivers,
                 falloff: a.falloff,
                 style: a.style,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::AutoRetopo(a) => print_result(retopo_uv::run_retopo(
+            &retopo_uv::RetopoOptions {
+                objects: a.objects,
+                method: a.method,
+                tris: a.tris,
+                voxel: a.voxel,
+                symmetry: a.symmetry,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::TexelDensity(a) => print_result(retopo_uv::run_texel(
+            &retopo_uv::TexelOptions {
+                objects: a.objects,
+                res: a.res,
+                set: a.set,
+                margin_px: a.margin_px,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::UvPack(a) => print_result(retopo_uv::run_uv(
+            &retopo_uv::UvOptions {
+                objects: a.objects,
+                method: a.method,
+                angle: a.angle,
+                seams_from_sharp: a.seams_from_sharp,
+                res: a.res,
+                margin_px: a.margin_px,
+                lightmap: a.lightmap,
+                shape: a.shape,
                 save: a.save,
             },
             a.blend.as_deref(),
