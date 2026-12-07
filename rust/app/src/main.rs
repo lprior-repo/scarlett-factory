@@ -253,8 +253,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mcp_configuration =
         units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
     let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
-    let default_model_catalog = native_features
-        && catalog_environment::uncredentialed_at_boot(Path::new(generated_original::ROOT)).await;
+    let catalog_state = if native_features {
+        catalog_environment::catalog_state(Path::new(generated_original::ROOT)).await
+    } else {
+        catalog_environment::CatalogState::Unavailable
+    };
     let gitlab = (native_only
         && native_features
         && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
@@ -323,7 +326,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
                 && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
                 && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
-            default_model_catalog,
+            catalog_state,
             gitlab,
             provider_check_client: (native_only
                 && native_features

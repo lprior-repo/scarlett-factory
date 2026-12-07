@@ -20,6 +20,7 @@ use super::{
     factory_model_projection as projection, factory_model_reasoning, factory_projects,
     local_auth_host, native_json,
 };
+use crate::catalog_environment::CatalogState;
 
 const LOCAL: &str = "local";
 const GATEWAY_FALLBACK_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
@@ -143,9 +144,16 @@ pub(super) async fn models(
         (vec![ModelScope::User, ModelScope::Org], false)
     };
 
+    if projects.catalog_state == CatalogState::GatewayV2NoKey {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "Missing MASTRA_GATEWAY_API_KEY environment variable"}),
+            headers,
+        );
+    }
     if projects.native_features
         && !projects.cold_model_catalog
-        && !super::factory_model_catalog::default_catalog_available(&projects)
+        && !projects.catalog_state.serves_models()
     {
         return super::factory_model_catalog::unavailable(headers);
     }
@@ -181,7 +189,9 @@ pub(super) async fn models(
         .collect();
 
     let mut provider_access = runtime::unavailable_default_provider_access();
-    let gateway_access = if scoped {
+    let gateway_access = if projects.catalog_state == CatalogState::GatewayKey {
+        projection::AccessLevel::Level(projection::AccessName::Apikey)
+    } else if scoped {
         match credentials.status.iter().find(|status| {
             status.provider == "mastra-gateway"
                 && scopes
@@ -204,7 +214,8 @@ pub(super) async fn models(
     } else {
         credentials.access_for("mastra-gateway")
     };
-    let gateway_has_access = matches!(gateway_access, projection::AccessLevel::Level(_));
+    let gateway_has_access = matches!(gateway_access, projection::AccessLevel::Level(_))
+        && projects.catalog_state != CatalogState::GatewayKey;
     provider_access.push(runtime::ProviderAccessFact {
         provider: "mastra".to_owned(),
         access: provider_access_value(gateway_access),

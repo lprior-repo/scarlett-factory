@@ -17,6 +17,7 @@ use sqlx::types::Json;
 use super::factory_sandbox_env_input::{DecryptError, SecretKey};
 use super::factory_session_model_policy::{self, Address};
 use super::{ProjectReads, QueryPairs, factory_projects, native_json};
+use crate::catalog_environment::CatalogState;
 
 const OWNER: &str = "local";
 
@@ -82,7 +83,7 @@ pub(super) fn unavailable(headers: &HeaderMap) -> Response {
 }
 
 pub(super) fn default_catalog_available(storage: &ProjectReads) -> bool {
-    storage.default_model_catalog
+    storage.catalog_state == CatalogState::Uncredentialed
 }
 
 pub(super) async fn provider_inventory(
