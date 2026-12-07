@@ -42,15 +42,17 @@ pub enum Route {
     Dispatch { ack: bool, mark_new_channel: bool },
 }
 
-/// `/^aside\b/i`: the word `aside` at the start, not followed by a word character.
+/// `/^aside\b/i` without the `u` flag: `i` folds only ASCII letters, and `\b` uses
+/// the ASCII word set `[A-Za-z0-9_]`, so any other byte (a non-ASCII letter or a
+/// no-break space) after `aside` is a boundary. Works on bytes: the prefix and the
+/// next byte are ASCII-checked, so a non-ASCII byte is never mistaken for a letter.
 fn is_aside(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.strip_prefix("aside").is_some_and(|rest| {
-        !rest
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
-    })
+    let bytes = text.as_bytes();
+    bytes.len() >= 5
+        && bytes[..5].eq_ignore_ascii_case(b"aside")
+        && !bytes
+            .get(5)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
 fn is_muted(internal: &InternalThread) -> bool {

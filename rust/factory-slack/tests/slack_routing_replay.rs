@@ -150,5 +150,5 @@ fn routing_matches_captured_handlers() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 16, "fixture row count");
+    assert_eq!(cases, 22, "fixture row count");
 }
