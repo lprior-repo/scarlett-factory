@@ -2,8 +2,9 @@
 //! `issue-reconcile-worker.js`, `issue-reconciler.js`, `intake-discovery.js`, `kept-cards.js`,
 //! `reconciliation-config.js`, `startup-summary.js`, and `dist/linked-repositories-changed.js`).
 //!
-//! Storage, provider HTTP, intake, pubsub, leases, and clocks sit behind traits defined in
-//! [`ports`]. See `rust/MAP.md` § factory-reconcile for what is and is not ported.
+//! Storage, provider HTTP, intake, pubsub, leases, and clocks sit behind traits defined beside
+//! each port. See `rust/MAP.md` § factory-reconcile for what is and is not ported.
 
 pub mod config;
+pub mod kept_cards;
 pub mod summary;
