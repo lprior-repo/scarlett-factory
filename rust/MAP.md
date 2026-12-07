@@ -509,7 +509,8 @@ Tests: `cargo test -p factory-stream`. `tests/replay.rs` replays `stream.jsonl`:
 Not ported or not verified:
 - Provider chunk to controller event mapping. That lives in `@mastra/core` and is not ported; the stream takes controller events as input.
 - The server SSE writer for the session `/stream` route. The installed packages were searched and the writer was not located; only the client-side parse is verified (`@mastra/client-js` framing). Whether the server writer buffers per connection, and when it unsubscribes on client disconnect, is therefore unverified; `SessionHub` does not buffer, and disconnect removal is the caller's `unsubscribe`.
-- Factory run-audit database writes. The usage record is built in memory; the `factory.run.ended` audit row insert and `recordRunEnds` bookkeeping are not ported.
+- Factory run-audit database writes. The usage record is built in memory; the `factory.run.ended` audit row insert and `recordRunEnds` bookkeeping are not ported. That bookkeeping includes the open-run ledger and legacy `factoryOpenRuns` import, the per-session `held`/`claimed` turn accounting, and the `sharedWithKickoffIds` field on a recorded usage shared by several runs ending together (not in `run_audit.rs`).
+- Usage counts are `u64`: a non-integer or negative count field is skipped where the original (`typeof value === "number"`) keeps it. Token counts are integers in the captured runs; this is a known divergence for other inputs.
 - Session loading and unloading. Only live delivery is ported.
 - A cross-process broker. `SessionHub` is in-process and synchronous; the production pubsub across processes is not verified.
 - Auth and session ownership storage. `SessionOwners` is a trait; its real implementation is in another slice.
