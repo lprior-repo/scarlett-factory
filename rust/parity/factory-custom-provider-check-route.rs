@@ -9,14 +9,17 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::super::factory_catalog_custom_reads::url_problem;
 use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
+use super::hosted_on_platform;
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
 use super::{BODY_LIMIT, ProjectReads, ProviderRow, SecretKey, native_json, save_error};
 use crate::factory_spa::percent_decode;
 
 pub(super) enum CheckError {
     Input(InputError),
+    UrlRefused(&'static str),
     Save(SaveError),
     Failed(Failure),
 }
@@ -38,6 +41,11 @@ impl CheckError {
         match self {
             Self::Input(error) => native_json(StatusCode::BAD_REQUEST, error.body(), headers),
             Self::Save(error) => save_error(error, headers),
+            Self::UrlRefused(message) => native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "custom_endpoint_url_refused", "message": message}),
+                headers,
+            ),
             Self::Failed(failure) => native_json(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({
@@ -114,6 +122,9 @@ async fn run_check(
         None => ConnectionDraft::stored(&row.as_ref().ok_or(Refusal::NotFound)?.url)
             .map_err(CheckError::Input)?,
     };
+    if let Some(problem) = url_problem(connection.url, hosted_on_platform()) {
+        return Err(CheckError::UrlRefused(problem));
+    }
     let decoded = decode(row.as_ref(), key)?;
     let saved = decoded
         .as_ref()

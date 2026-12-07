@@ -73,7 +73,7 @@ pub(super) fn decrypt_secret(key: Option<&SecretKey>, stored: &str) -> Result<Va
     }
 }
 
-fn hosted_on_platform() -> bool {
+pub(super) fn hosted_on_platform() -> bool {
     std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
 }
 
