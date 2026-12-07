@@ -11,6 +11,8 @@ use std::fmt;
 pub mod credential_policy;
 pub mod model_packs;
 pub mod ports;
+pub mod provider_ids;
+pub mod reply_credential;
 pub mod request;
 pub mod routed_model_defaults;
 

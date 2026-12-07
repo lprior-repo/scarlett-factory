@@ -5,6 +5,7 @@
 
 use crate::FactoryError;
 use crate::model_packs::ModelPack;
+use crate::request::RequestContext;
 
 /// A credential scope: whose provider credentials a run is billed to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +92,25 @@ pub trait WorkItems {
 pub trait ModelDefaults {
     fn ensure_ready(&self) -> Result<(), FactoryError>;
     fn get(&self, org_id: &str, user_id: &str) -> Result<Option<PersonalDefaults>, FactoryError>;
+}
+
+/// A stored provider credential, by its type (`api_key`, or an OAuth type).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCredential {
+    pub credential_type: String,
+}
+
+/// A tenant's credential store, read by stored credential id (`store.get`).
+pub trait CredentialStore {
+    fn get(&self, credential_id: &str) -> Option<StoredCredential>;
+}
+
+/// `resolveTenantFromRequestContext` and `resolveCredentialStore` of
+/// `@mastra/code-sdk/agents/credential-resolver`. A `None` store means local
+/// mode or no store registered for the tenant.
+pub trait CredentialAuthority {
+    fn tenant(&self, ctx: &RequestContext<'_>) -> Option<Tenant>;
+    fn store(&self, tenant: &Tenant) -> Option<Box<dyn CredentialStore>>;
 }
 
 /// The dependencies a turn's policy and routing read through.
