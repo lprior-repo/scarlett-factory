@@ -1,3 +1,8 @@
+{"name":"seed-stored-create","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"oracle-agent\",\"name\":\"Oracle Agent\",\"instructions\":\"Be helpful\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":false}"}
+{"name":"seed-stored-version-two","method":"POST","path":"/api/stored/agents/oracle-agent/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"second version\"}"}
+{"name":"seed-stored-activate-first","method":"POST","path":"/api/stored/agents/oracle-agent/versions/@first/activate"}
+{"name":"stored-list-probe","method":"GET","path":"/api/stored/agents"}
+{"name":"stored-detail-probe","method":"GET","path":"/api/stored/agents/oracle-agent"}
 {"name":"agents-list","method":"GET","path":"/api/agents"}
 {"name":"agents-list-partial","method":"GET","path":"/api/agents?partial=true"}
 {"name":"agents-providers","method":"GET","path":"/api/agents/providers"}
@@ -44,3 +49,28 @@
 {"name":"agent-detail-version-duplicate","method":"GET","path":"/api/agents/code-agent?versionId=a&versionId=b"}
 {"name":"agent-detail-version-bracket","method":"GET","path":"/api/agents/code-agent?versionId%5Bx%5D=a"}
 {"name":"agent-detail-status-invalid-unknown-agent","method":"GET","path":"/api/agents/unknown-agent?status=bogus"}
+{"name":"stored-detail-default","method":"GET","path":"/api/agents/oracle-agent"}
+{"name":"stored-detail-status-draft","method":"GET","path":"/api/agents/oracle-agent?status=draft"}
+{"name":"stored-detail-status-published","method":"GET","path":"/api/agents/oracle-agent?status=published"}
+{"name":"stored-detail-version-existing","method":"GET","path":"/api/agents/oracle-agent?versionId=@latest"}
+{"name":"stored-detail-version-unknown","method":"GET","path":"/api/agents/oracle-agent?versionId=unknown-version"}
+{"name":"stored-detail-partial-list-includes","method":"GET","path":"/api/agents?partial=true"}
+{"name":"agents-post-list","method":"POST","path":"/api/agents"}
+{"name":"agents-put-list","method":"PUT","path":"/api/agents"}
+{"name":"agents-delete-list","method":"DELETE","path":"/api/agents"}
+{"name":"agents-post-providers","method":"POST","path":"/api/agents/providers"}
+{"name":"agents-post-detail","method":"POST","path":"/api/agents/code-agent"}
+{"name":"agents-put-detail","method":"PUT","path":"/api/agents/code-agent"}
+{"name":"agents-delete-detail","method":"DELETE","path":"/api/agents/code-agent"}
+{"name":"agents-post-agent-tool","method":"POST","path":"/api/agents/code-agent/tools/task_write"}
+{"name":"agents-delete-agent-skill","method":"DELETE","path":"/api/agents/code-agent/skills/unknown-skill"}
+{"name":"tools-post-list","method":"POST","path":"/api/tools"}
+{"name":"tools-put-detail","method":"PUT","path":"/api/tools/view"}
+{"name":"tools-delete-detail","method":"DELETE","path":"/api/tools/view"}
+{"name":"agents-nonlocal-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-nonlocal-bearer-detail","method":"GET","path":"/api/agents/code-agent","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-nonlocal-post","method":"POST","path":"/api/agents","headers":{"Host":"example.invalid"}}
+{"name":"agents-nonlocal-bearer-post","method":"POST","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer invalid-token"}}
+{"name":"agents-local-bearer-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer invalid-token"}}
+{"name":"tools-local-bearer-list","method":"GET","path":"/api/tools","headers":{"Authorization":"Bearer invalid-token"}}
+{"name":"agents-head-list","method":"HEAD","path":"/api/agents"}

@@ -40,6 +40,10 @@ run_inner() {
     wait "$server" 2>/dev/null || true
     server=''
   }
+  version_id() {
+    psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -XAtq -v ON_ERROR_STOP=1 \
+      -c 'SELECT id FROM mastra_agent_versions WHERE "agentId"='"'oracle-agent'"' ORDER BY "versionNumber" '"$1"' LIMIT 1'
+  }
   replay() {
     local input="$ROOT/factory-mastra-api-agents-inputs.jsonl"
     while IFS= read -r line; do
@@ -47,6 +51,8 @@ run_inner() {
       name=$(jq -r '.name' <<<"$line")
       method=$(jq -r '.method' <<<"$line")
       path=$(jq -r '.path' <<<"$line")
+      [[ $path != *'@latest'* ]] || path=${path//@latest/$(version_id DESC)}
+      [[ $path != *'@first'* ]] || path=${path//@first/$(version_id ASC)}
       body=$(jq -r '.body // empty' <<<"$line")
       local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
@@ -54,7 +60,8 @@ run_inner() {
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+        def norm: walk(if type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";"i") then "<uuid>" elif type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T") then "<timestamp>" else . end);
+        {name:$name,status:$status,body:(if $body == "" then null else (try ($body|fromjson|norm) catch $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
   for kind in original native; do

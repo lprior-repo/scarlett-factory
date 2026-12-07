@@ -21,6 +21,7 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
+use super::factory_request_gate;
 use super::{Original, local_mutation_request, native_json, original};
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
@@ -147,21 +148,18 @@ fn not_found(message: String, request: &Request) -> Response {
         request.headers(),
     )
 }
-fn local_auth_failure(request: &Request) -> Option<Response> {
-    if request.method() != Method::GET
-        || request.uri().authority().is_some()
-        || request
-            .headers()
-            .contains_key(axum::http::header::AUTHORIZATION)
-        || local_mutation_request(request)
-    {
-        return None;
+fn route_gate_failure(request: &Request) -> Option<Response> {
+    if !factory_request_gate::local_request(request) {
+        return Some(native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized"}),
+            request.headers(),
+        ));
     }
-    Some(native_json(
-        StatusCode::UNAUTHORIZED,
-        json!({"error": "unauthorized"}),
-        request.headers(),
-    ))
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return Some(factory_request_gate::not_found(request));
+    }
+    None
 }
 
 fn string_schema_issue(field: &str, value: Option<&Value>) -> Option<Value> {
@@ -765,7 +763,7 @@ fn snapshot_unavailable(request: &Request) -> Response {
 }
 
 pub(super) async fn list_agents(request: Request) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let query = normalized_query(&request);
@@ -787,7 +785,7 @@ pub(super) async fn list_agents(request: Request) -> Response {
 }
 /// Mirrors `agents-BahA1CGQ.js:1476-1511` using the shipped provider registry.
 pub(super) async fn list_agent_providers(request: Request) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let Some(providers_response) = provider_listing() else {
@@ -1022,7 +1020,7 @@ pub(super) async fn execute_tool(
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let query = normalized_query(&request);
@@ -1051,7 +1049,7 @@ pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) ->
 }
 
 pub(super) async fn list_tools(request: Request) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let Some(tools) = registry().and_then(|value| value.get("tools").cloned()) else {
@@ -1061,7 +1059,7 @@ pub(super) async fn list_tools(request: Request) -> Response {
 }
 
 pub(super) async fn get_tool(Path(tool_id): Path<String>, request: Request) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let Some(registry) = registry() else {
@@ -1081,7 +1079,7 @@ pub(super) async fn get_agent_tool(
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
     }
     let Some(registry) = registry() else {
@@ -1113,11 +1111,8 @@ pub(super) async fn get_agent_skill(
     Path((agent_id, skill_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
-    }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
     }
     let Some(registry) = registry() else {
         return original::proxy(State(original), request).await;
@@ -1157,11 +1152,8 @@ pub(super) async fn get_agent_plan(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
-    }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
     }
     let Some(registry) = registry() else {
         return original::proxy(State(original), request).await;
@@ -1192,11 +1184,8 @@ pub(super) async fn get_agent_speakers(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
-    }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
     }
     let Some(registry) = registry() else {
         return original::proxy(State(original), request).await;
@@ -1229,11 +1218,8 @@ pub(super) async fn get_agent_listener(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(response) = local_auth_failure(&request) {
+    if let Some(response) = route_gate_failure(&request) {
         return response;
-    }
-    if request.method() != Method::GET || !local_mutation_request(&request) {
-        return original::proxy(State(original), request).await;
     }
     let Some(registry) = registry() else {
         return original::proxy(State(original), request).await;
