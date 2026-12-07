@@ -174,14 +174,17 @@ pub fn replay_matches_request(result: &Value, item_id: &str, request: &InvokeSki
     };
     prior.get("role").and_then(Value::as_str) == Some(request.role.as_str())
         && prior.get("skillName").and_then(Value::as_str) == Some(request.skill_name.as_str())
-        && optional_string(prior.get("arguments")) == request.arguments.as_deref()
+        && stored_arguments_match(prior.get("arguments"), request.arguments.as_deref())
 }
 
-/// `value ?? undefined` read as a string: absent or null is `None`; a non-string never matches.
-fn optional_string(value: Option<&Value>) -> Option<&str> {
-    match value {
-        None | Some(Value::Null) => None,
-        Some(other) => other.as_str(),
+/// `(prior.arguments ?? undefined) === (request.arguments ?? undefined)`: a stored null or absent value
+/// matches only an absent request; any other stored value matches only an equal string, so a number,
+/// boolean, object, or empty string is a collision, never a match.
+fn stored_arguments_match(stored: Option<&Value>, request: Option<&str>) -> bool {
+    match (stored.filter(|value| !value.is_null()), request) {
+        (None, None) => true,
+        (Some(Value::String(stored)), Some(request)) => stored == request,
+        _ => false,
     }
 }
 
