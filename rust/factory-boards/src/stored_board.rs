@@ -213,40 +213,7 @@ pub fn merge_code_behaviour(row: &StoredBoard, code: &Board) -> BoardResult<Merg
         .map(|phase| phase.key.clone())
         .collect();
     let unfit = (!missing.is_empty()).then(|| missing_phases(&missing, "stored"));
-    let mut behaviour = Behaviour::default();
-    if !code.tools().is_empty() {
-        behaviour.tools = non_empty(code.tools());
-        if let Some(unfit) = &unfit {
-            problems.push(format!(
-                "Board \"{}\" keeps its code tool rules ({}), but can't move cards where they lead: {unfit}",
-                row.key,
-                code.tools().iter().map(|rule| rule.name.as_str()).collect::<Vec<_>>().join(", ")
-            ));
-        }
-    }
-    if !code.events().is_empty() {
-        match &unfit {
-            Some(unfit) => problems.push(format!(
-                "Board \"{}\" runs without its code event rules ({}): {unfit}",
-                row.key,
-                code.events()
-                    .iter()
-                    .map(|rules| rules.integration.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )),
-            None => behaviour.events = non_empty(code.events()),
-        }
-    }
-    if code.has_transition_policy() {
-        match &unfit {
-            Some(unfit) => problems.push(format!(
-                "Board \"{}\" runs without its code transition policy: {unfit}",
-                row.key
-            )),
-            None => behaviour.transition_policy = Some(Callable::Function),
-        }
-    }
+    let mut behaviour = fitting_code_behaviour(row, code, unfit.as_deref(), &mut problems);
     if let Some(closed) = code.source_closed() {
         let (declared, problem) = source_closed_behaviour(row, &stored, closed);
         problems.extend(problem);
@@ -264,6 +231,51 @@ pub fn merge_code_behaviour(row: &StoredBoard, code: &Board) -> BoardResult<Merg
             Ok(MergedBoard { board, problems })
         }
     }
+}
+
+/// The code behaviour that still fits a row: tool rules, event rules and transition policy. Each
+/// one that a missing phase keeps out is reported in `problems` instead.
+fn fitting_code_behaviour(
+    row: &StoredBoard,
+    code: &Board,
+    unfit: Option<&str>,
+    problems: &mut Vec<String>,
+) -> Behaviour {
+    let mut behaviour = Behaviour::default();
+    if !code.tools().is_empty() {
+        behaviour.tools = non_empty(code.tools());
+        if let Some(unfit) = unfit {
+            problems.push(format!(
+                "Board \"{}\" keeps its code tool rules ({}), but can't move cards where they lead: {unfit}",
+                row.key,
+                code.tools().iter().map(|rule| rule.name.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    if !code.events().is_empty() {
+        match unfit {
+            Some(unfit) => problems.push(format!(
+                "Board \"{}\" runs without its code event rules ({}): {unfit}",
+                row.key,
+                code.events()
+                    .iter()
+                    .map(|rules| rules.integration.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            None => behaviour.events = non_empty(code.events()),
+        }
+    }
+    if code.has_transition_policy() {
+        match unfit {
+            Some(unfit) => problems.push(format!(
+                "Board \"{}\" runs without its code transition policy: {unfit}",
+                row.key
+            )),
+            None => behaviour.transition_policy = Some(Callable::Function),
+        }
+    }
+    behaviour
 }
 
 /// The `sourceClosed` behaviour a row can carry, or the problem that keeps it out.
