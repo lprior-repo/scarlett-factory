@@ -257,7 +257,8 @@ Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`, `
 - `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
 - Source-set cursors, dedupe, and error model (`linear_replay.rs`).
 
-Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issue_comments`, `collect_issue_comments`.
+Replay-tested in `tests/lists_replay.rs` (fixtures captured by `/tmp/linear-capture/capture_lists.mjs` against the installed JS with a scripted `fetch`): `list_projects` (first page, `after`, HTTP 500), `list_all_projects` and `list_all_teams` (paging, `maxPages` stop, repeated and missing cursors reject as invalid), `list_teams` (first page, `after`), and `collect_issue_comments` (paging, `maxPages` stop, issue gone, repeated and missing first cursor, single page).
+Ported, covered only indirectly: `list_issue_comments` (exercised through `collect_issue_comments`).
 
 Intake (`src/intake.rs`, `tests/intake_replay.rs`, fixtures `intake_list_sources` and `list_issues_*`): `list_sources`, `list_intake_issues` (cursor resume, dedupe, labels, project and team routing), and `list_items`. Ported from `integration.js` `listIntakeIssues`/`listActiveIssues` and `intake.listItems`/`intake.listSources`.
 - Caller-owned: the JS returns an empty result before any request when there is no Linear connection, and fetches a fresh access token first. The crate takes an already-authorized `Client`; the host must reproduce the no-connection short-circuit and token refresh.
