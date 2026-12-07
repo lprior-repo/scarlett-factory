@@ -6,6 +6,12 @@
 pub mod aggregate;
 pub mod improve;
 pub mod package;
+pub mod planner;
+pub mod planner_bead;
+pub mod planner_help;
+pub mod planner_quality;
+pub mod planner_review;
+pub mod planner_schema;
 pub mod pyval;
 pub mod report;
 pub mod review;

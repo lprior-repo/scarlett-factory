@@ -6,7 +6,7 @@ Deterministic planning agent that decomposes complex work into atomic beads usin
 
 - `SKILL.md` - Skill documentation and algorithm description
 - `PROMPT.md` - AI usage guide with examples
-- `planner.nu` - Nushell script implementing the state machine
+- `skill-tools planner` - native Rust implementation of the state machine (replaces the retired Nushell `planner.nu`)
 - `BEAD_TEMPLATE.md` - Template reference (symlinked from Intent CLI)
 - `enhanced-bead.cue` - CUE schema for validation (symlinked from Intent CLI)
 
@@ -14,19 +14,19 @@ Deterministic planning agent that decomposes complex work into atomic beads usin
 
 ```bash
 # Set script path
-P="$HOME/.agents/skills/planner/planner.nu"
+P="skill-tools planner"
 
 # Initialize planning session
-nu $P init --session-id my-feature --description "Add user authentication"
+$P init --session-id my-feature --description "Add user authentication"
 
 # Add tasks (AI generates these)
-echo '<task-json>' | nu $P add-task my-feature --task-json -
+echo '<task-json>' | $P add-task my-feature --task-json -
 
 # Process all tasks (generate, validate, create beads)
-nu $P process my-feature
+$P process my-feature
 
 # View results
-nu $P report my-feature
+$P report my-feature
 ```
 
 ## State Machine

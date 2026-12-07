@@ -50,19 +50,19 @@ mkdir -p .forge/$SESSION_ID
 **Action:** Execute the Planner deterministic script directly via `Bash`.
 
 ```bash
-P="$HOME/.claude/skills/planner/planner.nu"
+P="skill-tools planner"
 
 # Initialize session
-nu $P init --session-id $SESSION_ID --description "$(cat .forge/$SESSION_ID/architecture-spec.md)"
+$P init --session-id $SESSION_ID --description "$(cat .forge/$SESSION_ID/architecture-spec.md)"
 
 # Load the tasks
 cat .forge/$SESSION_ID/final-tasks.json | jq -c '.[]' | while read task; do
-  echo "$task" | nu $P add-task $SESSION_ID -
+  echo "$task" | $P add-task $SESSION_ID --task-json -
 done
 
 # Process, validate, and create the beads
-nu $P process $SESSION_ID
-nu $P report $SESSION_ID
+$P process $SESSION_ID
+$P report $SESSION_ID
 ```
 
 **Gate:** Verify the Planner script executed successfully and beads were persisted to the database.

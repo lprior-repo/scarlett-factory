@@ -160,15 +160,15 @@ echo "✅ Decomposer complete: $TASK_COUNT tasks"
 ### Step 2a: Check if planner session already exists
 
 ```bash
-P="$HOME/.claude/skills/planner/planner.nu"
-PLANNER_SESSION_EXISTS=$(nu $P list 2>/dev/null | grep -c "$SESSION_ID" || echo "0")
+P="skill-tools planner"
+PLANNER_SESSION_EXISTS=$($P list 2>/dev/null | grep -c "$SESSION_ID" || echo "0")
 ```
 
 ### Step 2b: Initialize planner session (only if new)
 
 ```bash
 if [ "$PLANNER_SESSION_EXISTS" -eq 0 ]; then
-  nu $P init --session-id "$SESSION_ID" --description "$(cat "$FORGE_DIR/architecture-spec.md")"
+  $P init --session-id "$SESSION_ID" --description "$(cat "$FORGE_DIR/architecture-spec.md")"
 fi
 ```
 
@@ -176,21 +176,21 @@ fi
 
 ```bash
 cat "$FORGE_DIR/final-tasks.json" | jq -c '.[]' | while read task; do
-  # planner.nu add-task rejects duplicate IDs, so this is safe to re-run
-  echo "$task" | nu $P add-task "$SESSION_ID" - 2>/dev/null || true
+  # planner add-task rejects duplicate IDs, so this is safe to re-run
+  echo "$task" | $P add-task "$SESSION_ID" --task-json - 2>/dev/null || true
 done
 ```
 
 ### Step 2d: Process, validate, and create beads
 
 ```bash
-nu $P process "$SESSION_ID"
+$P process "$SESSION_ID"
 ```
 
 ### Step 2e: Verify gate
 
 ```bash
-REPORT=$(nu $P report "$SESSION_ID" 2>&1)
+REPORT=$($P report "$SESSION_ID" 2>&1)
 CREATED=$(echo "$REPORT" | grep -oP 'Successfully created: \K\d+' || echo "0")
 
 if [ "$CREATED" -eq 0 ]; then
@@ -218,7 +218,7 @@ echo "✅ Planner complete: $CREATED beads created"
 ## STATE 3: SUCCESS
 
 ```bash
-nu $P report "$SESSION_ID"
+$P report "$SESSION_ID"
 ```
 
 Output to the user:
@@ -234,7 +234,7 @@ Run `bd ready` to see the work.
 | Symptom | Cause | Recovery |
 |---------|-------|----------|
 | `STATE.yml` says state 1, no `final-tasks.json` | Decomposer crashed | Re-run orchestrator — it will retry STATE 1 |
-| `STATE.yml` says state 2, planner init fails | Corrupted planner session | `nu $P reset $SESSION_ID` then re-run |
+| `STATE.yml` says state 2, planner init fails | Corrupted planner session | `$P reset $SESSION_ID` then re-run |
 | `STATE.yml` says state 2, some beads failed | Partial planner run | Re-run — `add-task` skips duplicates, `process` retries failed |
 | Re-run says "already completed" | Previous run succeeded | Check `bd ready` — work is there |
 | `architecture-spec.md` changed | Content hash differs | New session created automatically |

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use skill_tools::aggregate::{aggregate, render_markdown};
 use skill_tools::improve::propose_description;
 use skill_tools::package::package_skill;
+use skill_tools::planner::{self, PlannerCommand};
 use skill_tools::pyval::{dumps_pretty, sort_keys};
 use skill_tools::report::write_report;
 use skill_tools::review::{collect_data, render_viewer, serve};
@@ -224,6 +225,11 @@ enum Command {
         no_fail: bool,
     },
     /// Reap stale Cargo targets system-wide while protecting personal/model data.
+    /// Deterministic bead decomposition sessions (replaces planner.nu).
+    Planner {
+        #[command(subcommand)]
+        command: Option<PlannerCommand>,
+    },
     RustClean {
         /// Tree to scan (protected paths remain excluded)
         #[arg(long, default_value = "/")]
@@ -540,6 +546,13 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             }
             Ok(u8::from(!markers.is_empty() && !no_fail))
         }
+        Command::Planner { command } => match command {
+            None => {
+                skill_tools::planner_help::print_usage();
+                Ok(0)
+            }
+            Some(command) => planner::run(command).map(|()| 0),
+        },
         Command::RustClean {
             root,
             age_days,
