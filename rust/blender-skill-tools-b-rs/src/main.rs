@@ -22,6 +22,7 @@ use skills::mesh_stats;
 use skills::shapekeys;
 use skills::geometry_nodes;
 use skills::hair_grooming;
+use skills::hardsurface_stack;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -44,6 +45,8 @@ enum Cmd {
     GeometryNodes(GeometryNodesArgs),
     /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
     HairGrooming(HairGroomingArgs),
+    /// Hard-surface modifier stack: booleans, Bevel, preset finish, optional apply.
+    ApplyStack(ApplyStackArgs),
 }
 
 #[derive(clap::Args)]
@@ -236,6 +239,47 @@ struct HairGroomingArgs {
     blend: Option<PathBuf>,
 }
 
+/// Hard-surface modifier stack (booleans, Bevel, preset finish) with optional apply.
+#[derive(clap::Args)]
+struct ApplyStackArgs {
+    /// Mesh objects to finish; default: selected, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Stack preset.
+    #[arg(long, value_enum, default_value = "midpoly")]
+    preset: hardsurface_stack::Preset,
+    /// Bevel width in metres (default 1% of the largest dimension).
+    #[arg(long)]
+    width: Option<f64>,
+    /// Bevel segments (default per preset).
+    #[arg(long)]
+    segments: Option<i64>,
+    /// Bevel angle limit in degrees.
+    #[arg(long, default_value_t = 30.0)]
+    angle: f64,
+    /// Boolean cutter objects (wireframe, hidden from render).
+    #[arg(long, num_args = 0..)]
+    cutters: Vec<String>,
+    /// Boolean solver.
+    #[arg(long, value_enum, default_value = "exact")]
+    solver: hardsurface_stack::Solver,
+    /// Boolean operation.
+    #[arg(long, value_enum, default_value = "difference")]
+    operation: hardsurface_stack::Operation,
+    /// Add a Triangulate modifier (keeps custom normals).
+    #[arg(long)]
+    triangulate: bool,
+    /// Apply the stack's modifiers after building it.
+    #[arg(long)]
+    apply: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -332,6 +376,22 @@ fn main() -> ExitCode {
                 atlas_columns: a.atlas_columns,
                 atlas_res: a.atlas_res,
                 out: a.out,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::ApplyStack(a) => print_result(hardsurface_stack::run(
+            &hardsurface_stack::Options {
+                objects: a.objects,
+                preset: a.preset,
+                width: a.width,
+                segments: a.segments,
+                angle: a.angle,
+                cutters: a.cutters,
+                solver: a.solver,
+                operation: a.operation,
+                triangulate: a.triangulate,
+                apply: a.apply,
                 save: a.save,
             },
             a.blend.as_deref(),
