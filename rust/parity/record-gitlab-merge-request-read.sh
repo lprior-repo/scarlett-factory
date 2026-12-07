@@ -103,7 +103,7 @@ clean=(env -i "PATH=$PATH" "HOME=$recording/home" "TMPDIR=$recording/tmp" LANG=C
   "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
   MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   FACTORY_STATE_SECRET=gitlab-merge-request-read-oracle PORT=4128 HOST=127.0.0.1)
-profiles=(success invalid-id wrong-org wrong-repository upstream-404 store-error)
+profiles=(success invalid-id wrong-org wrong-repository upstream-404)
 for profile in "${profiles[@]}"; do
   name="gitlab-merge-request-$profile"
   input="$recording/$name-inputs.jsonl"
@@ -116,16 +116,6 @@ for profile in "${profiles[@]}"; do
     wrong-org) project=a1000000-0000-4000-8000-000000000007 ;;
     wrong-repository) link=e2000000-0000-4000-8000-000000000099 ;;
     upstream-404) iid=404; base_profile=not-found ;;
-    store-error)
-      iid=42
-      base_profile=success
-      psql "$expected_db" -Xq -v ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-DROP TABLE IF EXISTS factory_project_source_control_connections;
-CREATE TABLE factory_project_source_control_connections (dummy TEXT);
-COMMIT;
-SQL
-      ;;
   esac
   jq -nc --arg name "$name" --arg path "/web/gitlab/projects/$link/prs/$iid?factoryProjectId=$project" '{name:$name,method:"GET",path:$path}' >"$input"
   start_line=$(wc -l <"$fixture_log")
@@ -147,14 +137,13 @@ SQL
     wrong-org) [[ $status == 404 ]] && jq -e '. == {error:"factory_project_not_found"}' "$body" >/dev/null || { echo 'Wrong-org response differed.' >&2; exit 1; } ;;
     wrong-repository) [[ $status == 404 ]] && jq -e '. == {error:"project_repository_not_found"}' "$body" >/dev/null || { echo 'Wrong-repository response differed.' >&2; exit 1; } ;;
     upstream-404) [[ $status == 404 ]] && jq -e '. == {error:"merge_request_not_found"}' "$body" >/dev/null || { echo 'Upstream 404 response differed.' >&2; exit 1; } ;;
-    store-error) [[ $status == 502 ]] && jq -e '. == {error:"gitlab_fetch_failed"}' "$body" >/dev/null || { echo 'Store error response differed.' >&2; exit 1; } ;;
   esac
   if grep -Fq -- "$token" "$body"; then echo "Synthetic credential leaked in $name." >&2; exit 1; fi
   stop_original(){ if [[ -n ${original_pid:-} ]]; then kill -TERM "$original_pid" 2>/dev/null || true; wait "$original_pid" 2>/dev/null || true; original_pid=; fi; }
   stop_original
   count=$(($(wc -l <"$fixture_log") - start_line))
-  expected_count=0
-  if [[ $profile == success || $profile == upstream-404 ]]; then expected_count=4; elif [[ $profile != store-error ]]; then expected_count=2; fi
+  expected_count=2
+  if [[ $profile == success || $profile == upstream-404 ]]; then expected_count=4; fi
   [[ $count == "$expected_count" ]] || { echo "Unexpected upstream request count for $name: $count (expected $expected_count)." >&2; exit 1; }
   list_path="/mrs/$base_profile/api/v4/projects/6001/merge_requests?state=opened&order_by=updated_at&sort=desc&page=1&per_page=30"
   if [[ $expected_count == 4 ]]; then
@@ -172,23 +161,29 @@ SQL
     ' >/dev/null || { echo "Invalid-id wire request differed for $name." >&2; exit 1; }
   fi
   printf 'Recorded %s status=%s outbound_requests=%s\n' "$name" "$status" "$count"
-  if [[ $profile == store-error ]]; then
-    psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -v project="$project" -v link="$link" <<'SQL'
-BEGIN;
-DROP TABLE factory_project_source_control_connections;
-CREATE TABLE factory_project_source_control_connections (
-    id TEXT PRIMARY KEY, factory_project_id UUID NOT NULL, integration_id TEXT NOT NULL,
-    installation_id TEXT NOT NULL, created_by_user_id TEXT, created_at TIMESTAMPTZ
-);
-INSERT INTO factory_project_source_control_connections
-VALUES (
-    'd2000000-0000-4000-8000-000000000042', :'project'::uuid, 'gitlab',
-    'b2000000-0000-4000-8000-000000000042', 'local', '2026-12-05T00:00:00Z'
-);
-COMMIT;
-SQL
-  fi
 done
+# Store errors are request-time faults: boot the original, rename the link table once it answers,
+# request, then restore it. The original's status and body are the oracle for the native replay.
+store_dir=$recording/store-error-oracle
+mkdir "$store_dir"
+printf '%s\n' "/web/gitlab/projects/e2000000-0000-4000-8000-000000000042/prs/42?factoryProjectId=a1000000-0000-4000-8000-000000000001" >"$store_dir/path"
+setsid "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal \
+  "GITLAB_BASE_URL=http://127.0.0.1:43935/mrs/success" npm --prefix "$lab" run dev >"$store_dir/original.log" 2>&1 &
+original_pid=$!
+for ((attempt = 0; attempt < 1200; attempt++)); do
+  if curl --noproxy '*' -fsS --max-time 1 http://127.0.0.1:4128/health >/dev/null 2>&1; then break; fi
+  kill -0 "$original_pid" 2>/dev/null || { cat "$store_dir/original.log" >&2; exit 1; }
+  sleep .1
+done
+psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -c "ALTER TABLE factory_project_source_control_connections RENAME TO factory_project_source_control_connections_parity_hidden;"
+store_status=$(curl --noproxy '*' -sS -o "$store_dir/body" -w '%{http_code}' \
+  "http://127.0.0.1:4128/web/gitlab/projects/e2000000-0000-4000-8000-000000000042/prs/42?factoryProjectId=a1000000-0000-4000-8000-000000000001") || store_status=000
+psql "$expected_db" -Xq -v ON_ERROR_STOP=1 -c "ALTER TABLE factory_project_source_control_connections_parity_hidden RENAME TO factory_project_source_control_connections;"
+kill -TERM -- "-$original_pid" 2>/dev/null || true
+wait "$original_pid" 2>/dev/null || true
+original_pid=
+printf '%s\n' "$store_status" >"$store_dir/status"
+[[ $store_status == 500 ]] && jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$store_dir/body" >/dev/null || { echo "Store error response differed: $store_status" >&2; exit 1; }
 stop_processes
 trap - EXIT
 printf 'PASS: six original GitLab merge-request recordings; synthetic projection, validation/tenant/repository short-circuits, store error, upstream 404, and exact loopback GET headers/path verified. %s\n' "$recording"
