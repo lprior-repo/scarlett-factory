@@ -3,16 +3,16 @@
 //! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
 //! Each test creates its own schema, so tests can share one disposable database.
 
+use mastra_contracts::factory_dispatch_errors::FailureCode;
 use mastra_contracts::factory_dispatch_policy::{
     DecisionLane, DecisionProvenance, POSTPONE_MS, decision_lane,
 };
-use mastra_contracts::factory_dispatch_errors::FailureCode;
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
     PendingStartFailure, claim_deferred_decisions, claim_pending_starts,
-    complete_deferred_decision, complete_pending_start, fail_deferred_decision,
-    fail_pending_start, next_claimable_at_ms, postpone_deferred_decision,
-    propose_deferred_decision, renew_deferred_decision, supersede_leased_decision,
+    complete_deferred_decision, complete_pending_start, fail_deferred_decision, fail_pending_start,
+    next_claimable_at_ms, postpone_deferred_decision, propose_deferred_decision,
+    renew_deferred_decision, supersede_leased_decision,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -279,7 +279,11 @@ async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
 
     let stale = identity(&id, "owner-a");
     assert!(!renew_deferred_decision(&pool, stale, T0 + 2 * LEASE, T0 + LEASE).await?);
-    assert!(complete_deferred_decision(&pool, stale, T0 + LEASE).await?.is_none());
+    assert!(
+        complete_deferred_decision(&pool, stale, T0 + LEASE)
+            .await?
+            .is_none()
+    );
     drop_schema(pool, &schema).await
 }
 
@@ -354,7 +358,10 @@ async fn retryable_failure_waits_for_available_at_and_advances_generation() -> T
     .await?;
     assert_eq!(ids(&retried), vec![id.clone()]);
     assert_eq!(retried[0].attempts, 2);
-    assert_eq!(retried[0].last_error, None, "a fresh claim clears the last error");
+    assert_eq!(
+        retried[0].last_error, None,
+        "a fresh claim clears the last error"
+    );
     assert_eq!(retried[0].failure_code, None);
 
     let terminal = fail_deferred_decision(
@@ -372,7 +379,10 @@ async fn retryable_failure_waits_for_available_at_and_advances_generation() -> T
     .await?
     .ok_or("owner-a must still hold the lease")?;
     assert_eq!(terminal.status, "failed");
-    assert_eq!(terminal.delivery_generation, 1, "completed work is not redelivered");
+    assert_eq!(
+        terminal.delivery_generation, 1,
+        "completed work is not redelivered"
+    );
     assert_eq!(terminal.failure_occurrence, 1);
     assert_eq!(terminal.completed_at_ms, Some(retry_at + 1));
     drop_schema(pool, &schema).await
@@ -405,14 +415,10 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
         },
     )
     .await?;
-    let postponed = postpone_deferred_decision(
-        &pool,
-        identity(&id, "owner-a"),
-        T0 + POSTPONE_MS,
-        T0 + 5,
-    )
-    .await?
-    .ok_or("owner-a must still hold the lease")?;
+    let postponed =
+        postpone_deferred_decision(&pool, identity(&id, "owner-a"), T0 + POSTPONE_MS, T0 + 5)
+            .await?
+            .ok_or("owner-a must still hold the lease")?;
     assert_eq!(postponed.status, "pending");
     assert_eq!(postponed.attempts, 0);
     assert_eq!(postponed.lease_owner, None);
@@ -557,8 +563,14 @@ async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> Test
     .await?;
 
     assert!(!renew_deferred_decision(&pool, identity(&id, "owner-b"), T0 + LEASE, T0).await?);
-    assert!(complete_deferred_decision(&pool, identity(&id, "owner-b"), T0).await?.is_none());
-    assert!(renew_deferred_decision(&pool, identity(&id, "owner-a"), T0 + 2 * LEASE, T0 + 1).await?);
+    assert!(
+        complete_deferred_decision(&pool, identity(&id, "owner-b"), T0)
+            .await?
+            .is_none()
+    );
+    assert!(
+        renew_deferred_decision(&pool, identity(&id, "owner-a"), T0 + 2 * LEASE, T0 + 1).await?
+    );
 
     let done = complete_deferred_decision(&pool, identity(&id, "owner-a"), T0 + 2)
         .await?
@@ -566,15 +578,17 @@ async fn wrong_owner_cannot_renew_or_settle_and_completion_is_recorded() -> Test
     assert_eq!(done.status, "succeeded");
     assert_eq!(done.lease_owner, None);
     assert_eq!(done.completed_at_ms, Some(T0 + 2));
-    assert!(claim_deferred_decisions(
-        &pool,
-        DecisionClaim {
-            lease: claim("owner-a", T0 + 10 * LEASE, 5),
-            lane: None,
-        },
-    )
-    .await?
-    .is_empty());
+    assert!(
+        claim_deferred_decisions(
+            &pool,
+            DecisionClaim {
+                lease: claim("owner-a", T0 + 10 * LEASE, 5),
+                lane: None,
+            },
+        )
+        .await?
+        .is_empty()
+    );
     drop_schema(pool, &schema).await
 }
 
@@ -610,15 +624,17 @@ async fn proposed_decision_waits_for_approval_and_is_never_claimed() -> TestResu
         .ok_or("owner-a holds the lease")?;
     assert_eq!(proposed.status, "proposed");
     assert_eq!(proposed.attempts, 0);
-    assert!(claim_deferred_decisions(
-        &pool,
-        DecisionClaim {
-            lease: claim("owner-b", T0 + 10 * LEASE, 5),
-            lane: None,
-        },
-    )
-    .await?
-    .is_empty());
+    assert!(
+        claim_deferred_decisions(
+            &pool,
+            DecisionClaim {
+                lease: claim("owner-b", T0 + 10 * LEASE, 5),
+                lane: None,
+            },
+        )
+        .await?
+        .is_empty()
+    );
     assert_eq!(next_claimable_at_ms(&pool).await?, None);
     drop_schema(pool, &schema).await
 }
@@ -664,9 +680,11 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
     .ok_or("owner-a holds the lease")?;
     assert_eq!(failed.status, "retry");
     assert_eq!(next_claimable_at_ms(&pool).await?, Some(retry_at));
-    assert!(claim_pending_starts(&pool, claim("owner-a", retry_at - 1, 3))
-        .await?
-        .is_empty());
+    assert!(
+        claim_pending_starts(&pool, claim("owner-a", retry_at - 1, 3))
+            .await?
+            .is_empty()
+    );
 
     let again = claim_pending_starts(&pool, claim("owner-a", retry_at, 3)).await?;
     assert_eq!(again.len(), 1);
@@ -675,8 +693,10 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
         .await?
         .ok_or("owner-a holds the lease")?;
     assert_eq!(sent.status, "sent");
-    assert!(claim_pending_starts(&pool, claim("owner-a", retry_at + LEASE, 3))
-        .await?
-        .is_empty());
+    assert!(
+        claim_pending_starts(&pool, claim("owner-a", retry_at + LEASE, 3))
+            .await?
+            .is_empty()
+    );
     drop_schema(pool, &schema).await
 }

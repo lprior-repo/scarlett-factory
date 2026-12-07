@@ -64,16 +64,20 @@ impl Refusal {
     pub fn reply(self, public_origin: &str) -> Reply {
         let error = match self {
             Refusal::Unauthorized { invalid_token } => {
-                let metadata_url = format!(
-                    "{public_origin}{PROTECTED_RESOURCE_PREFIX}{FACTORY_MCP_PATH}"
-                );
+                let metadata_url =
+                    format!("{public_origin}{PROTECTED_RESOURCE_PREFIX}{FACTORY_MCP_PATH}");
                 let (error, challenge) = if invalid_token {
                     (
                         "invalid_token",
-                        format!("Bearer error=\"invalid_token\", resource_metadata=\"{metadata_url}\""),
+                        format!(
+                            "Bearer error=\"invalid_token\", resource_metadata=\"{metadata_url}\""
+                        ),
                     )
                 } else {
-                    ("unauthorized", format!("Bearer resource_metadata=\"{metadata_url}\""))
+                    (
+                        "unauthorized",
+                        format!("Bearer resource_metadata=\"{metadata_url}\""),
+                    )
                 };
                 return Reply {
                     status: 401,

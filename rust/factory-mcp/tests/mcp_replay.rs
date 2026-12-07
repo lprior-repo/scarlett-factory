@@ -2,8 +2,7 @@ use std::{error::Error, io};
 
 use factory_mcp::{
     Refusal, Reply, Tenant, bearer_token, check_tenant, connector_session_id, factory_mcp_resource,
-    protected_resource_metadata, resolve_authorization_servers, select_project,
-    visible_tool_names,
+    protected_resource_metadata, resolve_authorization_servers, select_project, visible_tool_names,
 };
 use serde_json::Value;
 
@@ -17,7 +16,9 @@ fn fail(message: impl Into<String>) -> Box<dyn Error> {
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, Box<dyn Error>> {
-    value.get(key).ok_or_else(|| fail(format!("missing field {key}")))
+    value
+        .get(key)
+        .ok_or_else(|| fail(format!("missing field {key}")))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -64,8 +65,7 @@ fn authorization_servers_match_original() -> TestResult {
         let env = field(case, "env")?
             .get("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER")
             .and_then(Value::as_str);
-        let actual =
-            resolve_authorization_servers(provider, configured.as_deref(), env);
+        let actual = resolve_authorization_servers(provider, configured.as_deref(), env);
         assert_eq!(actual, strings(field(case, "output")?)?, "case {case}");
     }
     Ok(())
@@ -92,12 +92,20 @@ fn resource_and_metadata_match_original() -> TestResult {
     assert_eq!(factory_mcp_resource(origin), text(&fixture, "resource")?);
     let metadata = protected_resource_metadata(
         origin,
-        &["https://a.example".to_owned(), "https://b.example".to_owned()],
+        &[
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned(),
+        ],
     );
     assert_eq!(&metadata, field(&fixture, "protectedResourceMetadata")?);
     let routes: Vec<(String, String)> = array(&fixture, "routes")?
         .iter()
-        .map(|route| Ok((text(route, "method")?.to_owned(), text(route, "path")?.to_owned())))
+        .map(|route| {
+            Ok((
+                text(route, "method")?.to_owned(),
+                text(route, "path")?.to_owned(),
+            ))
+        })
         .collect::<Result<_, Box<dyn Error>>>()?;
     let expected: Vec<(String, String)> = factory_mcp::ROUTES
         .iter()
@@ -117,7 +125,11 @@ fn visible_tools_match_original() -> TestResult {
             .as_bool()
             .ok_or_else(|| fail("persistedSession is not a bool"))?;
         let actual = visible_tool_names(&raw_refs, persisted);
-        assert_eq!(actual, strings(field(case, "names")?)?, "persisted {persisted}");
+        assert_eq!(
+            actual,
+            strings(field(case, "names")?)?,
+            "persisted {persisted}"
+        );
     }
     Ok(())
 }
@@ -128,7 +140,10 @@ fn tenant_from(value: &Value) -> Result<Option<Tenant>, Box<dyn Error>> {
     }
     Ok(Some(Tenant {
         user_id: text(value, "userId")?.to_owned(),
-        org_id: value.get("orgId").and_then(Value::as_str).map(str::to_owned),
+        org_id: value
+            .get("orgId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     }))
 }
 
@@ -154,7 +169,11 @@ fn gate_matches_original() -> TestResult {
 
         let token = bearer_token(authorization);
         let verifier_calls: Vec<String> = token.map(|t| vec![t.to_owned()]).unwrap_or_default();
-        assert_eq!(verifier_calls, strings(field(case, "verifierCalls")?)?, "{name}: verifier");
+        assert_eq!(
+            verifier_calls,
+            strings(field(case, "verifierCalls")?)?,
+            "{name}: verifier"
+        );
 
         let tenant_value = token.map_or(&Value::Null, |t| &tenants[t]);
         let admitted = check_tenant(tenant_from(tenant_value)?, token.is_some(), configured_org);
@@ -163,15 +182,27 @@ fn gate_matches_original() -> TestResult {
 
         match admitted {
             Err(refusal) => {
-                assert_eq!(array(case, "projectCalls")?.len(), 0, "{name}: no project lookup");
+                assert_eq!(
+                    array(case, "projectCalls")?.len(),
+                    0,
+                    "{name}: no project lookup"
+                );
                 assert!(expected_sessions.is_empty(), "{name}: no session lookup");
-                assert_eq!(reply_json(&refusal.reply(origin)), normalize(recorded)?, "{name}");
+                assert_eq!(
+                    reply_json(&refusal.reply(origin)),
+                    normalize(recorded)?,
+                    "{name}"
+                );
             }
             Ok(tenant) => {
                 let org = tenant.org_id.clone().unwrap_or_default();
                 let project_calls = array(case, "projectCalls")?;
                 assert_eq!(project_calls.len(), 1, "{name}: one project lookup");
-                assert_eq!(project_calls[0]["orgId"].as_str(), Some(org.as_str()), "{name}");
+                assert_eq!(
+                    project_calls[0]["orgId"].as_str(),
+                    Some(org.as_str()),
+                    "{name}"
+                );
 
                 let mut parsed = Vec::with_capacity(projects.len());
                 for project in projects {
@@ -214,11 +245,19 @@ fn normalize(output: &Value) -> Result<Value, Box<dyn Error>> {
 #[test]
 fn refusal_replies_have_expected_shape() {
     let origin = "https://factory.example";
-    let unauthorized: Reply = Refusal::Unauthorized { invalid_token: false }.reply(origin);
+    let unauthorized: Reply = Refusal::Unauthorized {
+        invalid_token: false,
+    }
+    .reply(origin);
     assert_eq!(unauthorized.status, 401);
     assert_eq!(
         unauthorized.www_authenticate.as_deref(),
-        Some("Bearer resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\"")
+        Some(
+            "Bearer resource_metadata=\"https://factory.example/.well-known/oauth-protected-resource/mcp\""
+        )
     );
-    assert_eq!(unauthorized.body, serde_json::json!({ "error": "unauthorized" }));
+    assert_eq!(
+        unauthorized.body,
+        serde_json::json!({ "error": "unauthorized" })
+    );
 }

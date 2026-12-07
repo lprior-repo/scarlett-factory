@@ -88,7 +88,10 @@ mod tests {
         let mine = publish_dispatch_wake("replica-a");
         assert_eq!(mine.event_type, DISPATCH_WAKE_EVENT_TYPE);
         assert!(!should_wake_for(&mine, "replica-a"));
-        assert!(should_wake_for(&publish_dispatch_wake("replica-b"), "replica-a"));
+        assert!(should_wake_for(
+            &publish_dispatch_wake("replica-b"),
+            "replica-a"
+        ));
     }
 
     #[test]

@@ -43,9 +43,15 @@ fn constants_match_original() -> TestResult {
     let constants = rows("constants")?;
     assert_eq!(constants.len(), 1);
     assert_eq!(constants[0]["ok"]["ID_LIMIT"], json!(ID_LIMIT));
-    assert_eq!(constants[0]["ok"]["SEARCH_QUERY_LIMIT"], json!(SEARCH_QUERY_LIMIT));
+    assert_eq!(
+        constants[0]["ok"]["SEARCH_QUERY_LIMIT"],
+        json!(SEARCH_QUERY_LIMIT)
+    );
     assert_eq!(constants[0]["ok"]["MAX_PAGE_LIMIT"], json!(MAX_PAGE_LIMIT));
-    assert_eq!(constants[0]["ok"]["MAX_GRAPH_PAGES"], json!(MAX_GRAPH_PAGES));
+    assert_eq!(
+        constants[0]["ok"]["MAX_GRAPH_PAGES"],
+        json!(MAX_GRAPH_PAGES)
+    );
     Ok(())
 }
 
@@ -114,7 +120,10 @@ fn with_display_label_matches_original() -> TestResult {
         let args = args(&row)?;
         let labels: Map<String, Value> = args[1].as_object().cloned().unwrap_or_default();
         let got = with_display_label(args[0].clone(), |address| {
-            labels.get(address).and_then(Value::as_str).map(str::to_owned)
+            labels
+                .get(address)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
         });
         assert_eq!(got, row["ok"], "{row}");
     }
@@ -126,7 +135,10 @@ fn project_uuid_matches_original() -> TestResult {
     let rows = rows("projectUuid")?;
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let text = args(&row)?.first().and_then(Value::as_str).unwrap_or_default();
+        let text = args(&row)?
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         assert_eq!(json!(is_project_uuid(text)), row["ok"], "{row}");
     }
     Ok(())

@@ -255,7 +255,10 @@ mod tests {
         assert_eq!(reserve_busy.interactive_reserve, 0);
         assert_eq!(reserve_busy.interactive, Some(7));
         assert_eq!(reserve_busy.bookkeeping, None);
-        assert_eq!(interactive_claim_lane(0, &reserve_busy), DecisionLane::Automated);
+        assert_eq!(
+            interactive_claim_lane(0, &reserve_busy),
+            DecisionLane::Automated
+        );
     }
 
     #[test]
@@ -276,7 +279,10 @@ mod tests {
         assert_eq!(next_cycle_delay_ms(0, false, &[]), IDLE_RECHECK_MS);
         assert_eq!(next_cycle_delay_ms(1_000, false, &[1_200, 5_000]), POLL_MS);
         assert_eq!(next_cycle_delay_ms(0, false, &[9_000, 5_000]), 5_000);
-        assert_eq!(next_cycle_delay_ms(0, false, &[10_000_000]), IDLE_RECHECK_MS);
+        assert_eq!(
+            next_cycle_delay_ms(0, false, &[10_000_000]),
+            IDLE_RECHECK_MS
+        );
     }
 
     #[test]
@@ -311,10 +317,7 @@ mod tests {
             ),
             Settlement::Failed { terminal: true }
         );
-        assert_eq!(
-            settle(DispatchOutcome::Postponed, 9),
-            Settlement::Postponed
-        );
+        assert_eq!(settle(DispatchOutcome::Postponed, 9), Settlement::Postponed);
     }
 
     #[test]

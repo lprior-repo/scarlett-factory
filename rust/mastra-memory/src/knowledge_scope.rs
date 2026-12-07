@@ -72,9 +72,7 @@ pub fn resolve_session_scopes(state: &SessionState, host_scopes: &[String]) -> S
             .find(|required_tag| required_tag.starts_with("project:") && *required_tag != tag)
         {
             return SessionScopes::Unresolved {
-                reason: format!(
-                    "Scope {tag} conflicts with this Factory session's {conflict}."
-                ),
+                reason: format!("Scope {tag} conflicts with this Factory session's {conflict}."),
             };
         }
     }

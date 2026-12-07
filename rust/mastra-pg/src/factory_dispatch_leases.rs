@@ -242,7 +242,14 @@ pub async fn renew_pending_start(
     lease_expires_at_ms: i64,
     now_ms: i64,
 ) -> Result<bool, sqlx::Error> {
-    renew(pool, RENEW_PENDING_START, identity, lease_expires_at_ms, now_ms).await
+    renew(
+        pool,
+        RENEW_PENDING_START,
+        identity,
+        lease_expires_at_ms,
+        now_ms,
+    )
+    .await
 }
 
 async fn renew(

@@ -30,7 +30,14 @@ pub fn to_number(text: &str) -> f64 {
     if text.is_empty() {
         return 0.0;
     }
-    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0o", 8), ("0O", 8), ("0b", 2), ("0B", 2)] {
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ] {
         if let Some(digits) = text.strip_prefix(prefix) {
             return parse_radix(digits, radix);
         }
@@ -51,9 +58,13 @@ fn parse_radix(digits: &str, radix: u32) -> f64 {
     if digits.is_empty() {
         return f64::NAN;
     }
-    digits.chars().try_fold(0.0_f64, |acc, ch| {
-        ch.to_digit(radix).map(|digit| acc * f64::from(radix) + f64::from(digit))
-    }).unwrap_or(f64::NAN)
+    digits
+        .chars()
+        .try_fold(0.0_f64, |acc, ch| {
+            ch.to_digit(radix)
+                .map(|digit| acc * f64::from(radix) + f64::from(digit))
+        })
+        .unwrap_or(f64::NAN)
 }
 
 /// `StrDecimalLiteral` without `Infinity`: optional sign, digits with an optional

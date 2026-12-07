@@ -134,8 +134,14 @@ impl FailureCode {
             UnsupportedProviderItem => (false, None, "Unsupported provider work item"),
             NotificationDeliveryFailed => (true, None, "Factory message delivery failed"),
             RunTerminalEventMissing => (false, None, "Agent run terminal event was not observed"),
-            RunIncomplete => (true, None, "Agent run ended before completing the working phase"),
-            SkillDeliveryAmbiguous => (false, None, "Factory skill delivery could not be confirmed"),
+            RunIncomplete => (
+                true,
+                None,
+                "Agent run ended before completing the working phase",
+            ),
+            SkillDeliveryAmbiguous => {
+                (false, None, "Factory skill delivery could not be confirmed")
+            }
             RunOverdue => (false, None, "Agent run is overdue"),
             PlanApprovalLimit => (
                 false,

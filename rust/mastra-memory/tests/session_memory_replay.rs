@@ -43,7 +43,12 @@ fn args(row: &Value) -> Result<&[Value], io::Error> {
 fn expected_warned(ok: &Value) -> Vec<String> {
     ok.get("warned")
         .and_then(Value::as_array)
-        .map(|warned| warned.iter().filter_map(|w| w.as_str().map(str::to_owned)).collect())
+        .map(|warned| {
+            warned
+                .iter()
+                .filter_map(|w| w.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -66,7 +71,11 @@ struct MockSession {
 
 impl MockSession {
     fn new(state: Map<String, Value>, set_fails: bool) -> Self {
-        Self { state, sets: Vec::new(), set_fails }
+        Self {
+            state,
+            sets: Vec::new(),
+            set_fails,
+        }
     }
 }
 
@@ -180,7 +189,10 @@ fn encode_scope_id_matches_original() -> TestResult {
     let rows = rows("encodeKnowledgeScopeId")?;
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let id = args(&row)?.first().and_then(Value::as_str).unwrap_or_default();
+        let id = args(&row)?
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         assert_eq!(json!(encode_scope_id(id)), row["ok"], "{row}");
     }
     Ok(())
@@ -220,7 +232,10 @@ fn hydrate_session_memory_settings_matches_original() -> TestResult {
     assert_eq!(rows.len(), HYDRATE_LOOKUPS.len());
     for (row, lookup) in rows.iter().zip(HYDRATE_LOOKUPS) {
         let mut session = MockSession::new(object(&args(row)?[0]), false);
-        let lookup = MockLookup { lookup, calls: Cell::new(0) };
+        let lookup = MockLookup {
+            lookup,
+            calls: Cell::new(0),
+        };
         let warnings = hydrate_session_memory_settings(&mut session, &lookup);
         let got_warned: Vec<String> = warnings.iter().map(|w| (*w).to_owned()).collect();
         assert_eq!(Value::Object(session.state), row["ok"]["state"], "{row}");
@@ -236,8 +251,14 @@ fn scope_state(context: Option<&Value>) -> ScopeSession {
         return ScopeSession::default();
     };
     ScopeSession {
-        factory_project_id: map.get("factoryProjectId").and_then(Value::as_str).map(str::to_owned),
-        factory_org_id: map.get("factoryOrgId").and_then(Value::as_str).map(str::to_owned),
+        factory_project_id: map
+            .get("factoryProjectId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        factory_org_id: map
+            .get("factoryOrgId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         factory_org_unresolved: map.get("factoryOrgUnresolved") == Some(&Value::Bool(true)),
     }
 }
@@ -252,7 +273,11 @@ fn resolve_session_scopes_matches_original() -> TestResult {
         let host: Vec<String> = args
             .get(1)
             .and_then(Value::as_array)
-            .map(|host| host.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .map(|host| {
+                host.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default();
         let got = match resolve_session_scopes(&state, &host) {
             SessionScopes::Resolved(scopes) => json!({"resolved": true, "scopes": scopes}),
@@ -273,7 +298,9 @@ impl RouterBuilder for CapturedRouter {
 
     fn build(&self, router: &str) -> Result<Value, String> {
         match router {
-            "openai/x" => Err("API key not found for provider openai. Set OPENAI_API_KEY".to_owned()),
+            "openai/x" => {
+                Err("API key not found for provider openai. Set OPENAI_API_KEY".to_owned())
+            }
             "nope" | "" => Err(format!(
                 "Invalid model string format: \"{router}\". Expected format: \"provider/model\""
             )),
@@ -321,9 +348,14 @@ fn resolve_factory_embedder_matches_original() -> TestResult {
 #[test]
 fn router_embedder_builds_a_model() {
     let got = resolve_factory_embedder(
-        Some(EmbedderInput::Router("openai/text-embedding-3-small".to_owned())),
+        Some(EmbedderInput::Router(
+            "openai/text-embedding-3-small".to_owned(),
+        )),
         true,
         &CapturedRouter,
     );
-    assert_eq!(got, Ok(Some(json!({"router": "openai/text-embedding-3-small"}))));
+    assert_eq!(
+        got,
+        Ok(Some(json!({"router": "openai/text-embedding-3-small"})))
+    );
 }

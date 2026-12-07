@@ -30,7 +30,10 @@ pub fn has_resolved_org(org_id: Option<&str>) -> bool {
 /// `seedSessionOrg`: records the trimmed org on the session, or marks it unresolved when there is
 /// none, and clears a stale marker after a successful resolve. Writes only the changed keys. A failed
 /// write is returned; the caller decides whether to log and continue (the original is best-effort).
-pub fn seed_session_org<S: SessionState>(session: &mut S, org_id: Option<&str>) -> Result<(), S::Error> {
+pub fn seed_session_org<S: SessionState>(
+    session: &mut S,
+    org_id: Option<&str>,
+) -> Result<(), S::Error> {
     let resolved = org_id.map(trim).unwrap_or("");
     let state = session.snapshot();
     let mut updates = Map::new();
@@ -40,7 +43,10 @@ pub fn seed_session_org<S: SessionState>(session: &mut S, org_id: Option<&str>) 
         }
     } else {
         if state.get("factoryOrgId").and_then(Value::as_str) != Some(resolved) {
-            updates.insert("factoryOrgId".to_owned(), Value::String(resolved.to_owned()));
+            updates.insert(
+                "factoryOrgId".to_owned(),
+                Value::String(resolved.to_owned()),
+            );
         }
         if truthy(state.get("factoryOrgUnresolved")) {
             updates.insert("factoryOrgUnresolved".to_owned(), Value::Bool(false));
@@ -57,6 +63,11 @@ pub const ORG_SEED_WARNING: &str = "[Factory org seed] Unable to record the sess
 
 /// Best-effort `seedSessionOrg`: a failed write becomes the warning the original logs, and the
 /// session continues. Returns that warning, if any.
-pub fn seed_session_org_best_effort<S: SessionState>(session: &mut S, org_id: Option<&str>) -> Option<&'static str> {
-    seed_session_org(session, org_id).err().map(|_| ORG_SEED_WARNING)
+pub fn seed_session_org_best_effort<S: SessionState>(
+    session: &mut S,
+    org_id: Option<&str>,
+) -> Option<&'static str> {
+    seed_session_org(session, org_id)
+        .err()
+        .map(|_| ORG_SEED_WARNING)
 }

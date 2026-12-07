@@ -19,6 +19,6 @@ pub use gate::{Refusal, Tenant, bearer_token, check_tenant, select_project};
 pub use session::connector_session_id;
 pub use surface::{
     EXCLUDED_TOOLS, FACTORY_MCP_PATH, FACTORY_MCP_SERVER_VERSION, PROTECTED_RESOURCE_PREFIX,
-    Reply, ROUTES, START_SESSION_TOOL, factory_mcp_resource, protected_resource_metadata,
+    ROUTES, Reply, START_SESSION_TOOL, factory_mcp_resource, protected_resource_metadata,
     visible_tool_names,
 };

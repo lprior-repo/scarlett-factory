@@ -14,7 +14,9 @@ pub struct Tenant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// No usable token (`invalid_token` false) or a token the verifier rejected (true).
-    Unauthorized { invalid_token: bool },
+    Unauthorized {
+        invalid_token: bool,
+    },
     OrganizationRequired,
     OrganizationForbidden,
     NotFound,
