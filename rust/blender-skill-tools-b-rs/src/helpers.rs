@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::py::{Block, Expr, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple,
+};
 
 /// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
 pub fn prelude() -> Block {
@@ -32,15 +34,21 @@ pub fn prelude() -> Block {
 
 /// Leaves edit/sculpt/pose modes; most data-API work needs OBJECT mode.
 pub fn object_mode(b: &mut Block) {
-    let active = name("bpy").attr("context").attr("view_layer").attr("objects").attr("active");
+    let active = name("bpy")
+        .attr("context")
+        .attr("view_layer")
+        .attr("objects")
+        .attr("active");
     b.set("_ob", active);
     b.if_(
         name("_ob").and(name("_ob").attr("mode").ne(s("OBJECT"))),
         |t| {
-            t.expr(name("bpy").attr("ops").attr("object").method(
-                "mode_set",
-                vec![kw("mode", s("OBJECT"))],
-            ));
+            t.expr(
+                name("bpy")
+                    .attr("ops")
+                    .attr("object")
+                    .method("mode_set", vec![kw("mode", s("OBJECT"))]),
+            );
         },
     );
 }
@@ -48,7 +56,11 @@ pub fn object_mode(b: &mut Block) {
 /// Binds `var` to the objects of `types` named in `names`; with no names, the selected ones, else
 /// all visible ones. Mirrors `_bpyx.objects`. Unknown names raise `KeyError`.
 pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]) {
-    let type_cond = (!types.is_empty()).then(|| name("o").attr("type").is_in(tuple(types.iter().map(|t| s(t)).collect())));
+    let type_cond = (!types.is_empty()).then(|| {
+        name("o")
+            .attr("type")
+            .is_in(tuple(types.iter().map(|t| s(t)).collect()))
+    });
     if names.is_empty() {
         b.set(
             "_pool",
@@ -61,7 +73,12 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
         );
         b.set(
             "_sel",
-            comp(name("o"), name("o"), name("_pool"), Some(name("o").method("select_get", vec![]))),
+            comp(
+                name("o"),
+                name("o"),
+                name("_pool"),
+                Some(name("o").method("select_get", vec![])),
+            ),
         );
         b.set(
             var,
@@ -80,14 +97,20 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
                 name("n"),
                 name("n"),
                 wanted.clone(),
-                Some(name("n").is_in(name("bpy").attr("data").attr("objects")).not()),
+                Some(
+                    name("n")
+                        .is_in(name("bpy").attr("data").attr("objects"))
+                        .not(),
+                ),
             ),
         );
         b.if_(name("_missing"), |t| {
-            t.raise(call("KeyError", vec![pos(s("objects not found: ").add(call(
-                "str",
-                vec![pos(name("_missing"))],
-            )))]));
+            t.raise(call(
+                "KeyError",
+                vec![pos(
+                    s("objects not found: ").add(call("str", vec![pos(name("_missing"))]))
+                )],
+            ));
         });
         b.set(
             var,
@@ -111,15 +134,17 @@ pub fn def_mesh_tris(b: &mut Block) {
                     "_eo",
                     name("ob").method(
                         "evaluated_get",
-                        vec![pos(name("bpy").attr("context").method(
-                            "evaluated_depsgraph_get",
-                            vec![],
-                        ))],
+                        vec![pos(name("bpy")
+                            .attr("context")
+                            .method("evaluated_depsgraph_get", vec![]))],
                     ),
                 );
                 t.set("_me", name("_eo").method("to_mesh", vec![]));
                 t.expr(name("_me").method("calc_loop_triangles", vec![]));
-                t.set("_n", call("len", vec![pos(name("_me").attr("loop_triangles"))]));
+                t.set(
+                    "_n",
+                    call("len", vec![pos(name("_me").attr("loop_triangles"))]),
+                );
                 t.expr(name("_eo").method("to_mesh_clear", vec![]));
                 t.ret(name("_n"));
             },
@@ -134,18 +159,13 @@ pub fn def_mesh_tris(b: &mut Block) {
 
 /// `bpy.ops.wm.save_as_mainfile` to `path` (resolved like `_bpyx.cli` does).
 pub fn save_blend(b: &mut Block, path: &str) {
-    b.expr(
-        name("bpy")
-            .attr("ops")
-            .attr("wm")
-            .method(
-                "save_as_mainfile",
-                vec![kw(
+    b.expr(name("bpy").attr("ops").attr("wm").method(
+        "save_as_mainfile",
+        vec![kw(
                     "filepath",
                     name("bpy").attr("path").method("abspath", vec![pos(s(path))]),
                 )],
-            ),
-    );
+    ));
 }
 
 /// Host-side `bpy.path.abspath`: a leading `//` is relative to the loaded .blend's folder
@@ -155,7 +175,10 @@ pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
         return Ok(PathBuf::from(raw));
     };
     let base = match blend {
-        Some(b) => std::path::absolute(b)?.parent().map(Path::to_path_buf).unwrap_or_default(),
+        Some(b) => std::path::absolute(b)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default(),
         None => std::env::current_dir()?,
     };
     Ok(base.join(rest))
@@ -183,14 +206,25 @@ pub fn first_or_none(seq: Expr) -> Expr {
 
 /// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.
 pub fn select_only(b: &mut Block, objs: &str) {
-    b.for_(name("_o"), name("bpy").attr("context").attr("view_layer").attr("objects"), |g| {
-        g.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
-    });
+    b.for_(
+        name("_o"),
+        name("bpy")
+            .attr("context")
+            .attr("view_layer")
+            .attr("objects"),
+        |g| {
+            g.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
+        },
+    );
     b.for_(name("_o"), name(objs), |g| {
         g.expr(name("_o").method("select_set", vec![pos(boolean(true))]));
     });
     b.assign(
-        name("bpy").attr("context").attr("view_layer").attr("objects").attr("active"),
+        name("bpy")
+            .attr("context")
+            .attr("view_layer")
+            .attr("objects")
+            .attr("active"),
         ternary(name(objs), name(objs).at(int(0)), none()),
     );
 }

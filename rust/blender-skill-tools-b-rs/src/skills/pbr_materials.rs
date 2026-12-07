@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers;
-use crate::py::{Block, Expr, call, dict, float, int, kw, name, pos, s, tuple, boolean, list};
+use crate::py::{Block, Expr, boolean, call, dict, float, int, kw, list, name, pos, s, tuple};
 
 /// Filename token -> map kind (Poly Haven, ambientCG, Substance, Quixel, UE-style suffixes).
 fn token_map(tok: &str) -> Option<&'static str> {
@@ -30,11 +30,15 @@ fn token_map(tok: &str) -> Option<&'static str> {
     })
 }
 
-const IMG_EXT: &[&str] = &[".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".exr", ".webp", ".bmp"];
+const IMG_EXT: &[&str] = &[
+    ".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".exr", ".webp", ".bmp",
+];
 
 /// Map kind from filename tokens, scanning from the end so suffixes win.
 pub fn classify(file_name: &str) -> Option<&'static str> {
-    let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
+    let stem = file_name
+        .rsplit_once('.')
+        .map_or(file_name, |(stem, _)| stem);
     let stem = stem.to_lowercase();
     let toks: Vec<&str> = stem
         .split(|c: char| c == '_' || c == '-' || c == '.' || c == ' ')
@@ -199,7 +203,11 @@ pub struct Options {
 }
 
 fn srgb_to_lin(c: f64) -> f64 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn file_expr(p: &Path) -> Expr {
@@ -207,7 +215,9 @@ fn file_expr(p: &Path) -> Expr {
 }
 
 fn base_name(p: &Path) -> Expr {
-    s(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    s(&p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default())
 }
 
 fn dx(o: &Options, maps: &Maps) -> bool {
@@ -224,10 +234,21 @@ fn def_tex(b: &mut Block) {
                 vec![pos(name("path")), kw("check_existing", boolean(true))],
             ),
         );
-        d.assign(name("img").attr("colorspace_settings").attr("name"), name("cs"));
-        d.set("n", name("nt").attr("nodes").method("new", vec![pos(s("ShaderNodeTexImage"))]));
+        d.assign(
+            name("img").attr("colorspace_settings").attr("name"),
+            name("cs"),
+        );
+        d.set(
+            "n",
+            name("nt")
+                .attr("nodes")
+                .method("new", vec![pos(s("ShaderNodeTexImage"))]),
+        );
         d.assign(name("n").attr("image"), name("img"));
-        d.assign(name("n").attr("location"), tuple(vec![int(-700), name("y")]));
+        d.assign(
+            name("n").attr("location"),
+            tuple(vec![int(-700), name("y")]),
+        );
         d.assign(name("n").attr("label"), name("label"));
         d.expr(name("nt").attr("links").method(
             "new",
@@ -243,7 +264,13 @@ fn def_tex(b: &mut Block) {
 /// `_gltf_group()`: the "glTF Material Output" group that carries AO into glTF export.
 fn def_gltf_group(b: &mut Block) {
     b.def("_gltf_group", &[], |d| {
-        d.set("g", name("bpy").attr("data").attr("node_groups").method("get", vec![pos(s("glTF Material Output"))]));
+        d.set(
+            "g",
+            name("bpy")
+                .attr("data")
+                .attr("node_groups")
+                .method("get", vec![pos(s("glTF Material Output"))]),
+        );
         d.if_(name("g").is_none(), |t| {
             t.set(
                 "g",
@@ -260,8 +287,17 @@ fn def_gltf_group(b: &mut Block) {
                     kw("socket_type", s("NodeSocketFloat")),
                 ],
             ));
-            t.expr(name("g").attr("nodes").method("new", vec![pos(s("NodeGroupOutput"))]));
-            t.set("gi", name("g").attr("nodes").method("new", vec![pos(s("NodeGroupInput"))]));
+            t.expr(
+                name("g")
+                    .attr("nodes")
+                    .method("new", vec![pos(s("NodeGroupOutput"))]),
+            );
+            t.set(
+                "gi",
+                name("g")
+                    .attr("nodes")
+                    .method("new", vec![pos(s("NodeGroupInput"))]),
+            );
             t.assign(name("gi").attr("location"), tuple(vec![int(-200), int(0)]));
         });
         d.ret(name("g"));
@@ -269,7 +305,10 @@ fn def_gltf_group(b: &mut Block) {
 }
 
 fn new_node(b: &mut Block, var: &str, kind: &str) {
-    b.set(var, name("nt").attr("nodes").method("new", vec![pos(s(kind))]));
+    b.set(
+        var,
+        name("nt").attr("nodes").method("new", vec![pos(s(kind))]),
+    );
 }
 
 fn set_loc(b: &mut Block, var: &str, x: i64, y: i64) {
@@ -277,7 +316,10 @@ fn set_loc(b: &mut Block, var: &str, x: i64, y: i64) {
 }
 
 fn set_default(b: &mut Block, node: &str, sock: &str, value: Expr) {
-    b.assign(name(node).attr("inputs").at(s(sock)).attr("default_value"), value);
+    b.assign(
+        name(node).attr("inputs").at(s(sock)).attr("default_value"),
+        value,
+    );
 }
 
 fn out(node: &str, sock: &str) -> Expr {
@@ -289,7 +331,11 @@ fn inp(node: &str, sock: &str) -> Expr {
 }
 
 fn link(b: &mut Block, from: Expr, to: Expr) {
-    b.expr(name("nt").attr("links").method("new", vec![pos(from), pos(to)]));
+    b.expr(
+        name("nt")
+            .attr("links")
+            .method("new", vec![pos(from), pos(to)]),
+    );
 }
 
 /// `_tex(...)` call for a discovered map, or `None` when the kind was not found.
@@ -322,7 +368,12 @@ fn preset_block(b: &mut Block, o: &Options, p: Preset) {
         }
         Preset::Skin => {
             set_default(b, "bsdf", "Subsurface Weight", float(1.0));
-            set_default(b, "bsdf", "Subsurface Radius", tuple(vec![float(1.0), float(0.35), float(0.2)]));
+            set_default(
+                b,
+                "bsdf",
+                "Subsurface Radius",
+                tuple(vec![float(1.0), float(0.35), float(0.2)]),
+            );
             set_default(b, "bsdf", "Subsurface Scale", float(0.01));
         }
         Preset::Fabric => set_default(b, "bsdf", "Sheen Weight", float(0.5)),
@@ -340,7 +391,12 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
     set_loc(b, "coord", -1300, 0);
     new_node(b, "mapping", "ShaderNodeMapping");
     set_loc(b, "mapping", -1100, 0);
-    set_default(b, "mapping", "Scale", tuple(vec![float(o.tile), float(o.tile), float(o.tile)]));
+    set_default(
+        b,
+        "mapping",
+        "Scale",
+        tuple(vec![float(o.tile), float(o.tile), float(o.tile)]),
+    );
     link(b, out("coord", "UV"), inp("mapping", "Vector"));
     def_tex(b);
 
@@ -363,7 +419,11 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
         ao_out = Some(out("sep", "Red"));
     } else {
         if let Some(c) = tex_call(maps, "roughness", 100, "Non-Color") {
-            link(b, c.attr("outputs").at(s("Color")), inp("bsdf", "Roughness"));
+            link(
+                b,
+                c.attr("outputs").at(s("Color")),
+                inp("bsdf", "Roughness"),
+            );
         }
         if let Some(c) = tex_call(maps, "metallic", -100, "Non-Color") {
             link(b, c.attr("outputs").at(s("Color")), inp("bsdf", "Metallic"));
@@ -375,7 +435,12 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
     // Principled has no AO input: the glTF group carries it to export.
     if let Some(ao) = ao_out {
         def_gltf_group(b);
-        b.set("grp", name("nt").attr("nodes").method("new", vec![pos(s("ShaderNodeGroup"))]));
+        b.set(
+            "grp",
+            name("nt")
+                .attr("nodes")
+                .method("new", vec![pos(s("ShaderNodeGroup"))]),
+        );
         b.assign(name("grp").attr("node_tree"), call("_gltf_group", vec![]));
         set_loc(b, "grp", 400, -250);
         link(b, ao, inp("grp", "Occlusion"));
@@ -391,13 +456,20 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
             new_node(b, "fsep", "ShaderNodeSeparateColor");
             new_node(b, "inv", "ShaderNodeMath");
             b.assign(name("inv").attr("operation"), s("SUBTRACT"));
-            b.assign(name("inv").attr("inputs").at(int(0)).attr("default_value"), float(1.0));
+            b.assign(
+                name("inv").attr("inputs").at(int(0)).attr("default_value"),
+                float(1.0),
+            );
             new_node(b, "comb", "ShaderNodeCombineColor");
             set_loc(b, "fsep", -450, -500);
             set_loc(b, "inv", -450, -650);
             set_loc(b, "comb", -300, -500);
             link(b, out("n", "Color"), inp("fsep", "Color"));
-            link(b, out("fsep", "Green"), name("inv").attr("inputs").at(int(1)));
+            link(
+                b,
+                out("fsep", "Green"),
+                name("inv").attr("inputs").at(int(1)),
+            );
             link(b, out("fsep", "Red"), inp("comb", "Red"));
             link(b, out("inv", "Value"), inp("comb", "Green"));
             link(b, out("fsep", "Blue"), inp("comb", "Blue"));
@@ -408,7 +480,11 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
     }
 
     if let Some(c) = tex_call(maps, "emission", -550, "sRGB") {
-        link(b, c.attr("outputs").at(s("Color")), inp("bsdf", "Emission Color"));
+        link(
+            b,
+            c.attr("outputs").at(s("Color")),
+            inp("bsdf", "Emission Color"),
+        );
         set_default(b, "bsdf", "Emission Strength", float(1.0));
     }
     if let Some(c) = tex_call(maps, "opacity", -750, "Non-Color") {
@@ -422,7 +498,11 @@ fn texture_block(b: &mut Block, o: &Options, maps: &Maps) {
         set_default(b, "disp", "Midlevel", float(0.5));
         link(b, out("h", "Color"), inp("disp", "Height"));
         link(b, out("disp", "Displacement"), inp("out", "Displacement"));
-        let method = if o.displacement == Displacement::Both { "BOTH" } else { "BUMP" };
+        let method = if o.displacement == Displacement::Both {
+            "BOTH"
+        } else {
+            "BUMP"
+        };
         b.assign(name("mat").attr("displacement_method"), s(method));
     }
 }
@@ -461,17 +541,25 @@ pub fn program(o: &Options, maps: &Maps) -> Block {
     let mut b = Block::new();
     b.set(
         "mat",
-        name("bpy").attr("data").attr("materials").method("get", vec![pos(s(&o.name))]).or(name("bpy")
+        name("bpy")
             .attr("data")
             .attr("materials")
-            .method("new", vec![pos(s(&o.name))])),
+            .method("get", vec![pos(s(&o.name))])
+            .or(name("bpy")
+                .attr("data")
+                .attr("materials")
+                .method("new", vec![pos(s(&o.name))])),
     );
     b.set("nt", name("mat").attr("node_tree"));
     b.for_(
         name("n"),
         call("list", vec![pos(name("nt").attr("nodes"))]),
         |t| {
-            t.expr(name("nt").attr("nodes").method("remove", vec![pos(name("n"))]));
+            t.expr(
+                name("nt")
+                    .attr("nodes")
+                    .method("remove", vec![pos(name("n"))]),
+            );
         },
     );
     new_node(&mut b, "out", "ShaderNodeOutputMaterial");
@@ -486,7 +574,11 @@ pub fn program(o: &Options, maps: &Maps) -> Block {
         texture_block(&mut b, o, maps);
     }
     if let Some(a) = o.alpha {
-        let mode = if a == Alpha::Blend { "BLENDED" } else { "DITHERED" };
+        let mode = if a == Alpha::Blend {
+            "BLENDED"
+        } else {
+            "DITHERED"
+        };
         b.assign(name("mat").attr("surface_render_method"), s(mode));
     }
 
@@ -504,7 +596,10 @@ pub fn program(o: &Options, maps: &Maps) -> Block {
                 },
                 |e| {
                     e.expr(
-                        name("ob").attr("data").attr("materials").method("append", vec![pos(name("mat"))]),
+                        name("ob")
+                            .attr("data")
+                            .attr("materials")
+                            .method("append", vec![pos(name("mat"))]),
                     );
                 },
             );
@@ -518,7 +613,15 @@ pub fn program(o: &Options, maps: &Maps) -> Block {
     let fields = vec![
         ("ok", boolean(true)),
         ("material", name("mat").attr("name")),
-        ("maps", dict(found_entries(o, maps).into_iter().map(|(k, v)| (s(k), v)).collect())),
+        (
+            "maps",
+            dict(
+                found_entries(o, maps)
+                    .into_iter()
+                    .map(|(k, v)| (s(k), v))
+                    .collect(),
+            ),
+        ),
         ("assigned", name("assigned")),
     ];
     b.push(blender::emit_result(fields));

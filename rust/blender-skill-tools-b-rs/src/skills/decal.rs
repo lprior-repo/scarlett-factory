@@ -11,7 +11,9 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers::{self, first_or_none};
-use crate::py::{Block, Expr, boolean, call, comp, float, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, float, int, kw, list, name, none, pos, s, ternary, tuple,
+};
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -65,7 +67,10 @@ fn def_material(b: &mut Block) {
                 .attr("data")
                 .attr("materials")
                 .method("get", vec![pos(name("name"))])
-                .or(name("bpy").attr("data").attr("materials").method("new", vec![pos(name("name"))])),
+                .or(name("bpy")
+                    .attr("data")
+                    .attr("materials")
+                    .method("new", vec![pos(name("name"))])),
         );
         d.set("nt", name("mat").attr("node_tree"));
         d.set(
@@ -77,7 +82,13 @@ fn def_material(b: &mut Block) {
                 Some(name("n").attr("type").eq(s("BSDF_PRINCIPLED"))),
             )),
         );
-        d.assign(name("bsdf").attr("inputs").at(s("Roughness")).attr("default_value"), float(0.5));
+        d.assign(
+            name("bsdf")
+                .attr("inputs")
+                .at(s("Roughness"))
+                .attr("default_value"),
+            float(0.5),
+        );
         d.if_else(
             name("image"),
             |t| {
@@ -89,7 +100,9 @@ fn def_material(b: &mut Block) {
                         name("nt").attr("nodes"),
                         Some(name("n").attr("type").eq(s("TEX_IMAGE"))),
                     ))
-                    .or(name("nt").attr("nodes").method("new", vec![pos(s("ShaderNodeTexImage"))])),
+                    .or(name("nt")
+                        .attr("nodes")
+                        .method("new", vec![pos(s("ShaderNodeTexImage"))])),
                 );
                 t.assign(name("tex").attr("image"), name("image"));
                 // no smeared border pixels
@@ -103,16 +116,25 @@ fn def_material(b: &mut Block) {
                 );
                 t.expr(name("nt").attr("links").method(
                     "new",
-                    vec![pos(name("tex").attr("outputs").at(s("Color"))), pos(name("bsdf").attr("inputs").at(s("Base Color")))],
+                    vec![
+                        pos(name("tex").attr("outputs").at(s("Color"))),
+                        pos(name("bsdf").attr("inputs").at(s("Base Color"))),
+                    ],
                 ));
                 t.expr(name("nt").attr("links").method(
                     "new",
-                    vec![pos(name("tex").attr("outputs").at(s("Alpha"))), pos(name("bsdf").attr("inputs").at(s("Alpha")))],
+                    vec![
+                        pos(name("tex").attr("outputs").at(s("Alpha"))),
+                        pos(name("bsdf").attr("inputs").at(s("Alpha"))),
+                    ],
                 ));
             },
             |e| {
                 e.assign(
-                    name("bsdf").attr("inputs").at(s("Base Color")).attr("default_value"),
+                    name("bsdf")
+                        .attr("inputs")
+                        .at(s("Base Color"))
+                        .attr("default_value"),
                     tuple(vec![
                         name("color").at(int(0)),
                         name("color").at(int(1)),
@@ -134,7 +156,13 @@ fn def_grid(b: &mut Block) {
     b.def("_grid", &["me", "subdiv", "w", "h"], |d| {
         d.set("bm", call("bmesh.new", vec![]));
         // calc_uvs only fills an existing layer
-        d.expr(name("bm").attr("loops").attr("layers").attr("uv").method("new", vec![pos(s("UVMap"))]));
+        d.expr(
+            name("bm")
+                .attr("loops")
+                .attr("layers")
+                .attr("uv")
+                .method("new", vec![pos(s("UVMap"))]),
+        );
         d.expr(call(
             "bmesh.ops.create_grid",
             vec![
@@ -162,30 +190,42 @@ fn def_grid(b: &mut Block) {
 /// points lerped towards its corners (where flat triangles over a convex crease dip closest).
 fn def_gaps(b: &mut Block) {
     b.def("_gaps", &["ob", "target"], |d| {
-        d.set("dg", name("bpy").attr("context").method("evaluated_depsgraph_get", vec![]));
-        d.set("eo", name("ob").method("evaluated_get", vec![pos(name("dg"))]));
+        d.set(
+            "dg",
+            name("bpy")
+                .attr("context")
+                .method("evaluated_depsgraph_get", vec![]),
+        );
+        d.set(
+            "eo",
+            name("ob").method("evaluated_get", vec![pos(name("dg"))]),
+        );
         d.set("me", name("eo").method("to_mesh", vec![]));
         d.expr(name("me").method("calc_loop_triangles", vec![]));
         d.set(
             "tinv",
-            name("target").attr("matrix_world").method("inverted", vec![]),
+            name("target")
+                .attr("matrix_world")
+                .method("inverted", vec![]),
         );
-        d.set("tev", name("target").method("evaluated_get", vec![pos(name("dg"))]));
+        d.set(
+            "tev",
+            name("target").method("evaluated_get", vec![pos(name("dg"))]),
+        );
         d.set("out", list(vec![]));
         d.for_(name("t"), name("me").attr("loop_triangles"), |f| {
             f.assign(
                 tuple(vec![name("a"), name("b"), name("c")]),
                 comp(
-                    name("ob").attr("matrix_world").bin("@", name("me").attr("vertices").at(name("i")).attr("co")),
+                    name("ob")
+                        .attr("matrix_world")
+                        .bin("@", name("me").attr("vertices").at(name("i")).attr("co")),
                     name("i"),
                     name("t").attr("vertices"),
                     None,
                 ),
             );
-            f.set(
-                "cen",
-                name("a").add(name("b")).add(name("c")).div(int(3)),
-            );
+            f.set("cen", name("a").add(name("b")).add(name("c")).div(int(3)));
             f.for_(
                 name("p"),
                 tuple(vec![
@@ -198,7 +238,10 @@ fn def_gaps(b: &mut Block) {
                 |g| {
                     g.assign(
                         tuple(vec![name("ok"), name("loc"), name("_n"), name("_i")]),
-                        name("tev").method("closest_point_on_mesh", vec![pos(name("tinv").bin("@", name("p")))]),
+                        name("tev").method(
+                            "closest_point_on_mesh",
+                            vec![pos(name("tinv").bin("@", name("p")))],
+                        ),
                     );
                     g.if_(name("ok"), |h| {
                         h.expr(name("out").method(
@@ -230,12 +273,17 @@ pub fn program(o: &Options) -> Block {
     def_grid(&mut b);
     def_gaps(&mut b);
     helpers::object_mode(&mut b);
-    b.set("tgt", name("bpy").attr("data").attr("objects").at(s(&o.target)));
+    b.set(
+        "tgt",
+        name("bpy").attr("data").attr("objects").at(s(&o.target)),
+    );
     b.set(
         "tev",
         name("tgt").method(
             "evaluated_get",
-            vec![pos(name("bpy").attr("context").method("evaluated_depsgraph_get", vec![]))],
+            vec![pos(name("bpy")
+                .attr("context")
+                .method("evaluated_depsgraph_get", vec![]))],
         ),
     );
     b.set(
@@ -243,16 +291,28 @@ pub fn program(o: &Options) -> Block {
         name("tgt")
             .attr("matrix_world")
             .method("inverted", vec![])
-            .bin("@", call("Vector", vec![pos(list(o.at.iter().map(|v| float(*v)).collect()))])),
+            .bin(
+                "@",
+                call(
+                    "Vector",
+                    vec![pos(list(o.at.iter().map(|v| float(*v)).collect()))],
+                ),
+            ),
     );
     b.assign(
         tuple(vec![name("ok"), name("loc"), name("nrm"), name("_i")]),
         name("tev").method("closest_point_on_mesh", vec![pos(name("local"))]),
     );
     b.if_(name("ok").not(), |t| {
-        t.raise(call("ValueError", vec![pos(s(&format!("no surface found on {}", o.target)))]));
+        t.raise(call(
+            "ValueError",
+            vec![pos(s(&format!("no surface found on {}", o.target)))],
+        ));
     });
-    b.assign(name("loc"), name("tgt").attr("matrix_world").bin("@", name("loc")));
+    b.assign(
+        name("loc"),
+        name("tgt").attr("matrix_world").bin("@", name("loc")),
+    );
     b.assign(
         name("nrm"),
         name("tgt")
@@ -285,18 +345,37 @@ pub fn program(o: &Options) -> Block {
         |t| {
             t.assign(
                 name("h"),
-                float(o.size).mul(name("img").attr("size").at(int(1))).div(name("img").attr("size").at(int(0))),
+                float(o.size)
+                    .mul(name("img").attr("size").at(int(1)))
+                    .div(name("img").attr("size").at(int(0))),
             );
         },
     );
     b.set("name", s(&decal_name(o)));
-    b.set("me", name("bpy").attr("data").attr("meshes").method("new", vec![pos(name("name"))]));
+    b.set(
+        "me",
+        name("bpy")
+            .attr("data")
+            .attr("meshes")
+            .method("new", vec![pos(name("name"))]),
+    );
     b.set("subdiv", int(o.subdiv));
     b.expr(call(
         "_grid",
-        vec![pos(name("me")), pos(name("subdiv")), pos(name("w")), pos(name("h"))],
+        vec![
+            pos(name("me")),
+            pos(name("subdiv")),
+            pos(name("w")),
+            pos(name("h")),
+        ],
     ));
-    b.set("ob", name("bpy").attr("data").attr("objects").method("new", vec![pos(name("name")), pos(name("me"))]));
+    b.set(
+        "ob",
+        name("bpy")
+            .attr("data")
+            .attr("objects")
+            .method("new", vec![pos(name("name")), pos(name("me"))]),
+    );
     b.expr(
         name("bpy")
             .attr("context")
@@ -332,7 +411,12 @@ pub fn program(o: &Options) -> Block {
         )
         .bin("@", name("rot")),
     );
-    b.set("sw", name("ob").attr("modifiers").method("new", vec![pos(s("Conform")), pos(s("SHRINKWRAP"))]));
+    b.set(
+        "sw",
+        name("ob")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Conform")), pos(s("SHRINKWRAP"))]),
+    );
     b.assign(
         tuple(vec![
             name("sw").attr("target"),
@@ -340,7 +424,12 @@ pub fn program(o: &Options) -> Block {
             name("sw").attr("wrap_mode"),
             name("sw").attr("offset"),
         ]),
-        tuple(vec![name("tgt"), s("PROJECT"), s("ABOVE_SURFACE"), float(o.offset)]),
+        tuple(vec![
+            name("tgt"),
+            s("PROJECT"),
+            s("ABOVE_SURFACE"),
+            float(o.offset),
+        ]),
     );
     b.assign(
         tuple(vec![
@@ -362,7 +451,11 @@ pub fn program(o: &Options) -> Block {
             vec![
                 pos(s("M_").add(name("name"))),
                 pos(name("img")),
-                pos(tuple(vec![float(o.color[0]), float(o.color[1]), float(o.color[2])])),
+                pos(tuple(vec![
+                    float(o.color[0]),
+                    float(o.color[1]),
+                    float(o.color[2]),
+                ])),
             ],
         ))],
     ));
@@ -372,32 +465,55 @@ pub fn program(o: &Options) -> Block {
         name("ob").attr("matrix_parent_inverse"),
         name("tgt").attr("matrix_world").method("inverted", vec![]),
     );
-    b.expr(name("bpy").attr("context").attr("view_layer").method("update", vec![]));
+    b.expr(
+        name("bpy")
+            .attr("context")
+            .attr("view_layer")
+            .method("update", vec![]),
+    );
 
-    b.set("gaps", call("_gaps", vec![pos(name("ob")), pos(name("tgt"))]));
+    b.set(
+        "gaps",
+        call("_gaps", vec![pos(name("ob")), pos(name("tgt"))]),
+    );
     // flat tris dip over convex creases: refine until the gap is safe or the grid is 128
     b.while_(
-        call("min", vec![pos(name("gaps")), kw("default", float(o.offset))])
-            .lt(float(0.6).mul(float(o.offset)))
-            .and(name("subdiv").lt(int(128))),
+        call(
+            "min",
+            vec![pos(name("gaps")), kw("default", float(o.offset))],
+        )
+        .lt(float(0.6).mul(float(o.offset)))
+        .and(name("subdiv").lt(int(128))),
         |w| {
             w.aug(name("subdiv"), "*", int(2));
             w.expr(call(
                 "_grid",
-                vec![pos(name("me")), pos(name("subdiv")), pos(name("w")), pos(name("h"))],
+                vec![
+                    pos(name("me")),
+                    pos(name("subdiv")),
+                    pos(name("w")),
+                    pos(name("h")),
+                ],
             ));
             w.expr(name("ob").attr("data").method("update", vec![]));
-            w.expr(name("bpy").attr("context").attr("view_layer").method("update", vec![]));
-            w.assign(name("gaps"), call("_gaps", vec![pos(name("ob")), pos(name("tgt"))]));
+            w.expr(
+                name("bpy")
+                    .attr("context")
+                    .attr("view_layer")
+                    .method("update", vec![]),
+            );
+            w.assign(
+                name("gaps"),
+                call("_gaps", vec![pos(name("ob")), pos(name("tgt"))]),
+            );
         },
     );
 
-    b.set(
-        "res",
-        helpers_dict(o),
-    );
-    let lifts = name("gaps").and(call("max", vec![pos(name("gaps"))]).gt(float(o.offset).mul(float(3.0))));
-    let dips = name("gaps").and(call("min", vec![pos(name("gaps"))]).lt(float(0.6).mul(float(o.offset))));
+    b.set("res", helpers_dict(o));
+    let lifts =
+        name("gaps").and(call("max", vec![pos(name("gaps"))]).gt(float(o.offset).mul(float(3.0))));
+    let dips =
+        name("gaps").and(call("min", vec![pos(name("gaps"))]).lt(float(0.6).mul(float(o.offset))));
     b.if_else(
         lifts,
         |t| {
@@ -443,7 +559,10 @@ fn helpers_dict(o: &Options) -> Expr {
             s("gap_min_m"),
             ternary(
                 name("gaps"),
-                call("round", vec![pos(call("min", vec![pos(name("gaps"))])), pos(int(5))]),
+                call(
+                    "round",
+                    vec![pos(call("min", vec![pos(name("gaps"))])), pos(int(5))],
+                ),
                 none(),
             ),
         ),
@@ -451,7 +570,10 @@ fn helpers_dict(o: &Options) -> Expr {
             s("gap_max_m"),
             ternary(
                 name("gaps"),
-                call("round", vec![pos(call("max", vec![pos(name("gaps"))])), pos(int(5))]),
+                call(
+                    "round",
+                    vec![pos(call("max", vec![pos(name("gaps"))])), pos(int(5))],
+                ),
                 none(),
             ),
         ),

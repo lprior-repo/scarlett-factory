@@ -11,7 +11,10 @@ use serde_json::Value;
 
 use crate::blender;
 use crate::helpers;
-use crate::py::{Arg, Block, Expr, boolean, call, comp, dict, dstar, float, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Arg, Block, Expr, boolean, call, comp, dict, dstar, float, int, kw, list, name, none, pos, s,
+    ternary, tuple,
+};
 
 /// Triangle budget of quadriflow's voxel grid: target faces are `tris / 2` (quads).
 const MIN_QUAD_FACES: i64 = 4;
@@ -86,10 +89,19 @@ fn def_apply_all(b: &mut Block) {
     b.def("_apply_all", &["ob"], |d| {
         d.for_(
             name("_n"),
-            comp(name("m").attr("name"), name("m"), name("ob").attr("modifiers"), None),
+            comp(
+                name("m").attr("name"),
+                name("m"),
+                name("ob").attr("modifiers"),
+                None,
+            ),
             |f| {
                 f.with_(ctx("ob"), None, |t| {
-                    t.expr(op("object", "modifier_apply", vec![kw("modifier", name("_n"))]));
+                    t.expr(op(
+                        "object",
+                        "modifier_apply",
+                        vec![kw("modifier", name("_n"))],
+                    ));
                 });
             },
         );
@@ -98,7 +110,12 @@ fn def_apply_all(b: &mut Block) {
 
 /// The shrinkwrap projection back onto `src`, used by quadriflow and decimate.
 fn shrinkwrap(b: &mut Block) {
-    b.set("_sw", name("_low").attr("modifiers").method("new", vec![pos(s("Shrinkwrap")), pos(s("SHRINKWRAP"))]));
+    b.set(
+        "_sw",
+        name("_low")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Shrinkwrap")), pos(s("SHRINKWRAP"))]),
+    );
     b.assign(name("_sw").attr("target"), name("_src"));
     b.assign(name("_sw").attr("wrap_method"), s("PROJECT"));
     b.assign(name("_sw").attr("wrap_mode"), s("ON_SURFACE"));
@@ -121,28 +138,41 @@ fn quadriflow(f: &mut Block, o: &RetopoOptions) {
         ]),
     );
     f.set("_orig", name("_low").attr("data").method("copy", vec![]));
-    let area = call("sum", vec![pos(comp(
-        name("p").attr("area"),
-        name("p"),
-        name("_low").attr("data").attr("polygons"),
-        None,
-    ))])
+    let area = call(
+        "sum",
+        vec![pos(comp(
+            name("p").attr("area"),
+            name("p"),
+            name("_low").attr("data").attr("polygons"),
+            None,
+        ))],
+    )
     .mul(call("max", vec![pos(name("_low").attr("scale"))]).pow(int(2)));
     let auto_voxel = call(
         "max",
         vec![
             pos(call(
                 "math.sqrt",
-                vec![pos(area.div(call("max", vec![pos(name("_faces").mul(int(MIN_QUAD_FACES))), pos(int(1))])))],
+                vec![pos(area.div(call(
+                    "max",
+                    vec![pos(name("_faces").mul(int(MIN_QUAD_FACES))), pos(int(1))],
+                )))],
             )),
             pos(float(MIN_VOXEL)),
         ],
     );
-    let voxel = if o.voxel > 0.0 { float(o.voxel) } else { auto_voxel };
+    let voxel = if o.voxel > 0.0 {
+        float(o.voxel)
+    } else {
+        auto_voxel
+    };
     f.assign(name("_low").attr("data").attr("remesh_voxel_size"), voxel);
     f.with_(ctx("_low"), None, |t| {
         t.expr(op("object", "voxel_remesh", vec![]));
-        t.set("_res", op("object", "quadriflow_remesh", vec![dstar(name("_qf"))]));
+        t.set(
+            "_res",
+            op("object", "quadriflow_remesh", vec![dstar(name("_qf"))]),
+        );
     });
     f.if_else(
         name("_res").ne(finished()),
@@ -150,30 +180,56 @@ fn quadriflow(f: &mut Block, o: &RetopoOptions) {
             t.set("_remeshed", name("_low").attr("data"));
             t.assign(name("_low").attr("data"), name("_orig"));
             t.assign(name("_orig").attr("name"), name("_remeshed").attr("name"));
-            t.expr(name("bpy").attr("data").attr("meshes").method("remove", vec![pos(name("_remeshed"))]));
+            t.expr(
+                name("bpy")
+                    .attr("data")
+                    .attr("meshes")
+                    .method("remove", vec![pos(name("_remeshed"))]),
+            );
             t.with_(ctx("_low"), None, |u| {
-                u.set("_res", op("object", "quadriflow_remesh", vec![dstar(name("_qf"))]));
+                u.set(
+                    "_res",
+                    op("object", "quadriflow_remesh", vec![dstar(name("_qf"))]),
+                );
             });
         },
         |e| {
-            e.expr(name("bpy").attr("data").attr("meshes").method("remove", vec![pos(name("_orig"))]));
+            e.expr(
+                name("bpy")
+                    .attr("data")
+                    .attr("meshes")
+                    .method("remove", vec![pos(name("_orig"))]),
+            );
         },
     );
     f.if_(name("_res").ne(finished()), |t| {
         t.raise(call(
             "RuntimeError",
-            vec![pos(s("quadriflow failed on voxel remesh and source (non-manifold?)"))],
+            vec![pos(s(
+                "quadriflow failed on voxel remesh and source (non-manifold?)",
+            ))],
         ));
     });
 }
 
 /// Decimate: collapse to a triangle ratio, then shrinkwrap back onto the source.
 fn decimate(f: &mut Block, o: &RetopoOptions) {
-    f.set("_d", name("_low").attr("modifiers").method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]));
+    f.set(
+        "_d",
+        name("_low")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]),
+    );
     f.assign(name("_d").attr("decimate_type"), s("COLLAPSE"));
     f.assign(
         name("_d").attr("ratio"),
-        call("min", vec![pos(float(1.0)), pos(int(o.tris).div(call("max", vec![pos(name("_tb")), pos(int(1))])))]),
+        call(
+            "min",
+            vec![
+                pos(float(1.0)),
+                pos(int(o.tris).div(call("max", vec![pos(name("_tb")), pos(int(1))]))),
+            ],
+        ),
     );
     f.assign(name("_d").attr("use_symmetry"), boolean(o.symmetry));
     f.assign(name("_d").attr("use_collapse_triangulate"), boolean(false));
@@ -183,7 +239,12 @@ fn decimate(f: &mut Block, o: &RetopoOptions) {
 /// Planar: dissolve near-flat areas, delimited by seams, sharp edges, materials and UVs. No
 /// shrinkwrap, since dissolve keeps the surface.
 fn planar(f: &mut Block) {
-    f.set("_d", name("_low").attr("modifiers").method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]));
+    f.set(
+        "_d",
+        name("_low")
+            .attr("modifiers")
+            .method("new", vec![pos(s("Decimate")), pos(s("DECIMATE"))]),
+    );
     f.assign(name("_d").attr("decimate_type"), s("DISSOLVE"));
     f.assign(
         name("_d").attr("angle_limit"),
@@ -191,7 +252,15 @@ fn planar(f: &mut Block) {
     );
     f.assign(
         name("_d").attr("delimit"),
-        call("set", vec![pos(list(["SEAM", "SHARP", "MATERIAL", "UV"].iter().map(|v| s(v)).collect()))]),
+        call(
+            "set",
+            vec![pos(list(
+                ["SEAM", "SHARP", "MATERIAL", "UV"]
+                    .iter()
+                    .map(|v| s(v))
+                    .collect(),
+            ))],
+        ),
     );
     f.expr(call("_apply_all", vec![pos(name("_low"))]));
 }
@@ -209,15 +278,34 @@ pub fn retopo_program(o: &RetopoOptions) -> Block {
     let faces = (o.tris.div_euclid(2)).max(MIN_QUAD_FACES);
     b.for_(name("_src"), name("_obs"), |f| {
         f.set("_low", name("_src").method("copy", vec![]));
-        f.assign(name("_low").attr("data"), name("_src").attr("data").method("copy", vec![]));
-        f.assign(name("_low").attr("name"), name("_src").attr("name").add(s("_low")));
-        f.assign(name("_low").attr("data").attr("name"), name("_low").attr("name"));
+        f.assign(
+            name("_low").attr("data"),
+            name("_src").attr("data").method("copy", vec![]),
+        );
+        f.assign(
+            name("_low").attr("name"),
+            name("_src").attr("name").add(s("_low")),
+        );
+        f.assign(
+            name("_low").attr("data").attr("name"),
+            name("_low").attr("name"),
+        );
         f.for_(name("_c"), name("_src").attr("users_collection"), |g| {
-            g.expr(name("_c").attr("objects").method("link", vec![pos(name("_low"))]));
+            g.expr(
+                name("_c")
+                    .attr("objects")
+                    .method("link", vec![pos(name("_low"))]),
+            );
         });
         f.expr(call("_apply_all", vec![pos(name("_low"))]));
-        f.set("_before", call("len", vec![pos(name("_low").attr("data").attr("polygons"))]));
-        f.set("_tb", call("_mesh_tris", vec![pos(name("_low")), pos(boolean(false))]));
+        f.set(
+            "_before",
+            call("len", vec![pos(name("_low").attr("data").attr("polygons"))]),
+        );
+        f.set(
+            "_tb",
+            call("_mesh_tris", vec![pos(name("_low")), pos(boolean(false))]),
+        );
         f.set("_faces", int(faces));
         match o.method {
             Method::Quadriflow => {
@@ -234,15 +322,24 @@ pub fn retopo_program(o: &RetopoOptions) -> Block {
         f.assign(name("_src").attr("hide_render"), boolean(true));
         let uvs_kept = match o.method {
             Method::Quadriflow => boolean(false),
-            Method::Decimate | Method::Planar => call("bool", vec![pos(name("_low").attr("data").attr("uv_layers"))]),
+            Method::Decimate | Method::Planar => call(
+                "bool",
+                vec![pos(name("_low").attr("data").attr("uv_layers"))],
+            ),
         };
         f.assign(
             name("_out").at(name("_src").attr("name")),
             dict(vec![
                 (s("low"), name("_low").attr("name")),
                 (s("faces_before"), name("_before")),
-                (s("faces_after"), call("len", vec![pos(name("_low").attr("data").attr("polygons"))])),
-                (s("tris_after"), call("_mesh_tris", vec![pos(name("_low")), pos(boolean(false))])),
+                (
+                    s("faces_after"),
+                    call("len", vec![pos(name("_low").attr("data").attr("polygons"))]),
+                ),
+                (
+                    s("tris_after"),
+                    call("_mesh_tris", vec![pos(name("_low")), pos(boolean(false))]),
+                ),
                 (s("uvs_kept"), uvs_kept),
             ]),
         );
@@ -284,8 +381,19 @@ pub fn margin_fraction(margin_px: i64, res: i64) -> f64 {
 fn shoelace(pts: &str) -> Expr {
     let at = |k: Expr| name(pts).at(k);
     let prev = || name("i").sub(int(1));
-    let term = at(name("i")).attr("x").mul(at(prev()).attr("y")).sub(at(prev()).attr("x").mul(at(name("i")).attr("y")));
-    call("sum", vec![pos(comp(term, name("i"), call("range", vec![pos(call("len", vec![pos(name(pts))]))]), None))])
+    let term = at(name("i"))
+        .attr("x")
+        .mul(at(prev()).attr("y"))
+        .sub(at(prev()).attr("x").mul(at(name("i")).attr("y")));
+    call(
+        "sum",
+        vec![pos(comp(
+            term,
+            name("i"),
+            call("range", vec![pos(call("len", vec![pos(name(pts))]))]),
+            None,
+        ))],
+    )
 }
 
 fn sum_of(e: Expr) -> Expr {
@@ -306,7 +414,15 @@ pub struct TexelOptions {
 /// `_uv_area(f, uv)`: absolute area of a face's UV polygon.
 fn def_uv_area(b: &mut Block) {
     b.def("_uv_area", &["f", "uv"], |d| {
-        d.set("pts", comp(name("l").at(name("uv")).attr("uv"), name("l"), name("f").attr("loops"), None));
+        d.set(
+            "pts",
+            comp(
+                name("l").at(name("uv")).attr("uv"),
+                name("l"),
+                name("f").attr("loops"),
+                None,
+            ),
+        );
         d.ret(call("abs", vec![pos(shoelace("pts"))]).div(int(2)));
     });
 }
@@ -330,21 +446,35 @@ fn def_islands(b: &mut Block) {
                     lp.set("rad", name("l").attr("link_loop_radial_next"));
                     lp.set("nf", name("rad").attr("face"));
                     lp.if_(
-                        name("nf").attr("index").is_in(name("seen")).or(name("rad").eq(name("l"))),
+                        name("nf")
+                            .attr("index")
+                            .is_in(name("seen"))
+                            .or(name("rad").eq(name("l"))),
                         |t| {
                             t.cont();
                         },
                     );
                     lp.set("a1", name("l").at(name("uv")).attr("uv"));
-                    lp.set("a2", name("l").attr("link_loop_next").at(name("uv")).attr("uv"));
-                    lp.set("b1", name("rad").attr("link_loop_next").at(name("uv")).attr("uv"));
+                    lp.set(
+                        "a2",
+                        name("l").attr("link_loop_next").at(name("uv")).attr("uv"),
+                    );
+                    lp.set(
+                        "b1",
+                        name("rad").attr("link_loop_next").at(name("uv")).attr("uv"),
+                    );
                     lp.set("b2", name("rad").at(name("uv")).attr("uv"));
                     lp.if_(
                         name("a1")
                             .bin("-", name("b1"))
                             .attr("length")
                             .lt(float(1e-5))
-                            .and(name("a2").bin("-", name("b2")).attr("length").lt(float(1e-5))),
+                            .and(
+                                name("a2")
+                                    .bin("-", name("b2"))
+                                    .attr("length")
+                                    .lt(float(1e-5)),
+                            ),
                         |t| {
                             t.expr(name("seen").method("add", vec![pos(name("nf").attr("index"))]));
                             t.expr(name("stack").method("append", vec![pos(name("nf"))]));
@@ -365,34 +495,58 @@ fn def_measure(b: &mut Block) {
         d.set("bm", call("bmesh.new", vec![]));
         d.expr(name("bm").method("from_mesh", vec![pos(name("ob").attr("data"))]));
         d.expr(name("bm").method("transform", vec![pos(name("ob").attr("matrix_world"))]));
-        d.set("uv", name("bm").attr("loops").attr("layers").attr("uv").attr("active"));
+        d.set(
+            "uv",
+            name("bm")
+                .attr("loops")
+                .attr("layers")
+                .attr("uv")
+                .attr("active"),
+        );
         d.if_(name("uv").is_none(), |t| {
             t.expr(name("bm").method("free", vec![]));
             t.ret(tuple(vec![none(), none()]));
         });
-        d.expr(name("bm").attr("faces").method("ensure_lookup_table", vec![]));
+        d.expr(
+            name("bm")
+                .attr("faces")
+                .method("ensure_lookup_table", vec![]),
+        );
         d.set("isl_d", list(vec![]));
         d.set("tot_w", float(0.0));
         d.set("tot_uv", float(0.0));
-        d.for_(name("isl"), call("_islands", vec![pos(name("bm")), pos(name("uv"))]), |f| {
-            f.set("wa", sum_of(comp(name("f").method("calc_area", vec![]), name("f"), name("isl"), None)));
-            f.set(
-                "ua",
-                sum_of(comp(
-                    call("_uv_area", vec![pos(name("f")), pos(name("uv"))]),
-                    name("f"),
-                    name("isl"),
-                    None,
-                )),
-            );
-            f.aug(name("tot_w"), "+", name("wa"));
-            f.aug(name("tot_uv"), "+", name("ua"));
-            f.if_(name("wa").gt(float(1e-10)), |t| {
-                let dens = call("math.sqrt", vec![pos(name("ua").div(name("wa")))]).mul(name("res"));
-                let faces = comp(name("f").attr("index"), name("f"), name("isl"), None);
-                t.expr(name("isl_d").method("append", vec![pos(tuple(vec![dens, faces]))]));
-            });
-        });
+        d.for_(
+            name("isl"),
+            call("_islands", vec![pos(name("bm")), pos(name("uv"))]),
+            |f| {
+                f.set(
+                    "wa",
+                    sum_of(comp(
+                        name("f").method("calc_area", vec![]),
+                        name("f"),
+                        name("isl"),
+                        None,
+                    )),
+                );
+                f.set(
+                    "ua",
+                    sum_of(comp(
+                        call("_uv_area", vec![pos(name("f")), pos(name("uv"))]),
+                        name("f"),
+                        name("isl"),
+                        None,
+                    )),
+                );
+                f.aug(name("tot_w"), "+", name("wa"));
+                f.aug(name("tot_uv"), "+", name("ua"));
+                f.if_(name("wa").gt(float(1e-10)), |t| {
+                    let dens =
+                        call("math.sqrt", vec![pos(name("ua").div(name("wa")))]).mul(name("res"));
+                    let faces = comp(name("f").attr("index"), name("f"), name("isl"), None);
+                    t.expr(name("isl_d").method("append", vec![pos(tuple(vec![dens, faces]))]));
+                });
+            },
+        );
         d.set("mean", float(0.0));
         d.if_(name("tot_w").gt(float(1e-10)), |t| {
             t.assign(
@@ -430,16 +584,36 @@ pub fn texel_program(o: &TexelOptions) -> Block {
         });
         f.set(
             "_dens",
-            comp(name("_d"), tuple(vec![name("_d"), name("_fs")]), name("_isl"), None)
-                .or(list(vec![int(0)])),
+            comp(
+                name("_d"),
+                tuple(vec![name("_d"), name("_fs")]),
+                name("_isl"),
+                None,
+            )
+            .or(list(vec![int(0)])),
         );
         let dens = || name("_dens");
         f.set(
             "_rec",
             dict(vec![
-                (s("px_per_m"), call("round", vec![pos(name("_mean")), pos(int(1))])),
-                (s("island_min"), call("round", vec![pos(call("min", vec![pos(dens())])), pos(int(1))])),
-                (s("island_max"), call("round", vec![pos(call("max", vec![pos(dens())])), pos(int(1))])),
+                (
+                    s("px_per_m"),
+                    call("round", vec![pos(name("_mean")), pos(int(1))]),
+                ),
+                (
+                    s("island_min"),
+                    call(
+                        "round",
+                        vec![pos(call("min", vec![pos(dens())])), pos(int(1))],
+                    ),
+                ),
+                (
+                    s("island_max"),
+                    call(
+                        "round",
+                        vec![pos(call("max", vec![pos(dens())])), pos(int(1))],
+                    ),
+                ),
                 (s("islands"), call("len", vec![pos(name("_isl"))])),
                 (
                     s("spread"),
@@ -459,23 +633,53 @@ pub fn texel_program(o: &TexelOptions) -> Block {
         if let Some(target) = o.set {
             f.set("_bm", call("bmesh.new", vec![]));
             f.expr(name("_bm").method("from_mesh", vec![pos(name("_ob").attr("data"))]));
-            f.set("_uv", name("_bm").attr("loops").attr("layers").attr("uv").attr("active"));
-            f.expr(name("_bm").attr("faces").method("ensure_lookup_table", vec![]));
+            f.set(
+                "_uv",
+                name("_bm")
+                    .attr("loops")
+                    .attr("layers")
+                    .attr("uv")
+                    .attr("active"),
+            );
+            f.expr(
+                name("_bm")
+                    .attr("faces")
+                    .method("ensure_lookup_table", vec![]),
+            );
             f.for_(tuple(vec![name("_d"), name("_fs")]), name("_isl"), |g| {
-                g.set("_k", float(target).div(call("max", vec![pos(name("_d")), pos(float(1e-6))])));
+                g.set(
+                    "_k",
+                    float(target).div(call("max", vec![pos(name("_d")), pos(float(1e-6))])),
+                );
                 g.set("_loops", list(vec![]));
                 g.for_(name("_i"), name("_fs"), |h| {
-                    h.for_(name("_l"), name("_bm").attr("faces").at(name("_i")).attr("loops"), |k| {
-                        k.expr(name("_loops").method("append", vec![pos(name("_l"))]));
-                    });
+                    h.for_(
+                        name("_l"),
+                        name("_bm").attr("faces").at(name("_i")).attr("loops"),
+                        |k| {
+                            k.expr(name("_loops").method("append", vec![pos(name("_l"))]));
+                        },
+                    );
                 });
-                let zero = name("_loops").at(int(0)).at(name("_uv")).attr("uv").mul(int(0));
+                let zero = name("_loops")
+                    .at(int(0))
+                    .at(name("_uv"))
+                    .attr("uv")
+                    .mul(int(0));
                 g.set(
                     "_c",
-                    call("sum", vec![
-                        pos(comp(name("_l").at(name("_uv")).attr("uv"), name("_l"), name("_loops"), None)),
-                        pos(zero),
-                    ])
+                    call(
+                        "sum",
+                        vec![
+                            pos(comp(
+                                name("_l").at(name("_uv")).attr("uv"),
+                                name("_l"),
+                                name("_loops"),
+                                None,
+                            )),
+                            pos(zero),
+                        ],
+                    )
                     .div(call("len", vec![pos(name("_loops"))])),
                 );
                 g.for_(name("_l"), name("_loops"), |h| {
@@ -519,7 +723,11 @@ pub fn texel_program(o: &TexelOptions) -> Block {
                 comp(
                     name("_d").attr("uv"),
                     name("_d"),
-                    name("_ob").attr("data").attr("uv_layers").attr("active").attr("data"),
+                    name("_ob")
+                        .attr("data")
+                        .attr("uv_layers")
+                        .attr("active")
+                        .attr("data"),
                     None,
                 ),
             );
@@ -530,11 +738,17 @@ pub fn texel_program(o: &TexelOptions) -> Block {
                 .or(u().attr("y").gt(float(1.0001)))
                 .or(u().attr("x").lt(float(-1e-4)))
                 .or(u().attr("y").lt(float(-1e-4)));
-            f.set("_over", call("any", vec![pos(comp(over, name("_u"), name("_co"), None))]));
+            f.set(
+                "_over",
+                call("any", vec![pos(comp(over, name("_u"), name("_co"), None))]),
+            );
             f.assign(
                 name("_rec").at(s("after")),
                 dict(vec![
-                    (s("px_per_m"), call("round", vec![pos(name("_mean2")), pos(int(1))])),
+                    (
+                        s("px_per_m"),
+                        call("round", vec![pos(name("_mean2")), pos(int(1))]),
+                    ),
                     (s("fits_0_1"), name("_over").not()),
                 ]),
             );
@@ -616,16 +830,41 @@ fn def_seams_from_sharp(b: &mut Block) {
 /// `_collapsed_ratio(ob)`: fraction of faces whose UV polygon has ~zero area (a failed unwrap).
 fn def_collapsed_ratio(b: &mut Block) {
     b.def("_collapsed_ratio", &["ob"], |d| {
-        d.set("uv", name("ob").attr("data").attr("uv_layers").attr("active").attr("data"));
+        d.set(
+            "uv",
+            name("ob")
+                .attr("data")
+                .attr("uv_layers")
+                .attr("active")
+                .attr("data"),
+        );
         d.set("bad", int(0));
         d.for_(name("p"), name("ob").attr("data").attr("polygons"), |f| {
-            f.set("pts", comp(name("uv").at(name("i")).attr("uv"), name("i"), name("p").attr("loop_indices"), None));
+            f.set(
+                "pts",
+                comp(
+                    name("uv").at(name("i")).attr("uv"),
+                    name("i"),
+                    name("p").attr("loop_indices"),
+                    None,
+                ),
+            );
             f.set("a", shoelace("pts"));
-            f.aug(name("bad"), "+", call("abs", vec![pos(name("a"))]).lt(float(1e-10)));
+            f.aug(
+                name("bad"),
+                "+",
+                call("abs", vec![pos(name("a"))]).lt(float(1e-10)),
+            );
         });
         d.ret(name("bad").div(call(
             "max",
-            vec![pos(call("len", vec![pos(name("ob").attr("data").attr("polygons"))])), pos(int(1))],
+            vec![
+                pos(call(
+                    "len",
+                    vec![pos(name("ob").attr("data").attr("polygons"))],
+                )),
+                pos(int(1)),
+            ],
         )));
     });
 }
@@ -636,7 +875,10 @@ fn smart_project(o: &UvOptions, margin: f64) -> Expr {
         "uv",
         "smart_project",
         vec![
-            kw("angle_limit", call("math.radians", vec![pos(float(o.angle))])),
+            kw(
+                "angle_limit",
+                call("math.radians", vec![pos(float(o.angle))]),
+            ),
             kw("island_margin", float(margin)),
             kw("area_weight", float(0.0)),
             kw("correct_aspect", boolean(true)),
@@ -666,15 +908,26 @@ pub fn uv_program(o: &UvOptions) -> Block {
         b.for_(name("_ob"), name("_obs"), |f| {
             f.assign(
                 name("_rep")
-                    .method("setdefault", vec![pos(name("_ob").attr("name")), pos(dict(vec![]))])
+                    .method(
+                        "setdefault",
+                        vec![pos(name("_ob").attr("name")), pos(dict(vec![]))],
+                    )
                     .at(s("seams_marked")),
-                call("_seams_from_sharp", vec![pos(name("_ob")), pos(float(angle))]),
+                call(
+                    "_seams_from_sharp",
+                    vec![pos(name("_ob")), pos(float(angle))],
+                ),
             );
         });
     }
     b.for_(name("_ob"), name("_obs"), |f| {
         f.if_(name("_ob").attr("data").attr("uv_layers").not(), |t| {
-            t.expr(name("_ob").attr("data").attr("uv_layers").method("new", vec![kw("name", s("UVMap"))]));
+            t.expr(
+                name("_ob")
+                    .attr("data")
+                    .attr("uv_layers")
+                    .method("new", vec![kw("name", s("UVMap"))]),
+            );
         });
     });
     if o.method != UvMethod::Smart {
@@ -684,24 +937,32 @@ pub fn uv_program(o: &UvOptions) -> Block {
                 name("ob").attr("name"),
                 name("ob"),
                 name("_obs"),
-                Some(call("any", vec![pos(comp(
-                    name("e").attr("use_seam"),
-                    name("e"),
-                    name("ob").attr("data").attr("edges"),
-                    None,
-                ))])
-                .not()),
+                Some(
+                    call(
+                        "any",
+                        vec![pos(comp(
+                            name("e").attr("use_seam"),
+                            name("e"),
+                            name("ob").attr("data").attr("edges"),
+                            None,
+                        ))],
+                    )
+                    .not(),
+                ),
             ),
         );
         b.if_(name("_unseamed"), |t| {
-            t.expr(name("_warn").method("append", vec![pos(
+            t.expr(name("_warn").method(
+                "append",
+                vec![pos(
                 s("no seams marked on ")
                     .add(call("str", vec![pos(name("_unseamed").slice(None, Some(int(10))))]))
                     .add(s(&format!(
                         ": {mode} unwraps each mesh piece as one island (stretched or collapsed); \
                          mark seams, pass --seams-from-sharp, or use smart"
                     ))),
-            )]));
+            )],
+            ));
         });
     }
     helpers::select_only(&mut b, "_obs");
@@ -712,14 +973,22 @@ pub fn uv_program(o: &UvOptions) -> Block {
             b.expr(smart_project(o, margin));
         }
         UvMethod::Seams | UvMethod::MinStretch => {
-            let unwrap = if o.method == UvMethod::MinStretch { "MINIMUM_STRETCH" } else { "ANGLE_BASED" };
-            b.expr(op("uv", "unwrap", vec![
-                kw("method", s(unwrap)),
-                kw("fill_holes", boolean(true)),
-                kw("correct_aspect", boolean(true)),
-                kw("margin_method", s("FRACTION")),
-                kw("margin", float(margin)),
-            ]));
+            let unwrap = if o.method == UvMethod::MinStretch {
+                "MINIMUM_STRETCH"
+            } else {
+                "ANGLE_BASED"
+            };
+            b.expr(op(
+                "uv",
+                "unwrap",
+                vec![
+                    kw("method", s(unwrap)),
+                    kw("fill_holes", boolean(true)),
+                    kw("correct_aspect", boolean(true)),
+                    kw("margin_method", s("FRACTION")),
+                    kw("margin", float(margin)),
+                ],
+            ));
             b.expr(op("object", "mode_set", vec![kw("mode", s("OBJECT"))]));
             b.set(
                 "_bad",
@@ -746,14 +1015,18 @@ pub fn uv_program(o: &UvOptions) -> Block {
     }
     b.expr(op("uv", "select_all", vec![kw("action", s("SELECT"))]));
     b.expr(op("uv", "average_islands_scale", vec![]));
-    b.expr(op("uv", "pack_islands", vec![
-        kw("rotate", boolean(true)),
-        kw("rotate_method", s("ANY")),
-        kw("scale", boolean(true)),
-        kw("shape_method", s(o.shape.bpy_name())),
-        kw("margin_method", s("FRACTION")),
-        kw("margin", float(margin)),
-    ]));
+    b.expr(op(
+        "uv",
+        "pack_islands",
+        vec![
+            kw("rotate", boolean(true)),
+            kw("rotate_method", s("ANY")),
+            kw("scale", boolean(true)),
+            kw("shape_method", s(o.shape.bpy_name())),
+            kw("margin_method", s("FRACTION")),
+            kw("margin", float(margin)),
+        ],
+    ));
     b.expr(op("object", "mode_set", vec![kw("mode", s("OBJECT"))]));
     if o.lightmap {
         b.for_(name("_ob"), name("_obs"), |f| {
@@ -768,11 +1041,18 @@ pub fn uv_program(o: &UvOptions) -> Block {
         });
         b.expr(op("object", "mode_set", vec![kw("mode", s("EDIT"))]));
         b.expr(op("mesh", "select_all", vec![kw("action", s("SELECT"))]));
-        b.expr(op("uv", "lightmap_pack", vec![
-            kw("PREF_CONTEXT", s("ALL_FACES")),
-            kw("PREF_PACK_IN_ONE", boolean(false)),
-            kw("PREF_MARGIN_DIV", float((o.margin_px as f64 / 4.0).max(0.05))),
-        ]));
+        b.expr(op(
+            "uv",
+            "lightmap_pack",
+            vec![
+                kw("PREF_CONTEXT", s("ALL_FACES")),
+                kw("PREF_PACK_IN_ONE", boolean(false)),
+                kw(
+                    "PREF_MARGIN_DIV",
+                    float((o.margin_px as f64 / 4.0).max(0.05)),
+                ),
+            ],
+        ));
         b.expr(op("object", "mode_set", vec![kw("mode", s("OBJECT"))]));
         b.for_(name("_ob"), name("_obs"), |f| {
             f.assign(
@@ -784,9 +1064,17 @@ pub fn uv_program(o: &UvOptions) -> Block {
     b.for_(name("_ob"), name("_obs"), |f| {
         f.assign(
             name("_rep")
-                .method("setdefault", vec![pos(name("_ob").attr("name")), pos(dict(vec![]))])
+                .method(
+                    "setdefault",
+                    vec![pos(name("_ob").attr("name")), pos(dict(vec![]))],
+                )
                 .at(s("uv_maps")),
-            comp(name("u").attr("name"), name("u"), name("_ob").attr("data").attr("uv_layers"), None),
+            comp(
+                name("u").attr("name"),
+                name("u"),
+                name("_ob").attr("data").attr("uv_layers"),
+                None,
+            ),
         );
     });
     b.expr(call(
@@ -794,7 +1082,10 @@ pub fn uv_program(o: &UvOptions) -> Block {
         vec![pos(dict(vec![
             (s("ok"), boolean(true)),
             (s("method"), s(mode)),
-            (s("margin_fraction"), call("round", vec![pos(float(margin)), pos(int(5))])),
+            (
+                s("margin_fraction"),
+                call("round", vec![pos(float(margin)), pos(int(5))]),
+            ),
             (s("objects"), name("_rep")),
             (s("warnings"), name("_warn")),
         ]))],
@@ -816,7 +1107,13 @@ mod texel_uv_tests {
 
     #[test]
     fn texel_without_set_never_repacks() {
-        let o = TexelOptions { objects: vec![], res: 2048, set: None, margin_px: 8, save: None };
+        let o = TexelOptions {
+            objects: vec![],
+            res: 2048,
+            set: None,
+            margin_px: 8,
+            save: None,
+        };
         let src = render(&texel_program(&o));
         assert!(!src.contains("pack_islands"));
         assert!(src.contains("'px_per_m'"));
@@ -824,7 +1121,13 @@ mod texel_uv_tests {
 
     #[test]
     fn texel_set_scales_then_repacks_without_rescale() {
-        let o = TexelOptions { objects: vec![], res: 2048, set: Some(512.0), margin_px: 8, save: None };
+        let o = TexelOptions {
+            objects: vec![],
+            res: 2048,
+            set: Some(512.0),
+            margin_px: 8,
+            save: None,
+        };
         let src = render(&texel_program(&o));
         assert!(src.contains("'pack_islands'") || src.contains("pack_islands"));
         assert!(src.contains("scale=False"));

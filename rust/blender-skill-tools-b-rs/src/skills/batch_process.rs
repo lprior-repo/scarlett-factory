@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use crate::blender;
 use crate::helpers;
-use crate::py::{Block, Expr, boolean, call, comp, dict, dstar, int, kw, list, name, none, pos, s, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, dstar, int, kw, list, name, none, pos, s, tuple,
+};
 
 /// Extensions Blender can import, grouped by the operator that reads them.
 const IMPORTERS: &[(&[&str], &str)] = &[
@@ -160,7 +162,10 @@ fn is_supported(path: &Path) -> bool {
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase()))
         .unwrap_or_default();
-    ext == ".blend" || IMPORTERS.iter().any(|(exts, _)| exts.contains(&ext.as_str()))
+    ext == ".blend"
+        || IMPORTERS
+            .iter()
+            .any(|(exts, _)| exts.contains(&ext.as_str()))
 }
 
 /// Expands folders, `**`/`*` globs and plain paths into sorted, supported, unique files.
@@ -188,7 +193,9 @@ pub fn apply_shard(files: Vec<PathBuf>, shard: Option<&str>) -> Result<Vec<PathB
     let Some(spec) = shard else {
         return Ok(files);
     };
-    let (i, n) = spec.split_once('/').with_context(|| format!("--shard expects i/n, got `{spec}`"))?;
+    let (i, n) = spec
+        .split_once('/')
+        .with_context(|| format!("--shard expects i/n, got `{spec}`"))?;
     let (i, n): (usize, usize) = (i.parse()?, n.parse()?);
     if n == 0 {
         bail!("--shard count must be at least 1");
@@ -217,14 +224,28 @@ fn export_call(to: Target, dst: Expr) -> Expr {
     match to {
         Target::Glb => call(
             "bpy.ops.export_scene.gltf",
-            vec![kw("filepath", dst), kw("export_format", s("GLB")), dstar(name("exp_kw"))],
+            vec![
+                kw("filepath", dst),
+                kw("export_format", s("GLB")),
+                dstar(name("exp_kw")),
+            ],
         ),
-        Target::Fbx => call("bpy.ops.export_scene.fbx", vec![kw("filepath", dst), dstar(name("exp_kw"))]),
-        Target::Obj => call("bpy.ops.wm.obj_export", vec![kw("filepath", dst), dstar(name("exp_kw"))]),
-        Target::Stl => call("bpy.ops.wm.stl_export", vec![kw("filepath", dst), dstar(name("exp_kw"))]),
-        Target::Usd | Target::Usdz => {
-            call("bpy.ops.wm.usd_export", vec![kw("filepath", dst), dstar(name("exp_kw"))])
-        }
+        Target::Fbx => call(
+            "bpy.ops.export_scene.fbx",
+            vec![kw("filepath", dst), dstar(name("exp_kw"))],
+        ),
+        Target::Obj => call(
+            "bpy.ops.wm.obj_export",
+            vec![kw("filepath", dst), dstar(name("exp_kw"))],
+        ),
+        Target::Stl => call(
+            "bpy.ops.wm.stl_export",
+            vec![kw("filepath", dst), dstar(name("exp_kw"))],
+        ),
+        Target::Usd | Target::Usdz => call(
+            "bpy.ops.wm.usd_export",
+            vec![kw("filepath", dst), dstar(name("exp_kw"))],
+        ),
         Target::Blend => call(
             "bpy.ops.wm.save_as_mainfile",
             vec![kw("filepath", dst), kw("copy", boolean(true))],
@@ -238,7 +259,10 @@ fn def_import(b: &mut Block) {
         for (exts, op) in IMPORTERS {
             let items = exts.iter().map(|e| s(e)).collect();
             d.if_(name("ext").is_in(tuple(items)), |t| {
-                t.expr(call(op_path(op).as_str(), vec![kw("filepath", name("path"))]));
+                t.expr(call(
+                    op_path(op).as_str(),
+                    vec![kw("filepath", name("path"))],
+                ));
                 t.ret(none());
             });
         }
@@ -257,24 +281,40 @@ fn def_inventory(b: &mut Block) {
         d.set("tris", int(0));
         d.set("mats", call("set", vec![]));
         d.set("kinds", dict(vec![]));
-        d.for_(name("ob"), name("bpy").attr("context").attr("scene").attr("objects"), |f| {
-            f.assign(
-                name("kinds").at(name("ob").attr("type")),
-                name("kinds").method("get", vec![pos(name("ob").attr("type")), pos(int(0))]).add(int(1)),
-            );
-            f.if_(name("ob").attr("type").eq(s("MESH")), |m| {
-                m.set("eo", name("ob").method("evaluated_get", vec![pos(name("dg"))]));
-                m.set("me", name("eo").method("to_mesh", vec![]));
-                m.expr(name("me").method("calc_loop_triangles", vec![]));
-                m.aug(name("tris"), "+", call("len", vec![pos(name("me").attr("loop_triangles"))]));
-                m.expr(name("eo").method("to_mesh_clear", vec![]));
-                m.for_(name("slot"), name("ob").attr("material_slots"), |s_| {
-                    s_.if_(name("slot").attr("material"), |a| {
-                        a.expr(name("mats").method("add", vec![pos(name("slot").attr("material").attr("name"))]));
+        d.for_(
+            name("ob"),
+            name("bpy").attr("context").attr("scene").attr("objects"),
+            |f| {
+                f.assign(
+                    name("kinds").at(name("ob").attr("type")),
+                    name("kinds")
+                        .method("get", vec![pos(name("ob").attr("type")), pos(int(0))])
+                        .add(int(1)),
+                );
+                f.if_(name("ob").attr("type").eq(s("MESH")), |m| {
+                    m.set(
+                        "eo",
+                        name("ob").method("evaluated_get", vec![pos(name("dg"))]),
+                    );
+                    m.set("me", name("eo").method("to_mesh", vec![]));
+                    m.expr(name("me").method("calc_loop_triangles", vec![]));
+                    m.aug(
+                        name("tris"),
+                        "+",
+                        call("len", vec![pos(name("me").attr("loop_triangles"))]),
+                    );
+                    m.expr(name("eo").method("to_mesh_clear", vec![]));
+                    m.for_(name("slot"), name("ob").attr("material_slots"), |s_| {
+                        s_.if_(name("slot").attr("material"), |a| {
+                            a.expr(name("mats").method(
+                                "add",
+                                vec![pos(name("slot").attr("material").attr("name"))],
+                            ));
+                        });
                     });
                 });
-            });
-        });
+            },
+        );
         d.set(
             "missing",
             comp(
@@ -303,9 +343,18 @@ fn def_inventory(b: &mut Block) {
             (s("objects"), name("kinds")),
             (s("tris"), name("tris")),
             (s("materials"), call("len", vec![pos(name("mats"))])),
-            (s("images"), call("len", vec![pos(name("bpy").attr("data").attr("images"))])),
-            (s("missing_images"), name("missing").slice(None, Some(int(10)))),
-            (s("actions"), call("len", vec![pos(name("bpy").attr("data").attr("actions"))])),
+            (
+                s("images"),
+                call("len", vec![pos(name("bpy").attr("data").attr("images"))]),
+            ),
+            (
+                s("missing_images"),
+                name("missing").slice(None, Some(int(10))),
+            ),
+            (
+                s("actions"),
+                call("len", vec![pos(name("bpy").attr("data").attr("actions"))]),
+            ),
         ]));
     });
 }
@@ -331,54 +380,70 @@ pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Bloc
     b.for_(name("_f"), name("_files"), |l| {
         l.set("_rec", dict(vec![(s("file"), name("_f"))]));
         l.set("_t", call("time.time", vec![]));
-        l.try_("_e", |t| {
-            t.set("_ext", call("os.path.splitext", vec![pos(name("_f"))]).at(int(1)).method("lower", vec![]));
-            t.if_else(
-                name("_ext").eq(s(".blend")),
-                |bl| {
-                    bl.expr(call(
-                        "bpy.ops.wm.open_mainfile",
-                        vec![kw("filepath", name("_f")), kw("load_ui", boolean(false))],
-                    ));
-                },
-                |fb| {
-                    fb.expr(call(
-                        "bpy.ops.wm.read_factory_settings",
-                        vec![kw("use_empty", boolean(true))],
-                    ));
-                    fb.expr(call("_import", vec![pos(name("_f")), pos(name("_ext"))]));
-                },
-            );
-            if o.op == Op::Report {
-                t.expr(name("_rec").method("update", vec![pos(call("_inventory", vec![]))]));
-            } else {
-                let stem = call("os.path.splitext", vec![pos(call("os.path.basename", vec![pos(name("_f"))]))]).at(int(0));
-                t.set("_name", stem.add(s(&format!(".{}", o.to.ext()))));
-                let out_dir = match &o.out {
-                    Some(dir) => s(dir),
-                    None => call("os.path.dirname", vec![pos(name("_f"))]),
-                };
-                t.set("_dst", call("os.path.join", vec![pos(out_dir), pos(name("_name"))]));
-                t.set("_res", export_call(o.to, name("_dst")));
-                t.expr(name("_rec").method(
+        l.try_(
+            "_e",
+            |t| {
+                t.set(
+                    "_ext",
+                    call("os.path.splitext", vec![pos(name("_f"))])
+                        .at(int(1))
+                        .method("lower", vec![]),
+                );
+                t.if_else(
+                    name("_ext").eq(s(".blend")),
+                    |bl| {
+                        bl.expr(call(
+                            "bpy.ops.wm.open_mainfile",
+                            vec![kw("filepath", name("_f")), kw("load_ui", boolean(false))],
+                        ));
+                    },
+                    |fb| {
+                        fb.expr(call(
+                            "bpy.ops.wm.read_factory_settings",
+                            vec![kw("use_empty", boolean(true))],
+                        ));
+                        fb.expr(call("_import", vec![pos(name("_f")), pos(name("_ext"))]));
+                    },
+                );
+                if o.op == Op::Report {
+                    t.expr(name("_rec").method("update", vec![pos(call("_inventory", vec![]))]));
+                } else {
+                    let stem = call(
+                        "os.path.splitext",
+                        vec![pos(call("os.path.basename", vec![pos(name("_f"))]))],
+                    )
+                    .at(int(0));
+                    t.set("_name", stem.add(s(&format!(".{}", o.to.ext()))));
+                    let out_dir = match &o.out {
+                        Some(dir) => s(dir),
+                        None => call("os.path.dirname", vec![pos(name("_f"))]),
+                    };
+                    t.set(
+                        "_dst",
+                        call("os.path.join", vec![pos(out_dir), pos(name("_name"))]),
+                    );
+                    t.set("_res", export_call(o.to, name("_dst")));
+                    t.expr(
+                        name("_rec").method(
+                            "update",
+                            vec![
+                                kw("out", name("_dst")),
+                                kw(
+                                    "ok",
+                                    name("_res")
+                                        .eq(call("set", vec![pos(list(vec![s("FINISHED")]))]))
+                                        .and(call("os.path.exists", vec![pos(name("_dst"))])),
+                                ),
+                            ],
+                        ),
+                    );
+                }
+                t.expr(name("_rec").method("setdefault", vec![pos(s("ok")), pos(boolean(true))]));
+            },
+            |h| {
+                h.expr(name("_rec").method(
                     "update",
                     vec![
-                        kw("out", name("_dst")),
-                        kw(
-                            "ok",
-                            name("_res").eq(call("set", vec![pos(list(vec![s("FINISHED")]))])).and(call(
-                                "os.path.exists",
-                                vec![pos(name("_dst"))],
-                            )),
-                        ),
-                    ],
-                ));
-            }
-            t.expr(name("_rec").method("setdefault", vec![pos(s("ok")), pos(boolean(true))]));
-        }, |h| {
-            h.expr(name("_rec").method(
-                "update",
-                vec![
                     kw("ok", boolean(false)),
                     kw(
                         "error",
@@ -388,35 +453,51 @@ pub fn program(o: &Options, files: &[PathBuf], set: &[(String, SetVal)]) -> Bloc
                             .add(call("str", vec![pos(name("_e"))])),
                     ),
                 ],
-            ));
-        });
+                ));
+            },
+        );
         l.assign(
             name("_rec").at(s("sec")),
-            call("round", vec![pos(call("time.time", vec![]).sub(name("_t"))), pos(int(2))]),
+            call(
+                "round",
+                vec![pos(call("time.time", vec![]).sub(name("_t"))), pos(int(2))],
+            ),
         );
         l.expr(name("_results").method("append", vec![pos(name("_rec"))]));
     });
     b.set(
         "_ok",
-        call("all", vec![pos(comp(
-            name("r").method("get", vec![pos(s("ok"))]),
-            name("r"),
-            name("_results"),
-            None,
-        ))]),
+        call(
+            "all",
+            vec![pos(comp(
+                name("r").method("get", vec![pos(s("ok"))]),
+                name("r"),
+                name("_results"),
+                None,
+            ))],
+        ),
     );
     b.expr(call(
         "_emit",
         vec![pos(dict(vec![
             (s("ok"), name("_ok")),
-            (s("op"), s(match o.op { Op::Convert => "convert", _ => "report" })),
+            (
+                s("op"),
+                s(match o.op {
+                    Op::Convert => "convert",
+                    _ => "report",
+                }),
+            ),
             (s("files"), call("len", vec![pos(name("_files"))])),
-            (s("failed"), comp(
-                name("r").attr("file"),
-                name("r"),
-                name("_results"),
-                Some(name("r").method("get", vec![pos(s("ok"))]).not()),
-            )),
+            (
+                s("failed"),
+                comp(
+                    name("r").attr("file"),
+                    name("r"),
+                    name("_results"),
+                    Some(name("r").method("get", vec![pos(s("ok"))]).not()),
+                ),
+            ),
             (s("results"), name("_results")),
         ]))],
     ));
@@ -441,7 +522,8 @@ pub fn run(o: &Options) -> Result<Value> {
 
 /// `.blend` extension check, case-insensitive (`.BLEND` and `.Blend` are valid inputs).
 fn is_blend(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("blend"))
+    path.extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("blend"))
 }
 
 /// `--op run`: each `.blend` is passed as `--blend <file>` to this binary's `child` subcommand.
@@ -450,7 +532,10 @@ fn run_children(o: &Options, files: &[PathBuf]) -> Result<Value> {
         bail!("--op run needs a subcommand after `--`, e.g. `-- scene-audit`");
     }
     if let Some(bad) = files.iter().find(|f| !is_blend(f)) {
-        bail!("--op run takes .blend inputs; convert {} first", bad.display());
+        bail!(
+            "--op run takes .blend inputs; convert {} first",
+            bad.display()
+        );
     }
     let exe = std::env::current_exe().context("locating blender-tools-b")?;
     let started = std::time::Instant::now();
@@ -466,11 +551,18 @@ fn run_children(o: &Options, files: &[PathBuf]) -> Result<Value> {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let mut rec = match stdout.lines().rev().find(|l| l.starts_with('{')) {
             Some(line) => serde_json::from_str::<Value>(line).context("parsing child JSON")?,
-            None => json!({"ok": false, "error": format!("no result (exit {:?})", out.status.code())}),
+            None => {
+                json!({"ok": false, "error": format!("no result (exit {:?})", out.status.code())})
+            }
         };
-        let obj = rec.as_object_mut().context("child result is not an object")?;
+        let obj = rec
+            .as_object_mut()
+            .context("child result is not an object")?;
         obj.insert("file".to_owned(), json!(f.to_string_lossy()));
-        obj.insert("sec".to_owned(), json!((t.elapsed().as_secs_f64() * 100.0).round() / 100.0));
+        obj.insert(
+            "sec".to_owned(),
+            json!((t.elapsed().as_secs_f64() * 100.0).round() / 100.0),
+        );
         println!("{rec}");
         results.push(rec);
     }
@@ -496,7 +588,10 @@ mod tests {
     #[test]
     fn wildcard_matches_star_and_question() {
         let m = |p: &str, t: &str| {
-            wild_match(&p.chars().collect::<Vec<_>>(), &t.chars().collect::<Vec<_>>())
+            wild_match(
+                &p.chars().collect::<Vec<_>>(),
+                &t.chars().collect::<Vec<_>>(),
+            )
         };
         assert!(m("*.fbx", "rock.fbx"));
         assert!(m("a?c", "abc"));

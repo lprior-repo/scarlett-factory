@@ -11,7 +11,10 @@ use serde_json::{Map, Value, json};
 
 use crate::blender::{self, emit_result};
 use crate::helpers;
-use crate::py::{Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary, tuple};
+use crate::py::{
+    Block, Expr, boolean, call, comp, dict, float, int, kw, list, name, none, pos, s, ternary,
+    tuple,
+};
 
 const EPS: f64 = 1e-4;
 
@@ -20,8 +23,24 @@ const SCALED_TYPES: [&str; 5] = ["MESH", "CURVE", "ARMATURE", "FONT", "SURFACE"]
 
 /// Names Blender gives new objects; matched with an optional `.NNN` suffix.
 const DEFAULT_BASES: [&str; 18] = [
-    "Cube", "Plane", "Sphere", "Cylinder", "Cone", "Torus", "Suzanne", "Circle", "Icosphere", "Mesh",
-    "Empty", "Armature", "Camera", "Light", "Material", "Object", "BezierCurve", "Text",
+    "Cube",
+    "Plane",
+    "Sphere",
+    "Cylinder",
+    "Cone",
+    "Torus",
+    "Suzanne",
+    "Circle",
+    "Icosphere",
+    "Mesh",
+    "Empty",
+    "Armature",
+    "Camera",
+    "Light",
+    "Material",
+    "Object",
+    "BezierCurve",
+    "Text",
 ];
 
 /// Optional fixes, applied in this fixed order.
@@ -121,15 +140,25 @@ fn def_count_orphans(b: &mut Block) {
     b.def("_count_orphans", &[], |d| {
         d.set("_n", int(0));
         let kinds = tuple(
-            ["meshes", "materials", "images", "node_groups", "actions", "textures"]
-                .iter()
-                .map(|k| s(k))
-                .collect(),
+            [
+                "meshes",
+                "materials",
+                "images",
+                "node_groups",
+                "actions",
+                "textures",
+            ]
+            .iter()
+            .map(|k| s(k))
+            .collect(),
         );
         d.for_(name("_c"), kinds, |f| {
             f.for_(
                 name("_d"),
-                call("getattr", vec![pos(name("bpy").attr("data")), pos(name("_c"))]),
+                call(
+                    "getattr",
+                    vec![pos(name("bpy").attr("data")), pos(name("_c"))],
+                ),
                 |g| {
                     g.if_(name("_d").attr("users").eq(int(0)), |h| {
                         h.aug(name("_n"), "+", int(1));
@@ -145,12 +174,14 @@ fn def_count_orphans(b: &mut Block) {
 /// in place. Returns whether it applied.
 fn def_apply_rot_scale(b: &mut Block) {
     let loc_rot_scale = || {
-        name("mathutils")
-            .attr("Matrix")
-            .method(
-                "LocRotScale",
-                vec![pos(none()), pos(name("_d").at(int(1))), pos(name("_d").at(int(2)))],
-            )
+        name("mathutils").attr("Matrix").method(
+            "LocRotScale",
+            vec![
+                pos(none()),
+                pos(name("_d").at(int(1))),
+                pos(name("_d").at(int(2))),
+            ],
+        )
     };
     b.def("_apply_rot_scale", &["ob"], |d| {
         d.if_(
@@ -162,8 +193,15 @@ fn def_apply_rot_scale(b: &mut Block) {
                 t.ret(boolean(false));
             },
         );
-        d.set("_d", name("ob").attr("matrix_basis").method("decompose", vec![]));
-        d.expr(name("ob").attr("data").method("transform", vec![pos(loc_rot_scale())]));
+        d.set(
+            "_d",
+            name("ob").attr("matrix_basis").method("decompose", vec![]),
+        );
+        d.expr(
+            name("ob")
+                .attr("data")
+                .method("transform", vec![pos(loc_rot_scale())]),
+        );
         d.assign(
             name("ob").attr("matrix_basis"),
             name("mathutils")
@@ -194,9 +232,18 @@ pub fn program(o: &Options) -> Block {
     b.set(
         "_units",
         dict(vec![
-            (s("system"), scene.clone().attr("unit_settings").attr("system")),
-            (s("scale_length"), scene.clone().attr("unit_settings").attr("scale_length")),
-            (s("length_unit"), scene.clone().attr("unit_settings").attr("length_unit")),
+            (
+                s("system"),
+                scene.clone().attr("unit_settings").attr("system"),
+            ),
+            (
+                s("scale_length"),
+                scene.clone().attr("unit_settings").attr("scale_length"),
+            ),
+            (
+                s("length_unit"),
+                scene.clone().attr("unit_settings").attr("length_unit"),
+            ),
         ]),
     );
 
@@ -222,28 +269,55 @@ pub fn program(o: &Options) -> Block {
                 Some(name("_s").attr("material").eq(none())),
             ))],
         );
-        f.expr(name("_rows").method(
-            "append",
-            vec![pos(dict(vec![
-                (s("name"), name("ob").attr("name")),
-                (s("type"), name("ob").attr("type")),
-                (s("scale"), call("list", vec![pos(name("ob").attr("scale"))])),
-                (s("rotation_euler"), call("list", vec![pos(name("ob").attr("rotation_euler"))])),
-                (s("dimensions"), call("list", vec![pos(name("ob").attr("dimensions"))])),
-                (s("bound_box"), bound_box),
-                (s("vertices"), ternary(mesh, call("len", vec![pos(name("ob").attr("data").attr("vertices"))]), int(0))),
-                (s("slots"), call("len", vec![pos(name("ob").attr("material_slots"))])),
-                (s("empty_slots"), empty_slots),
-                (
-                    s("data_users"),
-                    ternary(name("ob").attr("data"), name("ob").attr("data").attr("users"), int(0)),
-                ),
-                (
-                    s("in_scene_root"),
-                    name("ob").attr("name").is_in(scene.clone().attr("collection").attr("objects")),
-                ),
-            ]))],
-        ));
+        f.expr(
+            name("_rows").method(
+                "append",
+                vec![pos(dict(vec![
+                    (s("name"), name("ob").attr("name")),
+                    (s("type"), name("ob").attr("type")),
+                    (
+                        s("scale"),
+                        call("list", vec![pos(name("ob").attr("scale"))]),
+                    ),
+                    (
+                        s("rotation_euler"),
+                        call("list", vec![pos(name("ob").attr("rotation_euler"))]),
+                    ),
+                    (
+                        s("dimensions"),
+                        call("list", vec![pos(name("ob").attr("dimensions"))]),
+                    ),
+                    (s("bound_box"), bound_box),
+                    (
+                        s("vertices"),
+                        ternary(
+                            mesh,
+                            call("len", vec![pos(name("ob").attr("data").attr("vertices"))]),
+                            int(0),
+                        ),
+                    ),
+                    (
+                        s("slots"),
+                        call("len", vec![pos(name("ob").attr("material_slots"))]),
+                    ),
+                    (s("empty_slots"), empty_slots),
+                    (
+                        s("data_users"),
+                        ternary(
+                            name("ob").attr("data"),
+                            name("ob").attr("data").attr("users"),
+                            int(0),
+                        ),
+                    ),
+                    (
+                        s("in_scene_root"),
+                        name("ob")
+                            .attr("name")
+                            .is_in(scene.clone().attr("collection").attr("objects")),
+                    ),
+                ]))],
+            ),
+        );
     });
 
     b.set("_imgs", list(vec![]));
@@ -253,7 +327,10 @@ pub fn program(o: &Options) -> Block {
                 "append",
                 vec![pos(dict(vec![
                     (s("name"), name("im").attr("name")),
-                    (s("packed"), call("bool", vec![pos(name("im").attr("packed_file"))])),
+                    (
+                        s("packed"),
+                        call("bool", vec![pos(name("im").attr("packed_file"))]),
+                    ),
                     (
                         s("exists"),
                         name("os").attr("path").method(
@@ -274,10 +351,11 @@ pub fn program(o: &Options) -> Block {
     b.set("_fixed", list(vec![]));
 
     if o.fix.contains(&Fix::Purge) {
-        b.expr(name("bpy").attr("data").method(
-            "orphans_purge",
-            vec![kw("do_recursive", boolean(true))],
-        ));
+        b.expr(
+            name("bpy")
+                .attr("data")
+                .method("orphans_purge", vec![kw("do_recursive", boolean(true))]),
+        );
         let purged = name("_orphans").sub(call("_count_orphans", vec![]));
         b.expr(name("_fixed").method(
             "append",
@@ -288,20 +366,22 @@ pub fn program(o: &Options) -> Block {
     if o.fix.contains(&Fix::Scale) {
         b.set("_applied", int(0));
         b.for_(name("ob"), name("_obs"), |f| {
-            let needs_apply = name("ob")
-                .attr("type")
-                .eq(s("MESH"))
-                .and(any_over(name("ob").attr("scale"), off_unit()).or(any_over(
-                    name("ob").attr("rotation_euler"),
-                    off_zero(),
-                )));
+            let needs_apply = name("ob").attr("type").eq(s("MESH")).and(
+                any_over(name("ob").attr("scale"), off_unit())
+                    .or(any_over(name("ob").attr("rotation_euler"), off_zero())),
+            );
             f.if_(needs_apply, |g| {
                 g.if_(call("_apply_rot_scale", vec![pos(name("ob"))]), |h| {
                     h.aug(name("_applied"), "+", int(1));
                 });
             });
         });
-        b.expr(name("bpy").attr("context").attr("view_layer").method("update", vec![]));
+        b.expr(
+            name("bpy")
+                .attr("context")
+                .attr("view_layer")
+                .method("update", vec![]),
+        );
         b.expr(name("_fixed").method(
             "append",
             vec![pos(s("applied rot/scale on ")
@@ -312,7 +392,12 @@ pub fn program(o: &Options) -> Block {
 
     if o.fix.contains(&Fix::Paths) {
         b.if_(name("bpy").attr("data").attr("filepath"), |f| {
-            f.expr(name("bpy").attr("ops").attr("file").method("make_paths_relative", vec![]));
+            f.expr(
+                name("bpy")
+                    .attr("ops")
+                    .attr("file")
+                    .method("make_paths_relative", vec![]),
+            );
             f.expr(name("_fixed").method("append", vec![pos(s("paths made relative"))]));
         });
     }
@@ -365,7 +450,11 @@ fn origin_far(ob: &ObjectFacts) -> bool {
     }
     let length = centre.iter().map(|v| (v / 8.0).powi(2)).sum::<f64>().sqrt();
     let max_scale = ob.scale.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let max_dim = ob.dimensions.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let max_dim = ob
+        .dimensions
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
     let dim = if max_dim == 0.0 { 1.0 } else { max_dim };
     length * max_scale > 2.0 * dim
 }

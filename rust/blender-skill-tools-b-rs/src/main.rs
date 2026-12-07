@@ -16,31 +16,31 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
+use skills::batch_process;
+use skills::decal;
 use skills::export_asset::{self, Preset, Request};
-use skills::make_lods::{self, Options as LodOptions};
-use skills::mesh_stats;
-use skills::shapekeys;
-use skills::retopo_uv;
-use skills::sculpt_ops;
 use skills::geometry_nodes;
 use skills::hair_grooming;
 use skills::hardsurface_stack;
-use skills::turntable;
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
 use skills::pbr_materials;
-use skills::batch_process;
-use skills::scene_audit;
-use skills::sim_setup;
-<<<<<<< HEAD
-use skills::track_camera;
-use skills::vse_edit;
-=======
-use skills::decal;
-use skills::smart_material;
->>>>>>> e3411b9
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
+use skills::retopo_uv;
+use skills::scene_audit;
+use skills::sculpt_ops;
+use skills::shapekeys;
+use skills::sim_setup;
+use skills::smart_material;
+use skills::track_camera;
+use skills::turntable;
+use skills::vse_edit;
 
 #[derive(Parser)]
-#[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
+#[command(
+    name = "blender-tools-b",
+    about = "Native Blender skill helpers (group B)"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -82,17 +82,14 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
-<<<<<<< HEAD
     TrackCamera(TrackCameraArgs),
     /// Assemble a video edit in the Video Sequencer: clips with crossfades, title, music bed with
     /// fade-out; renders H.264 MP4 or PNG frames. Builds into its own scene.
     VseEdit(VseEditArgs),
-=======
     /// Decal mesh conformed to a surface: shrinkwrap at a fixed offset, measured gap, alpha material.
     Decal(DecalArgs),
     /// Reversible wear/grime/dust/rust layers on Principled materials, driven by curvature.
     SmartMaterial(SmartMaterialArgs),
->>>>>>> e3411b9
 }
 
 #[derive(clap::Args)]
@@ -991,7 +988,11 @@ fn main() -> ExitCode {
                 .collect::<anyhow::Result<Vec<_>>>()
                 .and_then(|ops| {
                     sculpt_ops::run(
-                        &sculpt_ops::Options { objects: a.objects, ops, save: a.save },
+                        &sculpt_ops::Options {
+                            objects: a.objects,
+                            ops,
+                            save: a.save,
+                        },
                         a.blend.as_deref(),
                     )
                 }),
@@ -1003,26 +1004,28 @@ fn main() -> ExitCode {
                 .collect::<anyhow::Result<Vec<_>>>()
                 .and_then(|fix| {
                     scene_audit::run(
-                        &scene_audit::Options { objects: a.objects, fix, save: a.save },
+                        &scene_audit::Options {
+                            objects: a.objects,
+                            fix,
+                            save: a.save,
+                        },
                         a.blend.as_deref(),
                     )
                 }),
         ),
-        Cmd::Decal(a) => print_result(decal::run(
-            &decal::Options {
-                target: a.target,
-                at: [a.at[0], a.at[1], a.at[2]],
-                image: a.image,
-                color: [a.color[0], a.color[1], a.color[2]],
-                size: a.size,
-                rotation: a.rotation,
-                offset: a.offset,
-                subdiv: a.subdiv,
-                name: a.name,
-                save: a.save,
-                blend: a.blend,
-            },
-        )),
+        Cmd::Decal(a) => print_result(decal::run(&decal::Options {
+            target: a.target,
+            at: [a.at[0], a.at[1], a.at[2]],
+            image: a.image,
+            color: [a.color[0], a.color[1], a.color[2]],
+            size: a.size,
+            rotation: a.rotation,
+            offset: a.offset,
+            subdiv: a.subdiv,
+            name: a.name,
+            save: a.save,
+            blend: a.blend,
+        })),
         Cmd::SmartMaterial(a) => print_result(smart_material::run(&smart_material::Options {
             objects: a.objects,
             wear: a.wear,
@@ -1046,7 +1049,11 @@ fn main() -> ExitCode {
             blend: a.blend,
         })),
         Cmd::SimSetup(a) => print_result(sim_setup::Preset::parse(&a.preset).and_then(|preset| {
-            let set = a.set.iter().map(|raw| sim_setup::parse_set(raw)).collect::<anyhow::Result<Vec<_>>>()?;
+            let set = a
+                .set
+                .iter()
+                .map(|raw| sim_setup::parse_set(raw))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             sim_setup::run(
                 &sim_setup::Options {
                     rigid: a.rigid,
@@ -1192,7 +1199,12 @@ mod cli_tests {
 
     #[test]
     fn decal_at_needs_exactly_three_values() {
-        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2"]).is_err());
-        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"])
+                .is_ok()
+        );
     }
 }
