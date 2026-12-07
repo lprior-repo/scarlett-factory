@@ -17,6 +17,7 @@ pub mod sandbox_lifecycle;
 pub mod session_attach;
 pub mod session_retirement;
 pub mod session_sandbox;
+pub mod session_sandbox_start;
 pub mod session_setup;
 pub mod session_state;
 pub mod session_teardown;

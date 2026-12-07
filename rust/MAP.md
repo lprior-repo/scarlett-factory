@@ -551,6 +551,9 @@ Oracle for `session_retirement`: `factory-live-sessions/parity/session_retiremen
 
 Divergence from the JS (representation only): the coordinator is synchronous and the lock and timer are host-owned; the held memo is keyed by row id and the environment, unload and invalidate maps by session id, as in the JS.
 
+`session_sandbox_start`: the sandbox start route `POST /web/user-sessions/:sessionId/sandbox/start` (`routes/source-control-sessions.js`) with its `startUserSessionConversation`. The controller session is looked up first. When it is absent, the session is created on its thread: the memory resource is looked up, the session is created with the tenant user, the org seed runs (a seed failure only warns), and one project state write of the project id and repository id runs when the session has a project. The workspace sandbox then starts when it has a `start` method. `start_sandbox` returns `StartOutcome` (`Started`, `NoSandbox` as 409, or `Failed` as 500 with the host message), and `response()` gives the status and body. Host calls go through the `StartController` and `StartLive` traits, with `HostError` as the error type. The route's auth, permission and controller-availability checks are outside this module.
+
+Oracle for `session_sandbox_start`: `factory-live-sessions/parity/session_sandbox_start.json` (13 scenarios: existing sessions with each workspace kind and get or start failures, and created sessions with and without a project, an org seed failure, a project write failure, a create failure, and no sandbox). Captured from the route handler in `routes/source-control-sessions.js` under Node 20 with fake controller sessions by a throwaway script in `/tmp/start-capture/capture.mjs` (not committed); every response is non-null. The replay (`tests/session_sandbox_start_parity.rs`) compares each status, body, warning and call order exactly.
 
 Public API: the modules above, all re-exported from `lib.rs`. Host code plugs in through three traits: `LiveSession` (the materialized session view), `SessionOrgStore` (org state read and write) and `SandboxHandle` (run a command, get its output, with `SandboxError` for sandbox-gone). `SessionSandboxes::get_or_construct` takes a sandbox factory and `resolve_session_workdir` takes a `SandboxHandle`; the caller owns the provider.
 
@@ -564,6 +567,6 @@ Not ported, and still running in the original:
 - `AgentController` session `state` get and set: ported as `session_state::SessionState` (`get`, `set`, `set_if`, `update`); `state_changed` is reported as a `StateChanged` (full state plus the written keys) to the caller's `emit`. Still in the original: the stateSchema defaults and validation, the per-thread preference sources with rebind, and the persistence of thread-derived keys. Only the schema-free path is ported.
 - FGA check and thread lock around create.
 - The failed-setup memo as read by host start; the Rust memo stores it per session but no `rust/app` route reads it yet.
-- Route wiring in `rust/app` (`routes/source-control-sessions.js` sandbox start, recreate, conversation-open and delete teardown). No route is wired to this crate in this change.
+- Route wiring in `rust/app` (`routes/source-control-sessions.js` recreate, conversation-open and delete teardown). The sandbox start route is ported as `session_sandbox_start`, but its auth and permission gates are not. No route is wired to this crate in this change.
 
 Status: `cargo fmt --check`, `cargo clippy -q --all-targets -- -D warnings` and `cargo test` pass in the crate. Nothing is pushed.
