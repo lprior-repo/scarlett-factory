@@ -125,6 +125,7 @@ jq -cn --arg owner "$owner_missing" --arg project "$project" --arg unbound "$unb
       {name:"issue-upstream-404",method:"GET",path:("/web/gitlab/issues/"+$issue18+"?factoryProjectId="+$project)},
       {name:"issue-malformed-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%ZZ?factoryProjectId="+$project)},
       {name:"issue-invalid-utf8-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%FF?factoryProjectId="+$project)},
+      {name:"issue-mixed-percent-encoding",method:"GET",path:("/web/gitlab/issues/gitlab-issue%FFx%20?factoryProjectId="+$project)},
       {name:"issue-head-positive-canonical",method:"HEAD",path:("/web/gitlab/issues/"+$issue17+"?factoryProjectId="+$project)}
     ][]' > "$inputs"
 : > "$wire_log"

@@ -38,7 +38,7 @@ store_dir=$(dirname -- "$recording")/store-error
     exit 2
 }
 expected_cases=$(find "$recording/rust/app-cases/http" -maxdepth 1 -name '*.toml' | wc -l)
-[[ $expected_cases == 8 ]] || { printf 'Expected 8 original issue cases, got %s.\n' "$expected_cases" >&2; exit 2; }
+[[ $expected_cases == 9 ]] || { printf 'Expected 9 original issue cases, got %s.\n' "$expected_cases" >&2; exit 2; }
 for port in 4131 4132 43973; do
     if ss -Hln "sport = :$port" | grep -q .; then
         printf 'Refusing: TCP port %s is already occupied.\n' "$port" >&2
