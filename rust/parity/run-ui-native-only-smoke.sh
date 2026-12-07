@@ -81,4 +81,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
   --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv SCARLETT_SOURCE_REV "$SOURCE_REV" \
   --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner
-cp "$LAB/ui-native-only-gaps.md" "$ROOT/ui-native-only-gaps.md"
+out=${UI_GAPS_OUT:-$(mktemp "${TMPDIR:-/tmp}/ui-native-only-gaps.XXXXXX.md")}
+cp "$LAB/ui-native-only-gaps.md" "$out"
+printf 'UI native-only gap report: %s\n' "$out" >&2

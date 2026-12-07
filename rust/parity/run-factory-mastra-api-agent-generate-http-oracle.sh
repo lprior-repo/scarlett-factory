@@ -14,7 +14,7 @@ run_inner() {
     local kind=$1 deadline=$((SECONDS + 15))
     : >"$LAB/$kind.provider.jsonl"
     setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 \
-      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$ROOT/fake-provider/target/release/fake-provider" \
+      FAKE_PROVIDER_LOG="$LAB/$kind.provider.jsonl" "$FAKE_PROVIDER_SERVER" \
       >"$LAB/$kind.provider.log" 2>&1 &
     fake=$!
     while (( SECONDS < deadline )); do
@@ -104,13 +104,14 @@ run_inner() {
 }
 
 if [[ ${1:-} == --inner ]]; then
-  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} run_inner
+  APP=${APP:?} BINARY=${BINARY:?} LAB=${LAB:?} ROOT=${ROOT:?} FAKE_PROVIDER_SERVER=${FAKE_PROVIDER_SERVER:?} ORIGINAL_ONLY=${ORIGINAL_ONLY:-no} run_inner
 else
   app=${1:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   binary=${2:?usage: run-factory-mastra-api-agent-generate-http-oracle.sh SHIPPED_FACTORY_APP RUST_APP_BINARY}
   APP_SOURCE=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+  FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh")
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   [[ -d $APP_SOURCE/node_modules ]] || { printf 'Missing shipped app dependencies: %s/node_modules\n' "$APP_SOURCE" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }; done
@@ -129,6 +130,7 @@ else
     --bind "$LAB/mastra" "$APP/.mastra" --proc /proc --dev /dev \
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" \
     --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+    --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner
 fi

@@ -220,7 +220,7 @@ else
   APP_SOURCE=$(realpath -e -- "$app")
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-  fake_provider_server=$(realpath -e -- "${FAKE_PROVIDER_SERVER:-$ROOT/fake-provider/target/release/fake-provider}")
+  fake_provider_server=$("$ROOT/build-fake-provider.sh")
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
   for file in "$APP_SOURCE"/.env*; do
     [[ ! -e $file || ${file##*/} == .env.example ]] || { printf 'Refusing runtime env file: %s\n' "$file" >&2; exit 2; }
