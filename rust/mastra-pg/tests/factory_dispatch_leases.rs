@@ -908,8 +908,17 @@ async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestR
     let Some((pool, schema)) = fresh_pool("cycle-delay").await? else {
         return Ok(());
     };
-    assert_eq!(cycle_delay_ms(&pool, T0, true).await?, POLL_MS);
-    assert_eq!(cycle_delay_ms(&pool, T0, false).await?, IDLE_RECHECK_MS);
+    assert_eq!(cycle_delay_ms(&pool, T0, true, None).await?, POLL_MS);
+    assert_eq!(
+        cycle_delay_ms(&pool, T0, false, None).await?,
+        IDLE_RECHECK_MS
+    );
+    // An owed tool-result reconcile due 30 s after the last reconcile start (T0) bounds the delay
+    // before the idle recheck: 5 s elapsed leaves 25 s, matching the captured dispatcher.
+    assert_eq!(
+        cycle_delay_ms(&pool, T0 + 5_000, false, Some(T0 + 30_000)).await?,
+        25_000
+    );
 
     seed_decision(
         &pool,
@@ -923,6 +932,6 @@ async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestR
         },
     )
     .await?;
-    assert_eq!(cycle_delay_ms(&pool, T0, false).await?, 5_000);
+    assert_eq!(cycle_delay_ms(&pool, T0, false, None).await?, 5_000);
     drop_schema(pool, &schema).await
 }

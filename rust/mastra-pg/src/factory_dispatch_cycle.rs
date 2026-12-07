@@ -84,9 +84,19 @@ pub async fn claim_cycle(
     Ok(claims)
 }
 
-/// Delay until the next cycle: `POLL_MS` while busy, otherwise the next claimable time bounded to the
-/// idle recheck window (`#cycle`).
-pub async fn cycle_delay_ms(pool: &PgPool, now_ms: i64, busy: bool) -> Result<i64, sqlx::Error> {
-    let due: Vec<i64> = next_claimable_at_ms(pool).await?.into_iter().collect();
+/// Delay until the next cycle (`#cycle`): `POLL_MS` while busy; otherwise the earliest of the next
+/// claimable time and, when a tool-result reconcile is owed, its reconcile due time, bounded to the
+/// idle recheck window. `reconcile_due_ms` is `ReconcileClock::due_ms` while owed, `None` otherwise.
+pub async fn cycle_delay_ms(
+    pool: &PgPool,
+    now_ms: i64,
+    busy: bool,
+    reconcile_due_ms: Option<i64>,
+) -> Result<i64, sqlx::Error> {
+    let due: Vec<i64> = next_claimable_at_ms(pool)
+        .await?
+        .into_iter()
+        .chain(reconcile_due_ms)
+        .collect();
     Ok(next_cycle_delay_ms(now_ms, busy, &due))
 }

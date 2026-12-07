@@ -133,4 +133,10 @@ impl ReconcileClock {
         self.last_ms = Some(now_ms);
         true
     }
+
+    /// The moment an owed reconcile is next due: `interval_ms` after the last start, or at once when
+    /// none has started (`#maybeReconcileToolResults` treats a missing start as epoch 0).
+    pub fn due_ms(&self, interval_ms: i64) -> i64 {
+        self.last_ms.unwrap_or(0) + interval_ms
+    }
 }
