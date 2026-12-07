@@ -53,6 +53,9 @@ const SCHEMA_PROMPT = 'Return JSON that conforms to the following schema: ';
 // Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
 function requestSchema(request) {
   if (request.text?.format?.type === 'json_schema') return request.text.format.schema;
+  if (request.output_config?.format?.type === 'json_schema') return request.output_config.format.schema;
+  const jsonTool = request.tools?.find((tool) => tool?.name === 'json' && tool.input_schema);
+  if (jsonTool && request.tool_choice?.name === 'json') return jsonTool.input_schema;
   if (request.response_format?.type === 'json_schema') return request.response_format.json_schema?.schema;
   if (request.response_format?.type !== 'json_object') return undefined;
   const messages = Array.isArray(request.messages) ? request.messages : [];
@@ -83,7 +86,11 @@ function responseText(request) {
         : '';
   const chatMessages = Array.isArray(request.messages) ? request.messages : [];
   const chatUser = chatMessages.findLast((message) => message?.role === 'user');
-  const chatContent = typeof chatUser?.content === 'string' ? chatUser.content : '';
+  const chatContent = typeof chatUser?.content === 'string'
+    ? chatUser.content
+    : Array.isArray(chatUser?.content)
+      ? chatUser.content.map((part) => typeof part?.text === 'string' ? part.text : '').join('')
+      : '';
   return `oracle:${text || chatContent}`;
 }
 
@@ -148,6 +155,21 @@ function chatCompletion(request, requestId, text, call) {
     model: request.model ?? 'oracle-model',
     choices: [{ index: 0, message, finish_reason: call ? 'tool_calls' : 'stop' }],
     usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+  };
+}
+
+// Anthropic Messages API answer: the original sends `output_config.format` json_schema, which
+// the model answers as a text block.
+function messageObject(request, requestId, text) {
+  return {
+    id: `msg_${requestId}`,
+    type: 'message',
+    role: 'assistant',
+    model: request.model ?? 'oracle-model',
+    content: [{ type: 'text', text }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 4, output_tokens: 2 },
   };
 }
 
@@ -232,7 +254,11 @@ const server = createServer(async (request, response) => {
   const requestId = digest(`${path}\n${canonicalJson(body)}`);
   if (LOG) appendFileSync(LOG, `${JSON.stringify({ method: request.method, path, headers: request.headers, body })}\n`);
   const text = structuredText(body, responseText(body)) ?? responseText(body);
-  const call = toolCall(body, requestId, text);
+  const call = path.endsWith('/messages') ? null : toolCall(body, requestId, text);
+  if (path.endsWith('/messages')) {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(messageObject(body, requestId, text)));
+    return;
+  }
   if (path.endsWith('/responses')) {
     if (body.stream === true) {
       sendResponsesStream(response, body, requestId, text, call);

@@ -3,7 +3,7 @@
 //! `models.dev` providers use an OpenAI-compatible chat completions endpoint.
 
 use axum::http::{StatusCode, header};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::factory_mastra_api_agent_generate::{output_text, post_responses};
 use super::factory_mastra_api_agents::models_dev_provider;
@@ -57,7 +57,10 @@ pub(super) async fn structured_output_text(
         return Ok(output_text(&response).map(str::to_owned));
     }
     let api_key = models_dev_api_key(provider, model)?;
-    if provider == "anthropic" || provider == "gemini" {
+    if provider == "anthropic" {
+        return anthropic_messages(model_id, system, user, schema, &api_key).await;
+    }
+    if provider == "gemini" {
         return Err(provider_failed());
     }
     let base_url = models_dev_base_url(provider).ok_or_else(provider_failed)?;
@@ -179,4 +182,132 @@ fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Valu
             "strict":true
         }}
     })
+}
+
+/// Default `@ai-sdk/anthropic` base url, used when the registry has none.
+const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
+
+/// `@ai-sdk/anthropic` Messages API: `x-api-key` auth, the system prompt as a top-level field, and
+/// json_schema output through `output_config.format`.
+async fn anthropic_messages(
+    model_id: &str,
+    system: &str,
+    user: &str,
+    schema: &Value,
+    api_key: &str,
+) -> Result<Option<String>, DispatchError> {
+    let max_tokens = anthropic_max_output_tokens(model_id).ok_or_else(provider_failed)?;
+    let base_url =
+        models_dev_base_url("anthropic").unwrap_or_else(|| ANTHROPIC_DEFAULT_BASE_URL.to_owned());
+    let body = json!({
+        "model": model_id,
+        "max_tokens": max_tokens,
+        "system": [{"type":"text","text":system}],
+        "messages": [{"role":"user","content":[{"type":"text","text":user}]}],
+        "output_config": {"format": {
+            "type":"json_schema",
+            "schema": anthropic_schema(schema)
+        }}
+    });
+    let url = format!("{}/messages", base_url.trim_end_matches('/'));
+    let sent = reqwest::Client::new()
+        .post(url)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(serde_json::to_vec(&body).unwrap_or_default())
+        .send()
+        .await;
+    let response = provider_json(Some(sent)).await?;
+    Ok(anthropic_text(&response))
+}
+
+/// Concatenates the `text` content blocks of a Messages API response.
+fn anthropic_text(response: &Value) -> Option<String> {
+    let blocks = response.get("content")?.as_array()?;
+    let text: Vec<&str> = blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect();
+    (!text.is_empty()).then(|| text.concat())
+}
+
+/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
+fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+    const LIMITS: &[(&[&str], u64)] = &[
+        (
+            &[
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-haiku-5-5",
+                "claude-opus-5",
+                "claude-fable-5-1",
+                "claude-fable-5",
+                "claude-opus-4-8",
+                "claude-opus-4-7",
+                "claude-sonnet-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+            ],
+            128_000,
+        ),
+        (
+            &["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
+            64_000,
+        ),
+        (&["claude-opus-4-1"], 32_000),
+        (&["claude-sonnet-4-"], 64_000),
+        (&["claude-opus-4-"], 32_000),
+        (&["claude-3-haiku"], 4_096),
+    ];
+    LIMITS
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|needle| model_id.contains(needle)))
+        .map(|(_, limit)| *limit)
+}
+
+/// Mirrors `@mastra/schema-compat`'s Anthropic layer: array length bounds are not sent as
+/// keywords; they become a `constraints:` note on the array's description.
+fn anthropic_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Object(map) => {
+            let mut out: Map<String, Value> = map
+                .iter()
+                .map(|(key, value)| (key.clone(), anthropic_schema(value)))
+                .collect();
+            if map.get("type").and_then(Value::as_str) == Some("array") {
+                out.remove("minItems");
+                out.remove("maxItems");
+                if let Some(note) = array_length_note(map) {
+                    let description = match map.get("description").and_then(Value::as_str) {
+                        Some(existing) if !existing.is_empty() => format!("{existing}\n{note}"),
+                        _ => note,
+                    };
+                    out.insert("description".to_owned(), json!(description));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(anthropic_schema).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `constraints: exact length N` or the minimum/maximum parts; a zero minimum is no constraint.
+fn array_length_note(map: &Map<String, Value>) -> Option<String> {
+    let min = map
+        .get("minItems")
+        .and_then(Value::as_u64)
+        .filter(|min| *min > 0);
+    let max = map.get("maxItems").and_then(Value::as_u64);
+    let parts: Vec<String> = match (min, max) {
+        (Some(min), Some(max)) if min == max => vec![format!("exact length {min}")],
+        (min, max) => min
+            .map(|min| format!("minimum length {min}"))
+            .into_iter()
+            .chain(max.map(|max| format!("maximum length {max}")))
+            .collect(),
+    };
+    (!parts.is_empty()).then(|| format!("constraints: {}", parts.join(", ")))
 }
