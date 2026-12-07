@@ -113,8 +113,8 @@ run_inner() {
       fi
       jq -nc --arg name "$name" --argjson status "$status" --argjson table_state "$table_state" \
         --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update" or $name == "cron-update-bad-timezone-read") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
-        + (if $table_state == null then {} else {tables:($table_state | .schedules |= map(del(.updated_at,.last_run_id,.last_fire_at)) | .triggers |= map(del(.id,.run_id,.scheduled_fire_at,.actual_fire_at)) | .triggers |= sort_by(.schedule_id,.outcome,.trigger_kind,(.error // ""),(.parent_trigger_id // ""),((.metadata // null)|tostring)) | .schedules |= map(del(.updated_at)))} end)'
+        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
+        + (if $table_state == null then {} else {tables:($table_state | .schedules |= map(del(.last_run_id,.last_fire_at)) | .triggers |= map(del(.id,.run_id,.scheduled_fire_at,.actual_fire_at)) | .triggers |= sort_by(.schedule_id,.outcome,.trigger_kind,(.error // ""),(.parent_trigger_id // ""),((.metadata // null)|tostring)))} end)'
     done <"$input"
   }
   for kind in "${kinds[@]}"; do
@@ -129,6 +129,25 @@ run_inner() {
       -f "$ROOT/factory-mastra-api-schedules-fixtures.sql" >/dev/null
     DUMP_SCHEDULE_TABLES=yes replay "$ROOT/factory-mastra-api-schedules-mutations-inputs.jsonl" \
       >"$LAB/$kind-mutations.jsonl"
+    jq -e -s '
+      def row($name): [.[] | select(.name == $name)];
+      def fixture($line): [$line.tables.schedules[] | select(.id == "schedule-fixture")];
+      (row("cron-update-bad-timezone-pre-read")) as $pre
+      | (row("cron-update-bad-timezone")) as $patch
+      | (row("cron-update-bad-timezone-read")) as $post
+      | ($pre | length) == 1 and ($patch | length) == 1 and ($post | length) == 1
+      and $pre[0].status == 200 and $post[0].status == 200
+      and $pre[0].body.updatedAt != null
+      and $pre[0].body.updatedAt == $post[0].body.updatedAt
+      and (fixture($pre[0]) | length) == 1 and (fixture($patch[0]) | length) == 1
+      and fixture($pre[0])[0].updated_at == fixture($patch[0])[0].updated_at
+    ' "$LAB/$kind-mutations.jsonl" >/dev/null || {
+      printf 'Rejected cron-update-bad-timezone PATCH changed schedule-fixture in the %s run\n' "$kind" >&2
+      exit 1
+    }
+    for file in "$LAB/$kind.jsonl" "$LAB/$kind-mutations.jsonl"; do
+      jq -c 'if (.name == "cron-update-bad-timezone-pre-read" or .name == "cron-update-bad-timezone-read") then del(.body.updatedAt) else . end | if .tables then .tables.schedules |= map(del(.updated_at)) else . end' "$file" >"$file.masked" && mv "$file.masked" "$file"
+    done
     assert_no_fake_request "$kind"
     stop_app
     stop_fake

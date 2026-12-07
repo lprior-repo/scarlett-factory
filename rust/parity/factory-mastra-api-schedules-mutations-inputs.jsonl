@@ -8,6 +8,7 @@
 {"name":"cron-create-unknown-agent-bad-cron","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"missing-agent\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
 {"name":"cron-update-bad-field-count","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"0 0 * *\"}"}
 {"name":"cron-update-empty-cron","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"\"}"}
+{"name":"cron-update-bad-timezone-pre-read","method":"GET","path":"/api/schedules/schedule-fixture"}
 {"name":"cron-update-bad-timezone","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"timezone\":\"Not/AZone\"}"}
 {"name":"cron-update-bad-timezone-read","method":"GET","path":"/api/schedules/schedule-fixture"}
 {"name":"cron-update-two-violations","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"60 99 * * *\"}"}
