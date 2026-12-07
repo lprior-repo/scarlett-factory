@@ -224,3 +224,15 @@ Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` r
 
 Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
 - `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.
+
+## factory-metrics: Factory metrics pure logic (slice 17)
+
+Ported from `@mastra/factory/dist/metrics/{metrics,config,intake,sandbox}.js`: metric config resolution, service labels, the series store (counter, keep-counter, observe with reservoir), tick emission with collector failures isolated, intake sweep bookkeeping, and sandbox labels.
+
+Oracle: `factory-metrics/tests/fixtures/metrics_replay.json`, captured from the installed JS by a throwaway script (not committed). The script loads the `dist/metrics` modules, runs each aggregation case's steps (`count`, `keep`, `observe`, `clock` as cumulative advance, `tick`, and intake calls) against a fixed clock and a seeded Park-Miller reservoir, and writes the emitted records per tick. JSON `null` stands for NaN or Infinity. `cargo test -p factory-metrics` replays the file.
+
+Open dependencies (not ported, no behavior stubbed):
+- Process, Postgres and Redis collectors: other slices own their sources.
+- `startFactoryMetrics` composition: requires the wiring slice to choose collectors and the tick loop.
+- Sandbox start instrumentation (`_start` patch, `sandboxStartsCollector`) and session first-output recording: owned by the sandbox and session slices, which must call `record_*`.
+- Process-global `factoryMetrics()` / `installFactoryMetrics`: replaced by an explicit `FactoryMetrics` handle passed by the caller.
