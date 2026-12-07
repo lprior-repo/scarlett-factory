@@ -5,24 +5,25 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(crate) struct DefaultCatalog(RuntimeFiles<4>);
-
-impl DefaultCatalog {
-    pub(crate) async fn discover(repo_root: &Path) -> Option<Self> {
-        if !has_uncredentialed_process_configuration() {
-            return None;
+/// The original reads local configuration once at boot and keeps it in memory, so files that
+/// appear later do not change what it serves.
+pub(crate) async fn uncredentialed_at_boot(repo_root: &Path) -> bool {
+    if !has_uncredentialed_process_configuration() {
+        return false;
+    }
+    let Some(root) = absolute_root(repo_root) else {
+        return false;
+    };
+    let Some(data) = app_data_dir(&root) else {
+        return false;
+    };
+    let [dotenv, local, development] = dotenv_paths(&root);
+    for path in [dotenv, local, development, data.join("auth.json")] {
+        if !is_absent(&path).await {
+            return false;
         }
-        let root = absolute_root(repo_root)?;
-        let auth = app_data_dir(&root)?.join("auth.json");
-        let [dotenv, local, development] = dotenv_paths(&root);
-        RuntimeFiles::discover([dotenv, local, development, auth])
-            .await
-            .map(Self)
     }
-
-    pub(crate) async fn still_uncredentialed(&self) -> bool {
-        self.0.still_absent().await
-    }
+    true
 }
 
 pub(crate) struct RuntimeFiles<const N: usize> {

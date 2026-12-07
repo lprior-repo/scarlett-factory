@@ -56,7 +56,7 @@ async fn native_session_catalog(
             return native_json(StatusCode::BAD_REQUEST, json!({"error": error}), headers);
         }
     };
-    if !storage.cold_model_catalog && !default_catalog_available(storage).await {
+    if !storage.cold_model_catalog && !default_catalog_available(storage) {
         return unavailable(headers);
     }
     let Some(key) = storage.sandbox_env_key.as_ref() else {
@@ -81,11 +81,8 @@ pub(super) fn unavailable(headers: &HeaderMap) -> Response {
     )
 }
 
-pub(super) async fn default_catalog_available(storage: &ProjectReads) -> bool {
-    match &storage.default_model_catalog {
-        Some(environment) => environment.still_uncredentialed().await,
-        None => false,
-    }
+pub(super) fn default_catalog_available(storage: &ProjectReads) -> bool {
+    storage.default_model_catalog
 }
 
 pub(super) async fn provider_inventory(
@@ -95,7 +92,7 @@ pub(super) async fn provider_inventory(
     if request.method() != Method::GET {
         return super::factory_route_registry::not_found(request.headers());
     }
-    if !storage.cold_model_catalog && !default_catalog_available(&storage).await {
+    if !storage.cold_model_catalog && !default_catalog_available(&storage) {
         return unavailable(request.headers());
     }
     let (Some(key), Some(collation)) = (storage.sandbox_env_key.as_ref(), collation()) else {

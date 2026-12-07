@@ -145,7 +145,7 @@ pub(super) async fn models(
 
     if projects.native_features
         && !projects.cold_model_catalog
-        && !super::factory_model_catalog::default_catalog_available(&projects).await
+        && !super::factory_model_catalog::default_catalog_available(&projects)
     {
         return super::factory_model_catalog::unavailable(headers);
     }
