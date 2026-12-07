@@ -3,6 +3,8 @@
 //! Source providers are owned by the shipped Factory integrations, not the Rust HTTP
 //! experiment. When any provider is configured, source/item reads and valid mutations
 //! remain delegated so their exact offline/provider behavior is preserved.
+//! Loopback-host requests with a non-loopback Origin fail the original's local auth
+//! (`local-auth.js:20-30`) and are answered natively with 401 `unauthorized`.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -72,6 +74,25 @@ pub(super) async fn handle(
         }
         ("/web/intake/config", "PUT") | ("/web/intake/bindings", "PUT" | "DELETE")
             if super::local_auth_host(&request) =>
+        {
+            native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            )
+        }
+        // Loopback host with a foreign Origin: the original's LocalFactoryAuth finds no user,
+        // so `#resolveTenant` answers 401 before any route body runs (routes/intake.js).
+        (
+            "/web/intake/config"
+            | "/web/intake/bindings"
+            | "/web/intake/sources"
+            | "/web/intake/items"
+            | "/web/intake/label-routes",
+            "GET",
+        )
+        | ("/web/intake/label-routes", "PUT")
+            if super::local_auth_host(&request) && !plain_loopback_request(&request) =>
         {
             native_json(
                 StatusCode::UNAUTHORIZED,

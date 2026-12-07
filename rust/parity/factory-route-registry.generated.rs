@@ -300,7 +300,6 @@ const ROUTES: &[Route] = &[
     Route { method: "GET", path: "/web/github/repos" },
     Route { method: "GET", path: "/web/github/status" },
     Route { method: "GET", path: "/web/github/subscriptions" },
-    Route { method: "GET", path: "/web/gitlab/status" },
     Route { method: "GET", path: "/web/intake/bindings" },
     Route { method: "GET", path: "/web/intake/config" },
     Route { method: "GET", path: "/web/intake/items" },
@@ -581,7 +580,6 @@ const ROUTES: &[Route] = &[
     Route { method: "POST", path: "/web/github/projects/:id/push" },
     Route { method: "POST", path: "/web/github/projects/:id/sessions" },
     Route { method: "POST", path: "/web/github/webhook" },
-    Route { method: "POST", path: "/web/gitlab/webhook" },
     Route { method: "POST", path: "/web/source-control/projects/:id/sessions" },
     Route { method: "POST", path: "/web/source-control/projects/:id/settings" },
     Route { method: "POST", path: "/web/telemetry/activity" },
@@ -618,4 +616,13 @@ const ROUTES: &[Route] = &[
     Route { method: "PUT", path: "/web/user-sessions/:sessionId/title" },
     Route { method: "PUT", path: "/web/user-sessions/:sessionId/visibility" },
     Route { method: "PUT", path: "/web/voice/settings" },
+];
+const GITLAB_ROUTES: &[Route] = &[
+    Route { method: "GET", path: "/web/gitlab/issues/:issueId" },
+    Route { method: "GET", path: "/web/gitlab/projects" },
+    Route { method: "GET", path: "/web/gitlab/projects/:id/prs/:number" },
+    Route { method: "GET", path: "/web/gitlab/status" },
+    Route { method: "GET", path: "/web/gitlab/subscriptions" },
+    Route { method: "POST", path: "/web/gitlab/projects/registration" },
+    Route { method: "POST", path: "/web/gitlab/webhook" },
 ];

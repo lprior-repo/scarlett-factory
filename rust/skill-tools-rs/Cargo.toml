@@ -21,6 +21,7 @@ serde = "1"
 serde-saphyr = "0.0.25"
 serde_json = { version = "1", features = ["preserve_order"] }
 time = { version = "0.3", features = ["formatting", "local-offset"] }
+skill-eval-viewer = { path = "../skill-eval-viewer-rs" }
 walkdir = "2"
 zip = { version = "2", default-features = false, features = ["deflate", "time"] }
 

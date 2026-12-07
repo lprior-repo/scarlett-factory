@@ -42,20 +42,19 @@ metadata:
 | End-to-end playbooks (prop, character, Roblox, product shot) | `blender-workflow-recipes` |
 
 ## Execute
-**Live (blender-mcp `execute_blender_code`)**: work in small steps and print only what you need. To call a skill script, import it:
-```python
-import sys, importlib; sys.path.insert(0, r"<skills_dir>/blender-asset-qa/scripts")
-import qa_check; importlib.reload(qa_check); print(qa_check.run(objects=["Chair"]))
+**Live (blender-mcp `execute_blender_code`)**: work in small steps and print only what you need. Operations that need `bpy` are generated as Blender-side programs by the `blender-tools` binary (`rust/blender-skill-tools-rs`). Print one and paste it into `execute_blender_code`:
 ```
-Each MCP call runs in a **fresh namespace**: re-`import` in every call. That's cheap because modules stay cached in `sys.modules`. `reload` only after editing a script.
-**Headless (any agent with a shell)**: this prints only the script's JSON (`@@JSON@@` lines):
+blender-tools --print-program --blend in.blend garment --body Body --group Torso --name Shirt
 ```
-python <skills_dir>/blender-core/scripts/run_in_blender.py --blend in.blend <script.py> -- --objects Chair --save out.blend
-python <skills_dir>/blender-core/scripts/run_in_blender.py --expr "import bpy; print(len(bpy.data.objects))"
+The program prints its result as `@@JSON@@` lines. Each MCP call runs in a **fresh namespace**, so every call carries its own program.
+**Headless (any agent with a shell)**: `blender-tools` launches Blender in background mode and prints only the operation's JSON:
+```
+blender-tools --blend in.blend garment --body Body --group Torso --name Shirt --hide-body --save out.blend
+blender-tools expr "import bpy; print(len(bpy.data.objects))"
 ```
 **Windows + Git Bash**: MSYS rewrites `//out.png` to `/out.png` (→ `C:\out.png`). Prefix with `MSYS_NO_PATHCONV=1` and pass skill paths as `$(cygpath -m ~/.claude/skills)/...` (or use PowerShell).
-Raw form: `blender -b in.blend --factory-startup --python-exit-code 1 -P x.py -- args`. Every script here exposes `run(**kw) -> dict` and the same flags after `--`.
-**First call in a session**: `scripts/env_report.py`, which returns the version, engines, GPU, add-ons, units, color management and scene counts.
+Raw form: `blender -b in.blend --factory-startup --python-exit-code 1 -P x.py -- args`.
+**First call in a session**: `blender-tools env-report`, which returns the version, engines, GPU, add-ons, units, color management and scene counts.
 
 ## Rules
 - **Data API over operators**: use `bpy.data`, `bmesh`, `mesh.attributes`, and `foreach_get/set` with numpy. Operators depend on context and selection, and many need a 3D View, which background mode doesn't have.
@@ -79,7 +78,7 @@ Raw form: `blender -b in.blend --factory-startup --python-exit-code 1 -P x.py --
 ## Verify (required before saying "done")
 1. Numbers, not adjectives: report tris, objects, materials, dimensions (`ob.dimensions`) and the output files written.
 2. Geometry changed → run `blender-asset-qa` `qa_check.py` (z-fighting, detached parts, non-manifold, flipped normals, scale).
-3. Look at it: MCP `look` (`mode="angles"`, shading `material`/`wireframe`). Headless: `blender-asset-qa/scripts/review_shots.py` renders contact sheets.
+3. Look at it: MCP `look` (`mode="angles"`, shading `material`/`wireframe`). Headless: `blender-tools --blend f.blend review-shots` renders contact sheets.
 4. Re-read your own output: confirm that exported files exist and that their size is non-zero.
 
 ## References
