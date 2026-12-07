@@ -98,6 +98,7 @@ name = "factory-live-sessions"
 version = "0.1.0"
 dependencies = [
  "mastra-contracts",
+ "mastra-sessions",
  "mastra-workspace",
  "serde_json",
 ]
@@ -279,6 +280,10 @@ dependencies = [
  "subtle",
  "url",
 ]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
 
 [[package]]
 name = "mastra-workspace"
