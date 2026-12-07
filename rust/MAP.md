@@ -266,4 +266,12 @@ Deviations from the JS:
 - Fixture anomaly: `list_issues_garbage_cursor` records one request but the JS makes zero. Not yet resolved.
 - Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
 
-Not ported (open): OAuth refresh and authorize URL (`oauth.rs`, fixtures `authorize_url`, `*_refresh*`, `can_post_comments`), and the intake integration (`integration.js`, fixture `intake_list_sources`). The HTTP implementation (timeouts 15 s GraphQL, 10 s token) belongs to the caller, behind `LinearHttp`.
+OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/linear-oauth.json`):
+- Ported: `build_authorize_url`, `can_post_comments` (scope tokenized on commas/whitespace, grants `comments:create`/`write`/`admin`), `exchange_code`, `refresh`, and `fresh_access_token` (skew window, reauth on missing/expired/rejected connection, refresh-token rotation and clearing).
+- Capture: `/tmp/linear-oauth-capture/capture.mjs` run under Node v26 with `fetch`, `Date.now` and the connection store stubbed. Each scenario records the input (connection in epoch-ms form, `nowMs`, store row), every token request (url, content-type, form fields) and the result or error. The JS `Date` is built from `expiresAtMs` at the boundary, so the recorded input matches what the JS executed.
+- Replay checks each token request against the recording (URL, content type, form map) and fails on unused recorded requests.
+- Host dependency: `ConnectionStore` (load and atomic update of the connection row). It is the caller's persistence, not a port of the JS store.
+- Open: single-flight deduplication of concurrent refreshes is not ported; the JS coordinates via the store. The HTTP client (timeouts 10 s token, 15 s GraphQL) belongs to the caller, behind `LinearHttp`.
+- Open: the scope fixture for tab-separated scopes is not captured, so that case is not covered by replay.
+
+Not ported (open): the intake integration (`integration.js`, fixture `intake_list_sources`).
