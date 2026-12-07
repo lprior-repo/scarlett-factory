@@ -9,7 +9,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{Original, ProjectReads, local_mutation_request, native_json};
+use super::{Original, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
@@ -292,17 +292,13 @@ async fn delete_preflight(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::DELETE
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
+    if request.method() != Method::DELETE {
         return super::original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
+    let Ok(Path(session_id)) = path else {
         return super::original::proxy(State(original), request).await;
     };
-    match find_session(&storage.pool, integrations, &session_id).await {
+    match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
             // Retirement also tears down/releases the session sandbox and unloads live
             // controller state; native-only mode has neither provider nor controller handle.
@@ -332,16 +328,13 @@ pub(super) async fn owner(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
+    if request.method() != Method::POST {
         return super::original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
+    let Ok(Path(session_id)) = path else {
         return super::original::proxy(State(original), request).await;
     };
+    let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, StatusCode::PAYLOAD_TOO_LARGE)) => {
@@ -664,16 +657,13 @@ pub(super) async fn visibility(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::PUT
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
+    if request.method() != Method::PUT {
         return super::original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
+    let Ok(Path(session_id)) = path else {
         return super::original::proxy(State(original), request).await;
     };
+    let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, _)) => {

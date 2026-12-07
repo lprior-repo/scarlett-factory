@@ -7,10 +7,11 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::path::PathBuf;
 
 use super::{
-    Original, ProjectReads, factory_request_gate::local_request, local_mutation_request,
-    native_json, native_raw_json, original, plain_loopback_request,
+    Original, ProjectReads, factory_request_gate::local_request, native_json, native_raw_json,
+    original,
 };
 
 const VERSIONS: &str = include_str!("factory-status-voice-versions.json");
@@ -133,79 +134,39 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path();
     let method = request.method().clone();
+    // The gate answers non-local requests to Standard-auth routes with 401 before this handler
+    // runs (factory-request-gate.rs `auth_mode`); github/status and config/versions pass through
+    // to answer their own auth, so this handler checks locality itself where it matters.
     if method == Method::GET && path == "/web/config/versions" {
-        if local_mutation_request(&request) {
-            return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
-        }
-        if !request
-            .headers()
-            .contains_key(axum::http::header::AUTHORIZATION)
-        {
-            return unauthorized(request.headers());
-        }
-        if matches!(&original_state, Original::Disabled) {
-            if local_request(&request) {
-                return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
-            }
-            return unauthorized(request.headers());
-        }
-        return original::proxy(State(original_state), request).await;
+        return native_raw_json(StatusCode::OK, VERSIONS.trim_end(), request.headers());
     }
     if method == Method::GET && path == "/web/github/status" {
-        if storage.integrations.contains(&"github") {
-            if local_mutation_request(&request) {
-                return github_configured_status(&storage.pool, request.headers()).await;
-            }
-            if request
-                .headers()
-                .contains_key(axum::http::header::AUTHORIZATION)
-            {
-                if matches!(&original_state, Original::Disabled) {
-                    if local_request(&request) {
-                        return github_configured_status(&storage.pool, request.headers()).await;
-                    }
-                    return native_json(
-                        StatusCode::UNAUTHORIZED,
-                        json!({"error":"unauthorized","reason":"auth_required"}),
-                        request.headers(),
-                    );
-                }
-                return original::proxy(State(original_state), request).await;
-            }
-
+        // Missing config answers before any auth (`integrations/github/routes.js:224-233`); a configured
+        // integration needs a tenant, which only a local request resolves (`local-auth.js:39-46`).
+        if !storage.integrations.contains(&"github") {
+            return native_json(StatusCode::OK, github_missing_config(), request.headers());
+        }
+        if !local_request(&request) {
             return native_json(
                 StatusCode::UNAUTHORIZED,
                 json!({"error":"unauthorized","reason":"auth_required"}),
                 request.headers(),
             );
         }
-        if storage.absent_integration_status && plain_loopback_request(&request) {
-            return native_json(StatusCode::OK, github_missing_config(), request.headers());
-        }
-        return original::proxy(State(original_state), request).await;
+        return github_configured_status(&storage.pool, request.headers()).await;
     }
     if method == Method::GET && path == "/web/status" {
         return native_json(StatusCode::OK, json!({"problems": []}), request.headers());
     }
     if path == "/web/voice/settings" && (method == Method::GET || method == Method::PUT) {
-        if local_mutation_request(&request) {
-            return voice_settings(&storage.pool, method, original_state, request).await;
-        }
-        if !request
-            .headers()
-            .contains_key(axum::http::header::AUTHORIZATION)
-        {
-            return unauthorized(request.headers());
-        }
-        if matches!(&original_state, Original::Disabled) {
-            if local_request(&request) {
-                return voice_settings(&storage.pool, method, original_state, request).await;
-            }
-            return unauthorized(request.headers());
-        }
+        return voice_settings(&storage.pool, method, original_state, request).await;
     }
-
-    original::proxy(State(original_state), request).await
+    // Only the registered method/path pairs above reach this handler (the gate rejects the rest).
+    native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error":"Not Found"}),
+        request.headers(),
+    )
 }
 
 fn github_missing_config() -> Value {
@@ -313,14 +274,6 @@ fn internal_error(headers: &axum::http::HeaderMap) -> Response {
         headers,
     )
 }
-fn unauthorized(headers: &axum::http::HeaderMap) -> Response {
-    native_json(
-        StatusCode::UNAUTHORIZED,
-        json!({"error":"unauthorized"}),
-        headers,
-    )
-}
-
 async fn voice_settings(
     pool: &PgPool,
     method: Method,
@@ -404,23 +357,24 @@ async fn voice_settings(
         Ok(record) => record,
         Err(_) => return unavailable(&headers),
     };
+    let stored = stored_api_keys().await;
     let model_choice = saved
         .as_ref()
         .filter(|entry| valid_model(&entry.provider, &entry.model));
     let selected = model_choice.map(|entry| json!({"provider":entry.provider,"model":entry.model}));
     let effective = match model_choice {
-        Some(entry) if provider_key(&entry.provider).is_some() => {
+        Some(entry) if provider_key(&entry.provider, &stored).is_some() => {
             Some(json!({"provider":entry.provider,"model":entry.model}))
         }
         Some(_) => None,
         None => {
-            first_env_model().map(|entry| json!({"provider":entry.provider,"model":entry.model}))
+            first_model(&stored).map(|entry| json!({"provider":entry.provider,"model":entry.model}))
         }
     };
     let keys = PROVIDERS
         .iter()
         .map(|(provider, env_var)| {
-            json!({"provider":provider,"envVar":env_var,"saved":provider_key(provider).is_some(),"fromEnv":provider_env_key(env_var).is_some()})
+            json!({"provider":provider,"envVar":env_var,"saved":provider_key(provider, &stored).is_some(),"fromEnv":key_from_env(provider, env_var, &stored)})
         })
         .collect::<Vec<_>>();
     native_json(
@@ -500,22 +454,68 @@ fn valid_model(provider: &str, model: &str) -> bool {
         .any(|entry| entry.provider == provider && entry.model == model)
 }
 
-fn provider_env_key(env_var: &str) -> Option<String> {
+fn env_key(env_var: &str) -> Option<String> {
     std::env::var(env_var)
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
 }
 
-fn provider_key(provider: &str) -> Option<String> {
-    PROVIDERS
-        .iter()
-        .find(|(candidate, _)| *candidate == provider)
-        .and_then(|(_, env_var)| provider_env_key(env_var))
+/// Stored `apikey:<provider>` credentials; a missing or unparsable auth file holds none (`code-sdk/auth/storage.js:124-135`).
+async fn stored_api_keys() -> Value {
+    let Some(path) = auth_file() else {
+        return Value::Null;
+    };
+    tokio::fs::read(path)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null)
 }
 
-fn first_env_model() -> Option<&'static SttModel> {
+/// `$MASTRA_APP_DATA_DIR`, else `$XDG_DATA_HOME/mastracode`, else `~/.local/share/mastracode` (`utils/project.js:132-141`).
+fn auth_file() -> Option<PathBuf> {
+    let dir = env_path("MASTRA_APP_DATA_DIR")
+        .or_else(|| env_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
+        .or_else(|| env_path("HOME").map(|path| path.join(".local/share/mastracode")))?;
+    Some(dir.join("auth.json"))
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn stored_key(stored: &Value, provider: &str) -> Option<String> {
+    let credential = stored.get(format!("apikey:{provider}").as_str())?;
+    if credential.get("type")?.as_str()? != "api_key" {
+        return None;
+    }
+    credential
+        .get("key")?
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+}
+
+/// Env wins over the stored key (`voice/transcribe.js:10-13`); either one makes the provider `saved`.
+fn provider_key(provider: &str, stored: &Value) -> Option<String> {
+    let (_, env_var) = PROVIDERS
+        .iter()
+        .find(|(candidate, _)| *candidate == provider)?;
+    env_key(env_var).or_else(|| stored_key(stored, provider))
+}
+
+/// Mirrors `routes/voice.js:62`: an env key is `fromEnv` unless it equals the stored key.
+fn key_from_env(provider: &str, env_var: &str, stored: &Value) -> bool {
+    env_key(env_var).is_some_and(|env| {
+        stored_key(stored, provider).as_deref().map(str::trim) != Some(env.as_str())
+    })
+}
+
+fn first_model(stored: &Value) -> Option<&'static SttModel> {
     MODELS
         .iter()
-        .find(|entry| provider_key(entry.provider).is_some())
+        .find(|entry| provider_key(entry.provider, stored).is_some())
 }
