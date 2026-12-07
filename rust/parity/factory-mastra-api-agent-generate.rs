@@ -104,20 +104,44 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         }
         Some(model) => match model.as_str() {
             Some(model) => model,
+            None if model.is_number() => {
+                return invalid_request(
+                    &headers,
+                    "model",
+                    "Invalid input: expected string, received number",
+                );
+            }
             None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
         },
     };
     let Some((provider, model_id)) = model.split_once('/') else {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":format!(
+                "[Agent:{}] - Failed to resolve model configuration",
+                agent["name"].as_str().unwrap_or_default()
+            )}),
+            &headers,
+        );
     };
     if provider != "openai" || model_id.is_empty() {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
-    let Some(instructions) = input
-        .get("instructions")
-        .and_then(Value::as_str)
-        .or_else(|| agent.get("instructions").and_then(Value::as_str))
-    else {
+    let instructions = match input.get("instructions") {
+        None => agent.get("instructions").and_then(Value::as_str),
+        Some(Value::String(text)) => Some(text.as_str()),
+        Some(Value::Number(number)) if number.is_i64() => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!(
+                    "Cannot use 'in' operator to search for 'content' in {number}"
+                )}),
+                &headers,
+            );
+        }
+        Some(_) => None,
+    };
+    let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     if action == "stream" && (turns.len() > 1 || turns.iter().any(|turn| turn.role != "user")) {
