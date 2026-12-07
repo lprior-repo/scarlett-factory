@@ -189,8 +189,27 @@ fn judge_uv(j: &mut Judge, name: &str, m: &Value, profile: &str) {
 
 /// Python-style list of floats (`[1.0, 2.0]`) for report text.
 pub fn py_list_f64(v: &Value) -> String {
-    let items: Vec<String> = v.as_array().into_iter().flatten().map(|x| format!("{:?}", x.as_f64().unwrap_or(0.0))).collect();
+    let items: Vec<String> = v.as_array().into_iter().flatten().map(|x| py_float(x.as_f64().unwrap_or(0.0))).collect();
     format!("[{}]", items.join(", "))
+}
+
+/// CPython `repr(float)`: shortest round-trip digits; scientific outside `1e-4 <= |x| < 1e16`
+/// with a signed, at-least-two-digit exponent (`1e-05`, `1e+16`).
+fn py_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    let sci = format!("{x:e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if (-4..16).contains(&exp) {
+        return format!("{x:?}");
+    }
+    let sign = if exp < 0 { '-' } else { '+' };
+    format!("{mantissa}e{sign}{:02}", exp.abs())
 }
 
 /// Z-fight and back-to-back pairs grouped by where they occur, most frequent first (top 20).
@@ -662,6 +681,12 @@ mod tests {
         let out = assemble(&facts, &args("game"));
         let warning = out["warnings"].as_array().unwrap().iter().find_map(|w| w.as_str().filter(|s| s.contains("enclosed"))).unwrap();
         assert_eq!(warning, "1 parts fully enclosed, not touching (eyes/internals?): [\"O'Brien\"]");
+    }
+
+    #[test]
+    fn py_list_f64_uses_python_float_repr() {
+        let v = json!([1.0, 1e-5, 0.0001, 1e16, -2.5e-7, 123456.5]);
+        assert_eq!(py_list_f64(&v), "[1.0, 1e-05, 0.0001, 1e+16, -2.5e-07, 123456.5]");
     }
 
     #[test]
