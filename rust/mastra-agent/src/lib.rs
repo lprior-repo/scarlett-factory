@@ -6,6 +6,7 @@ pub mod environment_repository;
 pub mod js_text;
 pub mod phase_runner;
 pub mod review_verdict;
+pub mod session_tools;
 pub mod shell_commands;
 pub mod side_sessions;
 pub mod tool_permissions;

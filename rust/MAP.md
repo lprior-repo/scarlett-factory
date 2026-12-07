@@ -167,6 +167,12 @@ Not ported: the PostgreSQL reads and writes that surround these rules (session c
 
 `rust/mastra-agent` ports the pure tool-boundary rules from `tools/session-tools.js`, `tools/side-sessions.js`, `session/source-control-tools.js`, `session/shell-commands.js`, `boards/phase-runner.js` and the environment-repository lookup. Each is checked against captured original output in `tests/fixtures/original_tools.json` (captured once by running the installed `@mastra/factory` dist under Node; no capture script is kept) by `tests/original_replay.rs`; refusal paths (missing review body, reviewed head mismatch, outside-environment message) are covered by `tests/refusals.rs`. Covered: shell `executable_command` and `runs_pull_request_create`; the 22 `FACTORY_TOOLS_WITHOUT_APPROVAL` names and plan grants; `phaseRunDecision` and work-item references; `lastReport` and `newestNotification` (strictly newer wins, so the first of equal timestamps is kept); review verdict line normalization, verdict/event mismatch and reviewed-head extraction (`Absent`, `Malformed` or `Sha`); environment repository lookup by trimmed, case-insensitive slug.
 
+**Session-tool decisions (`session_tools.rs`).** Ported: `titleFrom` (first non-blank line, JS-trimmed, cut to 120 UTF-16 units); the `unrunnableModelError` wording and the credential scope label; the preflight refusals of `factory_switch_session_model` (row ownership, no-person gate, messaging) and `factory_start_session` (parent row, source control, messaging); the inherited-model choice when `factory_start_session` gets no `model`; parent and kickoff resource ids; and the zod input checks (strict keys, trim, UTF-16 length bounds). Replay: `tests/session_tools_replay.rs` against `tests/fixtures/session_tools.json` (13 titles, 5 model errors, 23 schema cases, 10 refusals). Capture: a throwaway Node 20 script in `/tmp/tools-capture/capture-session-tools.mjs` (not committed) imports `createFactorySessionTools` from the installed dist, evaluates `titleFrom` and `unrunnableModelError` from their verbatim source (both module-private), runs the real zod `safeParse` and the real `execute` refusals with stubbed sessions and messaging, and writes the JSON.
+
+**residual: `titleFrom` surrogate split.** When the 120-unit cut falls inside a surrogate pair, the original keeps the lone high surrogate. A Rust `String` cannot hold it, so the port returns the 119 characters before it. The fixture records the dropped unit in `loneHighSurrogateTail`.
+
+**residual: session-tool I/O not captured.** `sessionModelCatalog`/`buildModelCatalog` (credential and provider reads), `sessionModel` (session and work-item reads), the success paths of both tools (`setThreadModel`, `createSession`, kickoff), and the `switch` model-list output are not ported or replayed.
+
 **residual: tool registry is not ported.** Tool registration, zod input schemas, dispatch, and result/error serialization depend on Core's `createTool` and the Code SDK tool-call contract, which are not reimplemented here. No tool is invoked through a Rust registry yet.
 
 **residual: work-item-repository resolution is not ported.** It performs provider and database I/O; only its pure reference shaping is covered by the phase-runner tests.
@@ -342,7 +348,7 @@ Not ported (honest):
 - The GitHub author gate (`isAuthorizedGithubSender`) is ported in `factory-github`, not here.
 - Slack, Linear and Jira consumers of `announcePullRequest` and the subscription context. Their adapters are not in this crate.
 - The live `WorkItemStore`, `ChannelSink` and GitLab HTTP transport. Only the traits are defined; their implementations belong to the storage, Slack and GitLab adapters.
-- Slice 3 tool registry (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): not started in this commit.
+- Slice 3 tool decisions (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): ported in `mastra-agent`, not in this crate (see "mastra-agent tools (slice 3)").
 
 ## factory-metrics: Factory metrics pure logic (slice 17)
 
