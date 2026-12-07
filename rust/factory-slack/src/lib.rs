@@ -7,6 +7,7 @@ pub mod announce;
 pub mod association;
 pub mod connect;
 pub mod event;
+pub mod internal_thread;
 pub mod js;
 pub mod links;
 pub mod slack_channel;
