@@ -81,10 +81,6 @@ pub(super) async fn get(
     project_id: &str,
     board_key: Option<&str>,
 ) -> Result<BoardRead, BoardCatalogError> {
-    if is_uuid(project_id) && project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // Project lookup is UUID-typed; board storage uses the raw text scope.
-        return Ok(delegate(unsupported("noncanonical project scope")));
-    }
     match board_key {
         None => catalog(pool, org_id, project_id).await,
         Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id).await,
@@ -143,12 +139,6 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if board_key == REVIEW_BOARD_KEY {
-        // The registry hides untouched Review rows; detail may still return their stored definition.
-        return Ok(delegate(unsupported(
-            "the Review definition may be retired",
-        )));
-    }
     if split_requires_original(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
@@ -161,6 +151,10 @@ async fn custom_detail(
         .into_iter()
         .find(|board| board.key == board_key)
     else {
+        if board_key == REVIEW_BOARD_KEY && review_row_stored(pool, org_id, project_id).await? {
+            // The registry hides an untouched Review seed; the original still returns its stored row.
+            return Ok(delegate(unsupported("the untouched Review seed")));
+        }
         return Ok(BoardRead::BoardNotFound(json!({
             "error": "board_not_found",
             "message": format!("Board \"{board_key}\" does not exist.")
@@ -280,6 +274,23 @@ pub(super) async fn review_board_in_use<'c>(
         .bind(project_id)
         .bind(REVIEW_BOARD_KEY)
         .fetch_one(executor)
+        .await
+}
+
+const REVIEW_ROW_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_boards \
+     WHERE org_id = $1 AND factory_project_id = $2 AND board_key = $3)";
+
+/// Whether the project has any stored Review row, including the untouched seed the registry hides.
+async fn review_row_stored(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(REVIEW_ROW_SQL)
+        .bind(org_id)
+        .bind(project_id)
+        .bind(REVIEW_BOARD_KEY)
+        .fetch_one(pool)
         .await
 }
 
