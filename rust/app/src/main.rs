@@ -45,6 +45,16 @@ fn disposable_database_url() -> Result<String, Box<dyn Error>> {
         return Err("the Rust front door requires the isolated Scarlett parity database".into());
     }
     let database_url = std::env::var("DATABASE_URL")?;
+    if let Some(socket_dir) =
+        database_url.strip_prefix("postgres://factory@localhost/scarlett_rust_parity?host=")
+    {
+        if !socket_dir.starts_with('/') {
+            return Err(
+                "the Rust front door requires an absolute parity database socket dir".into(),
+            );
+        }
+        return Ok(database_url);
+    }
     let port = database_url
         .strip_prefix("postgres://factory:factory@127.0.0.1:")
         .and_then(|value| value.strip_suffix("/scarlett_rust_parity"))

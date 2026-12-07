@@ -36,8 +36,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"permission": MEMBERS[login], "user": {"login": login}})
         self.send_json(404, {"message": "Not Found"})
 
-    def log_message(self, *args):
-        pass
+    def log_message(self, fmt, *args):
+        sys.stderr.write(f"fixture {self.command} {self.path}\n")
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
