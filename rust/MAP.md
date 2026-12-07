@@ -317,6 +317,33 @@ Open dependencies (adapter-owned; not ported here, no stubs):
 - The 5 s webhook race timeout (`PERMISSION_CHECK_TIMEOUT_MS`) around the permission lookup.
 - Route wiring, body reading, and the `ingestFactoryEvent` hook.
 
+## factory-integration-core: shared provider-integration helpers
+
+Crate `rust/factory-integration-core` ports the pure helpers that the GitHub, GitLab, Slack and Linear webhook paths share: `integrations/subscription-session.js`, `integrations/pull-request-head.js`, `integrations/channel-thread-announcements.js`, and the GitLab sender gate `isTrustedGitLabSender` from `integrations/gitlab/webhook-dispatch.js`. `integrations/base.js` compiles to `export {};` and has no runtime behavior to port. The crate owns no I/O.
+
+- `src/subscription_session.rs`: `subscription_run_context` (subscribing user in the subscription's org, with session-row fallback) and `prepare_session_run_context` (`session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`). `hasResolvedOrg` is reused from `mastra-memory`. Session lookup and tenant priming are the traits `SessionLookup` and `TenantCredentialPrimer`.
+- `src/pull_request_contract.rs`: the `factory-contract` pull-request helpers the head recorder reads (source enumeration, provider number, reported status, working pull request). JSON-shaped, reproducing JS `??` and `typeof` checks.
+- `src/pull_request_head.rs`: `record_pull_request_head` with the `WorkItemStore` trait. Writes at most three attempts; only a revision conflict is retried. Writes the rule-dispatcher user and `pullRequestHead{Sha,At,DeliveryId}` metadata.
+- `src/channel_announcements.rs`: `announce_pull_request` with the 15 merged templates, the opened line, and the Slack-only `white_check_mark` reaction on merged. The reaction needs a Slack root ts in the thread id. `ChannelSink` and `ChannelRender` are the traits. A missing sink or render context posts nothing.
+- `src/member_access.rs`: `is_trusted_gitlab_sender` over `GitLabMemberAccess`. Author-driven kinds (`issue-comment-created`, `review-comment-created`, `review-approved`, `review-dismissed`) need Maintainer (level 30) or above. Ungated kinds pass without a lookup. The lookup runs on a detached thread with a 5 s timeout (`PERMISSION_CHECK_TIMEOUT`), so a hung provider fails closed and the thread is abandoned.
+
+Fixtures (JSON only, no JS committed):
+- `tests/fixtures/integration_core.jsonl`: 66 records (`prepare_session_run_context` 9, `subscription_run_context` 13, `record_pull_request_head` 18, `announce_pull_request` 11, `merged_message` 15). The capture script also emits `has_resolved_org`, `read_request_context_org_id` and `seed_session_org` rows; those belong to `mastra-memory` and are not copied here.
+- `tests/fixtures/gitlab_member_gate.jsonl`: 11 rows covering level 40, the level-30 boundary, level 20 and 10 refusal, not-a-member, null lookup, throwing lookup, hanging lookup (timeout), no sender, ungated merge with no lookup, and no GitLab client.
+
+Capture method: throwaway Node 20 scripts in `/tmp/viwaf` (`capture.mjs`, `capture_gitlab.mjs`; not committed, the repo carries no JS). They `import()` the installed `@mastra/factory/dist` modules (`integrations/subscription-session.js`, `channel-thread-announcements.js`, `pull-request-head.js`, `storage/domains/work-items/base.js`, `session/org-seed.js`) and the `@mastra/core` `RequestContext`. Fake session, work-item and channel objects record each effect, and each record is one JSON line. Refusal outcomes are recorded as explicit `null` users and empty lists, which the replay compares exactly. The GitLab gate was captured by calling the dispatch's `isTrustedGitLabSender` with fake `GitLab` clients whose `resolve`/`lookup` calls are logged. The `result` field in the GitLab fixture is not compared: it is the whole-dispatch tally, which the gate test does not model.
+
+Replay tests: `tests/integration_core_replay.rs` (5 tests, one per function) and `tests/gitlab_member_gate_replay.rs` (1 test, 11 rows, including the 5 s hang row). Every test compares exact outputs and returns `Result`; no unwrap, expect, or panic.
+
+Not ported (honest):
+- `resolveSubscriptionSession`, `createSessionAsRowOwner`, and the session-controller/thread runtime they drive. Named in the `subscription_session.rs` header. Belongs to slice 1 session ownership and the controller.
+- `seedSessionOrg` and `readRequestContextOrgId` are already in `mastra-memory` (`org_seed.rs`); they are not re-ported here.
+- The GitLab `webhook-dispatch.js` remainder (event classification, delivery, the subscription loop). Only the sender gate is ported.
+- The GitHub author gate (`isAuthorizedGithubSender`) is ported in `factory-github`, not here.
+- Slack, Linear and Jira consumers of `announcePullRequest` and the subscription context. Their adapters are not in this crate.
+- The live `WorkItemStore`, `ChannelSink` and GitLab HTTP transport. Only the traits are defined; their implementations belong to the storage, Slack and GitLab adapters.
+- Slice 3 tool registry (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): not started in this commit.
+
 ## factory-metrics: Factory metrics pure logic (slice 17)
 
 Ported from `@mastra/factory/dist/metrics/{metrics,config,intake,sandbox}.js`: metric config resolution, service labels, the series store (counter, keep-counter, observe with reservoir), tick emission with collector failures isolated, intake sweep bookkeeping, and sandbox labels.
