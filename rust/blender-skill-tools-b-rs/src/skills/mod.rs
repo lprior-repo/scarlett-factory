@@ -1,5 +1,6 @@
 //! One module per ported Blender skill script.
 
+pub mod hair_grooming;
 pub mod export_asset;
 pub mod geometry_nodes;
 pub mod make_lods;
