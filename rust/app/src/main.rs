@@ -228,6 +228,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     drop(connection);
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
+        let opened = units::migrate_open_legacy_cards(&pool).await?;
+        eprintln!("work item split open pass copied {opened} legacy card(s)");
+    }
     units::run_boot_source_migrations(&pool).await;
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
         let copied = units::backfill_legacy_cards(&pool).await?;

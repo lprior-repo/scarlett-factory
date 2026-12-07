@@ -6,14 +6,16 @@
 //! The native pass rescans from the start: already-split rows are no-ops in `copy_legacy_row`, so
 //! the result matches a resumed pass without the `since` cursor.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use sqlx::PgPool;
 
 use super::factory_feed_events::bump_board_version;
+use super::factory_intake_registry::registry;
 use super::factory_metrics_storage::legacy_split_pending;
 use super::factory_work_item_split_migration::copy_legacy_row;
+use super::factory_work_item_terminal::{Boards, open_pass_terminal};
 
 const PAGE_SIZE: i64 = 200;
 
@@ -83,6 +85,91 @@ pub(crate) async fn backfill_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::
         .execute(pool)
         .await?;
     Ok(copied)
+}
+
+const OPEN_PAGE_SIZE: i64 = 500;
+const PROJECT_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_projects \
+    WHERE org_id = $1 AND id::text = $2)";
+
+/// factory.js:656-675 `migrateOpenLegacyCards`, run before the server listens: copies every
+/// legacy card its project board does not mark terminal (base.js:952-963). Terminal cards wait
+/// for the full backfill. Writes no marker, so the full backfill still runs after it.
+pub(crate) async fn migrate_open_legacy_cards(pool: &PgPool) -> Result<usize, sqlx::Error> {
+    sqlx::query(STATE_DDL).execute(pool).await?;
+    let mut connection = pool.acquire().await?;
+    if !legacy_split_pending(&mut connection).await? {
+        return Ok(0);
+    }
+    drop(connection);
+    let mut projects: BTreeMap<(String, String), Option<Boards>> = BTreeMap::new();
+    let mut copied = 0;
+    let mut written = BTreeSet::new();
+    let mut offset = 0;
+    loop {
+        let page: Vec<Value> = sqlx::query_scalar(PAGE_SQL)
+            .bind(OPEN_PAGE_SIZE)
+            .bind(offset)
+            .fetch_all(pool)
+            .await?;
+        for row in &page {
+            let (Some(org), Some(project)) = (
+                row.get("org_id").and_then(Value::as_str),
+                row.get("factory_project_id").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let key = (org.to_owned(), project.to_owned());
+            if !projects.contains_key(&key) {
+                let boards = load_project_boards(pool, org, project).await?;
+                projects.insert(key.clone(), boards);
+            }
+            let board = row.get("board").and_then(Value::as_str);
+            let stages: Vec<String> = row
+                .get("stages")
+                .and_then(|stages| serde_json::from_value(stages.clone()).ok())
+                .unwrap_or_default();
+            let terminal =
+                open_pass_terminal(projects.get(&key).and_then(Option::as_ref), board, &stages);
+            if terminal {
+                continue;
+            }
+            if copy_legacy_row(pool, org, row).await? {
+                copied += 1;
+                written.insert(key);
+            }
+        }
+        if (page.len() as i64) < OPEN_PAGE_SIZE {
+            break;
+        }
+        offset += OPEN_PAGE_SIZE;
+    }
+    for (org, project) in &written {
+        bump_board_version(pool, org, project).await?;
+    }
+    Ok(copied)
+}
+
+/// factory.js:656-662: a project the store does not list has no boards, and so does one whose
+/// registry fails to load, which the original's `isTerminal` catches and treats as not terminal.
+async fn load_project_boards(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Option<Boards>, sqlx::Error> {
+    let listed: bool = sqlx::query_scalar(PROJECT_EXISTS_SQL)
+        .bind(org)
+        .bind(project)
+        .fetch_one(pool)
+        .await?;
+    if !listed {
+        return Ok(None);
+    }
+    Ok(registry(pool, org, project).await.ok().map(|boards| {
+        boards
+            .into_iter()
+            .map(|board| (board.arrival.id, board.arrival.phase_kinds))
+            .collect()
+    }))
 }
 
 #[cfg(test)]
