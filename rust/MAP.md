@@ -247,3 +247,23 @@ Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py
 
 Also ported: `blender-video-editing` (`vse-edit`, `track-camera`; its `vse_edit.py`, `track_camera.py` and `_bpyx.py` removed).
 - `src/skills/vse_edit.rs`: emitted VSE edit-scene programme (clip strips, crossfades, title, music fade, output settings, render). Option parsing and wiring are native Rust. Residual.
+
+## factory-linear (slice 14): Linear GraphQL client
+
+Source: `@mastra/factory/dist/integrations/linear/graphql.js` (installed under `scarlett-VelvetIntegrate-lab/node_modules`).
+Fixtures: `rust/factory-linear/tests/fixtures/linear-replay.json`, captured by running the original JS in `/tmp` under Node 20 with a stubbed `fetch` that records each request (url, headers, query, variables) and returns scripted responses. The capture script is not committed (zero-JS repo).
+
+Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`):
+- `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
+- Source-set cursors, dedupe, and error model (`linear_replay.rs`).
+
+Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issues` (the `list_issues_*` fixtures), `list_issue_comments`, `collect_issue_comments`.
+
+Deviations from the JS:
+- Results are `serde_json::Value` mirroring the JS shapes. Fields the JS read as `undefined` come back as `null`.
+- Replay compares query text with whitespace collapsed; indentation is not part of the contract.
+- A missing `commentCreate`/`issueUpdate` payload maps to `DidNotAcceptComment`/`DidNotAcceptIssueUpdate`. The JS threw a `TypeError` there.
+- Fixture anomaly: `list_issues_garbage_cursor` records one request but the JS makes zero. Not yet resolved.
+- Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
+
+Not ported (open): OAuth refresh and authorize URL (`oauth.rs`, fixtures `authorize_url`, `*_refresh*`, `can_post_comments`), and the intake integration (`integration.js`, fixture `intake_list_sources`). The HTTP implementation (timeouts 15 s GraphQL, 10 s token) belongs to the caller, behind `LinearHttp`.

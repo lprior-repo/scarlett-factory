@@ -1,6 +1,6 @@
 //! Replays the captured Linear scenarios in `tests/fixtures/linear-replay.json`.
 
-use factory_linear::LinearError;
+use factory_linear::error::LinearError;
 use factory_linear::source_set::{
     Resume, decode_list_cursor, encode_list_cursor, source_set_fingerprint,
 };
