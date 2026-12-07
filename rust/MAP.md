@@ -345,15 +345,22 @@ Open dependencies (not ported, no behavior stubbed):
 
 ## factory-slack: Slack channel and session integration (slice 15)
 
-Ported from `@mastra/factory/dist/integrations/slack/{js,event,association,channel-thread-announcements,links,tool-settings,connect-route}.js`: the JS-compatible string and object helpers (`js.rs`), Slack event verification and normalization (`event.rs`), thread and session association with the trait boundary (`association.rs`), announcement text and the link and tool-setting rules (`announce.rs`, `links.rs`, `tool_settings.rs`), and the OIDC connect route decisions (`connect.rs`).
+Ported from `@mastra/factory/dist/integrations/slack/{js,event,association,channel-thread-announcements,links,tool-settings,connect-route,slack}.js`: the JS-compatible string and object helpers (`js.rs`), Slack event verification and normalization (`event.rs`), thread and session association with the trait boundary (`association.rs`), announcement text and the link and tool-setting rules (`announce.rs`, `links.rs`, `tool_settings.rs`), the OIDC connect route decisions (`connect.rs`), and the pure dispatch gate from `slack.js` (`slack_dispatch.rs`: `resolveLinkedSender`, `resolveFactoryForLink`, the connect and pick-factory prompt cards, and the linked-run decision `gate_dispatch`).
 
-Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect}.jsonl`, one JSON object per case with `input` and `expected`. Captured from the installed JS by a throwaway harness in `/tmp/slack-capture/capture.mjs` (not committed) run under Node 20 (mise). The harness imports the `dist/integrations/slack` modules, substitutes in-memory stores and a stub `fetch` and clock (`Date.now()` pinned), feeds each case's steps through the handler, and writes the observable results: replies, store saves and defaults, and token fetches. `undefined` keys are omitted. `cargo test -p factory-slack` replays all four files (`events_replay`, `association_replay`, `announce_replay`, `connect_replay`); each case is checked for success and refusal paths.
+Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect,route}.jsonl`, one JSON object per case with `input` and `expected`. Captured from the installed JS by throwaway harnesses in `/tmp/slack-capture/capture.mjs` (connect, events, threads, announce) and `/tmp/slack-capture/route.mjs` (route: `resolveLinkedSender` and `resolveFactoryForLink`, both exported by `slack.js`), not committed, run under Node 20 (mise). The harnesses import the `dist/integrations/slack` modules, substitute in-memory stores and a stub `fetch` and clock (`Date.now()` pinned), feed each case's steps through the handler, and write the observable results: replies, store saves and defaults, token fetches, and directory list calls. `undefined` keys are omitted. `cargo test -p factory-slack` replays all five files (`events_replay`, `association_replay`, `announce_replay`, `connect_replay`, `slack_route_replay`); each case is checked for success and refusal paths.
 
 Connect fidelity (JS truthiness and coercion are mirrored, pinned by the 23 connect cases in `slack_connect.jsonl`):
 - Body identifiers (`platform`, `externalTeamId`, `externalUserId`) are checked by JS truthiness and passed to the store as the JSON value sent; `factoryProjectId` is checked against the directory for any non-null value, as in the JS.
 - The token-response `ok` uses JS truthiness (`1` passes).
 - The JWT payload decode follows Node's lenient base64 (both alphabets, trailing-sextet and padding-in-middle refusals as in the fixtures) and lossy UTF-8 (invalid bytes become U+FFFD).
 - `exp` is read only as a JSON number, as in the JS; an overflowing literal such as `1e400` is `Infinity` and is accepted (crate enables serde_json `arbitrary_precision`).
+
+Dispatch fidelity (`slack_route.jsonl`, 20 cases): the public URL is the first truthy of `MASTRACODE_PUBLIC_URL` and `MASTRACODE_CHANNELS_PUBLIC_URL`, so an empty value is unset; a linked default factory is used only when it is a non-empty id that still exists; a sole org factory is stamped onto the link; a missing org id skips the directory listing; `addressed` defaults to true; an unlinked DM card omits the mention.
+
+Caller contracts (not checked by the oracle):
+- `ReplyThread::post_ephemeral_card` must post with `fallbackToDM: true`, as the JS does; the replay double records this.
+- The caller resolves the public URL with `web_public_url` before calling the gate.
+- `gate_dispatch` is the Rust composition of the same steps. `gateDispatch` is not exported by `slack.js`, so it has no captured oracle; its parts are verified individually by the route fixtures.
 
 Residual deviations:
 - The projects listing is reduced to ids only, because the route reads only ids.
@@ -365,8 +372,9 @@ Open dependencies (narrow traits defined in the crate; implementations are other
 - `SessionStore`, `ThreadStore`, `RunBindings` (association): the session and thread persistence and the run binding table.
 
 Not ported (no behavior is stubbed here):
-- `slack.js` dispatch and the message handlers: depend on the Chat SDK, the sessions and runs slices, and the event fan-out.
-- `resolveFactoryForLink`: needs the account-link and project traits wired in by the caller; the lookup order is not reimplemented here.
+- The Chat SDK message handlers, the thread posting adapter, and logging: depend on the Chat SDK, the sessions and runs slices, and the event fan-out. The `slack.js` dispatch decision is ported as described above.
+- `gateDispatch` I/O: the owner-session lookup (the caller supplies `OwnerStatus`), `prepareSessionRunContext`, and `primeTenant`. Their behavior is not reimplemented.
+- `createChannelThreadIdResolver`: not ported.
 - `createChannelResourceIdResolver`: owned by the source-control slice.
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
 - The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
