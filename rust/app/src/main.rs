@@ -227,6 +227,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     drop(connection);
+    units::run_boot_source_migrations(&pool).await;
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
         let copied = units::backfill_legacy_cards(&pool).await?;
         eprintln!("work item split backfill copied {copied} legacy card(s)");
