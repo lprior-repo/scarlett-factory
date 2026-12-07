@@ -23,6 +23,12 @@ pub struct Phase {
     pub tools: Vec<String>,
     /// The tool whose success ends a working phase (`exitTool.id`).
     pub exit_tool: Option<String>,
+    /// The skill a working phase's run invokes (`runner.skill`).
+    pub skill: Option<String>,
+    /// Instructions appended to the run's work-item reference (`runner.instructions`).
+    pub instructions: Option<String>,
+    /// The run's goal (`runner.goal`), passed through as data.
+    pub goal: Option<Value>,
 }
 
 /// A board's closing phases when it names them (`sourceClosed`).
@@ -151,6 +157,15 @@ fn phase_from_json(phase: &Value) -> Result<Phase, String> {
             .pointer("/exitTool/id")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        skill: phase
+            .pointer("/runner/skill")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        instructions: phase
+            .pointer("/runner/instructions")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        goal: phase.pointer("/runner/goal").cloned(),
     })
 }
 
