@@ -48,7 +48,7 @@ pub fn object_mode(b: &mut Block) {
 /// Binds `var` to the objects of `types` named in `names`; with no names, the selected ones, else
 /// all visible ones. Mirrors `_bpyx.objects`. Unknown names raise `KeyError`.
 pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]) {
-    let type_tuple = tuple(types.iter().map(|t| s(t)).collect());
+    let type_cond = (!types.is_empty()).then(|| name("o").attr("type").is_in(tuple(types.iter().map(|t| s(t)).collect())));
     if names.is_empty() {
         b.set(
             "_pool",
@@ -56,7 +56,7 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
                 name("o"),
                 name("o"),
                 name("bpy").attr("context").attr("scene").attr("objects"),
-                Some(name("o").attr("type").is_in(type_tuple)),
+                type_cond,
             ),
         );
         b.set(

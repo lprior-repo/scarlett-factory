@@ -28,6 +28,7 @@ use skills::hardsurface_stack;
 use skills::turntable;
 use skills::pbr_materials;
 use skills::batch_process;
+use skills::scene_audit;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -69,6 +70,9 @@ enum Cmd {
     BatchProcess(BatchProcessArgs),
     /// Render stills or animations with quality presets, GPU selection and per-camera batches.
     RenderBatch(RenderBatchArgs),
+    /// Audit scene hygiene: units, scale/rotation, names, scene-root objects, materials, images,
+    /// orphans and far origins; optional fixes (purge|scale|paths).
+    SceneAudit(SceneAuditArgs),
 }
 
 #[derive(clap::Args)]
@@ -472,6 +476,23 @@ struct SculptArgs {
     blend: Option<PathBuf>,
 }
 
+/// Scene hygiene audit; each `--fix` is one of purge, scale, paths (applied in that order).
+#[derive(clap::Args)]
+struct SceneAuditArgs {
+    /// Objects to audit; default: selected, else visible objects of any type.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Fixes to apply after the audit: purge, scale, paths.
+    #[arg(long, num_args = 0..)]
+    fix: Vec<String>,
+    /// Save the .blend after the fixes.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to audit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -707,6 +728,18 @@ fn main() -> ExitCode {
                 .and_then(|ops| {
                     sculpt_ops::run(
                         &sculpt_ops::Options { objects: a.objects, ops, save: a.save },
+                        a.blend.as_deref(),
+                    )
+                }),
+        ),
+        Cmd::SceneAudit(a) => print_result(
+            a.fix
+                .iter()
+                .map(|f| scene_audit::Fix::parse(f))
+                .collect::<anyhow::Result<Vec<_>>>()
+                .and_then(|fix| {
+                    scene_audit::run(
+                        &scene_audit::Options { objects: a.objects, fix, save: a.save },
                         a.blend.as_deref(),
                     )
                 }),

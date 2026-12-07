@@ -49,7 +49,7 @@ metadata:
 
 ## 5. Cleaning AI-generated / downloaded assets
 1. Import (`import_asset` / `generate_3d` / file). Scale to real size (`world_bounding_box`), origin to the bottom, ground at z=0, `transform_apply`.
-2. `scene_audit.py --fix purge scale` → `qa-check --profile game`. Typical findings: non-manifold, duplicate verts, inverted islands, floating debris, z-fighting shells.
+2. `blender-tools-b scene-audit --fix purge scale` → `qa-check --profile game`. Typical findings: non-manifold, duplicate verts, inverted islands, floating debris, z-fighting shells.
 3. Fix: `blender-tools-b make-lods --cleanup` (merge/degenerate/loose), recalc normals, delete floating debris (or `remesh` via `sculpt_ops.py` for garbage topology), then `auto_retopo.py --method decimate` to budget.
 4. Re-UV if the UVs are fragmented (`uv_pack.py`) and re-bake from the original (`bake_maps.py --high original`).
 5. Gate: QA passes + `look`. Never ship generated meshes unreviewed.
