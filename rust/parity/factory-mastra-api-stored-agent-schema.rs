@@ -1037,9 +1037,180 @@ fn memory_issues(body: &Map<String, Value>) -> Vec<Issue> {
     })
 }
 
+/// `processorPhaseSchema$1`.
+const PROCESSOR_PHASES: [&str; 6] = [
+    "processInput",
+    "processInputStep",
+    "processOutputStream",
+    "processOutputResult",
+    "processOutputStep",
+    "processToolResult",
+];
+
+/// `storedProcessorGraphSchema` type-level validity. Empty `enabledPhases` is a non-aborting
+/// refinement and is reported by `processor_graph_empty_phases` instead.
+fn processor_graph_valid(value: &Value) -> bool {
+    value
+        .as_object()
+        .and_then(|map| map.get("steps"))
+        .and_then(Value::as_array)
+        .is_some_and(|entries| entries.iter().all(|entry| processor_entry_valid(entry, 0)))
+}
+
+/// `processorGraphEntrySchema` at nesting `level`. Level 0 is the top level and nests two
+/// further levels; level 2 is the leaf depth and allows only `step`.
+fn processor_entry_valid(value: &Value, level: u8) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    let nests = level < 2;
+    match map.get("type").and_then(Value::as_str) {
+        Some("step") => map.get("step").is_some_and(processor_step_valid),
+        Some("parallel") if nests => {
+            map.get("branches")
+                .and_then(Value::as_array)
+                .is_some_and(|branches| {
+                    branches.iter().all(|branch| {
+                        branch.as_array().is_some_and(|entries| {
+                            entries
+                                .iter()
+                                .all(|entry| processor_entry_valid(entry, level + 1))
+                        })
+                    })
+                })
+        }
+        Some("conditional") if nests => map
+            .get("conditions")
+            .and_then(Value::as_array)
+            .is_some_and(|conditions| {
+                conditions.iter().all(|condition| {
+                    condition.as_object().is_some_and(|condition| {
+                        condition
+                            .get("steps")
+                            .and_then(Value::as_array)
+                            .is_some_and(|entries| {
+                                entries
+                                    .iter()
+                                    .all(|entry| processor_entry_valid(entry, level + 1))
+                            })
+                            && optional(condition, "rules", |rules| rule_group_valid(rules, 0))
+                    })
+                })
+            }),
+        _ => false,
+    }
+}
+
+/// `processorGraphStepSchema` type-level validity, with `enabledPhases` drawn from the phases.
+fn processor_step_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        string_field(map, "id")
+            && string_field(map, "providerId")
+            && map.get("config").is_some_and(Value::is_object)
+            && map
+                .get("enabledPhases")
+                .and_then(Value::as_array)
+                .is_some_and(|phases| phases.iter().all(|phase| one_of(phase, &PROCESSOR_PHASES)))
+    })
+}
+
+/// Paths of empty `enabledPhases` arrays under one entry, for the `min(1)` refinement.
+fn processor_entry_empty_phases(value: &Value, path: &str, out: &mut Vec<String>) {
+    let Some(map) = value.as_object() else {
+        return;
+    };
+    match map.get("type").and_then(Value::as_str) {
+        Some("step") => {
+            let empty = map
+                .get("step")
+                .and_then(|step| step.get("enabledPhases"))
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty);
+            if empty {
+                out.push(format!("{path}.step.enabledPhases"));
+            }
+        }
+        Some("parallel") => {
+            let branches = map
+                .get("branches")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            for (branch_index, branch) in branches.enumerate() {
+                for (entry_index, entry) in branch.as_array().into_iter().flatten().enumerate() {
+                    let child = format!("{path}.branches.{branch_index}.{entry_index}");
+                    processor_entry_empty_phases(entry, &child, out);
+                }
+            }
+        }
+        Some("conditional") => {
+            let conditions = map
+                .get("conditions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            for (condition_index, condition) in conditions.enumerate() {
+                let steps = condition
+                    .get("steps")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten();
+                for (step_index, entry) in steps.enumerate() {
+                    let child = format!("{path}.conditions.{condition_index}.steps.{step_index}");
+                    processor_entry_empty_phases(entry, &child, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Paths of empty `enabledPhases` arrays in a processor graph rooted at `prefix`.
+fn processor_graph_empty_phases(graph: &Value, prefix: &str, out: &mut Vec<String>) {
+    let entries = graph
+        .get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for (index, entry) in entries.enumerate() {
+        processor_entry_empty_phases(entry, &format!("{prefix}.steps.{index}"), out);
+    }
+}
+
+/// zod issues for an `inputProcessors` or `outputProcessors` field, a
+/// `conditionalFieldSchema(storedProcessorGraphSchema).optional()`. A type or enum failure
+/// anywhere collapses to one `Invalid input`; otherwise each empty `enabledPhases` is reported
+/// at its nested path, including inside conditional variants.
+fn processor_field_issues(body: &Map<String, Value>, field: &str, issues: &mut Vec<Value>) {
+    let Some(value) = body.get(field) else {
+        return;
+    };
+    if !conditional_valid(value, processor_graph_valid) {
+        issues.push(serde_json::json!({"field": field, "message": "Invalid input"}));
+        return;
+    }
+    let mut empty = Vec::new();
+    match value.as_array() {
+        Some(variants) => {
+            for (index, variant) in variants.iter().enumerate() {
+                if let Some(graph) = variant.get("value") {
+                    let prefix = format!("{field}.{index}.value");
+                    processor_graph_empty_phases(graph, &prefix, &mut empty);
+                }
+            }
+        }
+        None => processor_graph_empty_phases(value, field, &mut empty),
+    }
+    for path in empty {
+        issues.push(serde_json::json!({
+            "field": path,
+            "message": "Too small: expected array to have >=1 items",
+        }));
+    }
+}
+
 /// zod issues for the snapshot config fields of an export or change-request body, in
-/// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
-/// `inputProcessors` and `outputProcessors`.
+/// `snapshotConfigSchema` key order.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);
@@ -1066,6 +1237,8 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     union_issue(&mut issues, body, "mcpClients", |value| {
         conditional_valid(value, mcp_tools_record_valid)
     });
+    processor_field_issues(body, "inputProcessors", &mut issues);
+    processor_field_issues(body, "outputProcessors", &mut issues);
     push_issues(&mut issues, memory_issues(body));
     push_issues(&mut issues, scorers_issues(body));
     union_issue(&mut issues, body, "skills", |value| {
