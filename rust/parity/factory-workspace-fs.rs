@@ -462,14 +462,11 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
     // loopback Host + Origin check, rather than falling through to a 501
     // (local-auth.js:19-27,37-47).
     if !super::factory_request_gate::local_request(&request) {
-        return match original_state {
-            Original::Disabled => native_json(
-                StatusCode::UNAUTHORIZED,
-                json!({"error":"unauthorized"}),
-                request.headers(),
-            ),
-            original @ Original::Comparison(_) => original::proxy(State(original), request).await,
-        };
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     let session_path =
         query_value(&request, "workspacePath").is_some_and(|workspace| is_session_id(&workspace));
