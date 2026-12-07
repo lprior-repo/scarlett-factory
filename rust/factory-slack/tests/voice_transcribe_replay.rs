@@ -231,8 +231,12 @@ fn card_json(card: &FailureCard) -> Value {
         .iter()
         .map(|child| match child {
             CardChild::Text(content) => json!({"type": "text", "content": content}),
-            CardChild::LinkButton { url, label } => {
-                json!({"type": "link", "url": url, "label": label})
+            CardChild::Actions(buttons) => {
+                let buttons: Vec<Value> = buttons
+                    .iter()
+                    .map(|button| json!({"type": "link-button", "url": button.url, "label": button.label}))
+                    .collect();
+                json!({"type": "actions", "children": buttons})
             }
         })
         .collect();

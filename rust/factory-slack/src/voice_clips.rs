@@ -32,11 +32,19 @@ pub struct ClipReport {
     pub settings_factory_id: Option<String>,
 }
 
-/// A rendered card child: a text block or the settings link button.
+/// A rendered card child: a text block, or an `Actions` row of link buttons
+/// (the settings link is `Actions([LinkButton(…)])` in the JS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardChild {
     Text(String),
-    LinkButton { url: String, label: String },
+    Actions(Vec<LinkButton>),
+}
+
+/// A link button in an `Actions` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkButton {
+    pub url: String,
+    pub label: String,
 }
 
 /// The failure card posted ephemerally to the sender.
@@ -92,10 +100,10 @@ pub fn failure_card(
     }
     let needs_settings = fixes.contains(&Fix::Settings) && report.settings_factory_id.is_some();
     if let (true, Some(url)) = (needs_settings, settings_url) {
-        children.push(CardChild::LinkButton {
+        children.push(CardChild::Actions(vec![LinkButton {
             url,
             label: "Open voice settings".to_owned(),
-        });
+        }]));
     }
     FailureCard { title, children }
 }
