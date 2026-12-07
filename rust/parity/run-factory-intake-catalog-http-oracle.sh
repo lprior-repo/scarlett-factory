@@ -95,6 +95,12 @@ run_inner() {
     '{"name":"sources-filtered-empty","method":"GET","path":"/web/intake/sources?integrationId=not-installed"}' \
     '{"name":"items-read-no-cursor","method":"GET","path":"/web/intake/items"}' \
     '{"name":"items-read-invalid-cursor","method":"GET","path":"/web/intake/items?cursor=not-base64-json"}' \
+    '{"name":"config-read-foreign-origin","method":"GET","path":"/web/intake/config","headers":{"Origin":"https://example.com"}}' \
+    '{"name":"bindings-read-foreign-origin","method":"GET","path":"/web/intake/bindings","headers":{"Origin":"https://example.com"}}' \
+    '{"name":"sources-read-foreign-origin","method":"GET","path":"/web/intake/sources","headers":{"Origin":"https://example.com"}}' \
+    '{"name":"items-read-foreign-origin","method":"GET","path":"/web/intake/items?cursor=not-base64-json","headers":{"Origin":"https://example.com"}}' \
+    '{"name":"labels-get-foreign-origin","method":"GET","path":"/web/intake/label-routes","headers":{"Origin":"https://example.com"}}' \
+    '{"name":"labels-put-foreign-origin","method":"PUT","path":"/web/intake/label-routes","headers":{"Origin":"https://example.com","Content-Type":"application/json"},"body":{}}' \
     >"$inputs"
 
   start_original original
