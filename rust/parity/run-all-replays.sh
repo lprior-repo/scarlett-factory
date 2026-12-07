@@ -51,6 +51,8 @@ rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_roo
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
+cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
+feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -82,6 +84,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
   --setenv PATH "$node_bin:$recorder_bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/home/.cache/tmp" \
+  --setenv FACTORY_FEED_CHECKS "$feed_checks_bin" \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" \
@@ -247,10 +250,7 @@ run_case() {
       RECORDER="$RECORDER" bash "$script" "$proof" "$CANDIDATE"
       ;;
     replay-factory-work-item-patch.sh)
-      # The feed checks are a loopback fixture of parity-harness-rs (see README "Local work-item edits").
-      cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks || return 1
-      bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" \
-        "${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks" "$@"
+      bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$FACTORY_FEED_CHECKS" "$@"
       ;;
     replay-provider-capability-source.sh)
       bash "$script"
