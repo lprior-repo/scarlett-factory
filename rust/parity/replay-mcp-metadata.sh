@@ -135,9 +135,9 @@ jq -e '. == {knowledge:false,mcp:false}' "$response" >/dev/null || fail "feature
 stop
 start guarded "$issuer_env"
 [[ $(status "$base$route") == 200 ]] || fail "guarded metadata is not 200" "$response"
-delegates -H 'Accept: text/html' "$base/mcp"
-delegates -X POST "$base$route"
-delegates -H 'Accept: text/html' "$base$route/"
+[[ $(status -H 'Accept: text/html' "$base/mcp") == 401 ]] || fail "guarded unauthenticated /mcp is not 401" "$response"
+[[ $(status -X POST "$base$route") == 404 ]] || fail "guarded metadata POST is not 404" "$response"
+[[ $(status "$base$route/") == 404 ]] || fail "guarded metadata trailing slash is not 404" "$response"
 # Runtime configuration may stay in the original process after a file is removed.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.local" ) \
     || fail "could not create the runtime dotenv fixture"

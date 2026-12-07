@@ -316,17 +316,22 @@ pub(super) fn response(request: &Request) -> Option<Response> {
 // `createFactoryAuthGate` is mounted with `app.use("*")` (`@mastra/factory/dist/auth.js:657-699`).
 // The /api webhook exemptions are handled before this gate by factory_mastra_api_gate.
 // Returns `None` when the request continues to the router fallback.
+// Hono's auth gate answers GET /login before any route or SPA fallback (auth.js:659-665).
+pub(super) fn login_redirect(request: &Request) -> Option<Response> {
+    if *request.method() != Method::GET || request.uri().path() != "/login" {
+        return None;
+    }
+    let search = request
+        .uri()
+        .query()
+        .filter(|query| !query.is_empty())
+        .map_or_else(String::new, |query| format!("?{query}"));
+    Some(redirect(&format!("/signin{search}"), request.headers()))
+}
+
 fn unmatched(request: &Request) -> Option<Response> {
     let path = request.uri().path();
     let method = request.method();
-    if *method == Method::GET && path == "/login" {
-        let search = request
-            .uri()
-            .query()
-            .filter(|query| !query.is_empty())
-            .map_or_else(String::new, |query| format!("?{query}"));
-        return Some(redirect(&format!("/signin{search}"), request.headers()));
-    }
     let exempt = path.starts_with("/auth/")
         || *method == Method::POST && matches!(path, "/web/github/webhook" | "/web/gitlab/webhook")
         || *method == Method::GET

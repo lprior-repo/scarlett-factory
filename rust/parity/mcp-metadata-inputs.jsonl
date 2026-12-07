@@ -8,3 +8,18 @@
 {"name":"mcp-metadata-head","method":"HEAD","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid"}}
 {"name":"mcp-feature-enabled","method":"GET","path":"/web/config/features"}
 {"name":"mcp-feature-query","method":"GET","path":"/web/config/features?unused=1"}
+{"name":"mcp-metadata-post","method":"POST","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"mcp-metadata-options","method":"OPTIONS","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid","Access-Control-Request-Method":"GET"}}
+{"name":"mcp-metadata-trailing-slash","method":"GET","path":"/.well-known/oauth-protected-resource/mcp/"}
+{"name":"mcp-metadata-trailing-slash-head","method":"HEAD","path":"/.well-known/oauth-protected-resource/mcp/"}
+{"name":"mcp-metadata-post-trailing","method":"POST","path":"/.well-known/oauth-protected-resource/mcp/"}
+{"name":"mcp-unregistered-get","method":"GET","path":"/mcp"}
+{"name":"mcp-unregistered-post","method":"POST","path":"/mcp","headers":{"Content-Type":"application/json","Accept":"application/json, text/event-stream"},"body":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"0\"}}}"}
+{"name":"mcp-unregistered-delete","method":"DELETE","path":"/mcp"}
+{"name":"mcp-unregistered-get-html","method":"GET","path":"/mcp","headers":{"Accept":"text/html"}}
+{"name":"mcp-login-head-plain","method":"HEAD","path":"/login"}
+{"name":"mcp-login-head-navigation","method":"HEAD","path":"/login","headers":{"Accept":"text/html"}}
+{"name":"mcp-login-head-loopback","method":"HEAD","path":"/login","headers":{"Host":"127.0.0.1:4162"}}
+{"name":"mcp-login-get-query","method":"GET","path":"/login?next=/x"}
+{"name":"mcp-login-get-remote","method":"GET","path":"/login","headers":{"Host":"client.example.invalid"}}
+{"name":"mcp-login-head-remote","method":"HEAD","path":"/login","headers":{"Host":"client.example.invalid"}}

@@ -134,6 +134,9 @@ async fn serve_ui(
     request: Request,
     next: Next,
 ) -> Response {
+    if let Some(response) = units::login_redirect(&request) {
+        return response;
+    }
     let allow_spa_fallback =
         units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
     let allow_vite_html_fallback = units::should_serve_vite_html_fallback(
