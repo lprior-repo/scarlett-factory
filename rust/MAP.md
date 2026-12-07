@@ -310,7 +310,7 @@ Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files a
 - `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.
 - `src/skills/smart_material.rs`: emitted layer insertion, curvature attribute, bake-map and restore programme; option wiring and validation are native Rust. Residual.
 
-## factory-boards: board definitions and flow semantics
+## factory-boards: board definitions, flow semantics, project boards, and cache
 
 Crate: `rust/factory-boards`. Ported from `@mastra/factory/dist/boards/define-board.js` (`defineBoard`/`buildBoard`, in the original's validation order) and `semantics.js` (`boardFlow`, `src/flow.rs`):
 - phases: kind (resting/working/terminal), name with deprecated `title` fallback (both set and different is refused), `runner.context` with deprecated `role` (both set and different is refused; a resting or terminal phase cannot declare `role`), `autoStart` boolean (`autoStartWhen` needs `autoStart`), `tools` checked against the Factory phase tool list, `outcomes`, `nextPhases` with deprecated `next` alias.
@@ -318,13 +318,29 @@ Crate: `rust/factory-boards`. Ported from `@mastra/factory/dist/boards/define-bo
 - Deprecation and ignored-field warnings (`src/notices.rs`), returned by `Board::notices()` for accepted boards.
 - Declared `transitionPolicy` must be a function; it is accepted and not evaluated.
 
+Project boards (`src/project_boards.rs`, `project-boards.js`):
+- `NEW_PROJECT_SEED_ACTOR` constant ("factory:new-project").
+- `isUntouchedReviewSeed(row)` — whether a stored row is the unaltered Review seed.
+- `occupiedPhasesOf(legacy_backfill, items)` — map of boards to occupied phases.
+- `ownReviewBoard(code_has, stored, row)` — whether the project owns its review board.
+- `toBoardSource(boards)` — wrap a registry or board source.
+- `WorkItemLocation` struct for board/stage locations.
+
+Project board cache (`src/project_board_cache.rs`, `ProjectBoardCache` class):
+- Per-project board cache with TTL rechecking and version-based invalidation.
+- Caching logic, invalidation, and compilation with stored boards.
+- Dependencies injected through traits: `BoardStorage`, `ProjectSkills`, `BoardRegistry`.
+- Clock function for TTL, warning collection.
+- Not ported: async loading deduplication, consistent snapshot retries, preload, migration, `ProjectBoardSource` interface, `ProjectBoardCache` constructor options not modeled (code registry value iteration, skill problems).
+
 Fixtures:
 - `tests/fixtures/board_original.json`: 5 boards and 8 refusals.
-- `tests/fixtures/board_gaps.json`: 24 cases (9 accepted with flow, phases and warnings; 15 refusals). Each `result` is the original's output for `defineBoard` on that input; `warnings` is the original's `console.warn` text.
+- `tests/fixtures/board_gaps.json`: 24 cases (9 accepted with flow, phases and warnings; 15 refusals).
+- `tests/fixtures/project_boards_original.json`: 18 cases (8 untouched-seed, 3 occupied-phases, 4 own-review-board, 3 to-board-source, 1 constant).
 
-Capture method (both files): a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, and the phase/start helpers. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations.
+Capture method: a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, `isUntouchedReviewSeed`, `occupiedPhasesOf`, `ownReviewBoard`, and `toBoardSource`. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations.
 
-Replay: `tests/board_replay.rs` (3 tests). Clippy `--all-targets -D warnings` clean.
+Replay: `tests/board_replay.rs` (3 tests), `tests/project_boards_replay.rs` (5 tests), `tests/project_board_cache.rs` (4 tests with recording fakes). Clippy `--all-targets -D warnings` clean.
 
 Not ported (refused, or silently not modelled, as stated):
 - `autoStartWhen` and `exitTool.autoApproveWhen` rule groups. The original accepts `start_when_ok` and `exit_obj_auto_ok` and rejects `start_when_bad_field` with a zod message. The port refuses all three with `... is not ported`; the replay checks only that refusal for them, not the accepted flow or the zod text. `Board::starts_automatically` returns the boolean `autoStart` flag only; the original's `startsAutomatically(stage, facts)` (`dist/boards/phase-automation.js`, which evaluates the `autoStartWhen` rule against card facts) is not ported, and neither is `autoApprovedExitTool` evaluation.
