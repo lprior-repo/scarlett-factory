@@ -104,16 +104,17 @@ run_inner() {
       else
         status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       fi
-      if [[ $method == POST && $path == */run && $status == 200 ]]; then wait_for_schedule_trigger "$path"; fi
+      # A run may legitimately record no trigger (worker throws before recording); the persisted table dump is the comparison.
+      if [[ $method == POST && $path == */run && $status == 200 ]]; then wait_for_schedule_trigger "$path" || true; fi
       table_state=null
       if [[ ${DUMP_SCHEDULE_TABLES:-no} == yes ]]; then
         table_state=$(psql -h 127.0.0.1 -p 54339 -U factory -d scarlett_rust_parity -Atc \
-          "SELECT jsonb_build_object('schedules', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM mastra_schedules AS s), '[]'::jsonb), 'triggers', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM mastra_schedule_triggers AS t), '[]'::jsonb))::text")
+          "SELECT jsonb_build_object('schedules', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM mastra_schedules AS s), '[]'::jsonb), 'triggers', COALESCE((SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM mastra_schedule_triggers AS t), '[]'::jsonb), 'threads', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', th.id, 'resourceId', th.\"resourceId\", 'title', th.title, 'metadata', th.metadata, 'updatedAfterCreated', th.\"updatedAt\" >= th.\"createdAt\") ORDER BY th.\"resourceId\", th.title, th.metadata::text, th.id, (th.\"updatedAt\" >= th.\"createdAt\")) FROM mastra_threads AS th), '[]'::jsonb), 'messages', COALESCE((SELECT jsonb_agg(jsonb_build_object('threadId', m.thread_id, 'resourceId', m.\"resourceId\", 'role', m.role, 'type', m.type, 'content', m.content) ORDER BY m.thread_id, m.role, m.type, m.content, m.\"resourceId\") FROM mastra_messages AS m), '[]'::jsonb), 'workflowRuns', COALESCE((SELECT jsonb_agg(jsonb_build_object('workflowName', r.workflow_name, 'status', r.status, 'threadId', r.\"threadId\", 'resourceId', r.\"resourceId\", 'lastSeq', r.\"lastSeq\") ORDER BY r.workflow_name, r.status, r.\"threadId\", r.\"lastSeq\", r.\"resourceId\") FROM mastra_workflow_runs AS r), '[]'::jsonb), 'workflowSnapshots', COALESCE((SELECT jsonb_agg(jsonb_build_object('workflowName', w.workflow_name, 'resourceId', w.\"resourceId\") ORDER BY w.workflow_name, w.\"resourceId\") FROM mastra_workflow_snapshot AS w), '[]'::jsonb), 'backgroundTasks', COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName', b.tool_name, 'agentId', b.agent_id, 'status', b.status, 'threadId', b.thread_id, 'resourceId', b.resource_id) ORDER BY b.tool_name, b.agent_id, b.status, b.thread_id, b.resource_id) FROM mastra_background_tasks AS b), '[]'::jsonb))::text")
       fi
       jq -nc --arg name "$name" --argjson status "$status" --argjson table_state "$table_state" \
         --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
-        + (if $table_state == null then {} else {tables:($table_state | .schedules |= map(del(.updated_at,.last_run_id,.last_fire_at)) | .triggers |= map(del(.id,.run_id,.scheduled_fire_at,.actual_fire_at)) | .triggers |= sort_by(.schedule_id,.outcome,.trigger_kind) | .schedules |= map(del(.updated_at)))} end)'
+        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
+        + (if $table_state == null then {} else {tables:($table_state | .schedules |= map(del(.last_run_id,.last_fire_at)) | .triggers |= map(del(.id,.run_id,.scheduled_fire_at,.actual_fire_at)) | .triggers |= sort_by(.schedule_id,.outcome,.trigger_kind,(.error // ""),(.parent_trigger_id // ""),((.metadata // null)|tostring)))} end)'
     done <"$input"
   }
   for kind in "${kinds[@]}"; do
@@ -128,6 +129,26 @@ run_inner() {
       -f "$ROOT/factory-mastra-api-schedules-fixtures.sql" >/dev/null
     DUMP_SCHEDULE_TABLES=yes replay "$ROOT/factory-mastra-api-schedules-mutations-inputs.jsonl" \
       >"$LAB/$kind-mutations.jsonl"
+    jq -e -s '
+      def row($name): [.[] | select(.name == $name)];
+      def fixture($line): [$line.tables.schedules[] | select(.id == "schedule-fixture")];
+      (row("cron-update-bad-timezone-pre-read")) as $pre
+      | (row("cron-update-bad-timezone")) as $patch
+      | (row("cron-update-bad-timezone-read")) as $post
+      | ($pre | length) == 1 and ($patch | length) == 1 and ($post | length) == 1
+      and $pre[0].status == 200 and $post[0].status == 200
+      and $pre[0].body.updatedAt != null
+      and $pre[0].body.updatedAt == $post[0].body.updatedAt
+      and (fixture($pre[0]) | length) == 1 and (fixture($patch[0]) | length) == 1 and (fixture($post[0]) | length) == 1
+      and fixture($pre[0])[0].updated_at == fixture($patch[0])[0].updated_at
+      and fixture($patch[0])[0].updated_at == fixture($post[0])[0].updated_at
+    ' "$LAB/$kind-mutations.jsonl" >/dev/null || {
+      printf 'Rejected cron-update-bad-timezone PATCH changed schedule-fixture in the %s run\n' "$kind" >&2
+      exit 1
+    }
+    for file in "$LAB/$kind.jsonl" "$LAB/$kind-mutations.jsonl"; do
+      jq -c 'if (.name == "cron-update-bad-timezone-pre-read" or .name == "cron-update-bad-timezone-read") then del(.body.updatedAt) else . end | if .tables then .tables.schedules |= map(del(.updated_at)) else . end' "$file" >"$file.masked" && mv "$file.masked" "$file"
+    done
     assert_no_fake_request "$kind"
     stop_app
     stop_fake
@@ -153,6 +174,18 @@ run_inner() {
       and ($code_triggers | length) == 1
       and $code_triggers[0].body.triggers == [{
         scheduleId: "schedule-code-agent-run-fixture",
+        outcome: "failed",
+        triggerKind: "manual",
+        error: "No model available: this run started without a controller session context, so no model selection could be resolved."
+      }]
+      and ([.[] | select(.name == "schedule-workflow-builder-thread-run-fixture-triggers")][0].body.triggers | map({scheduleId,outcome,triggerKind,error})) == [{
+        scheduleId: "schedule-workflow-builder-thread-run-fixture",
+        outcome: "failed",
+        triggerKind: "manual",
+        error: "No model available: this run started without a controller session context, so no model selection could be resolved."
+      }]
+      and ([.[] | select(.name == "schedule-workflow-builder-missing-thread-run-fixture-triggers")][0].body.triggers | map({scheduleId,outcome,triggerKind,error})) == [{
+        scheduleId: "schedule-workflow-builder-missing-thread-run-fixture",
         outcome: "failed",
         triggerKind: "manual",
         error: "No model available: this run started without a controller session context, so no model selection could be resolved."
