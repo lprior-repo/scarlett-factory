@@ -16,3 +16,8 @@
 {"name":"board-detail-retired-review","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/boards/review"}
 {"name":"board-detail-work-unseeded","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000011/boards/work"}
 {"name":"boards-list-unseeded-work","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000012/boards"}
+{"name":"boards-list-malformed-definitions","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards"}
+{"name":"board-detail-malformed-empty-phases","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-empty"}
+{"name":"board-detail-malformed-blank-name","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-name"}
+{"name":"board-detail-malformed-working-initial","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-initial"}
+{"name":"board-detail-malformed-invalid-context","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-context"}

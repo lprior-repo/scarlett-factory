@@ -104,6 +104,27 @@ DELETE FROM factory_boards WHERE org_id = 'local'
 UPDATE factory_board_phases SET runner = '{"context":"work","skill":"parity-foreign-runner"}'
 WHERE org_id = 'local' AND factory_project_id = 'a1000000-0000-4000-8000-000000000003'
   AND board_key = 'parity-custom' AND phase_key = 'check';
+DELETE FROM factory_board_phases WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000003' AND board_key LIKE 'parity-bad-%';
+DELETE FROM factory_boards WHERE org_id = 'local'
+  AND factory_project_id = 'a1000000-0000-4000-8000-000000000003' AND board_key LIKE 'parity-bad-%';
+INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
+VALUES ('b3300000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-empty', 'Empty fixture', 1, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
+       ('b3300000-0000-4000-8000-000000000002', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-name', '', 2, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
+       ('b3300000-0000-4000-8000-000000000003', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-initial', 'Working initial fixture', 3, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
+       ('b3300000-0000-4000-8000-000000000004', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'Bad context fixture', 4, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, tools)
+VALUES ('b3300000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-name', 'intake', 0, 'Intake', 'resting', NULL, '["done"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000012', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-name', 'done', 1, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000013', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-initial', 'start', 0, 'Start', 'working', '{"context":"work"}', '["done"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000014', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-initial', 'done', 1, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000015', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'intake', 0, 'Intake', 'resting', NULL, '["build"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000016', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'build', 1, 'Build', 'working', '{"context":"nope"}', '["done"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000017', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL);
 COMMIT;
 SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
@@ -118,4 +139,4 @@ reset_unseeded_projects
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 18 and .total == 18 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.passed == 23 and .total == 23 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
