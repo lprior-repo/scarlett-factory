@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
+use skill_eval_viewer::render_page;
 use skill_tools::aggregate::{aggregate, render_markdown};
 use skill_tools::improve::propose_description;
 use skill_tools::package::package_skill;
@@ -11,7 +12,7 @@ use skill_tools::planner::{self, PlannerCommand};
 use skill_tools::pyval::{dumps_pretty, sort_keys};
 use skill_tools::redqueen::{self, RedQueenCommand};
 use skill_tools::report::write_report;
-use skill_tools::review::{collect_data, render_viewer, serve};
+use skill_tools::review::{collect_data, serve};
 use skill_tools::run_eval::{RunEvalArgs, run_evals};
 use skill_tools::run_loop::{LoopArgs, optimize};
 use skill_tools::rust_clean::{self, default_reaper};
@@ -473,7 +474,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             let workspace = resolve(&expand_user(&workspace));
             let output = resolve(&expand_user(&output));
             let page = collect_data(&workspace, &skill_name)
-                .and_then(|data| write_text(&output, &render_viewer(&data)));
+                .and_then(|data| write_text(&output, &render_page(&data)));
             if let Err(error) = page {
                 return Ok(fail(error));
             }

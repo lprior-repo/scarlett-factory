@@ -159,6 +159,17 @@ enum Route {
         project_id: String,
         board_id: String,
     },
+    // Legacy settings alias routes: the shipped bundle redirects these to canonical
+    // settings sections. The aliases remain for backward compatibility with bookmarks
+    // and links, matching the original Mastra Factory client.
+    #[route("/factories/:project_id/settings/preferences")]
+    SettingsPreferences { project_id: String },
+    #[route("/factories/:project_id/settings/personal-models")]
+    SettingsPersonalModels { project_id: String },
+    #[route("/factories/:project_id/settings/factory-memory")]
+    SettingsFactoryMemory { project_id: String },
+    #[route("/factories/:project_id/settings/environment")]
+    SettingsEnvironment { project_id: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
@@ -544,6 +555,27 @@ fn SettingsSlack(project_id: String) -> Element {
 #[component]
 fn SettingsIndex(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
+}
+
+/// Legacy aliases that match the shipped bundle's settings route table.
+#[component]
+fn SettingsPreferences(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
+}
+
+#[component]
+fn SettingsPersonalModels(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "models".into() } } }
+}
+
+#[component]
+fn SettingsFactoryMemory(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "memory".into() } } }
+}
+
+#[component]
+fn SettingsEnvironment(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "repositories".into() } } }
 }
 
 /// `settings/board` sends `?new` to the board creator and anything else to the named board (default `work`).

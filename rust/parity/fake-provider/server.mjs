@@ -18,6 +18,69 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+// Deterministic structured output: a json_schema text format yields a JSON value
+// that satisfies the schema (one element per array, strings name their path).
+// A `[schema-invalid]` marker in the prompt keeps the plain oracle text instead.
+function schemaValue(schema, path) {
+  if (schema?.type === 'object') {
+    const value = {};
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
+      value[key] = schemaValue(child, path ? `${path}.${key}` : key);
+    }
+    return value;
+  }
+  if (schema?.type === 'array') {
+    return [schemaValue(schema.items ?? {}, `${path}[0]`)];
+  }
+  if (schema?.type === 'number' || schema?.type === 'integer') return 1;
+  if (schema?.type === 'boolean') return true;
+  return `oracle:${path}`;
+}
+
+// Raw model text per marker, so the oracle can exercise the structured-output text parser.
+const RAW_OUTPUTS = [
+  ['[raw-prose]', 'Here are the items:\n{"items":[{"input":"refund a duplicate charge","groundTruth":"refunded"}]}\nLet me know if you need more.'],
+  ['[raw-fenced]', '```json\n{"items":[{"input":"fenced input"}]}\n```'],
+  ['[raw-two-objects]', '{"items":[]} then {"items":[{"input":"second object"}]}'],
+  ['[raw-truncated]', '{"items":[{"input":"cut off mid'],
+  ['[raw-wrong-type]', '{"items":"not an array"}'],
+  ['[raw-nested]', '{"items":[{"input":5}]}'],
+  ['[raw-extra-keys]', '{"items":[{"input":"extra keys","unexpected":true}],"note":"ignored"}'],
+];
+
+const SCHEMA_PROMPT = 'Return JSON that conforms to the following schema: ';
+
+// Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
+function requestSchema(request) {
+  if (request.generationConfig?.responseSchema) return request.generationConfig.responseSchema;
+  if (request.text?.format?.type === 'json_schema') return request.text.format.schema;
+  if (request.output_config?.format?.type === 'json_schema') return request.output_config.format.schema;
+  const jsonTool = request.tools?.find((tool) => tool?.name === 'json' && tool.input_schema);
+  if (jsonTool && request.tool_choice?.name === 'json') return jsonTool.input_schema;
+  if (request.response_format?.type === 'json_schema') return request.response_format.json_schema?.schema;
+  if (request.response_format?.type !== 'json_object') return undefined;
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  const prompt = messages.find((message) => typeof message?.content === 'string' && message.content.startsWith(SCHEMA_PROMPT));
+  return prompt ? JSON.parse(prompt.content.slice(SCHEMA_PROMPT.length)) : undefined;
+}
+
+function structuredText(request, text) {
+  const schema = requestSchema(request);
+  if (schema === undefined) return null;
+  const raw = RAW_OUTPUTS.find(([marker]) => text.includes(marker));
+  if (raw) return raw[1];
+  if (text.includes('[schema-invalid]')) return null;
+  return JSON.stringify(schemaValue(schema, ''));
+}
+
+// Gemini generateContent prompt: the text parts of the last user turn.
+function geminiPromptText(request) {
+  const contents = Array.isArray(request.contents) ? request.contents : [];
+  const lastUser = contents.findLast((content) => content?.role === 'user');
+  const parts = Array.isArray(lastUser?.parts) ? lastUser.parts : [];
+  return parts.map((part) => typeof part?.text === 'string' ? part.text : '').join('');
+}
+
 function responseText(request) {
   const input = request.input;
   const messages = Array.isArray(input) ? input : [];
@@ -32,8 +95,12 @@ function responseText(request) {
         : '';
   const chatMessages = Array.isArray(request.messages) ? request.messages : [];
   const chatUser = chatMessages.findLast((message) => message?.role === 'user');
-  const chatContent = typeof chatUser?.content === 'string' ? chatUser.content : '';
-  return `oracle:${text || chatContent}`;
+  const chatContent = typeof chatUser?.content === 'string'
+    ? chatUser.content
+    : Array.isArray(chatUser?.content)
+      ? chatUser.content.map((part) => typeof part?.text === 'string' ? part.text : '').join('')
+      : '';
+  return `oracle:${text || chatContent || geminiPromptText(request)}`;
 }
 
 function toolCall(request, requestId, text) {
@@ -97,6 +164,29 @@ function chatCompletion(request, requestId, text, call) {
     model: request.model ?? 'oracle-model',
     choices: [{ index: 0, message, finish_reason: call ? 'tool_calls' : 'stop' }],
     usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+  };
+}
+
+// Anthropic Messages API answer: the original sends `output_config.format` json_schema, which
+// the model answers as a text block.
+function messageObject(request, requestId, text) {
+  return {
+    id: `msg_${requestId}`,
+    type: 'message',
+    role: 'assistant',
+    model: request.model ?? 'oracle-model',
+    content: [{ type: 'text', text }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 4, output_tokens: 2 },
+  };
+}
+
+// Gemini generateContent answer: one candidate whose single text part carries the model text.
+function geminiObject(text) {
+  return {
+    candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP', index: 0 }],
+    usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2, totalTokenCount: 6 },
   };
 }
 
@@ -180,8 +270,16 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
   const requestId = digest(`${path}\n${canonicalJson(body)}`);
   if (LOG) appendFileSync(LOG, `${JSON.stringify({ method: request.method, path, headers: request.headers, body })}\n`);
-  const text = responseText(body);
-  const call = toolCall(body, requestId, text);
+  const text = structuredText(body, responseText(body)) ?? responseText(body);
+  const call = path.endsWith('/messages') ? null : toolCall(body, requestId, text);
+  if (path.endsWith(':generateContent')) {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(geminiObject(text)));
+    return;
+  }
+  if (path.endsWith('/messages')) {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(messageObject(body, requestId, text)));
+    return;
+  }
   if (path.endsWith('/responses')) {
     if (body.stream === true) {
       sendResponsesStream(response, body, requestId, text, call);

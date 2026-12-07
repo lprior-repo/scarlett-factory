@@ -2,6 +2,8 @@ use std::{error::Error, io};
 
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
+pub mod fixtures;
+
 const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {

@@ -26,3 +26,7 @@
 {"name":"schedule-run-unknown","method":"POST","path":"/api/schedules/unknown-schedule/run"}
 {"name":"schedule-triggers-invalid-query","method":"GET","path":"/api/schedules/unknown-schedule/triggers?limit=-1"}
 {"name":"schedules-foreign-origin","method":"GET","path":"/api/schedules","headers":{"Origin":"https://outside.example"}}
+{"name":"schedules-put-collection","method":"PUT","path":"/api/schedules"}
+{"name":"schedules-patch-collection","method":"PATCH","path":"/api/schedules"}
+{"name":"schedules-delete-collection","method":"DELETE","path":"/api/schedules"}
+{"name":"schedules-put-item","method":"PUT","path":"/api/schedules/unknown-schedule"}

@@ -12,7 +12,7 @@ metadata:
 The execution model is in `blender-core`. Measured values are in [references/pbr-values.md](references/pbr-values.md).
 
 ## Fast paths
-- Texture set → material: `scripts/build_pbr_material.py -- --name M_Crate --textures //tex/crate --objects SM_Crate`. It detects maps by filename (Poly Haven, ambientCG, Substance, UE suffixes), sets color spaces, splits ORM, flips DirectX normals, and routes AO to glTF.
+- Texture set → material: `blender-tools-b pbr-material --name M_Crate --textures //tex/crate --objects SM_Crate`. It detects maps by filename (Poly Haven, ambientCG, Substance, UE suffixes), sets color spaces, splits ORM, flips DirectX normals, and routes AO to glTF.
 - Solid physically-plausible material: `--preset gold|iron|plastic|rubber|wood|glass|skin|...` with an optional `--color R G B` (sRGB).
 
 ## The rules (violations are what make renders look "CG")

@@ -27,6 +27,7 @@ const partialAgents = await agentRegistry.LIST_AGENTS_ROUTE.handler({ mastra, re
 const agentDetails = {};
 const agentSkills = {};
 const voiceConfigured = {};
+const memoryResolution = {};
 for (const [id, agent] of Object.entries(mastra.listAgents() ?? {})) {
   agentDetails[id] = await agentRegistry.GET_AGENT_BY_ID_ROUTE.handler({ mastra, agentId: id, requestContext });
   const skills = await maybe(() => agentHandlers.$(agent, requestContext)) ?? [];
@@ -40,6 +41,9 @@ for (const [id, agent] of Object.entries(mastra.listAgents() ?? {})) {
     )];
   })));
   voiceConfigured[id] = Boolean(await maybe(() => agent.getVoice({ requestContext })));
+  // The schedule worker calls getMemory() with no arguments before a threaded run
+  // (worker-3v9MNKg9.js:283): 'none' when unconfigured, 'threw' when resolution fails.
+  memoryResolution[id] = await agent.getMemory().then((memory) => (memory ? 'resolved' : 'none'), () => 'threw');
 }
 const tools = await toolHandlers.a.handler({ mastra });
 const toolDetails = Object.fromEntries(await Promise.all(Object.values(tools).map(async (tool) => [
@@ -56,7 +60,7 @@ try {
 }
 const embedders = await vectorHandlers.i.handler({});
 const artifact = {
-  agents, partialAgents, agentDetails, agentSkills, voiceConfigured,
+  agents, partialAgents, agentDetails, agentSkills, voiceConfigured, memoryResolution,
   tools, toolDetails, providers, processors, toolProviders, embedders,
 };
 await fs.writeFile(output, `${JSON.stringify(artifact)}\n`);

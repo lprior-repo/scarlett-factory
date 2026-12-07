@@ -3,6 +3,15 @@
 {"name":"schedule-fixture-resume","method":"POST","path":"/api/schedules/schedule-fixture/resume"}
 {"name":"schedule-fixture-update","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"metadata\":{\"source\":\"updated\"}}"}
 {"name":"schedule-fixture-read-after-update","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"cron-create-agent-bad-field-count","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"schedule-static-agent\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
+{"name":"cron-create-agent-bad-timezone","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"schedule-static-agent\",\"prompt\":\"Reply.\",\"cron\":\"0 9 * * *\",\"timezone\":\"Not/AZone\"}"}
+{"name":"cron-create-unknown-agent-bad-cron","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"missing-agent\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
+{"name":"cron-update-bad-field-count","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"0 0 * *\"}"}
+{"name":"cron-update-empty-cron","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"\"}"}
+{"name":"cron-update-bad-timezone-pre-read","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"cron-update-bad-timezone","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"timezone\":\"Not/AZone\"}"}
+{"name":"cron-update-bad-timezone-read","method":"GET","path":"/api/schedules/schedule-fixture"}
+{"name":"cron-update-two-violations","method":"PATCH","path":"/api/schedules/schedule-fixture","headers":{"Content-Type":"application/json"},"body":"{\"cron\":\"60 99 * * *\"}"}
 {"name":"schedule-static-agent-create","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"schedule-static-agent\",\"name\":\"Schedule Static Agent\",\"instructions\":\"Reply with a short response.\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"autoPublish\":true}"}
 {"name":"schedule-run-fixture-run","method":"POST","path":"/api/schedules/schedule-run-fixture/run"}
 {"name":"schedule-agent-run-fixture-run","method":"POST","path":"/api/schedules/schedule-agent-run-fixture/run"}
@@ -19,3 +28,30 @@
 {"name":"schedule-fixture-delete","method":"DELETE","path":"/api/schedules/schedule-fixture"}
 {"name":"schedule-fixture-read-after-delete","method":"GET","path":"/api/schedules/schedule-fixture"}
 {"name":"schedule-fixture-triggers-after-delete","method":"GET","path":"/api/schedules/schedule-fixture/triggers"}
+{"name":"schedule-code-agent-options-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-options-run-fixture/run"}
+{"name":"schedule-code-agent-options-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-options-run-fixture/triggers"}
+{"name":"schedule-code-agent-thread-no-resource-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-thread-no-resource-run-fixture/run"}
+{"name":"schedule-code-agent-thread-no-resource-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-thread-no-resource-run-fixture/triggers"}
+{"name":"schedule-code-agent-thread-resource-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-thread-resource-run-fixture/run"}
+{"name":"schedule-code-agent-thread-resource-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-thread-resource-run-fixture/triggers"}
+{"name":"schedule-code-agent-static-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-code-agent-static-thread-run-fixture/run"}
+{"name":"schedule-code-agent-static-thread-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-code-agent-static-thread-run-fixture/triggers"}
+{"name":"schedule-invalid-cron-fixture-read","method":"GET","path":"/api/schedules/schedule-invalid-cron-fixture"}
+{"name":"schedule-invalid-cron-fixture-resume","method":"POST","path":"/api/schedules/schedule-invalid-cron-fixture/resume"}
+{"name":"schedule-invalid-cron-fixture-read-after-resume","method":"GET","path":"/api/schedules/schedule-invalid-cron-fixture"}
+{"name":"cron-err-count-many-resume","method":"POST","path":"/api/schedules/cron-err-count-many/resume"}
+{"name":"cron-err-minute-range-resume","method":"POST","path":"/api/schedules/cron-err-minute-range/resume"}
+{"name":"cron-err-step-zero-resume","method":"POST","path":"/api/schedules/cron-err-step-zero/resume"}
+{"name":"cron-err-step-big-resume","method":"POST","path":"/api/schedules/cron-err-step-big/resume"}
+{"name":"cron-err-name-resume","method":"POST","path":"/api/schedules/cron-err-name/resume"}
+{"name":"cron-err-nickname-resume","method":"POST","path":"/api/schedules/cron-err-nickname/resume"}
+{"name":"cron-err-illegal-char-resume","method":"POST","path":"/api/schedules/cron-err-illegal-char/resume"}
+{"name":"cron-err-nth-resume","method":"POST","path":"/api/schedules/cron-err-nth/resume"}
+{"name":"cron-err-weekday-range-resume","method":"POST","path":"/api/schedules/cron-err-weekday-range/resume"}
+{"name":"cron-err-w-range-resume","method":"POST","path":"/api/schedules/cron-err-w-range/resume"}
+{"name":"cron-create-builtin-bad-field-count","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
+{"name":"cron-create-builtin-valid","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 9 * * *\"}"}
+{"name":"schedule-workflow-builder-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-workflow-builder-thread-run-fixture/run"}
+{"name":"schedule-workflow-builder-thread-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-workflow-builder-thread-run-fixture/triggers"}
+{"name":"schedule-workflow-builder-missing-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-workflow-builder-missing-thread-run-fixture/run"}
+{"name":"schedule-workflow-builder-missing-thread-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-workflow-builder-missing-thread-run-fixture/triggers"}

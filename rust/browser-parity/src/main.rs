@@ -25,7 +25,11 @@ use std::time::{Duration, Instant};
 type Res<T> = Result<T, Box<dyn Error>>;
 
 const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
-const TRANSCRIPTS: &str = include_str!("../../parity/transcript-fixtures.sql");
+mod fixtures {
+    pub mod transcript;
+}
+
+const TRANSCRIPTS: &str = fixtures::transcript::SQL;
 const CHROMEDRIVER: &str = "/usr/bin/chromedriver";
 const CHROMIUM: &str = "/usr/bin/chromium";
 const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";

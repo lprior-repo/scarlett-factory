@@ -194,12 +194,14 @@ impl Draft {
 /// Edits a work item's title and description.
 ///
 /// `refresh` is a counter the parent bumps on feed frames; `on_saved` receives the new revision.
+/// `on_item` receives each server copy the editor adopts (load, save, or a stale save's refresh).
 #[component]
 pub(super) fn CardMetadataEditor(
     project_id: String,
     work_item_id: String,
     refresh: u64,
     on_saved: EventHandler<u64>,
+    on_item: EventHandler<Item>,
 ) -> Element {
     let draft = Draft {
         base: use_signal(|| None),
@@ -225,6 +227,7 @@ pub(super) fn CardMetadataEditor(
             _ => return,
         };
         latest.set(Some(item.clone()));
+        on_item.call(item.clone());
         let adopted = draft
             .base
             .peek()
@@ -292,12 +295,14 @@ pub(super) fn CardMetadataEditor(
             .await
             {
                 Ok(Saved::Stale(fresh)) => {
+                    on_item.call(fresh.clone());
                     latest.set(Some(fresh));
                     let mut stale = draft.stale;
                     stale.set(true);
                 }
                 Ok(Saved::Updated(item)) => {
                     let revision = item.revision;
+                    on_item.call(item.clone());
                     latest.set(Some(item.clone()));
                     draft.adopt(item);
                     notice.set(Some(Notice::Message("Saved".to_string())));

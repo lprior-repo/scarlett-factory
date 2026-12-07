@@ -6,19 +6,25 @@ use std::collections::HashMap;
 
 use axum::body::to_bytes;
 use axum::extract::{Extension, State};
-use axum::http::{Method, StatusCode, header};
-use axum::response::Response;
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use sqlx::types::Json;
 
 use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_collection};
+#[path = "factory-mastra-api-schedule-actions.rs"]
+mod schedule_actions;
 #[path = "factory-mastra-api-schedule-cron.rs"]
 mod schedule_cron;
+#[path = "factory-mastra-api-schedule-cron-errors.rs"]
+mod schedule_cron_errors;
 #[path = "factory-mastra-api-schedules-run.rs"]
 mod schedule_run;
-use super::{Original, ProjectReads, local_mutation_request, native_json, native_raw_json};
+use super::{
+    Original, ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json,
+};
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
 const PACKAGES: &str = include_str!("factory-mastra-packages-response.json");
@@ -68,8 +74,18 @@ pub(super) async fn handle(
             delete_schedule(&projects.pool, schedule_path, &headers).await
         }
         (Method::POST, schedule_path) if schedule_path.starts_with("/api/schedules/") => {
-            schedule_action(&projects.pool, State(original), schedule_path, request).await
+            schedule_actions::schedule_action(
+                &projects.pool,
+                State(original),
+                schedule_path,
+                request,
+            )
+            .await
         }
+        (Method::PUT | Method::PATCH | Method::DELETE, "/api/schedules") => {
+            plain_not_found(&headers)
+        }
+        (Method::PUT, p) if p.starts_with("/api/schedules/") => plain_not_found(&headers),
         _ => super::original::proxy(State(original), request).await,
     }
 }
@@ -421,6 +437,16 @@ fn schedule_not_found(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
+fn plain_not_found(headers: &axum::http::HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    add_cors(headers, response.headers_mut());
+    response
+}
+
 async fn list_schedules(pool: &PgPool, query: &str, headers: &axum::http::HeaderMap) -> Response {
     if ensure_schedule_storage(pool).await.is_err() {
         return database_error(headers);
@@ -709,6 +735,17 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
     let Some(body) = body.as_object() else {
         return invalid_create_body(&headers, "root", "Invalid input: expected object");
     };
+    if body
+        .get("cron")
+        .and_then(Value::as_str)
+        .is_some_and(str::is_empty)
+    {
+        return invalid_create_body(
+            &headers,
+            "cron",
+            "Too small: expected string to have >=1 characters",
+        );
+    }
     let Some(id) = schedule_id_from_path(path, "") else {
         return schedule_not_found(&headers);
     };
@@ -768,6 +805,16 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
         .and_then(Value::as_str)
         .map(str::to_owned)
         .or_else(|| row.timezone.clone());
+    if row.run_at.is_none()
+        && (body.contains_key("cron") || body.contains_key("timezone"))
+        && let Some(message) = schedule_cron_errors::validation_error(&cron, timezone.as_deref())
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": format!("schedules.update: {message}")}),
+            &headers,
+        );
+    }
     let status = body
         .get("status")
         .and_then(Value::as_str)
@@ -854,121 +901,4 @@ async fn delete_schedule(pool: &PgPool, path: &str, headers: &axum::http::Header
         json!({"message": "Schedule deleted"}),
         headers,
     )
-}
-
-async fn schedule_action(
-    pool: &PgPool,
-    original: State<Original>,
-    path: &str,
-    request: axum::extract::Request,
-) -> Response {
-    let Some(tail) = path.strip_prefix("/api/schedules/") else {
-        return schedule_not_found(request.headers());
-    };
-    let mut segments = tail.split('/');
-    let Some(id) = segments.next().filter(|value| !value.is_empty()) else {
-        return schedule_not_found(request.headers());
-    };
-    let Some(action) = segments.next() else {
-        return schedule_not_found(request.headers());
-    };
-    let headers = request.headers().clone();
-    if segments.next().is_some() || !matches!(action, "pause" | "resume" | "run") {
-        return schedule_not_found(&headers);
-    }
-    if ensure_schedule_storage(pool).await.is_err() {
-        return database_error(&headers);
-    }
-    let row = match fetch_schedule(pool, id).await {
-        Ok(Some(row)) => row,
-        Ok(None) => return schedule_not_found(&headers),
-        Err(_) => return database_error(&headers),
-    };
-    if action == "run" {
-        return schedule_run::handle(pool, row, original, request, headers).await;
-    }
-    if action == "resume" {
-        if row.status == "active" {
-            return native_json(StatusCode::OK, schedule_response(row), &headers);
-        }
-        if row.status == "completed" {
-            return native_json(
-                StatusCode::CONFLICT,
-                json!({"error": format!("schedules.resume: schedule \"{id}\" is completed and can no longer be resumed.")}),
-                &headers,
-            );
-        }
-        if let Some(run_at) = row.run_at {
-            if sqlx::query(
-                "UPDATE \"mastra_schedules\" SET status = 'active', next_fire_at = $1, updated_at = $2 WHERE id = $3",
-            )
-            .bind(run_at)
-            .bind(chrono::Utc::now().timestamp_millis())
-            .bind(id)
-            .execute(pool)
-            .await
-            .is_err()
-            {
-                return database_error(&headers);
-            }
-            return match fetch_schedule(pool, id).await {
-                Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-                Ok(None) => schedule_not_found(&headers),
-                Err(_) => database_error(&headers),
-            };
-        }
-        let now = chrono::Utc::now().timestamp_millis();
-        let (status, next_fire_at) =
-            match schedule_cron::next_fire_at(&row.cron, row.timezone.as_deref(), now) {
-                Ok(Some(next)) if row.end_at.is_none_or(|end_at| next <= end_at) => {
-                    ("active", next)
-                }
-                Ok(_) => ("completed", row.next_fire_at),
-                Err(()) => return super::original::proxy(original, request).await,
-            };
-        if sqlx::query(
-            "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",
-        )
-        .bind(status)
-        .bind(next_fire_at)
-        .bind(now)
-        .bind(id)
-        .execute(pool)
-        .await
-        .is_err()
-        {
-            return database_error(&headers);
-        }
-        return match fetch_schedule(pool, id).await {
-            Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-            Ok(None) => schedule_not_found(&headers),
-            Err(_) => database_error(&headers),
-        };
-    }
-    if row.status == "completed" {
-        return native_json(
-            StatusCode::CONFLICT,
-            json!({"error": format!("schedules.pause: schedule \"{id}\" is completed and can no longer be paused.")}),
-            &headers,
-        );
-    }
-    if row.status == "paused" {
-        return native_json(StatusCode::OK, schedule_response(row), &headers);
-    }
-    if sqlx::query(
-        "UPDATE \"mastra_schedules\" SET status = 'paused', updated_at = $1 WHERE id = $2",
-    )
-    .bind(chrono::Utc::now().timestamp_millis())
-    .bind(id)
-    .execute(pool)
-    .await
-    .is_err()
-    {
-        return database_error(&headers);
-    }
-    match fetch_schedule(pool, id).await {
-        Ok(Some(row)) => native_json(StatusCode::OK, schedule_response(row), &headers),
-        Ok(None) => schedule_not_found(&headers),
-        Err(_) => database_error(&headers),
-    }
 }
