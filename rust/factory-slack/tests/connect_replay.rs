@@ -10,7 +10,7 @@
 //! ("factory-slack").
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use factory_slack::connect::{
     AccountLink, AccountLinkStore, DeleteAccountLink, Method, OidcConfig, ProjectDirectory, Reply,
@@ -29,7 +29,7 @@ struct Env {
     link_default: Option<String>,
     accounts: Vec<AccountLink>,
     deleted: bool,
-    project_ids: HashSet<String>,
+    project_ids: Vec<Value>,
     factories: Vec<String>,
     next_token: RefCell<Option<Result<TokenHttpResponse, StoreError>>>,
     saves: RefCell<Vec<Value>>,
@@ -101,7 +101,7 @@ impl AccountLinkStore for Env {
 }
 
 impl ProjectDirectory for Env {
-    fn get(&self, _org_id: &str, id: &str) -> Result<bool, StoreError> {
+    fn get(&self, _org_id: &str, id: &Value) -> Result<bool, StoreError> {
         Ok(self.project_ids.contains(id))
     }
     fn list_ids(&self, _org_id: &str) -> Result<Vec<String>, StoreError> {
@@ -207,7 +207,11 @@ fn env_from(input: &Value) -> Env {
             .get("deleted")
             .and_then(Value::as_bool)
             .unwrap_or(true),
-        project_ids: string_list(input.get("projectIds")).into_iter().collect(),
+        project_ids: input
+            .get("projectIds")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
         factories: string_list(input.get("factories")),
         ..Env::default()
     }
@@ -278,7 +282,12 @@ fn replays_connect_fixtures() {
         let input = &case["input"];
         let env = env_from(input);
         let oidc = oidc_from(input);
-        let mut connect = SlackConnect::new(&env, &env, Some(&env), &env, Some(&env), oidc);
+        let projects: Option<&dyn ProjectDirectory> = if input["noProjects"] == json!(true) {
+            None
+        } else {
+            Some(&env)
+        };
+        let mut connect = SlackConnect::new(&env, &env, Some(&env), &env, projects, oidc);
 
         let mut results = Vec::new();
         for step in input["steps"].as_array().unwrap() {

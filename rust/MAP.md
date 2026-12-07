@@ -349,11 +349,16 @@ Ported from `@mastra/factory/dist/integrations/slack/{js,event,association,chann
 
 Oracle: `factory-slack/tests/fixtures/slack_{events,threads,announce,connect}.jsonl`, one JSON object per case with `input` and `expected`. Captured from the installed JS by a throwaway harness in `/tmp/slack-capture/capture.mjs` (not committed) run under Node 20 (mise). The harness imports the `dist/integrations/slack` modules, substitutes in-memory stores and a stub `fetch` and clock (`Date.now()` pinned), feeds each case's steps through the handler, and writes the observable results: replies, store saves and defaults, and token fetches. `undefined` keys are omitted. `cargo test -p factory-slack` replays all four files (`events_replay`, `association_replay`, `announce_replay`, `connect_replay`); each case is checked for success and refusal paths.
 
-Deviations from the JS (recorded, not hidden):
-- Connect: a non-string truthy body field is rejected with 400; the JS accepted it and coerced it.
-- Connect: the JWT payload decode is a lenient base64url parse; it accepts the inputs the fixtures cover, but it is not a byte-for-byte copy of the JS `Buffer` path.
-- Connect: the token-response `ok` is read only when it is a JSON bool; any other value counts as false, while the JS tests truthiness (for example `1` passes in the JS).
-- Connect: the projects listing is reduced to ids only, because the route reads only ids.
+Connect fidelity (JS truthiness and coercion are mirrored, pinned by the 23 connect cases in `slack_connect.jsonl`):
+- Body identifiers (`platform`, `externalTeamId`, `externalUserId`) are checked by JS truthiness and passed to the store as the JSON value sent; `factoryProjectId` is checked against the directory for any non-null value, as in the JS.
+- The token-response `ok` uses JS truthiness (`1` passes).
+- The JWT payload decode follows Node's lenient base64 (both alphabets, trailing-sextet and padding-in-middle refusals as in the fixtures) and lossy UTF-8 (invalid bytes become U+FFFD).
+- `exp` is read only as a JSON number, as in the JS; an overflowing literal such as `1e400` is `Infinity` and is accepted (crate enables serde_json `arbitrary_precision`).
+
+Residual deviations:
+- The projects listing is reduced to ids only, because the route reads only ids.
+
+Oracle note: the connect fixtures were captured with the same harness (`/tmp/slack-capture/capture.mjs`, Node 20 via mise); the JWT decode is verified against the captured inputs, not proven byte-for-byte for every input.
 
 Open dependencies (narrow traits defined in the crate; implementations are other slices' work):
 - `RequestAuth`, `TenantStateSigner`, `AccountLinkStore`, `ProjectDirectory`, `TokenEndpoint`: the caller supplies the verified tenant, the signed-state verifier, the persistence layer, the project directory and the HTTP client.

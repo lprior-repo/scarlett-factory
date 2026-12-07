@@ -66,23 +66,23 @@ pub struct SaveAccountLink {
     pub external_user_name: Option<String>,
 }
 
-/// `setDefaultFactory` input. `factory_project_id: None` clears the default.
+/// `setDefaultFactory` input. A `Value::Null` factory id clears the default; identifiers are kept as the request sent them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetDefaultFactory {
     pub user_id: String,
-    pub platform: String,
-    pub external_team_id: String,
-    pub external_user_id: String,
-    pub factory_project_id: Option<String>,
+    pub platform: Value,
+    pub external_team_id: Value,
+    pub external_user_id: Value,
+    pub factory_project_id: Value,
 }
 
 /// `deleteAccountLinkForUser` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteAccountLink {
     pub user_id: String,
-    pub platform: String,
-    pub external_team_id: String,
-    pub external_user_id: String,
+    pub platform: Value,
+    pub external_team_id: Value,
+    pub external_user_id: Value,
 }
 
 /// The `oidc` deployment config. Trailing slashes are stripped at use.
@@ -124,7 +124,7 @@ pub trait AccountLinkStore {
 
 /// The factory directory, scoped to an org.
 pub trait ProjectDirectory {
-    fn get(&self, org_id: &str, id: &str) -> Result<bool, StoreError>;
+    fn get(&self, org_id: &str, id: &Value) -> Result<bool, StoreError>;
     /// The ids of every factory in the org.
     fn list_ids(&self, org_id: &str) -> Result<Vec<String>, StoreError>;
 }
@@ -319,10 +319,11 @@ impl<'a> SlackConnect<'a> {
 
         let team_id = claim_str(&claims, "https://slack.com/team_id");
         let slack_user_id = claim_str(&claims, "https://slack.com/user_id");
-        let expires_at_ms = claims
-            .get("exp")
-            .and_then(Value::as_f64)
-            .map(|exp| exp * 1000.0);
+        // JS: `typeof exp === "number" ? exp * 1e3 : null`; an overflowing literal is Infinity.
+        let expires_at_ms = match claims.get("exp") {
+            Some(Value::Number(exp)) => exp.to_string().parse::<f64>().ok().map(|exp| exp * 1000.0),
+            _ => None,
+        };
         let trusted = claim_str(&claims, "iss") == Some("https://slack.com")
             && claim_str(&claims, "aud") == Some(oidc.client_id.as_str())
             && expires_at_ms.is_some_and(|expires_at| expires_at > now_ms);
@@ -396,9 +397,9 @@ impl<'a> SlackConnect<'a> {
             return Ok(unauthorized());
         };
         let (Some(platform), Some(external_team_id), Some(external_user_id)) = (
-            required_str(body, "platform"),
-            required_str(body, "externalTeamId"),
-            required_str(body, "externalUserId"),
+            truthy_field(body, "platform"),
+            truthy_field(body, "externalTeamId"),
+            truthy_field(body, "externalUserId"),
         ) else {
             return Ok(bad_request(
                 "platform, externalTeamId and externalUserId are required",
@@ -424,30 +425,27 @@ impl<'a> SlackConnect<'a> {
             return Ok(unauthorized());
         };
         let (Some(platform), Some(external_team_id), Some(external_user_id)) = (
-            required_str(body, "platform"),
-            required_str(body, "externalTeamId"),
-            required_str(body, "externalUserId"),
+            truthy_field(body, "platform"),
+            truthy_field(body, "externalTeamId"),
+            truthy_field(body, "externalUserId"),
         ) else {
             return Ok(bad_request(
                 "platform, externalTeamId, externalUserId and factoryProjectId (nullable) are required",
             ));
         };
-        // `factoryProjectId` must be present; `null` clears the default.
-        let factory_project_id = match body.and_then(|body| body.get("factoryProjectId")) {
-            Some(Value::Null) => None,
-            Some(Value::String(id)) => Some(id.clone()),
-            _ => {
-                return Ok(bad_request(
-                    "platform, externalTeamId, externalUserId and factoryProjectId (nullable) are required",
-                ));
-            }
+        // `factoryProjectId` must be present (`undefined` is refused); `null` clears the default.
+        let Some(factory_project_id) = body.and_then(|body| body.get("factoryProjectId")).cloned()
+        else {
+            return Ok(bad_request(
+                "platform, externalTeamId, externalUserId and factoryProjectId (nullable) are required",
+            ));
         };
-        if let Some(id) = factory_project_id.as_deref() {
+        if !factory_project_id.is_null() {
             let Some(projects) = self.projects else {
                 return Ok(bad_request("factory routing is not configured"));
             };
             let org_id = tenant.org_id.as_deref().unwrap_or("");
-            if !projects.get(org_id, id)? {
+            if !projects.get(org_id, &factory_project_id)? {
                 return Ok(bad_request("unknown factory"));
             }
         }
@@ -481,7 +479,7 @@ fn default_factory_on_connect(
         .as_deref()
         .filter(|id| !id.is_empty())
     {
-        Some(id) => projects.get(org_id, id)?,
+        Some(id) => projects.get(org_id, &Value::String(id.to_owned()))?,
         None => false,
     };
     if current_is_valid {
@@ -490,10 +488,10 @@ fn default_factory_on_connect(
     if let [only] = projects.list_ids(org_id)?.as_slice() {
         accounts.set_default_factory(&SetDefaultFactory {
             user_id: user_id.to_owned(),
-            platform: "slack".to_owned(),
-            external_team_id: team_id.to_owned(),
-            external_user_id: slack_user_id.to_owned(),
-            factory_project_id: Some(only.clone()),
+            platform: Value::String("slack".to_owned()),
+            external_team_id: Value::String(team_id.to_owned()),
+            external_user_id: Value::String(slack_user_id.to_owned()),
+            factory_project_id: Value::String(only.clone()),
         })?;
     }
     Ok(())
@@ -554,13 +552,12 @@ fn bad_request(message: &str) -> Reply {
     }
 }
 
-/// A body field that must be a non-empty string.
-fn required_str(body: Option<&Value>, key: &str) -> Option<String> {
+/// A body field kept as sent when JS truthiness accepts it; falsy values are refused.
+fn truthy_field(body: Option<&Value>, key: &str) -> Option<Value> {
     body?
         .get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+        .filter(|value| is_truthy(Some(*value)))
+        .cloned()
 }
 
 fn claim_str<'c>(claims: &'c Map<String, Value>, key: &str) -> Option<&'c str> {
