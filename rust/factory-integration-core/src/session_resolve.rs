@@ -1,0 +1,183 @@
+//! Port of `resolveSubscriptionSession` and `createSessionAsRowOwner` in
+//! `integrations/subscription-session.js`: the live session a provider-triggered
+//! run is bound to, or the session created as its row owner.
+//!
+//! The controller, session and thread runtime are narrow traits here. Their
+//! effects are replayed from the original in `tests/session_resolve_replay.rs`.
+
+use mastra_memory::js::truthy;
+use mastra_memory::org_seed::{SessionState, has_resolved_org, seed_session_org_best_effort};
+use serde_json::Value;
+
+use crate::Failure;
+use crate::subscription_session::{RequestUser, SessionLookup, non_empty};
+
+/// The thread fields the resolver reads (`queryThreadById` result).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ThreadRecord {
+    pub resource_id: Option<String>,
+}
+
+/// The `createSession` arguments `createSessionAsRowOwner` passes. The request
+/// user is the session row's owner, so `owner_id` is also the user's `workosId`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSession<'a> {
+    pub id: &'a str,
+    pub owner_id: Option<&'a str>,
+    pub resource_id: &'a str,
+    pub factory_project_id: &'a str,
+    pub project_repository_id: Option<&'a str>,
+    pub organization_id: Option<&'a str>,
+}
+
+/// The session controller (`controller.queryThreadById`, `getSession`, `createSession`).
+pub trait SessionController {
+    type Session: ControllerSession;
+
+    fn query_thread_by_id(&self, thread_id: &str) -> Result<Option<ThreadRecord>, Failure>;
+    fn get_session(&self, session_id: &str) -> Result<Option<Self::Session>, Failure>;
+    fn create_session(&self, session: NewSession<'_>) -> Result<Self::Session, Failure>;
+}
+
+/// A live session: its thread, its state object and its thread switch.
+pub trait ControllerSession {
+    type State: SessionState<Error = Failure>;
+
+    /// `session.thread.getId()`.
+    fn thread_id(&self) -> String;
+    /// `session.state`; `None` when the session has no state object.
+    fn state(&mut self) -> Option<&mut Self::State>;
+    /// `session.thread.switch({ threadId, emitEvent: false, requestContext })`.
+    fn switch_thread(&mut self, thread_id: &str, user: &RequestUser) -> Result<(), Failure>;
+}
+
+/// The subscription fields the resolver reads. A missing or empty field is a
+/// binding error, as the JavaScript falsy checks treat it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubscriptionBinding<'a> {
+    pub id: &'a str,
+    pub session_id: Option<&'a str>,
+    pub resource_id: Option<&'a str>,
+    pub thread_id: Option<&'a str>,
+}
+
+/// Port of `resolveSubscriptionSession`. `Ok(None)` means the bound thread no
+/// longer exists. `run_context` is the JS `runContext` option, called only when
+/// the session must switch thread. `warn` receives the messages the JS writes
+/// with `console.warn`.
+pub fn resolve_subscription_session<C: SessionController>(
+    controller: &C,
+    subscription: &SubscriptionBinding<'_>,
+    label: &str,
+    sessions: Option<&dyn SessionLookup>,
+    run_context: &dyn Fn() -> Result<Option<RequestUser>, Failure>,
+    warn: &dyn Fn(&str),
+) -> Result<Option<C::Session>, Failure> {
+    let (Some(session_id), Some(resource_id), Some(thread_id)) = (
+        non_empty(subscription.session_id),
+        non_empty(subscription.resource_id),
+        non_empty(subscription.thread_id),
+    ) else {
+        return Err(Failure(format!(
+            "{label} subscription {} is missing its session binding.",
+            subscription.id
+        )));
+    };
+    let Some(thread) = controller.query_thread_by_id(thread_id)? else {
+        return Ok(None);
+    };
+    let owner_resource_id = non_empty(thread.resource_id.as_deref()).unwrap_or(resource_id);
+
+    let mut session = match controller.get_session(session_id)? {
+        Some(mut live) => {
+            refresh_org(&mut live, sessions, session_id, label, warn)?;
+            live
+        }
+        None => {
+            let row = match sessions {
+                Some(lookup) => lookup.get_by_session_id(session_id)?,
+                None => None,
+            }
+            .ok_or_else(|| {
+                Failure(format!(
+                    "{label} subscription {} has no Factory session {session_id} to run as.",
+                    subscription.id
+                ))
+            })?;
+            let mut created = controller.create_session(NewSession {
+                id: session_id,
+                owner_id: row.user_id.as_deref(),
+                resource_id: owner_resource_id,
+                factory_project_id: resource_id,
+                project_repository_id: non_empty(row.project_repository_id.as_deref()),
+                organization_id: row.org_id.as_deref(),
+            })?;
+            seed(&mut created, row.org_id.as_deref(), warn);
+            created
+        }
+    };
+
+    if session.thread_id() != thread_id {
+        let user = run_context()?.ok_or_else(|| {
+            Failure(format!(
+                "{label} subscription {} has no resolvable tenant identity; not delivered.",
+                subscription.id
+            ))
+        })?;
+        session.switch_thread(thread_id, &user)?;
+    }
+    if session.thread_id() != thread_id {
+        return Err(Failure(format!(
+            "Session {session_id} did not bind thread {thread_id}."
+        )));
+    }
+    Ok(Some(session))
+}
+
+/// The organization checks on a live session: an unresolved session looks its
+/// row up again; a session with a marker and a resolved org clears the marker.
+fn refresh_org<S: ControllerSession>(
+    session: &mut S,
+    sessions: Option<&dyn SessionLookup>,
+    session_id: &str,
+    label: &str,
+    warn: &dyn Fn(&str),
+) -> Result<(), Failure> {
+    let state = session
+        .state()
+        .map(|state| state.snapshot())
+        .unwrap_or_default();
+    let org_id = state.get("factoryOrgId").and_then(Value::as_str);
+    if !has_resolved_org(org_id) {
+        let looked_up = match sessions {
+            Some(lookup) => lookup.get_by_session_id(session_id),
+            None => Ok(None),
+        };
+        match looked_up {
+            Ok(row) => {
+                let org_id = row.and_then(|row| row.org_id);
+                seed(session, org_id.as_deref(), warn);
+            }
+            Err(_) => {
+                warn(&format!(
+                    "[{label} webhook] Unable to resolve the session organization."
+                ));
+                seed(session, None, warn);
+            }
+        }
+    } else if truthy(state.get("factoryOrgUnresolved")) {
+        let org_id = org_id.map(str::to_owned);
+        seed(session, org_id.as_deref(), warn);
+    }
+    Ok(())
+}
+
+/// `seedSessionOrg`: best-effort, and a session without a state object is left alone.
+fn seed<S: ControllerSession>(session: &mut S, org_id: Option<&str>, warn: &dyn Fn(&str)) {
+    let Some(state) = session.state() else {
+        return;
+    };
+    if let Some(message) = seed_session_org_best_effort(state, org_id) {
+        warn(message);
+    }
+}
