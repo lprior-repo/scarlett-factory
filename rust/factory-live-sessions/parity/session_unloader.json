@@ -1,0 +1,962 @@
+{
+ "source": "@mastra/factory dist/session/session-unloader.js",
+ "scenarios": [
+  {
+   "name": "idle_unload_after_timeout",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 999,
+     "now": 999,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 999,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 999,
+     "result": true,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "agent_event_resets_idle",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 600,
+     "now": 600,
+     "calls": []
+    },
+    {
+     "op": "event",
+     "id": "s1",
+     "type": "text",
+     "now": 600,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 600,
+     "now": 1200,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1200,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 400,
+     "now": 1600,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1600,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1600,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "touch_resets_idle",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 900,
+     "now": 900,
+     "calls": []
+    },
+    {
+     "op": "touch",
+     "id": "s1",
+     "now": 900,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 900,
+     "now": 1800,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1800,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 100,
+     "now": 1900,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1900,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1900,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "open_watch_blocks_unload",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "watch",
+     "id": "s1",
+     "token": "w",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 2000,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "unwatch",
+     "token": "w",
+     "now": 2000,
+     "calls": [],
+     "id": "s1"
+    },
+    {
+     "op": "advance",
+     "ms": 999,
+     "now": 2999,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2999,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1,
+     "now": 3000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 3000,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 3000,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "running_run_blocks_unload",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "running": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 2000,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "set",
+     "id": "s1",
+     "field": "running",
+     "value": false,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 999,
+     "now": 2999,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2999,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1,
+     "now": 3000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 3000,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 3000,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "active_stream_blocks_unload",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "streamActive": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 2000,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "set",
+     "id": "s1",
+     "field": "streamActive",
+     "value": false,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 3000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 3000,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 3000,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "running_process_defers_unload",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "sandboxStatus": "running",
+      "processRunning": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    },
+    {
+     "op": "set",
+     "id": "s1",
+     "field": "processRunning",
+     "value": false,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 999,
+     "now": 1999,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1999,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 2000,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "process_probe_failure_keeps_loaded",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "sandboxStatus": "running",
+      "probeThrows": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": [
+      {
+       "warn": "Factory session kept loaded: its sandbox processes could not be listed",
+       "sessionId": "s1",
+       "error": "probe boom"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "release_unloads_idle_session_now",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 10,
+     "now": 10,
+     "calls": []
+    },
+    {
+     "op": "release",
+     "id": "s1",
+     "now": 10,
+     "result": "unloaded",
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 10,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "release_defers_running_session_then_sweep",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "running": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "release",
+     "id": "s1",
+     "now": 0,
+     "result": "deferred",
+     "calls": []
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 0,
+     "result": true,
+     "calls": []
+    },
+    {
+     "op": "set",
+     "id": "s1",
+     "field": "running",
+     "value": false,
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 0,
+     "result": 1,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 0,
+     "result": false,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "release_not_loaded",
+   "options": {},
+   "steps": [
+    {
+     "op": "release",
+     "id": "nope",
+     "now": 0,
+     "result": "not-loaded",
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "agent_start_cancels_pending_release",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "state": {
+      "running": true
+     },
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "release",
+     "id": "s1",
+     "now": 0,
+     "result": "deferred",
+     "calls": []
+    },
+    {
+     "op": "set",
+     "id": "s1",
+     "field": "running",
+     "value": false,
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "event",
+     "id": "s1",
+     "type": "agent_start",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 0,
+     "result": 0,
+     "calls": []
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 0,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "settle_failure_keeps_session",
+   "options": {
+    "settleThrows": true
+   },
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "warn": "Factory session unload failed",
+       "sessionId": "s1",
+       "error": "settle boom"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "invalidate_failure_keeps_session",
+   "options": {
+    "invalidateThrows": true
+   },
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "warn": "Factory session unload failed",
+       "sessionId": "s1",
+       "error": "invalidate boom"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "delete_refused_keeps_session",
+   "options": {
+    "deleteResult": false
+   },
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "delete_failure_keeps_session",
+   "options": {
+    "deleteThrows": true
+   },
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 1000,
+     "now": 1000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 1000,
+     "result": 0,
+     "calls": [
+      {
+       "call": "settle",
+       "sessionId": "s1"
+      },
+      {
+       "call": "invalidate",
+       "sessionId": "s1"
+      },
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      },
+      {
+       "warn": "Factory session unload failed",
+       "sessionId": "s1",
+       "error": "delete boom"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 1000,
+     "result": true,
+     "calls": []
+    }
+   ]
+  },
+  {
+   "name": "external_delete_untracks_session",
+   "options": {},
+   "steps": [
+    {
+     "op": "create",
+     "id": "s1",
+     "now": 0,
+     "calls": []
+    },
+    {
+     "op": "external_delete",
+     "id": "s1",
+     "now": 0,
+     "result": true,
+     "calls": [
+      {
+       "call": "deleteSession",
+       "sessionId": "s1"
+      }
+     ]
+    },
+    {
+     "op": "loaded",
+     "id": "s1",
+     "now": 0,
+     "result": false,
+     "calls": []
+    },
+    {
+     "op": "advance",
+     "ms": 2000,
+     "now": 2000,
+     "calls": []
+    },
+    {
+     "op": "sweep",
+     "now": 2000,
+     "result": 0,
+     "calls": []
+    }
+   ]
+  }
+ ]
+}

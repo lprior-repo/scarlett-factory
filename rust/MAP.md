@@ -541,6 +541,10 @@ Oracle for `session_state`: `factory-live-sessions/parity/session_state.json` (9
 
 Oracle for `sandbox_lifecycle`: `factory-live-sessions/parity/sandbox_lifecycle.json` (11 scenarios of start, stop, destroy and reset with each step's outcome or error, status, every hook call with the status it observed, and whether the working directory exists). Captured from the real `@mastra/core` `LocalSandbox` under Node 20 by a throwaway script in `/tmp/lifecycle-capture/capture.mjs` (not committed); every expected value is non-null. The replay (`tests/sandbox_lifecycle_parity.rs`) runs the port against a fake provider whose working directory exists once created, and compares each step exactly.
 
+`session_unloader`: the orchestration of `session/session-unloader.js` in `SessionUnloader` over `mastra_sessions::unloader::UnloadLedger` (idle stamps, watch counts, the unloading gate). `on_session_created`, `on_event`, `touch`, `watch`, `unwatch`, `unload_released` (`NotLoaded`, `Unloaded` or `Deferred`) and `sweep` (unloads idle sessions in id order; each unload is settle, invalidate, then delete, each followed by an idle re-check). Effects go through `UnloadHost` (`has_work`, `runs_process`, `settle`, `invalidate`, `delete_session`, `warn`). `holds_running_process` is the `hasRunningProcess` rule: only a running sandbox with a process manager is listed, and a failed listing counts as running. Not ported here: the sweep interval timer, the sweep promise coalescing and the HTTP activity middleware (host-owned).
+
+Oracle for `session_unloader`: `factory-live-sessions/parity/session_unloader.json` (17 scenarios with idle timeout 1000 ms and sweep interval 60 ms; each step's clock, its settle, invalidate, delete and warn calls, and its result). Captured from the original `session-unloader.js` under Node 20 with a fake controller and fake sessions by a throwaway script in `/tmp/unloader-capture/capture.mjs` (not committed); every expected value is non-null. The replay (`tests/session_unloader_parity.rs`) compares each step exactly.
+
 
 Public API: the modules above, all re-exported from `lib.rs`. Host code plugs in through three traits: `LiveSession` (the materialized session view), `SessionOrgStore` (org state read and write) and `SandboxHandle` (run a command, get its output, with `SandboxError` for sandbox-gone). `SessionSandboxes::get_or_construct` takes a sandbox factory and `resolve_session_workdir` takes a `SandboxHandle`; the caller owns the provider.
 
@@ -550,7 +554,7 @@ Divergences from the JS (representation only): `LiveSessions` is generic over th
 
 Not ported, and still running in the original:
 - `AgentController` `getSession` and `deleteSession` teardown: ported over the registry as `session_teardown::delete_session` and `LiveSessions::session`.
-- The async session-retirement coordinator and its locks, and the session unloader (`session-unloader.js`), including `countRunningSessionSandboxes`.
+- The async session-retirement coordinator and its locks, and `countRunningSessionSandboxes` (`session-sandbox.js`, used by the metrics sink). The unloader's sweep timer, coalescing and HTTP activity middleware are host-owned.
 - `AgentController` session `state` get and set: ported as `session_state::SessionState` (`get`, `set`, `set_if`, `update`); `state_changed` is reported as a `StateChanged` (full state plus the written keys) to the caller's `emit`. Still in the original: the stateSchema defaults and validation, the per-thread preference sources with rebind, and the persistence of thread-derived keys. Only the schema-free path is ported.
 - FGA check and thread lock around create.
 - The failed-setup memo as read by host start; the Rust memo stores it per session but no `rust/app` route reads it yet.
