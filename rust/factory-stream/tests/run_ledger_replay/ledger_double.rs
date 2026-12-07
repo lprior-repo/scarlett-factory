@@ -12,15 +12,7 @@ use factory_stream::run_ledger::{
 };
 use serde_json::{Value, json};
 
-/// `Date.now()` in the capture.
-pub const NOW: i64 = 1_700_000_000_000;
-
-/// The answer the next audit `record` gives; `Throw` fails the call.
-#[derive(Clone, Copy)]
-pub enum AuditAnswer {
-    Accept(bool),
-    Throw,
-}
+use super::scenarios::{AuditAnswer, Harness, NOW};
 
 #[derive(Clone)]
 struct Row {
@@ -65,7 +57,7 @@ fn runs_json(runs: &[Run]) -> Value {
 }
 
 impl Handle {
-    pub fn new(thread: Option<&str>) -> Self {
+    fn new(thread: Option<&str>) -> Self {
         let world = World {
             thread: thread.map(str::to_owned),
             ..World::default()
@@ -73,26 +65,26 @@ impl Handle {
         Self(Rc::new(RefCell::new(world)))
     }
 
-    pub fn set_setting(&self, thread: &str, key: &str, value: Value) {
+    fn set_setting_inner(&self, thread: &str, key: &str, value: Value) {
         self.0
             .borrow_mut()
             .settings
             .insert((thread.to_owned(), key.to_owned()), value);
     }
 
-    pub fn queue_audit(&self, answers: &[AuditAnswer]) {
+    fn queue_audit_inner(&self, answers: &[AuditAnswer]) {
         self.0
             .borrow_mut()
             .audit_queue
             .extend(answers.iter().copied());
     }
 
-    pub fn fail_heartbeats(&self) {
+    fn fail_heartbeats_inner(&self) {
         self.0.borrow_mut().fail_heartbeat = true;
     }
 
     /// Seed an open row as the ledger holds it before the scenario starts.
-    pub fn seed_row(&self, run: Run, ended: Option<(&str, i64)>) {
+    fn seed_row_inner(&self, run: Run, ended: Option<(&str, i64)>) {
         let mut world = self.0.borrow_mut();
         let id = run.kickoff_id().to_owned();
         let end = ended.map(|(reason, ended_at)| RunEnd {
@@ -110,7 +102,7 @@ impl Handle {
     }
 
     /// Mark a seeded row as ended after the session starts (the ended-elsewhere case).
-    pub fn end_row_elsewhere(&self, kickoff: &str, reason: &str, ended_at: i64) {
+    fn end_row_inner(&self, kickoff: &str, reason: &str, ended_at: i64) {
         if let Some(row) = self.0.borrow_mut().row_mut(kickoff) {
             row.end = Some(RunEnd {
                 reason: reason.to_owned(),
@@ -119,7 +111,7 @@ impl Handle {
         }
     }
 
-    pub fn calls(&self) -> Value {
+    fn calls_inner(&self) -> Value {
         Value::Array(self.0.borrow().calls.clone())
     }
 
@@ -380,4 +372,36 @@ fn runs_from(value: &Value) -> Result<Vec<Run>, String> {
                 .filter_map(|item| item.as_object().cloned().map(Run))
                 .collect()
         })
+}
+
+impl Harness for Handle {
+    fn fresh(thread: Option<&str>) -> Self {
+        Self::new(thread)
+    }
+
+    fn set_setting(&self, thread: &str, key: &str, value: Value) {
+        self.set_setting_inner(thread, key, value);
+    }
+
+    fn queue_audit(&self, answers: &[AuditAnswer]) {
+        self.queue_audit_inner(answers);
+    }
+
+    fn fail_heartbeats(&self) {
+        self.fail_heartbeats_inner();
+    }
+
+    fn seed_row(&self, run: Run, ended: Option<(&str, i64)>) -> Result<(), String> {
+        self.seed_row_inner(run, ended);
+        Ok(())
+    }
+
+    fn end_row_elsewhere(&self, kickoff: &str, reason: &str, ended_at: i64) -> Result<(), String> {
+        self.end_row_inner(kickoff, reason, ended_at);
+        Ok(())
+    }
+
+    fn calls(&self) -> Value {
+        self.calls_inner()
+    }
 }
