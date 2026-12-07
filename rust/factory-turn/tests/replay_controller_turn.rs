@@ -267,16 +267,10 @@ fn string_list(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
         .collect()
 }
 
-/// The ids the turn draws, in order. Rows keep only some of them: the abort
-/// case also draws the streamed message's id (`029`) that its partial row
-/// does not reuse, so that draw is listed explicitly.
+/// The ids the turn draws, in order. The capture records every draw, including
+/// the streamed message's id, which its partial row does not reuse.
 fn id_draws(case: &Value) -> Result<Vec<String>, Box<dyn Error>> {
-    let rows = string_list(&case["ids"])?;
-    if case["name"].as_str() == Some("abort") {
-        let stream_id = "00000000-0000-4000-8000-000000000029";
-        return Ok(vec![rows[0].clone(), stream_id.to_owned(), rows[1].clone()]);
-    }
-    Ok(rows)
+    string_list(&case["ids"])
 }
 
 /// The turn configuration the capture's fixture records.
