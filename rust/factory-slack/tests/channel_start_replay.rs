@@ -7,8 +7,18 @@
 //! (`integrations/slack/slack.js`: `createChannelSessionStartHook`, owner and
 //! skip decisions). Capture method: rust/MAP.md ("factory-slack").
 
-use factory_slack::channel_start::{RunBinding, SourceSession, plan_channel_start};
+use factory_slack::channel_start::{ModelContext, RunBinding, SourceSession, plan_channel_start};
 use serde_json::{Value, json};
+
+/// The scope the JS hook writes for a `hybrid` project. `effectiveModelScope`
+/// returns `factory` only in the `run` context, so reading the scope back
+/// asserts the context the port chose (`binding ? "run" : "session"`).
+fn hybrid_scope(context: ModelContext) -> &'static str {
+    match context {
+        ModelContext::Run => "factory",
+        ModelContext::Session => "user",
+    }
+}
 
 const FIXTURES: &str = include_str!("fixtures/slack_channel_start.jsonl");
 
@@ -46,6 +56,7 @@ fn channel_start_owner_matches_captured_js() {
                 "factoryProjectId": owner.factory_project_id,
                 "ownerUserId": owner.user_id,
                 "orgId": owner.org_id,
+                "factoryModelScope": hybrid_scope(owner.model_context),
             }),
             Err(_) => json!({ "outcome": "skip" }),
         };
