@@ -11,4 +11,6 @@ pub mod js;
 pub mod links;
 pub mod slack_channel;
 pub mod slack_dispatch;
+pub mod slack_routing;
+pub mod slack_threads;
 pub mod tool_settings;

@@ -377,6 +377,10 @@ Open dependencies (narrow traits defined in the crate; implementations are other
 - `RequestAuth`, `TenantStateSigner`, `AccountLinkStore`, `ProjectDirectory`, `TokenEndpoint`: the caller supplies the verified tenant, the signed-state verifier, the persistence layer, the project directory and the HTTP client.
 - `SessionStore`, `ThreadStore`, `RunBindings` (association): the session and thread persistence and the run binding table.
 - `SourceControl` (channel resolver): the per-provider reads (`has_connections`, `has_linked_repository`, `primary_repository`) and the session store (`session_for_branch`, `create_session`). The implementations are the source-control and session slices' work.
+- Thread mute (`slack_threads.rs`): `ThreadMemory::patch_metadata` and `Reactions::add_reaction` are the I/O traits. Thread memory's `store` absence branch is not modelled (the trait always exists).
+
+Routing (`slack_routing.rs`, `slack_handlers.jsonl`, 16 cases, `tests/slack_routing_replay.rs`). Captured from `createHandlers` (`/tmp/slack-capture/gate/handlers.mjs`, Node 20 via mise, against the installed `slack.js` copy in `/tmp/slack-capture/gate/dist`, which adds one export line `export { createHandlers };` and is otherwise unchanged). The replay compares the default-handler run, patches, reactions, typing acks, posts, and internal-thread lookups. Ordering encoded: subscribed handler checks `aside` (no lookup), looks up the internal thread, drops a muted plain message before the gate, then runs the gate; a mute command is applied after the gate and only on a mention. A subscribed message whose internal thread is missing is a pre-dispatch error (the JS `requireInternalThread` throw). Mention and DM dispatch with `mark_new_channel` when the thread is not subscribed (matches the second `other` write in the captured `sets`). `onMention` ignores mute and unmute commands.
+- Modelling choice: for a missing internal thread the error is checked before the gate. Every captured case has a linked sender, so the blocked-sender-with-no-thread order is not captured and is untested.
 
 Not ported (no behavior is stubbed here):
 - The Chat SDK message handlers, the thread posting adapter, and logging: depend on the Chat SDK, the sessions and runs slices, and the event fan-out. The `slack.js` dispatch decision is ported as described above.
@@ -386,3 +390,6 @@ Not ported (no behavior is stubbed here):
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
 - The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
 - The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
+- `prepareExistingSessionOwnerContext`, `createChannelSessionResolver` composition, `applySubagentModel`, `createSlackChannelsConfig`, and `createChannelSessionStartHook`: not ported in this unit. `findInternalThread`'s lookup filter is not ported; the routing takes the lookup as a closure.
+- `transcribeBatch` (voice clips) and `acknowledgeReceipt`'s adapter call: not ported; routing reports only the ack flag.
+- The `sets` (request-context writes) in `slack_handlers.jsonl` are captured but not compared; they are session bookkeeping.
