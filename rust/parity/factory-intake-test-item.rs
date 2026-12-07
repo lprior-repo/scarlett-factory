@@ -64,7 +64,7 @@ pub(super) async fn resolve(
     item: ItemKey<'_>,
     event: bool,
 ) -> Result<Result<Item, Refusal>, SampleError> {
-    let url = match item {
+    let raw_url = match item {
         ItemKey::Url(url) => url,
         ItemKey::Id(id) => {
             if let Some(row) = sqlx::query(CARD_SQL)
@@ -88,7 +88,7 @@ pub(super) async fn resolve(
             return decision(pool, org, project, &catalog, row, event).await;
         }
     };
-    let url = url_identity(url);
+    let url = url_identity(raw_url);
     check_scope(pool, org, project).await?;
     let mut rows = sqlx::query(SOURCED_SQL).bind(org).bind(project).fetch(pool);
     while let Some(row) = rows.try_next().await? {
@@ -106,7 +106,7 @@ pub(super) async fn resolve(
     }
     // Provider reads take precedence over a saved decision's snapshot. Do not use the
     // old snapshot as a substitute when a configured provider could have a fresh item.
-    if !catalog.integrations.is_empty() {
+    if provider_item(raw_url).is_some_and(|provider| catalog.integrations.contains(&provider)) {
         return Ok(Err(PROVIDER_UNAVAILABLE));
     }
     let mut records = sqlx::query(RECENT_DECISIONS)
@@ -299,4 +299,55 @@ fn item_suffix(value: &str) -> Option<(&'static str, &str)> {
         (true, false) => "issue",
     };
     Some((family, &number[..digits]))
+}
+
+/// The provider whose item regex the original lookup uses for this URL, if any. Only a configured
+/// provider performs a lookup, so only its URLs can need one.
+fn provider_item(raw: &str) -> Option<&'static str> {
+    let (scheme, suffix) = raw.trim_matches(is_whitespace).split_once("://")?;
+    if !["http", "https"]
+        .iter()
+        .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    {
+        return None;
+    }
+    let (host, path) = suffix.split_once('/')?;
+    let segments = path.split('/').collect::<Vec<_>>();
+    let github_host = host.eq_ignore_ascii_case("github.com")
+        || host
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+            && host
+                .get(4..)
+                .is_some_and(|rest| rest.eq_ignore_ascii_case("github.com"));
+    if github_host {
+        let github_item = matches!(
+            segments.as_slice(),
+            [owner, repo, kind, number, ..]
+                if !owner.is_empty()
+                    && !repo.is_empty()
+                    && (kind.eq_ignore_ascii_case("issues") || kind.eq_ignore_ascii_case("pull"))
+                    && item_number(number)
+        );
+        return github_item.then_some("github");
+    }
+    let gitlab_item = segments.windows(4).any(|window| {
+        !window[0].is_empty()
+            && window[1] == "-"
+            && ["issues", "work_items", "merge_requests"]
+                .iter()
+                .any(|allowed| window[2].eq_ignore_ascii_case(allowed))
+            && item_number(window[3])
+    });
+    gitlab_item.then_some("gitlab")
+}
+
+/// Leading digits that end the segment or continue with a query, fragment, or path separator.
+fn item_number(segment: &str) -> bool {
+    let digits = segment.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && segment
+            .as_bytes()
+            .get(digits)
+            .is_none_or(|c| matches!(c, b'?' | b'#'))
 }
