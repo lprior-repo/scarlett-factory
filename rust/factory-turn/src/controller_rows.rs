@@ -107,6 +107,30 @@ pub fn stored_tool_part(
     })
 }
 
+/// A tool call part the user declined, as the stream reports it.
+pub fn denied_call_part(call_id: &str, name: &str, args: &Value, reason: &str) -> Value {
+    json!({"type": "tool-invocation", "toolInvocation": denied_invocation(call_id, name, args, reason)})
+}
+
+/// A declined tool call part, as stored.
+pub fn denied_tool_part(call_id: &str, name: &str, args: &Value, reason: &str, now: &str) -> Value {
+    json!({
+        "type": "tool-invocation",
+        "toolInvocation": denied_invocation(call_id, name, args, reason),
+        "updatedAt": now,
+    })
+}
+
+fn denied_invocation(call_id: &str, name: &str, args: &Value, reason: &str) -> Value {
+    json!({
+        "state": "output-denied",
+        "toolCallId": call_id,
+        "toolName": name,
+        "args": args,
+        "approval": {"id": call_id, "approved": false, "reason": reason},
+    })
+}
+
 /// The boundary the stored message places after a tool step.
 pub fn step_start_part(now: &str) -> Value {
     json!({"type": "step-start", "createdAt": now})

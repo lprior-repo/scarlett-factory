@@ -1,6 +1,6 @@
 //! One controller turn: the user's signal, the streamed assistant steps, tool
 //! rounds, a provider error or an abort, and the rows saved at the end.
-//! Ids, time, tools, abort and persistence sit behind the traits below.
+//! Ids, time, tools, approval, abort and persistence sit behind the traits below.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -12,9 +12,9 @@ use crate::controller_chat::{
     ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
 };
 use crate::controller_rows::{
-    assistant_metadata, assistant_start, call_part, empty_text_part, error_part, result_part,
-    step_start_part, stored_assistant, stored_tool_part, text_part, user_signal_row,
-    user_signal_start,
+    assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
+    empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
+    text_part, user_signal_row, user_signal_start,
 };
 
 const MIXED_STEP: &str = "text and tool calls in one streamed step are not ported";
@@ -33,6 +33,24 @@ pub trait Clock {
 /// Runs one tool call. An `Err` ends the turn with that error.
 pub trait ToolRunner {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError>;
+}
+
+/// The user's answer to one tool call's approval request.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ApprovalDecision {
+    Approved,
+    Denied { reason: String },
+}
+
+/// Decides whether a requested tool call may run.
+pub trait ApprovalGate {
+    fn decide(&mut self, call_id: &str, name: &str, args: &Value) -> ApprovalDecision;
+}
+
+/// A finished call: the part it stores and the content its tool message sends.
+struct CallDone {
+    stored: Value,
+    wire: String,
 }
 
 /// Whether the user asked the run to stop.
@@ -62,6 +80,7 @@ pub struct TurnDeps<'a> {
     pub ids: &'a mut dyn IdSource,
     pub clock: &'a dyn Clock,
     pub tools: &'a mut dyn ToolRunner,
+    pub approval: &'a mut dyn ApprovalGate,
     pub abort: &'a dyn AbortSignal,
     pub sink: &'a mut dyn RowSink,
 }
@@ -354,10 +373,8 @@ impl Turn<'_> {
         let mut wire_calls = Vec::with_capacity(ready.len());
         let mut tool_rows = Vec::with_capacity(ready.len());
         for (index, call) in ready.iter().enumerate() {
-            let result = self.run_call(&thread, mid, index, call)?;
-            stored_parts.push(stored_tool_part(
-                &call.id, &call.name, &call.args, &result, &now,
-            ));
+            let done = self.run_call(&thread, mid, index, call, &now)?;
+            stored_parts.push(done.stored);
             wire_calls.push(json!({
                 "id": call.id,
                 "type": "function",
@@ -366,7 +383,7 @@ impl Turn<'_> {
             tool_rows.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
-                "content": result.to_string(),
+                "content": done.wire,
             }));
         }
         self.events.push(json!({"type": "message_end", "id": mid}));
@@ -418,14 +435,16 @@ impl Turn<'_> {
         Ok(ready)
     }
 
-    /// Runs one call: its start and approval events, the tool, and its result part.
+    /// Runs one call: its start and approval events, then the tool when the
+    /// user approves it, or the declined output when they do not.
     fn run_call(
         &mut self,
         thread: &str,
         mid: &str,
         index: usize,
         call: &ReadyCall,
-    ) -> Result<Value, FactoryError> {
+        now: &str,
+    ) -> Result<CallDone, FactoryError> {
         self.events.push(json!({
             "type": "tool_start",
             "threadId": thread,
@@ -440,6 +459,23 @@ impl Turn<'_> {
             "toolName": call.name,
             "args": call.args,
         }));
+        match self.deps.approval.decide(&call.id, &call.name, &call.args) {
+            ApprovalDecision::Approved => self.run_approved(thread, mid, index, call, now),
+            ApprovalDecision::Denied { reason } => {
+                Ok(self.deny_call(thread, mid, index, call, &reason, now))
+            }
+        }
+    }
+
+    /// Runs an approved call, then emits its result part and end event.
+    fn run_approved(
+        &mut self,
+        thread: &str,
+        mid: &str,
+        index: usize,
+        call: &ReadyCall,
+        now: &str,
+    ) -> Result<CallDone, FactoryError> {
         let result = self.deps.tools.run(&call.name, &call.args)?;
         self.events.push(json!({
             "type": "message_update",
@@ -457,7 +493,44 @@ impl Turn<'_> {
             "result": result,
             "isError": false,
         }));
-        Ok(result)
+        Ok(CallDone {
+            stored: stored_tool_part(&call.id, &call.name, &call.args, &result, now),
+            wire: result.to_string(),
+        })
+    }
+
+    /// Ends a declined call without running its tool: the output part carries
+    /// the reason, and the tool message sends that reason back to the model.
+    fn deny_call(
+        &mut self,
+        thread: &str,
+        mid: &str,
+        index: usize,
+        call: &ReadyCall,
+        reason: &str,
+        now: &str,
+    ) -> CallDone {
+        self.events.push(json!({
+            "type": "message_update",
+            "id": mid,
+            "event": {
+                "type": "part",
+                "index": index,
+                "part": denied_call_part(&call.id, &call.name, &call.args, reason),
+            },
+        }));
+        self.events.push(json!({
+            "type": "tool_end",
+            "threadId": thread,
+            "toolCallId": call.id,
+            "result": reason,
+            "isError": false,
+            "denied": true,
+        }));
+        CallDone {
+            stored: denied_tool_part(&call.id, &call.name, &call.args, reason, now),
+            wire: reason.to_owned(),
+        }
     }
 
     /// Emits the error event and stores the error row for a non-2xx answer.

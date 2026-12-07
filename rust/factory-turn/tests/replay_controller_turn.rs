@@ -15,7 +15,8 @@ use std::rc::Rc;
 use factory_turn::FactoryError;
 use factory_turn::controller_chat::{ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
-    AbortSignal, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps, send,
+    AbortSignal, ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig,
+    TurnDeps, send,
 };
 use serde_json::{Value, json};
 
@@ -99,14 +100,35 @@ impl Clock for FixedClock {
     }
 }
 
-/// Runs the capture's `echo` tool: `{ "echoed": text }`.
-struct EchoTools;
+/// Runs the capture's `echo` tool: `{ "echoed": text }`, counting its runs.
+#[derive(Default)]
+struct EchoTools {
+    runs: usize,
+}
 
 impl ToolRunner for EchoTools {
     fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+        self.runs += 1;
         match name {
             "echo" => Ok(json!({ "echoed": args["text"] })),
             other => Err(FactoryError::new(format!("unknown tool {other}"))),
+        }
+    }
+}
+
+/// Answers every approval request with the case's captured decision.
+struct CaseDecision {
+    decline: bool,
+}
+
+impl ApprovalGate for CaseDecision {
+    fn decide(&mut self, _call_id: &str, _name: &str, _args: &Value) -> ApprovalDecision {
+        if self.decline {
+            ApprovalDecision::Denied {
+                reason: "Tool call was not approved by the user".to_owned(),
+            }
+        } else {
+            ApprovalDecision::Approved
         }
     }
 }
@@ -296,7 +318,10 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
         queue: id_draws(case)?,
         next: 0,
     };
-    let mut tools = EchoTools;
+    let mut tools = EchoTools::default();
+    let mut approval = CaseDecision {
+        decline: case["decision"].as_str() == Some("decline"),
+    };
     let abort = FlagAbort(abort_flag);
     let mut sink = SavedRows::default();
 
@@ -308,10 +333,20 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
             ids: &mut ids,
             clock: &FixedClock,
             tools: &mut tools,
+            approval: &mut approval,
             abort: &abort,
             sink: &mut sink,
         },
     )?;
+    let ran = case["events"]
+        .as_array()
+        .ok_or("events is not an array")?
+        .iter()
+        .filter(|event| event["type"] == "tool_end" && event["denied"] != json!(true))
+        .count();
+    if tools.runs != ran {
+        return Err(format!("ran {} tools, capture ran {ran}", tools.runs).into());
+    }
 
     let expected_bodies: Vec<Value> = case["requests"]
         .as_array()
