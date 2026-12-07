@@ -724,14 +724,21 @@ fn build_program(spec: &Value, apply: Option<(&str, Vec<(Expr, Expr)>)>, save: O
     b
 }
 
+/// Reads a JSON tree spec from a host path; `//` is resolved against the loaded .blend first,
+/// as Blender's `bpy.path.abspath` does for every user-supplied path.
+fn read_spec(raw: &Path, blend: Option<&Path>) -> Result<Value> {
+    let path = helpers::abspath(&raw.to_string_lossy(), blend)?;
+    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
 /// Resolves `--spec`/`--set` into the program and runs it.
 pub fn run(o: &Options, blend: Option<&Path>) -> Result<Value> {
     if !o.describe.is_empty() {
         return blender::execute(describe_program(&o.describe), blend);
     }
     let path = o.spec.as_ref().ok_or_else(|| anyhow!("--spec or --describe is required"))?;
-    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let spec: Value = serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let spec = read_spec(path, blend)?;
     let apply = match &o.apply {
         Some(object) => {
             let mut values = Vec::with_capacity(o.set.len());
@@ -788,5 +795,20 @@ mod tests {
     fn describe_program_lists_types() {
         let src = render(&describe_program(&["ShaderNodeMix".to_owned()]));
         assert!(src.contains("_describe(['ShaderNodeMix'])"));
+    }
+
+    #[test]
+    fn read_spec_resolves_blender_relative_path_against_blend_directory() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("gn-spec-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("shots/nodes"))?;
+        std::fs::write(root.join("shots/nodes/tree.json"), r#"{"name": "T"}"#)?;
+        std::fs::write(root.join("tree.json"), r#"{"name": "parent"}"#)?;
+        let blend = root.join("shots/a.blend");
+        let rel = read_spec(Path::new("//nodes/tree.json"), Some(&blend));
+        let nested = read_spec(Path::new("//../tree.json"), Some(&blend));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(rel?["name"], "T");
+        assert_eq!(nested?["name"], "parent");
+        Ok(())
     }
 }
