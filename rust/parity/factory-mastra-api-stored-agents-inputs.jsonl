@@ -30,3 +30,14 @@
 {"name":"delete-active-version","method":"DELETE","path":"/api/stored/agents/oracle-agent/versions/@latest"}
 {"name":"delete-agent","method":"DELETE","path":"/api/stored/agents/oracle-agent"}
 {"name":"read-deleted","method":"GET","path":"/api/stored/agents/oracle-agent"}
+{"name":"preview-missing-blocks","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"preview-blocks-not-array","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":\"x\"}"}
+{"name":"preview-invalid-block-type","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[{\"type\":\"bogus\"}]}"}
+{"name":"preview-text-missing-content","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[{\"type\":\"text\"}]}"}
+{"name":"preview-block-not-object","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[\"x\"]}"}
+{"name":"preview-context-not-object","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[],\"context\":\"x\"}"}
+{"name":"preview-malformed-json","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"preview-text-success","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[{\"type\":\"text\",\"content\":\"Hello\"}]}"}
+{"name":"preview-root-array","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"preview-block-missing-type","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[{\"content\":\"x\"}]}"}
+{"name":"preview-block-type-number","method":"POST","path":"/api/stored/agents/preview-instructions","headers":{"Content-Type":"application/json"},"body":"{\"blocks\":[{\"type\":5}]}"}

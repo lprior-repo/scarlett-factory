@@ -925,6 +925,111 @@ async fn export(
     )
 }
 
+/// zod's message for a discriminated union whose `type` matches no block variant.
+const PREVIEW_DISCRIMINATOR_MESSAGE: &str =
+    "Invalid discriminator value. Expected 'text' | 'prompt_block_ref' | 'prompt_block'";
+
+/// zod's name for a value that may be absent: `undefined` when the key is missing.
+fn received_or_undefined(value: Option<&Value>) -> &'static str {
+    value.map_or("undefined", received)
+}
+
+fn push_issue(issues: &mut Vec<Value>, field: &str, message: &str) {
+    issues.push(json!({"field": field, "message": message}));
+}
+
+fn expect_string_field(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+    path: &str,
+    issues: &mut Vec<Value>,
+) {
+    if !map.get(key).is_some_and(Value::is_string) {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(map.get(key))
+        );
+        push_issue(issues, &format!("{path}.{key}"), &message);
+    }
+}
+
+/// Original `agentInstructionBlockSchema` discriminated union; rule groups are not validated here.
+fn preview_block_issues(block: &Value, path: &str, issues: &mut Vec<Value>) {
+    let Value::Object(map) = block else {
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(block)
+        );
+        push_issue(issues, path, &message);
+        return;
+    };
+    match map.get("type").and_then(Value::as_str) {
+        Some("text" | "prompt_block") => expect_string_field(map, "content", path, issues),
+        Some("prompt_block_ref") => expect_string_field(map, "id", path, issues),
+        _ => push_issue(
+            issues,
+            &format!("{path}.type"),
+            PREVIEW_DISCRIMINATOR_MESSAGE,
+        ),
+    }
+}
+
+/// Original `POST /stored/agents/preview-instructions`: validates the blocks/context body with
+/// zod's messages, then reports the missing editor (the shipped app configures none).
+async fn preview_instructions(request: Request, headers: &axum::http::HeaderMap) -> Response {
+    let body = match read_body(request).await {
+        Ok(Value::Object(body)) => body,
+        Ok(other) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid request body","issues":[{"field":"root","message":format!("Invalid input: expected object, received {}", received(&other))}]}),
+                headers,
+            );
+        }
+        Err(BodyError::Json) => return malformed_json(headers),
+        Err(BodyError::Read) => return invalid_body(headers),
+    };
+    let mut issues = Vec::new();
+    match body.get("blocks") {
+        Some(Value::Array(blocks)) => {
+            for (index, block) in blocks.iter().enumerate() {
+                preview_block_issues(block, &format!("blocks.{index}"), &mut issues);
+            }
+        }
+        other => push_issue(
+            &mut issues,
+            "blocks",
+            &format!(
+                "Invalid input: expected array, received {}",
+                received_or_undefined(other)
+            ),
+        ),
+    }
+    match body.get("context") {
+        None | Some(Value::Object(_)) => {}
+        Some(other) => push_issue(
+            &mut issues,
+            "context",
+            &format!(
+                "Invalid input: expected record, received {}",
+                received(other)
+            ),
+        ),
+    }
+    if !issues.is_empty() {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":issues}),
+            headers,
+        );
+    }
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Editor is not configured",
+        headers,
+    )
+}
+
 // Source: stored-agents.js:771-826 referencesTarget: static object or array of `{ value, rules? }` variants.
 fn references_target(sub_agents: &Value, target_id: &str) -> bool {
     match sub_agents {
@@ -1088,6 +1193,9 @@ pub(super) async fn handle(
         && !segments[0].is_empty()
     {
         return export(&storage.pool, &hono_param(segments[0]), request, &headers).await;
+    }
+    if segments.len() == 1 && segments[0] == "preview-instructions" && method == Method::POST {
+        return preview_instructions(request, &headers).await;
     }
     if segments.len() == 2
         && segments[1] == "favorite"
