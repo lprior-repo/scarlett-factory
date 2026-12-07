@@ -531,13 +531,14 @@ Capture method: `/tmp/s4cap/ctrl/capture.mjs` (not committed) runs the installed
 Divergences and not ported:
 
 - Request path and `Authorization` header are not checked by the replay; only the JSON bodies are compared. There is no HTTP adapter.
-- No step limit; a turn loops until the provider stops calling tools.
+- No step limit; a turn loops until the provider stops calling tools. JS `AgentController` config `maxSteps` (default 1000) bounds the loop; with yolo and `maxSteps: 3` the capture made exactly 3 provider requests and ended `complete`. Under approval each resume gets a fresh budget, so the cap is not observed there. Not ported.
 - No thread history: each turn sends only the system instructions and the user text. Prior messages are not loaded.
 - Tool approval: `send` takes an `ApprovalGate` trait (`decide(call_id, name, args)`). `Approved` runs the tool and emits `tool_end`; `Denied` emits an `output-denied` part with the approval reason, emits `tool_end` with `denied: true`, and does not call the `ToolRunner`. Replay covers both paths: `deny` is a captured case where the user declines, and every case asserts the `ToolRunner` call count equals the captured non-denied `tool_end` count. The gate's real implementation is the approval slice's work and is not ported; no `ask_user` handling.
 - Tool runner is a trait; the replay uses an `echo` tool returning `{echoed: text}`. Tool errors end the turn with that error (no `isError` result path).
-- A streamed step mixing text and tool calls is refused (`text and tool calls in one streamed step are not ported`). Abort during tool-call argument streaming is refused.
+- Mixed text and tool calls in one streamed step are ported from the JS capture: one assistant message carries the text part (index 0) then each call part (index 1+). The stored row holds text, tool parts, then the step-start part, and the next request sends the text as the assistant `content`. Captured by `/tmp/s4cap/ctrl/capture3.mjs` (not committed); this path has no replay fixture yet.
+- Abort during tool-call argument streaming: JS emits no assistant `message_start` or `message_end` and stores no row. Ported to match. Abort after streamed text with a call still streaming stores the text-only partial row and emits `message_end`. Neither path has a replay fixture yet.
 - Abort persists the partial text as a row under a fresh id with no metadata, and ends with `agent_end reason: aborted`. The JS abort path is only captured for the text-only case.
-- Provider errors: the `error` event and error row mirror the captured non-2xx shape. Only `AI_APICallError` naming is captured; retry is not ported (`isRetryable` is reported only).
+- Provider errors: the `error` event and error row mirror the captured non-2xx shape. Only `AI_APICallError` naming is captured; retry is not ported (`isRetryable` is reported only). Captured: a 503 is retried once with an identical second request, and a 401 is not retried. Not ported.
 - Ids and clock are injected; the production `crypto.randomUUID` and `new Date()` are not.
 - Events for `display_state_changed` and other UI-only events are not emitted.
 - The Postgres/storage adapter behind `RowSink` is not ported; `save` receives all rows once at turn end.

@@ -17,9 +17,6 @@ use crate::controller_rows::{
     text_part, user_signal_row, user_signal_start,
 };
 
-const MIXED_STEP: &str = "text and tool calls in one streamed step are not ported";
-const ABORT_IN_TOOL_STREAM: &str = "abort while tool-call deltas stream is not ported";
-
 /// Draws the next message id.
 pub trait IdSource {
     fn next_id(&mut self) -> String;
@@ -209,19 +206,19 @@ impl Turn<'_> {
         let mut aborted = false;
         for chunk in chunks {
             let delta = parse_chunk(&chunk?)?;
-            self.apply_text(&delta, &mut message, &mut text, &calls)?;
-            self.apply_tool_calls(&delta, &mut message, &mut calls, &text)?;
+            self.apply_text(&delta, &mut message, &mut text)?;
+            self.apply_tool_calls(&delta, &mut message, &mut calls)?;
             if self.deps.abort.requested() {
                 aborted = true;
                 break;
             }
         }
         if aborted {
-            return self.finish_aborted(message, &text, &calls);
+            return self.finish_aborted(message, &text);
         }
         if !calls.is_empty() {
             let mid = message_id(&mut message, self.deps.ids);
-            self.finish_tools(&mid, calls, chat)?;
+            self.finish_tools(&mid, &text, calls, chat)?;
             return Ok(Next::Tools);
         }
         if let Some(mid) = message {
@@ -246,14 +243,10 @@ impl Turn<'_> {
         delta: &ChunkDelta,
         message: &mut Option<String>,
         text: &mut String,
-        calls: &BTreeMap<u64, CallAcc>,
     ) -> Result<(), FactoryError> {
         let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) else {
             return Ok(());
         };
-        if !calls.is_empty() {
-            return Err(FactoryError::new(MIXED_STEP));
-        }
         if message.is_none() {
             let id = self.deps.ids.next_id();
             let now = self.now();
@@ -283,12 +276,8 @@ impl Turn<'_> {
         delta: &ChunkDelta,
         message: &mut Option<String>,
         calls: &mut BTreeMap<u64, CallAcc>,
-        text: &str,
     ) -> Result<(), FactoryError> {
         for call in &delta.tool_calls {
-            if !text.is_empty() {
-                return Err(FactoryError::new(MIXED_STEP));
-            }
             let mid = message_id(message, self.deps.ids);
             let acc = match calls.entry(call.index) {
                 Entry::Occupied(entry) => entry.into_mut(),
@@ -329,10 +318,11 @@ impl Turn<'_> {
         &mut self,
         message: Option<String>,
         text: &str,
-        calls: &BTreeMap<u64, CallAcc>,
     ) -> Result<Next, FactoryError> {
-        if !calls.is_empty() {
-            return Err(FactoryError::new(ABORT_IN_TOOL_STREAM));
+        // Only streamed text is kept: a call still streaming its arguments
+        // leaves no part behind, and no message end is emitted for it.
+        if text.is_empty() {
+            return Ok(Next::Finish("aborted"));
         }
         if let Some(mid) = message {
             let now = self.now();
@@ -351,29 +341,33 @@ impl Turn<'_> {
         Ok(Next::Finish("aborted"))
     }
 
-    /// Emits the step's start, runs each call in order, and stores the step.
+    /// Runs each call in order and stores the step. Text streamed before the
+    /// calls shares the message: its start already went out, so each call is
+    /// announced by a part update instead of a message start.
     fn finish_tools(
         &mut self,
         mid: &str,
+        text: &str,
         calls: BTreeMap<u64, CallAcc>,
         chat: &mut Vec<Value>,
     ) -> Result<(), FactoryError> {
         let now = self.now();
         let thread = self.config.thread_id.clone();
         let ready = self.ready_calls(&thread, mid, calls)?;
-        let parts: Vec<Value> = ready
-            .iter()
-            .map(|call| call_part(&call.id, &call.name, &call.args))
-            .collect();
-        let start = assistant_start(mid, &thread, &now, parts, self.assistant_meta());
-        self.events
-            .push(json!({"type": "message_start", "message": start}));
-
-        let mut stored_parts = Vec::with_capacity(ready.len() + 1);
+        let base = usize::from(!text.is_empty());
+        if base == 0 {
+            self.start_call_message(mid, &thread, &now, &ready);
+        } else {
+            self.announce_calls(mid, base, &ready);
+        }
+        let mut stored_parts = Vec::with_capacity(ready.len() + 2);
+        if base == 1 {
+            stored_parts.push(text_part(text, &now));
+        }
         let mut wire_calls = Vec::with_capacity(ready.len());
         let mut tool_rows = Vec::with_capacity(ready.len());
         for (index, call) in ready.iter().enumerate() {
-            let done = self.run_call(&thread, mid, index, call, &now)?;
+            let done = self.run_call(&thread, mid, base + index, call, &now)?;
             stored_parts.push(done.stored);
             wire_calls.push(json!({
                 "id": call.id,
@@ -388,7 +382,8 @@ impl Turn<'_> {
         }
         self.events.push(json!({"type": "message_end", "id": mid}));
 
-        chat.push(json!({"role": "assistant", "content": null, "tool_calls": wire_calls}));
+        let content = (base == 1).then_some(text);
+        chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
         chat.extend(tool_rows);
         stored_parts.push(step_start_part(&now));
         let metadata = json!({
@@ -402,10 +397,36 @@ impl Turn<'_> {
             &self.config.resource_id,
             &now,
             stored_parts,
-            None,
+            content,
             Some(metadata),
         ));
         Ok(())
+    }
+
+    /// Starts a message whose parts are the step's calls.
+    fn start_call_message(&mut self, mid: &str, thread: &str, now: &str, ready: &[ReadyCall]) {
+        let parts: Vec<Value> = ready
+            .iter()
+            .map(|call| call_part(&call.id, &call.name, &call.args))
+            .collect();
+        let start = assistant_start(mid, thread, now, parts, self.assistant_meta());
+        self.events
+            .push(json!({"type": "message_start", "message": start}));
+    }
+
+    /// Announces each call as a part of the message already started by text.
+    fn announce_calls(&mut self, mid: &str, base: usize, ready: &[ReadyCall]) {
+        for (index, call) in ready.iter().enumerate() {
+            self.events.push(json!({
+                "type": "message_update",
+                "id": mid,
+                "event": {
+                    "type": "part",
+                    "index": base + index,
+                    "part": call_part(&call.id, &call.name, &call.args),
+                },
+            }));
+        }
     }
 
     /// Closes each streamed call and parses its arguments as JSON.
