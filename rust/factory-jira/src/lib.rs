@@ -15,4 +15,5 @@ pub mod issue_ingress;
 pub mod jql;
 pub mod reconciliation_config;
 pub mod routes;
+pub mod rules_ingest;
 pub mod transport;
