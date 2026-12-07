@@ -1,7 +1,7 @@
 //! The HTTP adapter behind `ChatProvider`: one POST per request to
 //! `{base_url}/chat/completions`, with the original's bearer auth and JSON body.
 //! A 2xx answer is read lazily as server-sent events, one parsed chunk per
-//! `data:` line, ending at `data: [DONE]`. A non-2xx answer is returned whole as
+//! event, ending at `data: [DONE]`. A non-2xx answer is returned whole as
 //! `ChatReply::Status`, as the controller expects. Only transport failures are
 //! errors.
 //!
@@ -12,14 +12,20 @@
 //! `retry-after` values are not parsed, so they fall back to the backoff delay.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::FactoryError;
-use crate::controller_chat::{ChatProvider, ChatReply};
+use crate::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use crate::retry::RetryPolicy;
+
+/// How often a stream waiting on the network checks the cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 /// Posts chat-completions requests to an OpenAI-compatible endpoint.
 pub struct HttpChatProvider {
@@ -40,7 +46,7 @@ impl HttpChatProvider {
         }
     }
 
-    fn post(&self, payload: &str) -> Result<ChatReply, FactoryError> {
+    fn post(&self, payload: &str, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
         let response = self
             .agent
             .post(&self.url)
@@ -58,10 +64,10 @@ impl HttpChatProvider {
             .collect::<BTreeMap<_, _>>();
         let mut reader = BufReader::new(response.into_body().into_reader());
         if (200..300).contains(&status) {
-            return Ok(ChatReply::Stream(Box::new(SseChunks {
-                lines: reader,
-                done: false,
-            })));
+            return Ok(ChatReply::Stream(Box::new(SseChunks::spawn(
+                reader,
+                cancel.clone(),
+            ))));
         }
         let mut text = String::new();
         reader
@@ -77,12 +83,12 @@ impl HttpChatProvider {
 }
 
 impl ChatProvider for HttpChatProvider {
-    fn stream(&self, body: &Value) -> Result<ChatReply, FactoryError> {
+    fn stream(&self, body: &Value, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
         let payload = serde_json::to_string(body)
             .map_err(|e| FactoryError::new(format!("request body: {e}")))?;
         let mut policy = RetryPolicy::new();
         loop {
-            let reply = self.post(&payload)?;
+            let reply = self.post(&payload, cancel)?;
             if let ChatReply::Status {
                 status, headers, ..
             } = &reply
@@ -96,58 +102,93 @@ impl ChatProvider for HttpChatProvider {
     }
 }
 
-/// Parses server-sent events lazily. An event is the `data:` lines before a
-/// blank line, joined with `\n` as the SSE spec requires; it is parsed once.
-struct SseChunks<R: BufRead> {
-    lines: R,
+/// Parses server-sent events lazily. Lines are read on a thread so that a
+/// read blocked on the network cannot hold up a cancel: the consumer checks
+/// the flag every `CANCEL_POLL`, and a cancelled stream ends with no further
+/// chunks. The reader thread itself ends when the body does.
+struct SseChunks {
+    lines: Receiver<io::Result<String>>,
+    cancel: CancelFlag,
+    /// The `data:` lines of the event being read, joined with `\n`.
+    data: Option<String>,
     done: bool,
 }
 
-impl<R: BufRead> Iterator for SseChunks<R> {
+impl SseChunks {
+    fn spawn<R: BufRead + Send + 'static>(mut body: R, cancel: CancelFlag) -> Self {
+        let (tx, lines) = mpsc::channel();
+        thread::spawn(move || {
+            loop {
+                let mut line = String::new();
+                let item = match body.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => Ok(line),
+                    Err(e) => Err(e),
+                };
+                let failed = item.is_err();
+                if tx.send(item).is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Self {
+            lines,
+            cancel,
+            data: None,
+            done: false,
+        }
+    }
+
+    /// Takes one line. An event completes at its blank line.
+    fn feed(&mut self, line: &str) -> Option<Result<Value, FactoryError>> {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.is_empty() {
+            // An event cut off before its blank line is discarded, per the SSE spec.
+            let event = self.data.take()?;
+            if event == "[DONE]" {
+                self.done = true;
+                return None;
+            }
+            return Some(event_value(&event));
+        }
+        if let Some(value) = text.strip_prefix("data:") {
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            match self.data.as_mut() {
+                Some(joined) => {
+                    joined.push('\n');
+                    joined.push_str(value);
+                }
+                None => self.data = Some(value.to_owned()),
+            }
+        }
+        None
+    }
+}
+
+impl Iterator for SseChunks {
     type Item = Result<Value, FactoryError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
-            return None;
-        }
-        let mut data: Option<String> = None;
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match self.lines.read_line(&mut line) {
-                Err(e) => {
+        while !self.done {
+            if self.cancel.load(Ordering::Relaxed) {
+                self.done = true;
+                return None;
+            }
+            match self.lines.recv_timeout(CANCEL_POLL) {
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => self.done = true,
+                Ok(Err(e)) => {
                     self.done = true;
                     return Some(Err(FactoryError::new(format!("transport: {e}"))));
                 }
-                Ok(0) => {
-                    // An event cut off before its blank line is discarded, per the SSE spec.
-                    self.done = true;
-                    return None;
-                }
-                Ok(_) => {}
-            }
-            let text = line.trim_end_matches(['\r', '\n']);
-            if text.is_empty() {
-                let Some(event) = data.take() else {
-                    continue;
-                };
-                if event == "[DONE]" {
-                    self.done = true;
-                    return None;
-                }
-                return Some(event_value(&event));
-            }
-            if let Some(value) = text.strip_prefix("data:") {
-                let value = value.strip_prefix(' ').unwrap_or(value);
-                match data.as_mut() {
-                    Some(joined) => {
-                        joined.push('\n');
-                        joined.push_str(value);
+                Ok(Ok(line)) => {
+                    if let Some(item) = self.feed(&line) {
+                        return Some(item);
                     }
-                    None => data = Some(value.to_owned()),
                 }
             }
         }
+        None
     }
 }
 

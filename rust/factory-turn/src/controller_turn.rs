@@ -1,15 +1,16 @@
 //! One controller turn: the user's signal, the streamed assistant steps, tool
 //! rounds, a provider error or an abort, and the rows saved at the end.
-//! Ids, time, tools, approval, abort and persistence sit behind the traits below.
+//! Ids, time, tools, approval, cancel and persistence sit behind the traits below.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
 
 use crate::FactoryError;
 use crate::controller_chat::{
-    ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
+    CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
 };
 use crate::controller_rows::{
     assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
@@ -51,11 +52,6 @@ struct CallDone {
     wire: String,
 }
 
-/// Whether the user asked the run to stop.
-pub trait AbortSignal {
-    fn requested(&self) -> bool;
-}
-
 /// Receives the rows a finished turn stores, in order, in one call.
 pub trait RowSink {
     fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError>;
@@ -83,7 +79,7 @@ pub struct TurnDeps<'a> {
     pub clock: &'a dyn Clock,
     pub tools: &'a mut dyn ToolRunner,
     pub approval: &'a mut dyn ApprovalGate,
-    pub abort: &'a dyn AbortSignal,
+    pub cancel: CancelFlag,
     pub history: &'a dyn ThreadHistory,
     pub sink: &'a mut dyn RowSink,
 }
@@ -173,7 +169,7 @@ impl Turn<'_> {
         let mut steps = 0;
         let reason = loop {
             let request = build_chat_request(&self.config.model, &chat, &self.config.tools);
-            match self.deps.provider.stream(&request)? {
+            match self.deps.provider.stream(&request, &self.deps.cancel)? {
                 ChatReply::Status {
                     status,
                     url,
@@ -223,7 +219,6 @@ impl Turn<'_> {
         let mut message: Option<String> = None;
         let mut text = String::new();
         let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
-        let mut aborted = false;
         let mut first = true;
         for chunk in chunks {
             let chunk = chunk?;
@@ -233,12 +228,11 @@ impl Turn<'_> {
             let delta = parse_chunk(&chunk)?;
             self.apply_text(&delta, &mut message, &mut text)?;
             self.apply_tool_calls(&delta, &mut message, &mut calls)?;
-            if self.deps.abort.requested() {
-                aborted = true;
+            if self.cancelled() {
                 break;
             }
         }
-        if aborted {
+        if self.cancelled() {
             return self.finish_aborted(message, &text);
         }
         if !calls.is_empty() {
@@ -340,6 +334,10 @@ impl Turn<'_> {
             }
         }
         Ok(())
+    }
+
+    fn cancelled(&self) -> bool {
+        self.deps.cancel.load(Ordering::Relaxed)
     }
 
     fn finish_aborted(

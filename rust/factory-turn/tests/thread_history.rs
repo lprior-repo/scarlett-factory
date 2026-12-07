@@ -76,3 +76,70 @@ fn orders_rows_by_created_at() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+fn assistant_row(parts: Value) -> Value {
+    json!({
+        "role": "assistant",
+        "createdAt": "2026-01-01T00:00:00.002Z",
+        "content": {"parts": parts},
+    })
+}
+
+#[test]
+fn denied_call_becomes_tool_message_with_reason_and_error_part_is_skipped()
+-> Result<(), Box<dyn std::error::Error>> {
+    let row = assistant_row(json!([
+        {"type": "error", "error": {"message": "boom"}},
+        {"type": "tool-invocation", "toolInvocation": {
+            "state": "output-denied",
+            "toolCallId": "c1",
+            "toolName": "echo",
+            "args": {"text": "x"},
+            "approval": {"reason": "not today"},
+        }},
+    ]));
+    let messages = chat_history(&[row])?;
+    assert_eq!(
+        messages,
+        vec![
+            json!({"role": "assistant", "content": null, "tool_calls": [{
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "echo", "arguments": "{\"text\":\"x\"}"},
+            }]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "not today"}),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn step_start_separates_steps_and_keeps_each_call_with_its_own_step()
+-> Result<(), Box<dyn std::error::Error>> {
+    let row = assistant_row(json!([
+        {"type": "step-start", "model": "m"},
+        {"type": "tool-invocation", "toolInvocation": {
+            "state": "result",
+            "toolCallId": "c1",
+            "toolName": "echo",
+            "args": {"text": "x"},
+            "result": {"echoed": "x"},
+        }},
+        {"type": "step-start", "model": "m"},
+        {"type": "text", "text": "done"},
+    ]));
+    let messages = chat_history(&[row])?;
+    assert_eq!(
+        messages,
+        vec![
+            json!({"role": "assistant", "content": null, "tool_calls": [{
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "echo", "arguments": "{\"text\":\"x\"}"},
+            }]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "{\"echoed\":\"x\"}"}),
+            json!({"role": "assistant", "content": "done"}),
+        ]
+    );
+    Ok(())
+}

@@ -3,10 +3,16 @@
 //! The HTTP client sits behind [`ChatProvider`].
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::{Value, json};
 
 use crate::FactoryError;
+
+/// Set when the user asks the running turn to stop. A stream checks it while
+/// it waits for the next chunk.
+pub type CancelFlag = Arc<AtomicBool>;
 
 /// The request body for one step. Key order matches the original's request.
 pub fn build_chat_request(model: &str, messages: &[Value], tools: &[Value]) -> Value {
@@ -34,7 +40,7 @@ pub enum ChatReply {
 
 /// Sends one chat-completions request. An `Err` is a transport failure.
 pub trait ChatProvider {
-    fn stream(&self, body: &Value) -> Result<ChatReply, FactoryError>;
+    fn stream(&self, body: &Value, cancel: &CancelFlag) -> Result<ChatReply, FactoryError>;
 }
 
 /// A tool call fragment carried by one chunk.

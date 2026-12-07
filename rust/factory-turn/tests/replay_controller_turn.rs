@@ -10,13 +10,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use factory_turn::FactoryError;
-use factory_turn::controller_chat::{ChatProvider, ChatReply};
+use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
-    AbortSignal, ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig,
-    TurnDeps, send,
+    ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
+    send,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -32,11 +33,11 @@ struct ScriptedProvider {
     steps: Vec<Value>,
     next: Cell<usize>,
     bodies: RefCell<Vec<Value>>,
-    abort: Rc<Cell<bool>>,
+    abort: CancelFlag,
 }
 
 impl ChatProvider for ScriptedProvider {
-    fn stream(&self, body: &Value) -> Result<ChatReply, FactoryError> {
+    fn stream(&self, body: &Value, _cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
         self.bodies.borrow_mut().push(body.clone());
         let index = self.next.get();
         self.next.set(index + 1);
@@ -61,11 +62,11 @@ impl ChatProvider for ScriptedProvider {
             }),
             Some("stream") => {
                 let abort_after = step["abortAfterChunk"].as_u64();
-                let flag = Rc::clone(&self.abort);
+                let flag = Arc::clone(&self.abort);
                 let chunks: Vec<Value> = step["chunks"].as_array().cloned().unwrap_or_default();
                 let iter = chunks.into_iter().enumerate().map(move |(i, chunk)| {
                     if abort_after == Some(i as u64) {
-                        flag.set(true);
+                        flag.store(true, Ordering::Relaxed);
                     }
                     Ok(chunk)
                 });
@@ -132,14 +133,6 @@ impl ApprovalGate for CaseDecision {
         } else {
             ApprovalDecision::Approved
         }
-    }
-}
-
-struct FlagAbort(Rc<Cell<bool>>);
-
-impl AbortSignal for FlagAbort {
-    fn requested(&self) -> bool {
-        self.0.get()
     }
 }
 
@@ -416,12 +409,12 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     if let Some(second) = case.get("second") {
         inputs.push(second.as_str().ok_or("second is not a string")?);
     }
-    let abort_flag = Rc::new(Cell::new(false));
+    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
     let provider = ScriptedProvider {
         steps: case["steps"].as_array().cloned().unwrap_or_default(),
         next: Cell::new(0),
         bodies: RefCell::new(Vec::new()),
-        abort: Rc::clone(&abort_flag),
+        abort: Arc::clone(&abort_flag),
     };
     let mut ids = QueueIds {
         queue: id_draws(case)?,
@@ -431,10 +424,9 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     let mut approval = CaseDecision {
         decline: case["decision"].as_str() == Some("decline"),
     };
-    let abort = FlagAbort(Rc::clone(&abort_flag));
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
     for input in inputs {
-        abort_flag.set(false);
+        abort_flag.store(false, Ordering::Relaxed);
         let history = StoredRows(stored.clone());
         let mut sink = SavedRows::default();
         let record = send(
@@ -446,7 +438,7 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
                 clock: &FixedClock,
                 tools: &mut tools,
                 approval: &mut approval,
-                abort: &abort,
+                cancel: Arc::clone(&abort_flag),
                 history: &history,
                 sink: &mut sink,
             },
@@ -513,18 +505,18 @@ fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
         .iter()
         .map(|request| json!({"kind": "stream", "chunks": request["response"]["chunks"]}))
         .collect();
-    let abort_flag = Rc::new(Cell::new(false));
+    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
     let provider = ScriptedProvider {
         steps,
         next: Cell::new(0),
         bodies: RefCell::new(Vec::new()),
-        abort: Rc::clone(&abort_flag),
+        abort: Arc::clone(&abort_flag),
     };
     let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
     let mut ids = CountingIds::default();
     let mut tools = EchoTools::default();
     let mut approval = CaseDecision { decline: false };
-    let abort = FlagAbort(abort_flag);
+    let cancel = Arc::clone(&abort_flag);
     let mut sink = SavedRows::default();
     send(
         &config,
@@ -535,7 +527,7 @@ fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
             clock: &FixedClock,
             tools: &mut tools,
             approval: &mut approval,
-            abort: &abort,
+            cancel,
             history: &history,
             sink: &mut sink,
         },

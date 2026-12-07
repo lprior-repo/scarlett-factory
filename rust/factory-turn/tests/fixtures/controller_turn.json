@@ -88,7 +88,7 @@
       "type": "function",
       "function": {
         "name": "submit_plan",
-        "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+        "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
         "parameters": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "type": "object",
@@ -515,7 +515,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -1161,7 +1161,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -1429,7 +1429,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -2073,7 +2073,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -2341,7 +2341,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -2663,7 +2663,7 @@
                   "type": "function",
                   "function": {
                     "name": "submit_plan",
-                    "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                    "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                     "parameters": {
                       "$schema": "http://json-schema.org/draft-07/schema#",
                       "type": "object",
@@ -2993,7 +2993,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -3438,7 +3438,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -4126,7 +4126,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -4394,7 +4394,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -4887,7 +4887,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -5332,7 +5332,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -5700,6 +5700,15 @@
         }
       ],
       "events": [
+        {
+          "type": "state_changed",
+          "state": {
+            "yolo": true
+          },
+          "changedKeys": [
+            "yolo"
+          ]
+        },
         {
           "type": "agent_start"
         },
@@ -6200,7 +6209,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -6468,7 +6477,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -6755,7 +6764,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -7697,7 +7706,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -7965,7 +7974,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -8252,7 +8261,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -8558,7 +8567,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -8724,14 +8733,14 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000195"
+        "00000000-0000-4000-8000-000000000196"
       ],
       "steps": [
         {
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -8757,7 +8766,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -8779,7 +8788,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -8794,7 +8803,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -8812,7 +8821,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -8828,7 +8837,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9012,7 +9021,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000195",
+            "id": "00000000-0000-4000-8000-000000000196",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -9033,7 +9042,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000195",
+          "id": "00000000-0000-4000-8000-000000000196",
           "event": {
             "type": "text-delta",
             "delta": "done"
@@ -9041,7 +9050,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000195"
+          "id": "00000000-0000-4000-8000-000000000196"
         },
         {
           "type": "agent_end",
@@ -9126,7 +9135,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000195",
+          "id": "00000000-0000-4000-8000-000000000196",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -9245,7 +9254,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -9513,7 +9522,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -9679,18 +9688,18 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000186",
-        "00000000-0000-4000-8000-000000000335",
-        "00000000-0000-4000-8000-000000000484",
-        "00000000-0000-4000-8000-000000000633",
-        "00000000-0000-4000-8000-000000000782"
+        "00000000-0000-4000-8000-000000000187",
+        "00000000-0000-4000-8000-000000000336",
+        "00000000-0000-4000-8000-000000000485",
+        "00000000-0000-4000-8000-000000000634",
+        "00000000-0000-4000-8000-000000000783"
       ],
       "steps": [
         {
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9716,7 +9725,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9738,7 +9747,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9756,7 +9765,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9782,7 +9791,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9804,7 +9813,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9822,7 +9831,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9848,7 +9857,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9870,7 +9879,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9888,7 +9897,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9914,7 +9923,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9936,7 +9945,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9954,7 +9963,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -9980,7 +9989,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -10002,7 +10011,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -10020,7 +10029,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -10036,7 +10045,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -10202,7 +10211,7 @@
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_2",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000186"
+          "messageId": "00000000-0000-4000-8000-000000000187"
         },
         {
           "type": "tool_input_delta",
@@ -10210,18 +10219,18 @@
           "toolCallId": "call_2",
           "argsTextDelta": "{\"text\":\"me\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000186"
+          "messageId": "00000000-0000-4000-8000-000000000187"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_2",
-          "messageId": "00000000-0000-4000-8000-000000000186"
+          "messageId": "00000000-0000-4000-8000-000000000187"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000186",
+            "id": "00000000-0000-4000-8000-000000000187",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -10267,7 +10276,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000186",
+          "id": "00000000-0000-4000-8000-000000000187",
           "event": {
             "type": "part",
             "index": 0,
@@ -10299,14 +10308,14 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000186"
+          "id": "00000000-0000-4000-8000-000000000187"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_3",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000335"
+          "messageId": "00000000-0000-4000-8000-000000000336"
         },
         {
           "type": "tool_input_delta",
@@ -10314,18 +10323,18 @@
           "toolCallId": "call_3",
           "argsTextDelta": "{\"text\":\"me\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000335"
+          "messageId": "00000000-0000-4000-8000-000000000336"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_3",
-          "messageId": "00000000-0000-4000-8000-000000000335"
+          "messageId": "00000000-0000-4000-8000-000000000336"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000335",
+            "id": "00000000-0000-4000-8000-000000000336",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -10371,7 +10380,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000335",
+          "id": "00000000-0000-4000-8000-000000000336",
           "event": {
             "type": "part",
             "index": 0,
@@ -10403,14 +10412,14 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000335"
+          "id": "00000000-0000-4000-8000-000000000336"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_4",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000484"
+          "messageId": "00000000-0000-4000-8000-000000000485"
         },
         {
           "type": "tool_input_delta",
@@ -10418,18 +10427,18 @@
           "toolCallId": "call_4",
           "argsTextDelta": "{\"text\":\"me\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000484"
+          "messageId": "00000000-0000-4000-8000-000000000485"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_4",
-          "messageId": "00000000-0000-4000-8000-000000000484"
+          "messageId": "00000000-0000-4000-8000-000000000485"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000484",
+            "id": "00000000-0000-4000-8000-000000000485",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -10475,7 +10484,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000484",
+          "id": "00000000-0000-4000-8000-000000000485",
           "event": {
             "type": "part",
             "index": 0,
@@ -10507,14 +10516,14 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000484"
+          "id": "00000000-0000-4000-8000-000000000485"
         },
         {
           "type": "tool_input_start",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_5",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000633"
+          "messageId": "00000000-0000-4000-8000-000000000634"
         },
         {
           "type": "tool_input_delta",
@@ -10522,18 +10531,18 @@
           "toolCallId": "call_5",
           "argsTextDelta": "{\"text\":\"me\"}",
           "toolName": "echo",
-          "messageId": "00000000-0000-4000-8000-000000000633"
+          "messageId": "00000000-0000-4000-8000-000000000634"
         },
         {
           "type": "tool_input_end",
           "threadId": "00000000-0000-4000-8000-000000000001",
           "toolCallId": "call_5",
-          "messageId": "00000000-0000-4000-8000-000000000633"
+          "messageId": "00000000-0000-4000-8000-000000000634"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000633",
+            "id": "00000000-0000-4000-8000-000000000634",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -10579,7 +10588,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000633",
+          "id": "00000000-0000-4000-8000-000000000634",
           "event": {
             "type": "part",
             "index": 0,
@@ -10611,12 +10620,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000633"
+          "id": "00000000-0000-4000-8000-000000000634"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000782",
+            "id": "00000000-0000-4000-8000-000000000783",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -10637,7 +10646,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000782",
+          "id": "00000000-0000-4000-8000-000000000783",
           "event": {
             "type": "text-delta",
             "delta": "done"
@@ -10645,7 +10654,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000782"
+          "id": "00000000-0000-4000-8000-000000000783"
         },
         {
           "type": "agent_end",
@@ -10724,7 +10733,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000186",
+          "id": "00000000-0000-4000-8000-000000000187",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -10767,7 +10776,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000335",
+          "id": "00000000-0000-4000-8000-000000000336",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -10810,7 +10819,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000484",
+          "id": "00000000-0000-4000-8000-000000000485",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -10853,7 +10862,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000633",
+          "id": "00000000-0000-4000-8000-000000000634",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -10896,7 +10905,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000782",
+          "id": "00000000-0000-4000-8000-000000000783",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -11015,7 +11024,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -11283,7 +11292,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -11570,7 +11579,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -11876,7 +11885,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -12201,7 +12210,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -12545,7 +12554,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -12712,16 +12721,16 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000181",
-        "00000000-0000-4000-8000-000000000286",
-        "00000000-0000-4000-8000-000000000313"
+        "00000000-0000-4000-8000-000000000182",
+        "00000000-0000-4000-8000-000000000287",
+        "00000000-0000-4000-8000-000000000314"
       ],
       "steps": [
         {
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12747,7 +12756,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12769,7 +12778,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12787,7 +12796,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12803,7 +12812,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12821,7 +12830,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -12837,7 +12846,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -13001,7 +13010,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000181",
+            "id": "00000000-0000-4000-8000-000000000182",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -13022,7 +13031,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000181",
+          "id": "00000000-0000-4000-8000-000000000182",
           "event": {
             "type": "text-delta",
             "delta": "done"
@@ -13030,7 +13039,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000181"
+          "id": "00000000-0000-4000-8000-000000000182"
         },
         {
           "type": "agent_end",
@@ -13042,7 +13051,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000286",
+            "id": "00000000-0000-4000-8000-000000000287",
             "role": "signal",
             "content": {
               "format": 2,
@@ -13050,7 +13059,7 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000286",
+                    "id": "00000000-0000-4000-8000-000000000287",
                     "type": "user",
                     "tagName": "user",
                     "contents": "PLAIN next",
@@ -13061,7 +13070,7 @@
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000286",
+                  "id": "00000000-0000-4000-8000-000000000287",
                   "type": "user",
                   "tagName": "user",
                   "contents": "PLAIN next",
@@ -13075,12 +13084,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000286"
+          "id": "00000000-0000-4000-8000-000000000287"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000313",
+            "id": "00000000-0000-4000-8000-000000000314",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -13101,7 +13110,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000313",
+          "id": "00000000-0000-4000-8000-000000000314",
           "event": {
             "type": "text-delta",
             "delta": "hi"
@@ -13109,7 +13118,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000313"
+          "id": "00000000-0000-4000-8000-000000000314"
         },
         {
           "type": "agent_end",
@@ -13186,7 +13195,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000181",
+          "id": "00000000-0000-4000-8000-000000000182",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -13209,7 +13218,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000286",
+          "id": "00000000-0000-4000-8000-000000000287",
           "role": "signal",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -13226,7 +13235,7 @@
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000286",
+                "id": "00000000-0000-4000-8000-000000000287",
                 "type": "user",
                 "tagName": "user",
                 "createdAt": "<time>",
@@ -13236,7 +13245,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000313",
+          "id": "00000000-0000-4000-8000-000000000314",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -13355,7 +13364,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -13623,7 +13632,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -13899,7 +13908,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -14066,8 +14075,8 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000136",
-        "00000000-0000-4000-8000-000000000163"
+        "00000000-0000-4000-8000-000000000137",
+        "00000000-0000-4000-8000-000000000164"
       ],
       "steps": [
         {
@@ -14086,7 +14095,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -14102,7 +14111,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -14258,7 +14267,7 @@
                   "type": "function",
                   "function": {
                     "name": "submit_plan",
-                    "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                    "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                     "parameters": {
                       "$schema": "http://json-schema.org/draft-07/schema#",
                       "type": "object",
@@ -14440,7 +14449,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000136",
+            "id": "00000000-0000-4000-8000-000000000137",
             "role": "signal",
             "content": {
               "format": 2,
@@ -14448,7 +14457,7 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000136",
+                    "id": "00000000-0000-4000-8000-000000000137",
                     "type": "user",
                     "tagName": "user",
                     "contents": "PLAIN next",
@@ -14459,7 +14468,7 @@
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000136",
+                  "id": "00000000-0000-4000-8000-000000000137",
                   "type": "user",
                   "tagName": "user",
                   "contents": "PLAIN next",
@@ -14473,12 +14482,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000136"
+          "id": "00000000-0000-4000-8000-000000000137"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000163",
+            "id": "00000000-0000-4000-8000-000000000164",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -14499,7 +14508,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000163",
+          "id": "00000000-0000-4000-8000-000000000164",
           "event": {
             "type": "text-delta",
             "delta": "hi"
@@ -14507,7 +14516,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000163"
+          "id": "00000000-0000-4000-8000-000000000164"
         },
         {
           "type": "agent_end",
@@ -14571,7 +14580,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000136",
+          "id": "00000000-0000-4000-8000-000000000137",
           "role": "signal",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -14588,7 +14597,7 @@
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000136",
+                "id": "00000000-0000-4000-8000-000000000137",
                 "type": "user",
                 "tagName": "user",
                 "createdAt": "<time>",
@@ -14598,7 +14607,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000163",
+          "id": "00000000-0000-4000-8000-000000000164",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -14717,7 +14726,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -14970,7 +14979,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -15137,15 +15146,15 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000366",
-        "00000000-0000-4000-8000-000000000393"
+        "00000000-0000-4000-8000-000000000367",
+        "00000000-0000-4000-8000-000000000394"
       ],
       "steps": [
         {
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15171,7 +15180,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15193,7 +15202,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15211,7 +15220,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15237,7 +15246,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15259,7 +15268,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15277,7 +15286,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15303,7 +15312,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15325,7 +15334,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15343,7 +15352,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15359,7 +15368,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -15692,7 +15701,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000366",
+            "id": "00000000-0000-4000-8000-000000000367",
             "role": "signal",
             "content": {
               "format": 2,
@@ -15700,7 +15709,7 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000366",
+                    "id": "00000000-0000-4000-8000-000000000367",
                     "type": "user",
                     "tagName": "user",
                     "contents": "PLAIN next",
@@ -15711,7 +15720,7 @@
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000366",
+                  "id": "00000000-0000-4000-8000-000000000367",
                   "type": "user",
                   "tagName": "user",
                   "contents": "PLAIN next",
@@ -15725,12 +15734,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000366"
+          "id": "00000000-0000-4000-8000-000000000367"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000393",
+            "id": "00000000-0000-4000-8000-000000000394",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -15751,7 +15760,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000393",
+          "id": "00000000-0000-4000-8000-000000000394",
           "event": {
             "type": "text-delta",
             "delta": "hi"
@@ -15759,7 +15768,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000393"
+          "id": "00000000-0000-4000-8000-000000000394"
         },
         {
           "type": "agent_end",
@@ -15867,7 +15876,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000366",
+          "id": "00000000-0000-4000-8000-000000000367",
           "role": "signal",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -15884,7 +15893,7 @@
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000366",
+                "id": "00000000-0000-4000-8000-000000000367",
                 "type": "user",
                 "tagName": "user",
                 "createdAt": "<time>",
@@ -15894,7 +15903,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000393",
+          "id": "00000000-0000-4000-8000-000000000394",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -16013,7 +16022,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -16281,7 +16290,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -16568,7 +16577,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -16878,7 +16887,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -17045,16 +17054,16 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000195",
-        "00000000-0000-4000-8000-000000000300",
-        "00000000-0000-4000-8000-000000000327"
+        "00000000-0000-4000-8000-000000000196",
+        "00000000-0000-4000-8000-000000000301",
+        "00000000-0000-4000-8000-000000000328"
       ],
       "steps": [
         {
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17070,7 +17079,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17096,7 +17105,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17118,7 +17127,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17136,7 +17145,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17152,7 +17161,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17170,7 +17179,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17186,7 +17195,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -17370,7 +17379,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000195",
+            "id": "00000000-0000-4000-8000-000000000196",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -17391,7 +17400,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000195",
+          "id": "00000000-0000-4000-8000-000000000196",
           "event": {
             "type": "text-delta",
             "delta": "done"
@@ -17399,7 +17408,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000195"
+          "id": "00000000-0000-4000-8000-000000000196"
         },
         {
           "type": "agent_end",
@@ -17411,7 +17420,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000300",
+            "id": "00000000-0000-4000-8000-000000000301",
             "role": "signal",
             "content": {
               "format": 2,
@@ -17419,7 +17428,7 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000300",
+                    "id": "00000000-0000-4000-8000-000000000301",
                     "type": "user",
                     "tagName": "user",
                     "contents": "PLAIN next",
@@ -17430,7 +17439,7 @@
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000300",
+                  "id": "00000000-0000-4000-8000-000000000301",
                   "type": "user",
                   "tagName": "user",
                   "contents": "PLAIN next",
@@ -17444,12 +17453,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000300"
+          "id": "00000000-0000-4000-8000-000000000301"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000327",
+            "id": "00000000-0000-4000-8000-000000000328",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -17470,7 +17479,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000327",
+          "id": "00000000-0000-4000-8000-000000000328",
           "event": {
             "type": "text-delta",
             "delta": "hi"
@@ -17478,7 +17487,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000327"
+          "id": "00000000-0000-4000-8000-000000000328"
         },
         {
           "type": "agent_end",
@@ -17563,7 +17572,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000195",
+          "id": "00000000-0000-4000-8000-000000000196",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -17586,7 +17595,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000300",
+          "id": "00000000-0000-4000-8000-000000000301",
           "role": "signal",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -17603,7 +17612,7 @@
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000300",
+                "id": "00000000-0000-4000-8000-000000000301",
                 "type": "user",
                 "tagName": "user",
                 "createdAt": "<time>",
@@ -17613,7 +17622,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000327",
+          "id": "00000000-0000-4000-8000-000000000328",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -17732,7 +17741,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -18000,7 +18009,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -18276,7 +18285,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -18443,9 +18452,9 @@
       "ids": [
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000029",
-        "00000000-0000-4000-8000-000000000077",
-        "00000000-0000-4000-8000-000000000087",
-        "00000000-0000-4000-8000-000000000114"
+        "00000000-0000-4000-8000-000000000078",
+        "00000000-0000-4000-8000-000000000088",
+        "00000000-0000-4000-8000-000000000115"
       ],
       "steps": [
         {
@@ -18453,7 +18462,7 @@
           "abortAfterChunk": 0,
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -18469,7 +18478,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -18484,7 +18493,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -18502,7 +18511,7 @@
           "kind": "stream",
           "chunks": [
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -18518,7 +18527,7 @@
               ]
             },
             {
-              "id": "chatcmpl-4",
+              "id": "chatcmpl-1",
               "object": "chat.completion.chunk",
               "created": 1,
               "model": "stub-model",
@@ -18619,7 +18628,7 @@
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000087",
+            "id": "00000000-0000-4000-8000-000000000088",
             "role": "signal",
             "content": {
               "format": 2,
@@ -18627,7 +18636,7 @@
                 {
                   "type": "data-user-message",
                   "data": {
-                    "id": "00000000-0000-4000-8000-000000000087",
+                    "id": "00000000-0000-4000-8000-000000000088",
                     "type": "user",
                     "tagName": "user",
                     "contents": "PLAIN next",
@@ -18638,7 +18647,7 @@
               ],
               "metadata": {
                 "signal": {
-                  "id": "00000000-0000-4000-8000-000000000087",
+                  "id": "00000000-0000-4000-8000-000000000088",
                   "type": "user",
                   "tagName": "user",
                   "contents": "PLAIN next",
@@ -18652,12 +18661,12 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000087"
+          "id": "00000000-0000-4000-8000-000000000088"
         },
         {
           "type": "message_start",
           "message": {
-            "id": "00000000-0000-4000-8000-000000000114",
+            "id": "00000000-0000-4000-8000-000000000115",
             "threadId": "00000000-0000-4000-8000-000000000001",
             "role": "assistant",
             "content": {
@@ -18678,7 +18687,7 @@
         },
         {
           "type": "message_update",
-          "id": "00000000-0000-4000-8000-000000000114",
+          "id": "00000000-0000-4000-8000-000000000115",
           "event": {
             "type": "text-delta",
             "delta": "hi"
@@ -18686,7 +18695,7 @@
         },
         {
           "type": "message_end",
-          "id": "00000000-0000-4000-8000-000000000114"
+          "id": "00000000-0000-4000-8000-000000000115"
         },
         {
           "type": "agent_end",
@@ -18722,7 +18731,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000077",
+          "id": "00000000-0000-4000-8000-000000000078",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -18741,7 +18750,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000087",
+          "id": "00000000-0000-4000-8000-000000000088",
           "role": "signal",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -18758,7 +18767,7 @@
             ],
             "metadata": {
               "signal": {
-                "id": "00000000-0000-4000-8000-000000000087",
+                "id": "00000000-0000-4000-8000-000000000088",
                 "type": "user",
                 "tagName": "user",
                 "createdAt": "<time>",
@@ -18768,7 +18777,7 @@
           }
         },
         {
-          "id": "00000000-0000-4000-8000-000000000114",
+          "id": "00000000-0000-4000-8000-000000000115",
           "role": "assistant",
           "createdAt": "<time>",
           "threadId": "00000000-0000-4000-8000-000000000001",
@@ -18887,7 +18896,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
@@ -19144,7 +19153,7 @@
                 "type": "function",
                 "function": {
                   "name": "submit_plan",
-                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+                  "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
                   "parameters": {
                     "$schema": "http://json-schema.org/draft-07/schema#",
                     "type": "object",
