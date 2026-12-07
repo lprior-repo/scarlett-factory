@@ -5,5 +5,6 @@
 
 pub mod broker;
 pub mod event;
+pub mod feed;
 pub mod memory_broker;
 pub mod topic;
