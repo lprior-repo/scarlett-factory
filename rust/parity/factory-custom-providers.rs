@@ -10,6 +10,8 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
+use super::factory_catalog_custom_reads::url_problem;
+use super::factory_sandbox_env_input::factory_secret_read::read_secret;
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
 use super::{Original, ProjectReads, local_mutation_request, native_json, original};
 
@@ -49,18 +51,37 @@ fn reserved_id(id: &str) -> bool {
     ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
 }
 
-fn mutation_key<'a>(
-    original: &Original,
-    storage: &'a ProjectReads,
-    request: &Request,
-) -> Option<&'a SecretKey> {
-    storage.sandbox_env_key.as_ref().filter(|_| {
-        // Do not modify rows behind an original controller's in-memory cache.
-        matches!(original, Original::Disabled)
-            && storage.native_features
-            && storage.local_factory_settings
-            && local_mutation_request(request)
-    })
+fn native_mutation(original: &Original, storage: &ProjectReads, request: &Request) -> bool {
+    // Do not modify rows behind an original controller's in-memory cache.
+    matches!(original, Original::Disabled)
+        && storage.native_features
+        && local_mutation_request(request)
+}
+
+// Without FACTORY_CREDENTIAL_ENCRYPTION_KEY the original stores JSON text unencrypted
+// (createPlaintextFactorySecretEncryption).
+pub(super) fn encrypt_secret<T: serde::Serialize + ?Sized>(
+    key: Option<&SecretKey>,
+    secret: &T,
+) -> Result<String, EncryptError> {
+    match key {
+        Some(key) => key.encrypt(secret),
+        None => serde_json::to_string(secret).map_err(|_| EncryptError),
+    }
+}
+
+pub(super) fn decrypt_secret(key: Option<&SecretKey>, stored: &str) -> Result<Value, DecryptError> {
+    match key {
+        Some(key) => key.decrypt(stored),
+        // Mirrors createPlaintextFactorySecretEncryption().decrypt.
+        None => read_secret(None, Value::String(stored.to_owned()))
+            .map(|read| read.value)
+            .map_err(|_| DecryptError::MissingKey),
+    }
+}
+
+fn hosted_on_platform() -> bool {
+    std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
 }
 
 pub(super) async fn save(
@@ -68,9 +89,10 @@ pub(super) async fn save(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(key) = mutation_key(&original, &storage, &request) else {
+    if !native_mutation(&original, &storage, &request) {
         return original::proxy(State(original), request).await;
-    };
+    }
+    let key = storage.sandbox_env_key.as_ref();
     let (parts, body) = request.into_parts();
     let reply = |status, value| native_json(status, value, &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
@@ -89,6 +111,12 @@ pub(super) async fn save(
         Ok(draft) => draft,
         Err(error) => return reply(StatusCode::BAD_REQUEST, error.body()),
     };
+    if let Some(problem) = url_problem(draft.connection.url, hosted_on_platform()) {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "custom_endpoint_url_refused", "message": problem}),
+        );
+    }
     if reserved_id(&draft.id) {
         return reply(
             StatusCode::CONFLICT,
@@ -122,7 +150,7 @@ pub(super) async fn save(
 
 fn write_response(
     result: Result<ProviderRow, persist::SaveError>,
-    key: &SecretKey,
+    key: Option<&SecretKey>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let reply = |status, value| native_json(status, value, headers);
@@ -246,18 +274,18 @@ impl Decoded<'_> {
     }
 }
 impl ProviderRow {
-    fn decode(&self, key: &SecretKey) -> Result<Decoded<'_>, DecryptError> {
+    fn decode(&self, key: Option<&SecretKey>) -> Result<Decoded<'_>, DecryptError> {
         Ok(Decoded {
             api_key: self.decoded_key(key)?,
             headers: self.decoded_headers(key)?,
         })
     }
 
-    fn decoded_key(&self, key: &SecretKey) -> Result<Option<Cow<'_, str>>, DecryptError> {
+    fn decoded_key(&self, key: Option<&SecretKey>) -> Result<Option<Cow<'_, str>>, DecryptError> {
         self.api_key
             .as_deref()
             .map(|stored| {
-                Ok(match key.decrypt(stored)? {
+                Ok(match decrypt_secret(key, stored)? {
                     Value::String(decoded) => Cow::Owned(decoded),
                     _ => Cow::Borrowed(stored),
                 })
@@ -265,14 +293,14 @@ impl ProviderRow {
             .transpose()
     }
 
-    fn decoded_headers(&self, key: &SecretKey) -> Result<Option<Value>, DecryptError> {
+    fn decoded_headers(&self, key: Option<&SecretKey>) -> Result<Option<Value>, DecryptError> {
         self.headers
             .as_deref()
-            .map(|stored| key.decrypt(stored))
+            .map(|stored| decrypt_secret(key, stored))
             .transpose()
     }
 
-    fn settings(self, key: &SecretKey) -> Result<Value, DecryptError> {
+    fn settings(self, key: Option<&SecretKey>) -> Result<Value, DecryptError> {
         let has_api_key = self.decoded_key(key)?.is_some_and(|key| !key.is_empty());
         let decoded = self.decoded_headers(key)?;
         let headers: Vec<Value> = saved_headers(decoded.as_ref())

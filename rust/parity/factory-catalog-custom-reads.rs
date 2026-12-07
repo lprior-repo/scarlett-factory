@@ -255,7 +255,7 @@ fn read_last_check(value: Option<Value>) -> Option<Value> {
 /// Mirrors `customEndpointUrlProblem`: local mode does not parse URLs at all.
 /// Hosted mode uses WHATWG-compatible URL parsing, HTTPS-only policy and
 /// precisely the address blocks in `routes/custom-endpoint-url.js`.
-fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
+pub(super) fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
     if !hosted {
         return None;
     }
