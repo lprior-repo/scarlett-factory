@@ -9,6 +9,7 @@ use skill_tools::improve::propose_description;
 use skill_tools::package::package_skill;
 use skill_tools::planner::{self, PlannerCommand};
 use skill_tools::pyval::{dumps_pretty, sort_keys};
+use skill_tools::redqueen::{self, RedQueenCommand};
 use skill_tools::report::write_report;
 use skill_tools::review::{collect_data, render_viewer, serve};
 use skill_tools::run_eval::{RunEvalArgs, run_evals};
@@ -224,12 +225,18 @@ enum Command {
         #[arg(long)]
         no_fail: bool,
     },
-    /// Reap stale Cargo targets system-wide while protecting personal/model data.
     /// Deterministic bead decomposition sessions (replaces planner.nu).
     Planner {
         #[command(subcommand)]
         command: Option<PlannerCommand>,
     },
+    /// Deterministic Red Queen adversarial-QA state machine (replaces liza-advanced.nu).
+    #[command(name = "redqueen")]
+    RedQueen {
+        #[command(subcommand)]
+        command: RedQueenCommand,
+    },
+    /// Reap stale Cargo targets system-wide while protecting personal/model data.
     RustClean {
         /// Tree to scan (protected paths remain excluded)
         #[arg(long, default_value = "/")]
@@ -553,6 +560,7 @@ fn run(cli: Cli) -> anyhow::Result<u8> {
             }
             Some(command) => planner::run(command).map(|()| 0),
         },
+        Command::RedQueen { command } => redqueen::run(command),
         Command::RustClean {
             root,
             age_days,

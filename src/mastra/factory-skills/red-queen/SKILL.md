@@ -7,18 +7,12 @@ description: "Adversarial evolutionary QA using Digital Red Queen. Code and test
 
 ## Liza Path
 
-The deterministic state machine lives at:
-
-```
-~/.claude/skills/red-queen/liza-advanced.nu
-```
-
-All commands use this absolute path:
+The deterministic state machine is the native `skill-tools redqueen` command:
 
 ```bash
-L="$HOME/.claude/skills/red-queen/liza-advanced.nu"
-nu $L init
-nu $L task-add drq-session --spec_ref README.md
+L="skill-tools redqueen"
+$L init
+$L task-add drq-session --spec_ref README.md
 # etc.
 ```
 
@@ -52,25 +46,25 @@ The evolutionary loop has two kinds of operations:
 ## The Algorithm
 
 ```
-DRQ_DETERMINISTIC(target_binary, liza_script):
+DRQ_DETERMINISTIC(target_binary, liza):
 
   # PHASE 0: Initialize deterministic state
-  nu $Linit
-  nu $Ltask-add drq-session --spec_ref README.md
+  $L init
+  $L task-add drq-session --spec_ref README.md
 
   # AI: Read docs, generate initial done_when checks (the contract)
   for each promise discovered:
-    nu $Ltask-add-check drq-session "<verification_cmd>" --expect_exit=0
+    $L task-add-check drq-session "<verification_cmd>" --expect_exit=0
 
   # Claim the session
-  nu $Lclaim drq-session red-queen
+  $L claim drq-session red-queen
 
   generation = 0
   landscape = {}  # dimension → {tests_run: 0, survivors: 0}
 
   loop:
     # INCREMENT: Deterministic
-    nu $Lgen-start drq-session
+    $L gen-start drq-session
 
     # EVOLVE: AI generates test commands for this generation
     # This is the ONLY step that uses AI creativity
@@ -81,45 +75,45 @@ DRQ_DETERMINISTIC(target_binary, liza_script):
       result = shell(cmd)
       if result.exit_code != 0:  # BUG FOUND
         # Lock regression + update landscape atomically (DETERMINISTIC)
-        nu $Lgen-survivor drq-session "<dimension>" "<cmd>" --severity <SEVERITY>
+        $L gen-survivor drq-session "<dimension>" "<cmd>" --severity <SEVERITY>
         # File bead IMMEDIATELY — not at session end
         br create --title "[Red Queen] <SEVERITY>: <finding>" --type=bug --priority=<N>
       else:
         # No bug — update landscape tests_run only (DETERMINISTIC)
-        nu $Lgen-discard drq-session "<dimension>"
+        $L gen-discard drq-session "<dimension>"
 
     # ADAPT: Deterministic — computed by liza from blackboard fields
-    nu $Llandscape drq-session
+    $L landscape drq-session
 
     # REGRESSION: Deterministic — Liza runs ALL done_when checks
-    nu $Lcoder-submit drq-session red-queen
-    nu $Lvalidate drq-session
+    $L coder-submit drq-session red-queen
+    $L validate drq-session
 
     # LINEAGE REPLAY: Every predecessor must be defeated
-    nu $Llineage-replay drq-session
+    $L lineage-replay drq-session
 
     # CARNAGE: Track kill rate and lethality
-    nu $Lcarnage drq-session
+    $L carnage drq-session
 
     # AUTOMATED WEAPONS: Run deterministic analysis tools
-    nu $Lspec-mine drq-session $TARGET_DIR --bin $BIN
-    nu $Lquality-gate drq-session $TARGET_DIR
-    nu $Lfowler-review drq-session $TARGET_DIR
-    nu $Lmutate drq-session $TARGET_DIR  # Rust only
+    $L spec-mine drq-session $TARGET_DIR --bin $BIN
+    $L quality-gate drq-session $TARGET_DIR
+    $L fowler-review drq-session $TARGET_DIR
+    $L mutate drq-session $TARGET_DIR  # Rust only
 
     # ESCALATION: Auto-promote severity for bleeding dimensions
-    nu $Lescalate drq-session
+    $L escalate drq-session
 
     # EQUILIBRIUM: Requires 3 consecutive zero-survivor gens + all dims exhausted
     # Dormant dimensions reawaken every 5 gens — the Queen never rests
 
   # VERDICT: Computed from blackboard state
-  nu $Llandscape drq-session
+  $L landscape drq-session
 ```
 
 ## What Liza Controls (Deterministic)
 
-Every gate, transition, and regression check is enforced by `liza-advanced.nu`:
+Every gate, transition, and regression check is enforced by `skill-tools redqueen`:
 
 ### State Machine
 
@@ -178,17 +172,17 @@ This prevents false positives from entering the lineage. Deterministic: two shel
 
 ```bash
 # Initialize state machine
-nu $Linit
-nu $Ltask-add drq-session --spec_ref README.md
+$L init
+$L task-add drq-session --spec_ref README.md
 
 # AI discovers promises, then registers each deterministically:
-nu $Ltask-add-check drq-session "factory help" --expect_exit=0
-nu $Ltask-add-check drq-session "factory version" --expect_exit=0
-nu $Ltask-add-check drq-session "factory new -s test-slug 2>/dev/null; echo \$?" --expect_exit=0
+$L task-add-check drq-session "factory help" --expect_exit=0
+$L task-add-check drq-session "factory version" --expect_exit=0
+$L task-add-check drq-session "factory new -s test-slug 2>/dev/null; echo \$?" --expect_exit=0
 # Repeat `task-add-check` for each discovered promise; every check must be explicit.
 
 # Claim
-nu $Lclaim drq-session red-queen
+$L claim drq-session red-queen
 ```
 
 ### Generation N: Evolve → Execute → Select → Regress
@@ -197,11 +191,11 @@ nu $Lclaim drq-session red-queen
 **Everything else is deterministic.**
 
 ```bash
-L="$HOME/.claude/skills/red-queen/liza-advanced.nu"
+L="skill-tools redqueen"
 DIM="error-handling"
 
 # Start generation
-nu $L gen-start drq-session
+$L gen-start drq-session
 
 # AI generates test commands (the creative part)
 # Execute each, let exit code decide survivor vs discard
@@ -210,27 +204,27 @@ nu $L gen-start drq-session
 factory bogus 2>/dev/null
 if [ $? -eq 0 ]; then
   # BUG: should have failed — lock survivor + file bead
-  nu $L gen-survivor drq-session "$DIM" "factory bogus 2>/dev/null; test \$? -ne 0" --severity CRITICAL
+  $L gen-survivor drq-session "$DIM" "factory bogus 2>/dev/null; test \$? -ne 0" --severity CRITICAL
   br create --title "[Red Queen] CRITICAL: bogus command exits 0" --type=bug --priority=0
 else
-  nu $L gen-discard drq-session "$DIM"
+  $L gen-discard drq-session "$DIM"
 fi
 
 # Challenger 2
 factory new 2>/dev/null
 if [ $? -eq 0 ]; then
-  nu $L gen-survivor drq-session "$DIM" "factory new 2>/dev/null; test \$? -ne 0" --severity MAJOR
+  $L gen-survivor drq-session "$DIM" "factory new 2>/dev/null; test \$? -ne 0" --severity MAJOR
   br create --title "[Red Queen] MAJOR: new without --slug exits 0" --type=bug --priority=1
 else
-  nu $L gen-discard drq-session "$DIM"
+  $L gen-discard drq-session "$DIM"
 fi
 
 # Show landscape (fitness computed from blackboard)
-nu $L landscape drq-session
+$L landscape drq-session
 
 # REGRESS: Run full lineage (deterministic)
-nu $L coder-submit drq-session red-queen
-nu $L validate drq-session
+$L coder-submit drq-session red-queen
+$L validate drq-session
 ```
 
 ### Landscape Scoring (Deterministic)
@@ -265,8 +259,8 @@ When the DRQ loop is fixing code (not just reporting):
 ```bash
 # 1. AI fixes the code (creative)
 # 2. Liza validates ALL done_when (deterministic)
-nu $Lcoder-submit drq-session red-queen
-nu $Lvalidate drq-session
+$L coder-submit drq-session red-queen
+$L validate drq-session
 
 # If validate fails:
 #   → The failing check is ALREADY in done_when (it was there before)
@@ -290,7 +284,7 @@ Four deterministic analysis commands that run real tools (not AI heuristics) and
 Runs `cargo-mutants` and records uncaught mutants as gen-survivors.
 
 ```bash
-nu $L mutate drq-session /path/to/rust/project --file src/lib.rs --function parse --timeout 300
+$L mutate drq-session /path/to/rust/project --file src/lib.rs --function parse --timeout 300
 ```
 
 - **Requires**: `cargo-mutants` installed, active generation
@@ -304,7 +298,7 @@ nu $L mutate drq-session /path/to/rust/project --file src/lib.rs --function pars
 Mines any project for testable promises. Does NOT require an active generation — uses `task-add-check` directly to lock permanent checks.
 
 ```bash
-nu $L spec-mine drq-session /path/to/project --bin myapp --readme /path/to/README.md
+$L spec-mine drq-session /path/to/project --bin myapp --readme /path/to/README.md
 ```
 
 **What it mines:**
@@ -326,7 +320,7 @@ nu $L spec-mine drq-session /path/to/project --bin myapp --readme /path/to/READM
 Runs a battery of deterministic quality checks. Each failing check → gen-survivor.
 
 ```bash
-nu $L quality-gate drq-session /path/to/project
+$L quality-gate drq-session /path/to/project
 ```
 
 **FP Gates (Rust):**
@@ -351,7 +345,7 @@ nu $L quality-gate drq-session /path/to/project
 Tool-based (not grep heuristic) review of source code structure and test effectiveness. Test loops, helpers, and local mutability are not violations unless they hide assertions or create nondeterminism. Each violation → gen-survivor.
 
 ```bash
-nu $L fowler-review drq-session /path/to/project --complexity-threshold 15 --fn-length-threshold 59 --file-length-threshold 1000 --nesting-threshold 4 --coverage-threshold 80.0
+$L fowler-review drq-session /path/to/project --complexity-threshold 15 --fn-length-threshold 59 --file-length-threshold 1000 --nesting-threshold 4 --coverage-threshold 80.0
 ```
 
 **4a. Structural Analysis** — `rust-code-analysis-cli` (Mozilla tree-sitter):
@@ -440,7 +434,7 @@ The verdict is **computed from blackboard state**, not AI narrative:
 
 ```bash
 # Extract deterministic facts from blackboard
-nu $Lshow --task=drq-session
+$L show --task=drq-session
 
 # The verdict fields are all computable:
 # - generations: count of generation loops executed
@@ -475,7 +469,7 @@ PERMANENT LINEAGE (done_when entries)
 FULL VALIDATION
 ═══════════════════════════════════════════════════════════════
 
-[Output of: nu $Lvalidate drq-session]
+[Output of: $L validate drq-session]
 All checks pass: YES/NO
 Failed checks: [list]
 ```
@@ -507,7 +501,7 @@ RED QUEEN (Orchestrator)
 │
 ├─ SCOUT AGENT (Task: Explore)
 │   └─ Phase 0: Read docs, generate initial done_when commands
-│   └─ OUTPUT: List of "nu $Ltask-add-check" commands
+│   └─ OUTPUT: List of "$L task-add-check" commands
 │
 ├─ GENERATION AGENTS (Task: general-purpose)
 │   └─ INPUT: Landscape scores, lineage (done_when list), generation N
@@ -571,10 +565,10 @@ Note: OBSERVATION is the only severity that relies on AI judgment, so it is not 
 
 ## Quality Gates (All Deterministic)
 
-- [ ] `nu $Lshow --task=drq-session` returns valid state
+- [ ] `$L show --task=drq-session` returns valid state
 - [ ] At least 3 generations executed (check generation counter)
 - [ ] Every survivor has a `done_when` entry (check done_when length >= survivor count)
-- [ ] `nu $Lvalidate drq-session` passes (all done_when checks green)
+- [ ] `$L validate drq-session` passes (all done_when checks green)
 - [ ] Landscape scores computed (survivors / tests_run for each dimension)
 - [ ] Equilibrium checked (0-survivor generations counted)
 - [ ] Crown status derived from validate result + survivor severities
@@ -587,10 +581,10 @@ Note: OBSERVATION is the only severity that relies on AI judgment, so it is not 
 #    Verify: br list --status=open | grep "Red Queen"
 
 # 2. Verify lineage integrity (deterministic)
-nu $Lvalidate drq-session
+$L validate drq-session
 
 # 3. Show final state (deterministic)
-nu $Lshow --task=drq-session
+$L show --task=drq-session
 
 # 4. Push
 git add . && git commit -m "test(red-queen): gen N — <verdict>"
