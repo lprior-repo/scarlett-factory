@@ -21,6 +21,7 @@ use skills::make_lods::{self, Options as LodOptions};
 use skills::mesh_stats;
 use skills::shapekeys;
 use skills::geometry_nodes;
+use skills::hair_grooming;
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -41,6 +42,8 @@ enum Cmd {
     ShapeKeys(ShapeKeysArgs),
     /// Geometry-nodes trees from a JSON spec; apply as a modifier; describe node sockets.
     GeometryNodes(GeometryNodesArgs),
+    /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
+    HairGrooming(HairGroomingArgs),
 }
 
 #[derive(clap::Args)]
@@ -171,6 +174,68 @@ struct GeometryNodesArgs {
     blend: Option<PathBuf>,
 }
 
+/// Hair grooming from a surface (live curves) or from a curves object (game cards + atlas).
+#[derive(clap::Args)]
+struct HairGroomingArgs {
+    /// Surface mesh to groom (needs a UV map).
+    #[arg(long)]
+    surface: Option<String>,
+    /// Hair curves object to convert to cards.
+    #[arg(long)]
+    cards: Option<String>,
+    /// Surface vertex group used as the density mask.
+    #[arg(long)]
+    mask: Option<String>,
+    #[arg(long, default_value_t = 2000.0)]
+    density: f64,
+    #[arg(long, default_value_t = 100000.0)]
+    children: f64,
+    #[arg(long, default_value_t = 0.2)]
+    viewport: f64,
+    #[arg(long, default_value_t = 0.12)]
+    length: f64,
+    #[arg(long, default_value_t = 12)]
+    points: i64,
+    #[arg(long, default_value_t = 0.5)]
+    clump: f64,
+    #[arg(long, default_value_t = 0.0)]
+    curl: f64,
+    #[arg(long, default_value_t = 0.8)]
+    droop: f64,
+    #[arg(long, default_value_t = 0.003)]
+    noise: f64,
+    #[arg(long, default_value_t = 0.00005)]
+    radius: f64,
+    #[arg(long, default_value_t = 0.65)]
+    melanin: f64,
+    #[arg(long, default_value_t = 0.1)]
+    redness: f64,
+    #[arg(long, default_value_t = 0.3)]
+    roughness: f64,
+    #[arg(long, default_value_t = 0)]
+    seed: i64,
+    /// Name for the generated hair objects.
+    #[arg(long, default_value = "Hair")]
+    name: String,
+    #[arg(long, default_value_t = 120)]
+    card_count: i64,
+    #[arg(long, default_value_t = 0.012)]
+    card_width: f64,
+    #[arg(long, default_value_t = 8)]
+    atlas_columns: i64,
+    #[arg(long, default_value_t = 1024)]
+    atlas_res: i64,
+    /// Output directory for the atlas PNGs (`//` is blend-relative).
+    #[arg(long, default_value = "//textures")]
+    out: String,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -238,6 +303,35 @@ fn main() -> ExitCode {
                 apply: a.apply,
                 set: a.set,
                 describe: a.describe,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::HairGrooming(a) => print_result(hair_grooming::run(
+            &hair_grooming::Options {
+                surface: a.surface,
+                cards: a.cards,
+                mask: a.mask,
+                density: a.density,
+                children: a.children,
+                viewport: a.viewport,
+                length: a.length,
+                points: a.points,
+                clump: a.clump,
+                curl: a.curl,
+                droop: a.droop,
+                noise: a.noise,
+                radius: a.radius,
+                melanin: a.melanin,
+                redness: a.redness,
+                roughness: a.roughness,
+                seed: a.seed,
+                name: a.name,
+                card_count: a.card_count,
+                card_width: a.card_width,
+                atlas_columns: a.atlas_columns,
+                atlas_res: a.atlas_res,
+                out: a.out,
                 save: a.save,
             },
             a.blend.as_deref(),
