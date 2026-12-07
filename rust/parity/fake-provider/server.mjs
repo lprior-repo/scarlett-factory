@@ -52,6 +52,7 @@ const SCHEMA_PROMPT = 'Return JSON that conforms to the following schema: ';
 
 // Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
 function requestSchema(request) {
+  if (request.generationConfig?.responseSchema) return request.generationConfig.responseSchema;
   if (request.text?.format?.type === 'json_schema') return request.text.format.schema;
   if (request.output_config?.format?.type === 'json_schema') return request.output_config.format.schema;
   const jsonTool = request.tools?.find((tool) => tool?.name === 'json' && tool.input_schema);
@@ -70,6 +71,14 @@ function structuredText(request, text) {
   if (raw) return raw[1];
   if (text.includes('[schema-invalid]')) return null;
   return JSON.stringify(schemaValue(schema, ''));
+}
+
+// Gemini generateContent prompt: the text parts of the last user turn.
+function geminiPromptText(request) {
+  const contents = Array.isArray(request.contents) ? request.contents : [];
+  const lastUser = contents.findLast((content) => content?.role === 'user');
+  const parts = Array.isArray(lastUser?.parts) ? lastUser.parts : [];
+  return parts.map((part) => typeof part?.text === 'string' ? part.text : '').join('');
 }
 
 function responseText(request) {
@@ -91,7 +100,7 @@ function responseText(request) {
     : Array.isArray(chatUser?.content)
       ? chatUser.content.map((part) => typeof part?.text === 'string' ? part.text : '').join('')
       : '';
-  return `oracle:${text || chatContent}`;
+  return `oracle:${text || chatContent || geminiPromptText(request)}`;
 }
 
 function toolCall(request, requestId, text) {
@@ -170,6 +179,14 @@ function messageObject(request, requestId, text) {
     stop_reason: 'end_turn',
     stop_sequence: null,
     usage: { input_tokens: 4, output_tokens: 2 },
+  };
+}
+
+// Gemini generateContent answer: one candidate whose single text part carries the model text.
+function geminiObject(text) {
+  return {
+    candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP', index: 0 }],
+    usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2, totalTokenCount: 6 },
   };
 }
 
@@ -255,6 +272,10 @@ const server = createServer(async (request, response) => {
   if (LOG) appendFileSync(LOG, `${JSON.stringify({ method: request.method, path, headers: request.headers, body })}\n`);
   const text = structuredText(body, responseText(body)) ?? responseText(body);
   const call = path.endsWith('/messages') ? null : toolCall(body, requestId, text);
+  if (path.endsWith(':generateContent')) {
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(geminiObject(text)));
+    return;
+  }
   if (path.endsWith('/messages')) {
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(messageObject(body, requestId, text)));
     return;

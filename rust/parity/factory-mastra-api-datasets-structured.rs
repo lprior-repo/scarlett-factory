@@ -42,12 +42,19 @@ Guidelines:
 /// A zod-equivalent shape for a structured-output value.
 enum Shape {
     String,
+    /// A string with a `description`; `description_first` keeps the key order zod emits.
+    DescribedString(Described),
     Array {
-        min: usize,
+        min: Option<usize>,
         max: Option<usize>,
         item: Box<Shape>,
     },
     Object(Vec<Field>),
+}
+
+struct Described {
+    text: &'static str,
+    description_first: bool,
 }
 
 struct Field {
@@ -66,7 +73,7 @@ fn required(name: &'static str, shape: Shape) -> Field {
 
 fn array(item: Shape) -> Shape {
     Shape::Array {
-        min: 0,
+        min: None,
         max: None,
         item: Box::new(item),
     }
@@ -76,12 +83,23 @@ impl Shape {
     fn json_schema(&self) -> Value {
         match self {
             Shape::String => json!({"type":"string"}),
+            Shape::DescribedString(described) if described.description_first => {
+                json!({"description":described.text,"type":"string"})
+            }
+            Shape::DescribedString(described) => {
+                json!({"type":"string","description":described.text})
+            }
             Shape::Array { min, max, item } => {
-                let mut schema = json!({"type":"array","items":item.json_schema(),"minItems":min});
-                if let Some(max) = max {
-                    schema["maxItems"] = json!(max);
+                let mut schema = serde_json::Map::new();
+                if let Some(min) = min {
+                    schema.insert("minItems".to_owned(), json!(min));
                 }
-                schema
+                if let Some(max) = max {
+                    schema.insert("maxItems".to_owned(), json!(max));
+                }
+                schema.insert("type".to_owned(), json!("array"));
+                schema.insert("items".to_owned(), item.json_schema());
+                Value::Object(schema)
             }
             Shape::Object(fields) => {
                 let required_names: Vec<&str> = fields
@@ -102,6 +120,19 @@ impl Shape {
             }
         }
     }
+}
+
+/// The document sent to the model: the object schema under a draft-07 `$schema` header.
+fn root_json_schema(shape: &Shape) -> Value {
+    let mut schema = serde_json::Map::new();
+    schema.insert(
+        "$schema".to_owned(),
+        json!("http://json-schema.org/draft-07/schema#"),
+    );
+    if let Value::Object(body) = shape.json_schema() {
+        schema.extend(body);
+    }
+    Value::Object(schema)
 }
 
 /// Zod issues as `(dotted path, zod message)`; an empty path is the root.
@@ -153,14 +184,22 @@ fn push_length_issues(
 
 fn validate(shape: &Shape, value: Option<&Value>, path: &str, issues: &mut Issues) {
     match shape {
-        Shape::String => {
+        Shape::String | Shape::DescribedString(_) => {
             if !value.is_some_and(Value::is_string) {
                 wrong_type(path, "string", value, issues);
             }
         }
         Shape::Array { min, max, item } => match value.and_then(Value::as_array) {
             Some(elements) => {
-                push_length_issues(elements.len(), *min, *max, "array", "items", path, issues);
+                push_length_issues(
+                    elements.len(),
+                    min.unwrap_or(0),
+                    *max,
+                    "array",
+                    "items",
+                    path,
+                    issues,
+                );
                 for (index, element) in elements.iter().enumerate() {
                     validate(
                         item,
@@ -175,7 +214,7 @@ fn validate(shape: &Shape, value: Option<&Value>, path: &str, issues: &mut Issue
                 if let Some(text) = value.and_then(Value::as_str) {
                     push_length_issues(
                         text.encode_utf16().count(),
-                        *min,
+                        min.unwrap_or(0),
                         *max,
                         "string",
                         "characters",
@@ -215,13 +254,22 @@ fn generated_items_shape(count: usize) -> Shape {
     Shape::Object(vec![required(
         "items",
         Shape::Array {
-            min: 1,
+            min: Some(1),
             max: Some(count),
             item: Box::new(Shape::Object(vec![
-                required("input", Shape::String),
+                required(
+                    "input",
+                    Shape::DescribedString(Described {
+                        text: "The input data as a JSON string matching the input schema, or a plain text string if no schema",
+                        description_first: false,
+                    }),
+                ),
                 Field {
                     name: "groundTruth",
-                    shape: Shape::String,
+                    shape: Shape::DescribedString(Described {
+                        text: "The expected output as a JSON string matching the ground truth schema",
+                        description_first: true,
+                    }),
                     optional: true,
                 },
             ])),
@@ -245,7 +293,13 @@ fn clusters_shape() -> Shape {
             array(Shape::Object(vec![
                 required("itemId", Shape::String),
                 required("tags", array(Shape::String)),
-                required("reason", Shape::String),
+                required(
+                    "reason",
+                    Shape::DescribedString(Described {
+                        text: "Brief explanation of why these tags were assigned",
+                        description_first: false,
+                    }),
+                ),
             ])),
         ),
     ])
@@ -587,7 +641,7 @@ async fn generate_structured(
     user: &str,
     shape: &Shape,
 ) -> Result<Value, (StatusCode, String)> {
-    let text = structured_output_text(model, system, user, &shape.json_schema()).await?;
+    let text = structured_output_text(model, system, user, &root_json_schema(shape)).await?;
     let parsed = text.as_deref().and_then(parse_structured_text);
     let mut issues = Vec::new();
     validate(shape, parsed.as_ref(), "", &mut issues);
