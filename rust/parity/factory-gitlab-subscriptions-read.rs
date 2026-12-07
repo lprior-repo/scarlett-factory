@@ -8,7 +8,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-use super::super::{Original, ProjectReads, original, plain_loopback_request};
+use super::super::{Original, ProjectReads, original};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
 use super::{error, respond, store_failure};
@@ -46,7 +46,7 @@ pub(in crate::units) async fn handle(
     let Some(_gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET || request.method() == Method::HEAD)
     else {
         return original::proxy(State(original), request).await;
     };
