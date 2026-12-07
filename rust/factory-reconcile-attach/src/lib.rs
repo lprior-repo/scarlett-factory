@@ -8,3 +8,4 @@ pub mod host;
 pub mod ingress;
 pub mod policy;
 pub mod sources;
+pub mod terminal;

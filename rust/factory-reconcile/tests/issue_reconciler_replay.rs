@@ -72,6 +72,8 @@ fn card_from(value: &Value) -> Result<Card, String> {
             Some(item) => object_at(item, "metadata")?,
             None => Map::new(),
         },
+        stages: Vec::new(),
+        board: None,
     })
 }
 

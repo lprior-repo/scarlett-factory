@@ -961,7 +961,7 @@
      "userId": "factory-rule-dispatcher",
      "patch": {
       "metadata": {
-       "externalSourceMissingAt": "2026-12-07T20:45:23.765Z"
+       "externalSourceMissingAt": "1970-01-01T00:00:00.000Z"
       }
      }
     }
@@ -1675,6 +1675,1860 @@
   "log": [],
   "output": {
    "attached": false
+  }
+ },
+ {
+  "name": "terminal_canceled_card_is_metadata_path",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "completed",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [
+    {
+     "id": "w1",
+     "orgId": "org1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     },
+     "workItem": {
+      "metadata": {}
+     },
+     "metadata": {},
+     "stages": [
+      "canceled"
+     ],
+     "board": "work"
+    }
+   ],
+   "runtime": true,
+   "keptCards": false,
+   "name": "terminal_canceled_card_is_metadata_path",
+   "cards": {
+    "p1": [
+     {
+      "id": "w1",
+      "orgId": "org1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "externalId": "10001"
+      },
+      "workItem": {
+       "metadata": {}
+      },
+      "metadata": {},
+      "stages": [
+       "canceled"
+      ],
+      "board": "work"
+     }
+    ]
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "jira.intake.resolveIntakeDispatch",
+    "args": {
+     "orgId": "org1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     }
+    }
+   },
+   {
+    "call": "jira.intake.getIssue",
+    "req": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   {
+    "call": "workItems.syncCard",
+    "args": {
+     "orgId": "org1",
+     "id": "w1",
+     "userId": "factory-rule-dispatcher",
+     "patch": {
+      "metadata": {
+       "identifier": "ENG-1",
+       "issueRef": "10001",
+       "autoStartCandidate": false,
+       "state": "In Progress",
+       "stateType": "completed",
+       "priority": "High",
+       "project": "PROJ",
+       "assignee": "ann",
+       "assignees": [
+        "ann"
+       ],
+       "creator": "bob",
+       "author": "bob",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z"
+      }
+     }
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 1
+   }
+  }
+ },
+ {
+  "name": "resting_card_is_not_terminal",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "completed",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [
+    {
+     "id": "w1",
+     "orgId": "org1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     },
+     "workItem": {
+      "metadata": {}
+     },
+     "metadata": {},
+     "stages": [
+      "intake"
+     ],
+     "board": "work"
+    }
+   ],
+   "runtime": true,
+   "keptCards": false,
+   "name": "resting_card_is_not_terminal",
+   "cards": {
+    "p1": [
+     {
+      "id": "w1",
+      "orgId": "org1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "externalId": "10001"
+      },
+      "workItem": {
+       "metadata": {}
+      },
+      "metadata": {},
+      "stages": [
+       "intake"
+      ],
+      "board": "work"
+     }
+    ]
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "jira.intake.resolveIntakeDispatch",
+    "args": {
+     "orgId": "org1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     }
+    }
+   },
+   {
+    "call": "jira.intake.getIssue",
+    "req": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10001",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "completed",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": null,
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z"
+      }
+     ]
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 0,
+    "closed": 1,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 1
+   }
+  }
+ },
+ {
+  "name": "undeclared_stage_is_not_terminal",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "completed",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [
+    {
+     "id": "w1",
+     "orgId": "org1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     },
+     "workItem": {
+      "metadata": {}
+     },
+     "metadata": {},
+     "stages": [
+      "nowhere"
+     ],
+     "board": "work"
+    }
+   ],
+   "runtime": true,
+   "keptCards": false,
+   "name": "undeclared_stage_is_not_terminal",
+   "cards": {
+    "p1": [
+     {
+      "id": "w1",
+      "orgId": "org1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "externalId": "10001"
+      },
+      "workItem": {
+       "metadata": {}
+      },
+      "metadata": {},
+      "stages": [
+       "nowhere"
+      ],
+      "board": "work"
+     }
+    ]
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "jira.intake.resolveIntakeDispatch",
+    "args": {
+     "orgId": "org1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     }
+    }
+   },
+   {
+    "call": "jira.intake.getIssue",
+    "req": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10001",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "completed",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": null,
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z"
+      }
+     ]
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 0,
+    "closed": 1,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 1
+   }
+  }
+ },
+ {
+  "name": "multi_stage_card_is_not_terminal",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "completed",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [
+    {
+     "id": "w1",
+     "orgId": "org1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     },
+     "workItem": {
+      "metadata": {}
+     },
+     "metadata": {},
+     "stages": [
+      "done",
+      "canceled"
+     ],
+     "board": "work"
+    }
+   ],
+   "runtime": true,
+   "keptCards": false,
+   "name": "multi_stage_card_is_not_terminal",
+   "cards": {
+    "p1": [
+     {
+      "id": "w1",
+      "orgId": "org1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "externalId": "10001"
+      },
+      "workItem": {
+       "metadata": {}
+      },
+      "metadata": {},
+      "stages": [
+       "done",
+       "canceled"
+      ],
+      "board": "work"
+     }
+    ]
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "jira.intake.resolveIntakeDispatch",
+    "args": {
+     "orgId": "org1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     }
+    }
+   },
+   {
+    "call": "jira.intake.getIssue",
+    "req": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10001",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "completed",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": null,
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z"
+      }
+     ]
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 0,
+    "closed": 1,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 1
+   }
+  }
+ },
+ {
+  "name": "uninstalled_board_is_not_terminal",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "completed",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [
+    {
+     "id": "w1",
+     "orgId": "org1",
+     "factoryProjectId": "p1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     },
+     "workItem": {
+      "metadata": {}
+     },
+     "metadata": {},
+     "stages": [
+      "done"
+     ],
+     "board": "other"
+    }
+   ],
+   "runtime": true,
+   "keptCards": false,
+   "name": "uninstalled_board_is_not_terminal",
+   "cards": {
+    "p1": [
+     {
+      "id": "w1",
+      "orgId": "org1",
+      "factoryProjectId": "p1",
+      "externalSource": {
+       "integrationId": "jira",
+       "type": "issue",
+       "externalId": "10001"
+      },
+      "workItem": {
+       "metadata": {}
+      },
+      "metadata": {},
+      "stages": [
+       "done"
+      ],
+      "board": "other"
+     }
+    ]
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "jira.intake.resolveIntakeDispatch",
+    "args": {
+     "orgId": "org1",
+     "externalSource": {
+      "integrationId": "jira",
+      "type": "issue",
+      "externalId": "10001"
+     }
+    }
+   },
+   {
+    "call": "jira.intake.getIssue",
+    "req": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10001",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "completed",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": null,
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z"
+      }
+     ]
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 0,
+    "closed": 1,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 1
+   }
+  }
+ },
+ {
+  "name": "cursor_continuation_two_pages",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": null,
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "started",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": "c2"
+     },
+     "c2": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10004",
+        "externalId": "10004",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [],
+   "runtime": true,
+   "keptCards": false,
+   "name": "cursor_continuation_two_pages",
+   "cards": {
+    "p1": []
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": "c2",
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": null,
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10004",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 0,
+    "checked": 0,
+    "updated": 0,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 2
+   }
+  }
+ },
+ {
+  "name": "label_slice_filters_issues",
+  "input": {
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org1",
+     "name": "P"
+    }
+   ],
+   "bindings": [
+    {
+     "sourceId": "src1",
+     "factoryProjectId": "p1",
+     "labels": [
+      "a"
+     ],
+     "createdAtMs": 1
+    }
+   ],
+   "config": {
+    "jira": {
+     "enabled": true,
+     "sourceIds": [
+      "src1"
+     ]
+    }
+   },
+   "hasResolve": true,
+   "resolve": {
+    "10001": {
+     "issueId": "10001",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "issues": {
+    "10001": {
+     "identifier": "ENG-1",
+     "title": "t",
+     "url": "https://x/ENG-1",
+     "state": "In Progress",
+     "stateType": "started",
+     "priority": "High",
+     "assignee": "ann",
+     "assignees": [
+      "ann"
+     ],
+     "author": "bob",
+     "source": "PROJ",
+     "labels": [
+      "a"
+     ],
+     "createdAt": "2026-01-01T00:00:00.000Z",
+     "updatedAt": "2026-01-02T00:00:00.000Z",
+     "id": "10001",
+     "externalId": "10001",
+     "sourceId": "src1",
+     "site": "acme.atlassian.net"
+    }
+   },
+   "pages": {
+    "src1": {
+     "first": {
+      "issues": [
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "a"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10002",
+        "externalId": "10002",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       },
+       {
+        "identifier": "ENG-1",
+        "title": "t",
+        "url": "https://x/ENG-1",
+        "state": "In Progress",
+        "stateType": "started",
+        "priority": "High",
+        "assignee": "ann",
+        "assignees": [
+         "ann"
+        ],
+        "author": "bob",
+        "source": "PROJ",
+        "labels": [
+         "b"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "id": "10003",
+        "externalId": "10003",
+        "sourceId": "src1",
+        "site": "acme.atlassian.net"
+       }
+      ],
+      "nextCursor": null
+     }
+    }
+   },
+   "storedCards": [],
+   "runtime": true,
+   "keptCards": false,
+   "name": "label_slice_filters_issues",
+   "cards": {
+    "p1": []
+   }
+  },
+  "log": [
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "workItems.listShared",
+    "scope": {
+     "orgId": "org1",
+     "factoryProjectId": "p1"
+    }
+   },
+   {
+    "call": "projects.listAll"
+   },
+   {
+    "call": "storage.intake.ensureReady"
+   },
+   {
+    "call": "storage.intake.getConfig",
+    "args": {
+     "orgId": "org1",
+     "integrationIds": [
+      "jira"
+     ]
+    }
+   },
+   {
+    "call": "storage.intake.listBindings",
+    "args": {
+     "orgId": "org1",
+     "integrationId": "jira"
+    }
+   },
+   {
+    "call": "jira.listActiveIssues",
+    "cursor": {
+     "$undefined": true
+    },
+    "scopes": [
+     {
+      "projectId": "src1",
+      "include": [
+       "a"
+      ],
+      "exclude": []
+     }
+    ]
+   },
+   {
+    "call": "rules.ingest",
+    "input": {
+     "orgId": "org1",
+     "userId": "factory-rule-dispatcher",
+     "factoryProjectId": "p1",
+     "issues": [
+      {
+       "id": "10002",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "a"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      },
+      {
+       "id": "10003",
+       "identifier": "ENG-1",
+       "title": "t",
+       "url": "https://x/ENG-1",
+       "state": "In Progress",
+       "stateType": "started",
+       "priorityLabel": "High",
+       "assignee": "ann",
+       "author": "bob",
+       "project": "PROJ",
+       "site": "acme.atlassian.net",
+       "labels": [
+        "b"
+       ],
+       "createdAt": "2026-01-01T00:00:00.000Z",
+       "updatedAt": "2026-01-02T00:00:00.000Z",
+       "sourceId": "src1"
+      }
+     ]
+    }
+   }
+  ],
+  "output": {
+   "attached": true,
+   "summary": {
+    "projects": 0,
+    "checked": 0,
+    "updated": 0,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": [],
+    "observed": 2
+   }
   }
  },
  {

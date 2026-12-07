@@ -464,22 +464,18 @@ Ported (`src/`):
 - `sources.rs` `JiraSources`: per-binding issue sources, via `scope_jira_sources_to_project`, with `batch_input` shaping the rules input.
 - `ingress.rs`: reuses `factory_jira::issue_ingress::issue_to_ingress`.
 
-Host traits (`src/host.rs`): `TerminalPhase` (the board phase check, `workItemPhaseSemantics` kind `terminal`; boards are not ported), `RuleIngest` (`JiraRules.ingest`), `ActiveIssues` (`jira.listActiveIssues` one page), `Bindings` (`storage.intake.listBindings`). `IntakeBindingRules` comes from `factory-jira`.
+Host traits (`src/host.rs`): `BoardSource` (installed boards by project and id) with `terminal.rs` `BoardTerminal`, which applies `workItemPhaseSemantics` kind `terminal` over `factory_board_engine::board::Board`; the default work board kinds are the `work_board_kinds.json` oracle, `RuleIngest` (`JiraRules.ingest`), `ActiveIssues` (`jira.listActiveIssues` one page), `Bindings` (`storage.intake.listBindings`). `IntakeBindingRules` comes from `factory-jira`.
 
-Oracle: `tests/fixtures/attach_capture.json`, nine scenarios captured from the installed JS under Node 20 by a throwaway script in `/tmp/attach-capture/capture.mjs` (not committed, zero-JS repo). The script drives the real `attachJiraIssueReconciler` with data-described fakes for storage, the Jira intake and the active list, and patches `JiraRules.prototype.ingest` to record its input and optionally throw. The recorded `output` covers the success path (update, close on non-terminal and terminal cards, missing external source, kept-card mode, ingest error recorded as a sweep error), and the refusals (no resolve, no runtime) and disabled discovery. Each scenario also records its full call log. Outputs are non-null and checked for each scenario.
+Oracle: `tests/fixtures/attach_capture.json`, sixteen scenarios captured from the installed JS under Node 20 by a throwaway script in `/tmp/attach-capture/capture.mjs` (not committed, zero-JS repo). The script drives the real `attachJiraIssueReconciler` with data-described fakes for storage, the Jira intake and the active list, and patches `JiraRules.prototype.ingest` to record its input and optionally throw. The recorded `output` covers the success path (update, close on non-terminal and terminal cards, missing external source, kept-card mode, ingest error recorded as a sweep error), terminal-phase cases (resting, undeclared stage, multi-stage, uninstalled board, canceled), two-page cursor continuation, the label slice, the refusals (no resolve, no runtime) and disabled discovery. Each scenario also records its full call log. Outputs are non-null and checked for each scenario.
 
-Tests: `cargo test -p factory-reconcile-attach`. `tests/attach_replay.rs` replays every scenario and compares:
-- the attach outcome (`attached`, and the sweep summary: projects, checked, updated, closed, missing, failed, errors, observed) exactly;
-- the `rules.ingest` inputs exactly, in call order, against the captured log.
+Tests: `cargo test -p factory-reconcile-attach`. `tests/attach_replay.rs` replays every scenario and compares exactly: the attach outcome, the sweep summary, and the full ordered host call log (JS-shaped entries: `projects.listAll`, `workItems.listShared`/`syncCard`, `jira.intake.resolveIntakeDispatch`, storage intake calls, `jira.listActiveIssues` with cursor and scopes, `rules.ingest` input). The fake host serves pages by cursor key.
 
-Not compared or not covered:
-- The rest of each captured call log (storage list and sync calls, intake lookups, active-list calls) is recorded but not asserted. Only the outcome and the ingest inputs are checked.
-- Terminal phase: the replay's fake treats a card as terminal exactly when its first stage is `done`. That mapping is a test fake, not the board's `workItemPhaseSemantics`, which is not ported.
-- Rules decisions: `JiraRules.ingest` is replaced at the boundary by the recorder. The rules logic is not replayed here; it is covered by `factory-jira`/`rules_ingest.rs`.
-- Label slices: all captured bindings are all-issue (no labels), so the label-slice branch is not exercised. The replay uses an `IntakeBindingRules` fake that takes every issue.
-- Pagination: each capture has one page; cursor continuation is not replayed (the intake-discovery replay covers paging).
-- Clock is fixed at 0.
-- Only the listed scenarios; no real Jira client, no real storage, no HTTP.
+Not ported or not covered:
+- Label slices use an oracle inside the test (copied from `factory-jira/tests/common/mod.rs`); the label-slice logic is not a production module here, so it is not ported in `src/`.
+- Rules decisions: `JiraRules.ingest` is replaced at the boundary by the recorder; covered by `factory-jira`/`rules_ingest.rs`.
+- Clock is fixed at 0 (the capture pins `Date` to the epoch).
+- Stored-board `compileStoredBoard`/`mergeCodeBehaviour`, workSeedWithTriage, live-card stale run-binding sweep, dispatch execution and lease renewal are not ported by this crate.
+- No real Jira client, no real storage, no HTTP.
 
 ## factory-linear (slice 14): Linear GraphQL client
 
