@@ -9,6 +9,7 @@
 use std::fmt;
 
 pub mod credential_policy;
+pub mod memory_settings;
 pub mod model_packs;
 pub mod ports;
 pub mod provider_ids;

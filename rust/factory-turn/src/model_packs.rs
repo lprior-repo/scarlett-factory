@@ -286,7 +286,7 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
 }
 
 /// JavaScript `\s`, which is also what `String.prototype.trim` strips.
-fn js_is_space(c: char) -> bool {
+pub(crate) fn js_is_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
