@@ -307,6 +307,23 @@ pub fn parse_rig(v: &Value) -> Result<Rig> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn read_map_resolves_blender_relative_map_against_blend_directory() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("bt-map-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("shots/maps"))?;
+        std::fs::write(root.join("shots/maps/rig.json"), r#"{"Hips": "pelvis"}"#)?;
+        std::fs::write(root.join("rig.json"), r#"{"Hips": "from_parent"}"#)?;
+        let blend = root.join("shots/a.blend");
+        let rel = read_map(&bpy::abspath("//maps/rig.json", Some(&blend))?);
+        let nested = read_map(&bpy::abspath("//../rig.json", Some(&blend))?);
+        let abs = read_map(&bpy::abspath(&root.join("shots/maps/rig.json").display().to_string(), Some(&blend))?);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(rel?.get("Hips").map(String::as_str), Some("pelvis"));
+        assert_eq!(nested?.get("Hips").map(String::as_str), Some("from_parent"));
+        assert_eq!(abs?.get("Hips").map(String::as_str), Some("pelvis"));
+        Ok(())
+    }
+
     fn rig(names: &[(&str, usize)]) -> Rig {
         Rig {
             bones: names.iter().map(|(n, d)| Bone { name: n.to_string(), depth: *d }).collect(),
@@ -418,7 +435,7 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RetargetAr
     )?;
     let src = parse_rig(dump.get("source").unwrap_or(&Value::Null))?;
     let tgt = parse_rig(dump.get("target").unwrap_or(&Value::Null))?;
-    let explicit = if args.map == "auto" { None } else { Some(read_map(Path::new(&args.map))?) };
+    let explicit = if args.map == "auto" { None } else { Some(read_map(&bpy::abspath(&args.map, blend)?)?) };
     let p = plan(&src, &tgt, explicit, args.frames_arg(), args.name.as_deref());
     if args.show_map {
         return Ok(json!({"ok": true, "map": p.map, "hips": p.hips, "unmapped_key_parts": p.unmapped_key_parts}));
