@@ -1,0 +1,2340 @@
+[
+ {
+  "name": "happy_two_pages",
+  "input": {
+   "name": "happy_two_pages",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          },
+          {
+           "number": 2,
+           "title": "issue 2"
+          }
+         ],
+         "nextCursor": "c1"
+        },
+        "c1": {
+         "issues": [
+          {
+           "number": 3,
+           "title": "issue 3"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 3
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     },
+     {
+      "number": 2,
+      "title": "issue 2"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c1"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 3,
+      "title": "issue 3"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "page_empty_issues_no_ingest",
+  "input": {
+   "name": "page_empty_issues_no_ingest",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "disabled_skips_open",
+  "input": {
+   "name": "disabled_skips_open",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": false,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {},
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "no_selection_skips",
+  "input": {
+   "name": "no_selection_skips",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {}
+   },
+   "open": {},
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "no_sourceids_passes_empty",
+  "input": {
+   "name": "no_sourceids_passes_empty",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 9,
+           "title": "issue 9"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": []
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 9,
+      "title": "issue 9"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "default_max_pages_5",
+  "input": {
+   "name": "default_max_pages_5",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": "c1"
+        },
+        "c1": {
+         "issues": [
+          {
+           "number": 2,
+           "title": "issue 2"
+          }
+         ],
+         "nextCursor": "c2"
+        },
+        "c2": {
+         "issues": [
+          {
+           "number": 3,
+           "title": "issue 3"
+          }
+         ],
+         "nextCursor": "c3"
+        },
+        "c3": {
+         "issues": [
+          {
+           "number": 4,
+           "title": "issue 4"
+          }
+         ],
+         "nextCursor": "c4"
+        },
+        "c4": {
+         "issues": [
+          {
+           "number": 5,
+           "title": "issue 5"
+          }
+         ],
+         "nextCursor": "c5"
+        },
+        "c5": {
+         "issues": [
+          {
+           "number": 6,
+           "title": "issue 6"
+          }
+         ],
+         "nextCursor": "c6"
+        },
+        "c6": {
+         "issues": [
+          {
+           "number": 7,
+           "title": "issue 7"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 5
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c1"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 2,
+      "title": "issue 2"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c2"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 3,
+      "title": "issue 3"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c3"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 4,
+      "title": "issue 4"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c4"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 5,
+      "title": "issue 5"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "explicit_max_pages_2",
+  "input": {
+   "name": "explicit_max_pages_2",
+   "maxPages": 2,
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": "c1"
+        },
+        "c1": {
+         "issues": [
+          {
+           "number": 2,
+           "title": "issue 2"
+          }
+         ],
+         "nextCursor": "c2"
+        },
+        "c2": {
+         "issues": [
+          {
+           "number": 3,
+           "title": "issue 3"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 2
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c1"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 2,
+      "title": "issue 2"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "max_pages_zero_reads_nothing",
+  "input": {
+   "name": "max_pages_zero_reads_nothing",
+   "maxPages": 0,
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "repeated_cursor_fails_source",
+  "input": {
+   "name": "repeated_cursor_fails_source",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": "c1"
+        },
+        "c1": {
+         "issues": [
+          {
+           "number": 2,
+           "title": "issue 2"
+          }
+         ],
+         "nextCursor": "c1"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "jira repeated a page cursor"
+    }
+   ],
+   "observed": 2
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": "c1"
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 2,
+      "title": "issue 2"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "empty_string_cursor_ends",
+  "input": {
+   "name": "empty_string_cursor_ends",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": ""
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ensure_ready_throws_per_project",
+  "input": {
+   "name": "ensure_ready_throws_per_project",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    },
+    {
+     "id": "p2",
+     "orgId": "org-a",
+     "name": "p2"
+    }
+   ],
+   "ensureError": {
+    "raw": "not ready"
+   },
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {},
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 2,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "not ready"
+    },
+    {
+     "projectId": "p2",
+     "error": "not ready"
+    }
+   ],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "ensureReady"
+   }
+  ]
+ },
+ {
+  "name": "get_config_throws_continues",
+  "input": {
+   "name": "get_config_throws_continues",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    },
+    {
+     "id": "p2",
+     "orgId": "org-a",
+     "name": "p2"
+    }
+   ],
+   "configError": {
+    "org-a": "config down"
+   },
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p2": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 4,
+           "title": "issue 4"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 2,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "config down"
+    },
+    {
+     "projectId": "p2",
+     "error": "config down"
+    }
+   ],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "open_throws_continues",
+  "input": {
+   "name": "open_throws_continues",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    },
+    {
+     "id": "p2",
+     "orgId": "org-a",
+     "name": "p2"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "openError": "no board"
+    },
+    "p2": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 5,
+           "title": "issue 5"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "no board"
+    }
+   ],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p2",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p2",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p2",
+    "issues": [
+     {
+      "number": 5,
+      "title": "issue 5"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "source_error_continues_next_source",
+  "input": {
+   "name": "source_error_continues_next_source",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "error": "403 forbidden"
+        }
+       }
+      },
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 6,
+           "title": "issue 6"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "403 forbidden"
+    }
+   ],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 1,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 6,
+      "title": "issue 6"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ingest_throws_per_project",
+  "input": {
+   "name": "ingest_throws_per_project",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    },
+    {
+     "id": "p2",
+     "orgId": "org-a",
+     "name": "p2"
+    }
+   ],
+   "ingestError": {
+    "p1": "ingest rejected"
+   },
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 7,
+           "title": "issue 7"
+          }
+         ],
+         "nextCursor": "c1"
+        },
+        "c1": {
+         "issues": [
+          {
+           "number": 8,
+           "title": "issue 8"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    },
+    "p2": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 9,
+           "title": "issue 9"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "ingest rejected"
+    }
+   ],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 7,
+      "title": "issue 7"
+     }
+    ]
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p2",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p2",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p2",
+    "issues": [
+     {
+      "number": 9,
+      "title": "issue 9"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "thrown_non_error_string",
+  "input": {
+   "name": "thrown_non_error_string",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "error": {
+          "raw": "plain string"
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "p1",
+     "error": "plain string"
+    }
+   ],
+   "observed": 0
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "list_projects_throws_whole_sweep",
+  "input": {
+   "name": "list_projects_throws_whole_sweep",
+   "listError": "list down",
+   "projects": [],
+   "config": {},
+   "open": {},
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": null,
+  "error": "list down",
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   }
+  ]
+ },
+ {
+  "name": "reconcile_throws_whole_sweep",
+  "input": {
+   "name": "reconcile_throws_whole_sweep",
+   "reconcileError": "reconcile down",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": null,
+  "error": "reconcile down",
+  "calls": [
+   {
+    "op": "reconcile"
+   }
+  ]
+ },
+ {
+  "name": "multi_org_order",
+  "input": {
+   "name": "multi_org_order",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    },
+    {
+     "id": "p2",
+     "orgId": "org-b",
+     "name": "p2"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    },
+    "org-b": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s2",
+       "s3"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 10,
+           "title": "issue 10"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    },
+    "p2": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 11,
+           "title": "issue 11"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      },
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 12,
+           "title": "issue 12"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 2,
+    "checked": 3,
+    "updated": 1,
+    "closed": 0,
+    "missing": 0,
+    "failed": 0,
+    "errors": []
+   }
+  },
+  "summary": {
+   "projects": 2,
+   "checked": 3,
+   "updated": 1,
+   "closed": 0,
+   "missing": 0,
+   "failed": 0,
+   "errors": [],
+   "observed": 3
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 10,
+      "title": "issue 10"
+     }
+    ]
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-b",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-b",
+    "id": "p2",
+    "sourceIds": [
+     "s2",
+     "s3"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p2",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-b",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p2",
+    "issues": [
+     {
+      "number": 11,
+      "title": "issue 11"
+     }
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p2",
+    "source": 1,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-b",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p2",
+    "issues": [
+     {
+      "number": 12,
+      "title": "issue 12"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "reconcile_failures_preserved",
+  "input": {
+   "name": "reconcile_failures_preserved",
+   "projects": [
+    {
+     "id": "p1",
+     "orgId": "org-a",
+     "name": "p1"
+    }
+   ],
+   "config": {
+    "org-a": {
+     "jira": {
+      "enabled": true,
+      "sourceIds": [
+       "s1"
+      ]
+     }
+    }
+   },
+   "open": {
+    "p1": {
+     "sources": [
+      {
+       "byCursor": {
+        "": {
+         "issues": [
+          {
+           "number": 1,
+           "title": "issue 1"
+          }
+         ],
+         "nextCursor": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   "integrationId": "jira",
+   "reconcile": {
+    "projects": 1,
+    "checked": 1,
+    "updated": 0,
+    "closed": 0,
+    "missing": 0,
+    "failed": 1,
+    "errors": [
+     {
+      "projectId": "pX",
+      "error": "earlier"
+     }
+    ]
+   }
+  },
+  "summary": {
+   "projects": 1,
+   "checked": 1,
+   "updated": 0,
+   "closed": 0,
+   "missing": 0,
+   "failed": 1,
+   "errors": [
+    {
+     "projectId": "pX",
+     "error": "earlier"
+    }
+   ],
+   "observed": 1
+  },
+  "error": null,
+  "calls": [
+   {
+    "op": "reconcile"
+   },
+   {
+    "op": "listAll"
+   },
+   {
+    "op": "ensureReady"
+   },
+   {
+    "op": "getConfig",
+    "orgId": "org-a",
+    "integrationIds": [
+     "jira"
+    ]
+   },
+   {
+    "op": "open",
+    "orgId": "org-a",
+    "id": "p1",
+    "sourceIds": [
+     "s1"
+    ]
+   },
+   {
+    "op": "listPage",
+    "id": "p1",
+    "source": 0,
+    "cursor": {
+     "$undefined": true
+    }
+   },
+   {
+    "op": "ingest",
+    "orgId": "org-a",
+    "userId": "factory-rule-dispatcher",
+    "factoryProjectId": "p1",
+    "issues": [
+     {
+      "number": 1,
+      "title": "issue 1"
+     }
+    ]
+   }
+  ]
+ }
+]

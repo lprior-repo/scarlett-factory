@@ -367,4 +367,14 @@ Ported: `createIssueReconciler`'s sweep (`IssueReconciler::run`), the per-card d
 
 Oracle: `factory-reconcile/tests/fixtures/issue_reconciler_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `createIssueReconciler` with fake storage, intake, policy and clock over 36 scenarios (kept and storage modes, listing and per-card errors, resolve null/absent/throw, issue null/throw, closed handlers, targets including `throw`). Each run records its summary, its error, and the ordered calls made to storage, intake and policy. `undefined` is encoded as `{"$undefined": true}`. `tests/issue_reconciler_replay.rs` replays every input and compares all three exactly.
 
-Not ported yet: intake discovery, the reconcile worker, and linked-repository fanout (slice 16 remainder).
+### intake discovery (`intake-discovery.js`)
+
+Ported: `withIntakeDiscovery` as `IntakeDiscovery::run` in `src/intake_discovery.rs`. It runs the base sweep, then for each project lists the intake selection, and for an enabled integration pages every source (up to `INTAKE_DISCOVERY_MAX_PAGES` = 5, or `with_max_pages`), ingesting each non-empty page as `factory-rule-dispatcher`. A repeated cursor, or a failure, is recorded per project or per source and the sweep moves on. A base sweep failure or project-list failure is returned. An empty `nextCursor` ends the source, as the JS falsy check does.
+
+Dependencies are traits: `Sweep` (the base reconcile, implemented by the worker later), `ProjectList`, `IntakeConfig` (`ensure_ready`, `get_config`), `IssueSources` (`open`) with `IssueListPage` per source, and `IntakeIngest`.
+
+Oracle: `factory-reconcile/tests/fixtures/intake_discovery_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `withIntakeDiscovery` with fake sweep, projects, intake, sources and ingest over 20 scenarios (success, multi-page, page limits 0/2/default 5, repeated cursor, empty cursor, disabled, missing selection, missing `sourceIds`, per-project and per-source failures, thrown non-Error values, whole-sweep failures, multi-org order). Each run records summary, error and the call log. `tests/intake_discovery_replay.rs` replays every input and compares all three exactly.
+
+Divergences (representation-only): JS maps thrown values to messages at the boundary (`error instanceof Error ? message : String(error)`); Rust trait methods return `String` errors, and the fixture's `{raw}` marks a thrown non-Error value.
+
+Not ported yet: the reconcile worker and linked-repository fanout (slice 16 remainder).
