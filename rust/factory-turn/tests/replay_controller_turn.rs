@@ -26,6 +26,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
 const THREAD_FIXTURE: &str = include_str!("fixtures/thread_history.json");
+const APPROVAL_FIXTURE: &str = include_str!("fixtures/approval_controller.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
 /// Serves the capture's scripted steps in order and records each request body.
@@ -119,20 +120,33 @@ impl ToolRunner for EchoTools {
     }
 }
 
-/// Answers every approval request with the case's captured decision.
+/// Answers every approval request with the case's captured decision: `None`
+/// approves, `Some(reason)` declines with that reason.
 struct CaseDecision {
-    decline: bool,
+    decline: Option<String>,
 }
 
 impl ApprovalGate for CaseDecision {
     fn decide(&mut self, _call_id: &str, _name: &str, _args: &Value) -> ApprovalDecision {
-        if self.decline {
-            ApprovalDecision::Denied {
-                reason: "Tool call was not approved by the user".to_owned(),
-            }
-        } else {
-            ApprovalDecision::Approved
+        match &self.decline {
+            Some(reason) => ApprovalDecision::Denied {
+                reason: reason.clone(),
+            },
+            None => ApprovalDecision::Approved,
         }
+    }
+}
+
+/// The decline reason a case captured, or the reason the default capture uses.
+fn decline_reason(case: &Value) -> Option<String> {
+    match case["decision"].as_str()? {
+        "decline" => Some(
+            case["reason"]
+                .as_str()
+                .unwrap_or("Tool call was not approved by the user")
+                .to_owned(),
+        ),
+        _ => None,
     }
 }
 
@@ -365,6 +379,29 @@ fn without_yolo_setup(events: &Value) -> Value {
     Value::Array(kept)
 }
 
+/// Replaces every uuid-shaped string with `<uuid>`. Used by a case whose
+/// capture draws more ids than the port models, so its ids are not compared.
+fn mask_uuids(value: &Value) -> Value {
+    match value {
+        Value::String(text) if is_uuid(text) => json!("<uuid>"),
+        Value::Array(items) => Value::Array(items.iter().map(mask_uuids).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, inner)| (key.clone(), mask_uuids(inner)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, byte)| match i {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 fn check_outputs(
     case: &Value,
     bodies: &[Value],
@@ -373,6 +410,8 @@ fn check_outputs(
     saved: &[Value],
     ids: &QueueIds,
 ) -> TestResult {
+    let masked = case["maskIds"].as_bool().unwrap_or(false);
+    let mask = |value: Value| if masked { mask_uuids(&value) } else { value };
     let expected_bodies: Vec<Value> = case["requests"]
         .as_array()
         .ok_or("requests is not an array")?
@@ -380,22 +419,22 @@ fn check_outputs(
         .map(|request| request["body"].clone())
         .collect();
     assert_eq_json(
-        &Value::Array(bodies.to_vec()),
-        &Value::Array(expected_bodies),
+        &mask(Value::Array(bodies.to_vec())),
+        &mask(Value::Array(expected_bodies)),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(events), EVENT_MASKS),
-        &normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS),
+        &mask(normalize(&Value::Array(events), EVENT_MASKS)),
+        &mask(normalize(&without_yolo_setup(&case["events"]), EVENT_MASKS)),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(rows), ROW_MASKS),
-        &normalize(&case["messages"], ROW_MASKS),
+        &mask(normalize(&Value::Array(rows), ROW_MASKS)),
+        &mask(normalize(&case["messages"], ROW_MASKS)),
     )?;
     assert_eq_json(
-        &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
-        &normalize(&case["messages"], ROW_MASKS),
+        &mask(normalize(&Value::Array(saved.to_vec()), ROW_MASKS)),
+        &mask(normalize(&case["messages"], ROW_MASKS)),
     )?;
-    if ids.next != ids.queue.len() {
+    if !masked && ids.next != ids.queue.len() {
         return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
     }
     Ok(())
@@ -422,7 +461,7 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     };
     let mut tools = EchoTools::default();
     let mut approval = CaseDecision {
-        decline: case["decision"].as_str() == Some("decline"),
+        decline: decline_reason(case),
     };
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
     for input in inputs {
@@ -515,7 +554,7 @@ fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
     let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
     let mut ids = CountingIds::default();
     let mut tools = EchoTools::default();
-    let mut approval = CaseDecision { decline: false };
+    let mut approval = CaseDecision { decline: None };
     let cancel = Arc::clone(&abort_flag);
     let mut sink = SavedRows::default();
     send(
@@ -557,6 +596,24 @@ fn replays_thread_history() -> TestResult {
     for case in cases {
         let name = case["name"].as_str().unwrap_or_default();
         replay_history_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Approve, decline, and suspend-then-respond turns captured from the real
+/// controller. The suspend capture stores a parked `call` row before the
+/// answer arrives; the replay answers at once and compares only the turn's
+/// final events, bodies and stored rows. See rust/MAP.md for that gap.
+#[test]
+fn replays_approval_turns() -> TestResult {
+    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    if cases.is_empty() {
+        return Err("approval fixture has no cases".into());
+    }
+    for case in cases {
+        let name = case["name"].as_str().unwrap_or_default();
+        replay_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
     Ok(())
 }
