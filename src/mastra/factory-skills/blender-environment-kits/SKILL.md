@@ -15,8 +15,8 @@ The execution model is in `blender-core`. Custom GN tools are in `blender-geomet
 ```
 blender-tools --blend kit.blend terrain --size 400 --res 513 --height 60 --type ridged --erosion 30 --flatten 0 0 40 --material
 blender-tools --blend kit.blend terrain --heightmap //hm.png --size 1000 --res 1009 --height 120 --export-splat //T_Splat.png
-scripts/scatter.py -- --target Terrain --collection Trees --density 0.02 --min-distance 5 --max-slope 25 --height-max 45
-scripts/scatter.py -- --target Terrain --collection Rocks --density 0.05 --max-slope 70 --align 0.8 --name ENV_Rocks
+blender-tools --blend kit.blend scatter --target Terrain --collection Trees --density 0.02 --min-distance 5 --max-slope 25 --height-max 45
+blender-tools --blend kit.blend scatter --target Terrain --collection Rocks --density 0.05 --max-slope 70 --align 0.8 --name ENV_Rocks
 blender-tools --blend kit.blend kit-check --objects SM_Wall_4m SM_Floor_4m SM_Door_4m --grid 0.5 --fix
 ```
 
@@ -26,7 +26,7 @@ blender-tools --blend kit.blend kit-check --objects SM_Wall_4m SM_Floor_4m SM_Do
 - Writes `ENV_Slope` (deg/90) and `ENV_Height` (0–1) point attributes. `--material` builds grass/rock/snow from them: rock above 35°, snow above 75% height on slopes below ~40°, with noise-broken edges.
 - Engines: `--export-heightmap` (PNG = 16-bit gray, `.raw` = 16-bit little-endian, row 0 = −Y edge; flip vertically in Unity if mirrored) plus `heightmap_z_scale_m` for the import Z scale. `--export-splat` = 16-bit RGBA weights (R grass, G rock, B snow, sum 1) for terrain layers. Both are written Raw (no display transform): measured round-trip error < 0.001.
 
-## Scatter (scatter.py)
+## Scatter (scatter)
 - One GN modifier per layer: Poisson disk (`--density` per m² max, `--min-distance` m), kept where the **interpolated surface normal** is within `--max-slope` and Z is inside `--height-min/max` (object space). `--mask` = vertex group or float attribute as density factor (paint it, or use `ENV_Height`).
 - Collection children are instanced at their own origins with random yaw, `--scale` range, and `--align` (0 = upright trees, 0.6–1 = rocks hugging the slope). The source collection is excluded from the view layer.
 - The result checks every instance against the real surface (`slope_max_deg`, `height_range`) and counts per source. Instances stay instances. `--realize` only when an exporter or boolean needs real mesh.
