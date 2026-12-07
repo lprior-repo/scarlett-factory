@@ -1,4 +1,4 @@
-# gn_builder recipes (specs verified on 5.2)
+# Geometry nodes recipes (specs verified on 5.2)
 
 Pass these as `spec=` (MCP) or save them as JSON for `--spec`. Run `--describe` to check socket names when you change node types.
 

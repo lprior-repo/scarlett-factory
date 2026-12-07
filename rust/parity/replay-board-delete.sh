@@ -133,7 +133,7 @@ report=$root/replay.json
     exit 1
 }
 jq -e '.passed == 16 and .total == 16 and
-    .fallback.names == ["board-delete-review-board-delegated"]' "$report" || {
+    .fallback.names == []' "$report" || {
     cat -- "$report"
     exit 1
 }

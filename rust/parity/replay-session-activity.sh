@@ -94,7 +94,7 @@ verify_snapshot() {
   [[ $(header cache-control "$prefix.304.headers") == 'private, no-cache' ]]
 }
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-activity-fixtures.sql"
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/session-activity-fixtures.sh"; session_activity_fixtures_sql)
 start_server original 4127 npm --prefix "$lab" run dev
 port=4127
 verify_snapshot original

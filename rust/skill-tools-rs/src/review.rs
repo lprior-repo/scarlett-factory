@@ -15,10 +15,6 @@ use walkdir::WalkDir;
 use crate::pyval::{dumps_compact, dumps_pretty};
 use crate::util::read_json;
 
-/// The viewer template shipped next to the original script.
-const VIEWER_TEMPLATE: &str =
-    include_str!("../../../src/mastra/factory-skills/skill-writer/eval-viewer/viewer.html");
-
 const TEXT_SUFFIXES: [&str; 12] = [
     ".txt", ".md", ".json", ".yaml", ".yml", ".csv", ".log", ".html", ".css", ".js", ".py", ".rs",
 ];
@@ -154,13 +150,6 @@ pub fn collect_data(workspace: &Path, skill_name: &str) -> Result<Value> {
     Ok(json!({"skill_name": name, "runs": runs, "benchmark": benchmark}))
 }
 
-pub fn render_viewer(data: &Value) -> String {
-    VIEWER_TEMPLATE.replace(
-        "/*__EMBEDDED_DATA__*/",
-        &format!("const EMBEDDED_DATA = {};", dumps_compact(data)),
-    )
-}
-
 fn respond(stream: &mut TcpStream, status: u16, reason: &str, content_type: &str, body: &[u8]) {
     let head = format!(
         "HTTP/1.0 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -190,15 +179,6 @@ fn respond_error(stream: &mut TcpStream, status: u16, reason: &str) {
         reason,
         "text/html;charset=utf-8",
         body.as_bytes(),
-    );
-}
-
-fn bad_json(stream: &mut TcpStream, message: &str) {
-    respond_json(
-        stream,
-        400,
-        "Bad Request",
-        &json!({"ok": false, "error": message}),
     );
 }
 
@@ -282,7 +262,7 @@ fn handle(mut stream: TcpStream, html_path: &Path, feedback_path: &Path) {
                 .map(|(_, value)| value.as_str())
                 .unwrap_or("0");
             let Ok(length) = length.parse::<usize>() else {
-                bad_json(&mut stream, "request body must be valid JSON");
+                respond_error(&mut stream, 400, "Bad Request");
                 return;
             };
             if length > MAX_BODY_BYTES {
@@ -291,32 +271,25 @@ fn handle(mut stream: TcpStream, html_path: &Path, feedback_path: &Path) {
             }
             let mut body = vec![0u8; length];
             if reader.read_exact(&mut body).is_err() {
-                bad_json(&mut stream, "request body must be valid JSON");
+                respond_error(&mut stream, 400, "Bad Request");
                 return;
             }
-            let payload: Value = if body.is_empty() {
-                json!({})
-            } else {
-                match std::str::from_utf8(&body)
-                    .ok()
-                    .and_then(|text| serde_json::from_str(text).ok())
-                {
-                    Some(payload) => payload,
-                    None => {
-                        bad_json(&mut stream, "request body must be valid JSON");
-                        return;
-                    }
-                }
+            let Ok(form) = std::str::from_utf8(&body) else {
+                respond_error(&mut stream, 400, "Bad Request");
+                return;
             };
-            if !payload.is_object() {
-                bad_json(&mut stream, "feedback payload must be a JSON object");
-                return;
-            }
-            if std::fs::write(feedback_path, dumps_pretty(&payload) + "\n").is_err() {
+            let feedback = skill_eval_viewer::feedback_from_form(form);
+            if std::fs::write(feedback_path, dumps_pretty(&feedback) + "\n").is_err() {
                 respond_error(&mut stream, 500, "Internal Server Error");
                 return;
             }
-            respond_json(&mut stream, 200, "OK", &json!({"ok": true}));
+            respond(
+                &mut stream,
+                200,
+                "OK",
+                "text/html; charset=utf-8",
+                b"<!doctype html><html><head><meta charset=\"utf-8\"><title>Feedback saved</title></head><body><h1>Feedback saved</h1><p>feedback.json was written. You can close this tab.</p></body></html>",
+            );
         }
         _ => respond_error(&mut stream, 501, "Not Implemented"),
     }

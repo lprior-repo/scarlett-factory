@@ -98,7 +98,7 @@ SQL
 labels=(malformed missing foreign project work-id rollback manual repeated sourced)
 for mode in original native; do
     remove_trigger
-    sql -f "$source_dir/factory-work-item-delete-fixtures.sql"
+    sql -f <(. "$source_dir/sql/factory-work-item-delete-fixtures.sh"; factory_work_item_delete_fixtures_sql)
     start "$mode"
     board_path=/web/factory/projects/$project/work-items
     request pre GET "$board_path" 200

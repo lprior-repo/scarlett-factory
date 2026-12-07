@@ -1437,15 +1437,11 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/environment/builds",
-            any(original::proxy)
-                .get(local_build_unavailable_or_original)
-                .head(original::proxy),
+            any(original::proxy).get(local_build_unavailable_or_original),
         )
         .route(
             "/web/factory/projects/{id}/environment/builds/{build_id}",
-            any(original::proxy)
-                .get(local_build_unavailable_or_original)
-                .head(original::proxy),
+            any(original::proxy).get(local_build_unavailable_or_original),
         )
         .route(
             "/web/factory/projects/{id}/health/thresholds",

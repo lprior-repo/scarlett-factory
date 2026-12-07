@@ -13,7 +13,10 @@ use serde_json::{Value, json};
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
-const FIXTURES: &str = include_str!("../../../parity/project-storage-fixtures.sql");
+#[path = "../fixtures/project_storage.rs"]
+mod project_storage;
+
+const FIXTURES: &str = project_storage::SQL;
 const PROJECTS: &str = "/web/factory/projects";
 const PROJECT_IDS: [&str; 6] = [
     "a1000000-0000-4000-8000-000000000006",

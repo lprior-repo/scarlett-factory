@@ -1,0 +1,742 @@
+//! `blender-tools-b`: native entry points for the group-B Blender skill helpers.
+//!
+//! Blender-side work is emitted as Python at runtime by [`py`] and run headless by [`blender`];
+//! no Python source is stored on disk.
+
+mod blender;
+mod helpers;
+mod py;
+mod pyrepr;
+mod skills;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use skills::export_asset::{self, Preset, Request};
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
+use skills::shapekeys;
+use skills::retopo_uv;
+use skills::geometry_nodes;
+use skills::hair_grooming;
+use skills::hardsurface_stack;
+use skills::turntable;
+use skills::pbr_materials;
+use skills::batch_process;
+use skills::render_batch::{self, Device, Format, Options as RenderOptions};
+
+#[derive(Parser)]
+#[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Export objects/collections with an engine preset, then verify the files.
+    ExportAsset(ExportAssetArgs),
+    /// Budget report: tris/verts, materials, textures and VRAM against a platform budget.
+    MeshStats(MeshStatsArgs),
+    /// LOD chain `<name>_LOD1..N` via Decimate, optionally after a merge-by-distance cleanup.
+    MakeLods(MakeLodsArgs),
+    /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
+    ShapeKeys(ShapeKeysArgs),
+    /// Auto retopo: low-poly copy at a triangle budget (Quadriflow, Decimate, planar).
+    AutoRetopo(AutoRetopoArgs),
+    /// Texel density: measure px/m per island; optionally scale to a target and repack.
+    TexelDensity(TexelDensityArgs),
+    /// Unwrap (smart, seams, min_stretch) and pack UV islands, optional lightmap layer.
+    UvPack(UvPackArgs),
+    /// Geometry-nodes trees from a JSON spec; apply as a modifier; describe node sockets.
+    GeometryNodes(GeometryNodesArgs),
+    /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
+    HairGrooming(HairGroomingArgs),
+    /// Hard-surface modifier stack: booleans, Bevel, preset finish, optional apply.
+    ApplyStack(ApplyStackArgs),
+    /// Look-dev scene: framed camera, studio/HDRI light rig, optional backdrop, looping turntable.
+    Turntable(TurntableArgs),
+    /// Metal/rough Principled material from texture files or a measured preset.
+    PbrMaterial(PbrMaterialArgs),
+    /// Batch over files: inventory, re-export, or run a subcommand once per `.blend`.
+    BatchProcess(BatchProcessArgs),
+    /// Render stills or animations with quality presets, GPU selection and per-camera batches.
+    RenderBatch(RenderBatchArgs),
+}
+
+#[derive(clap::Args)]
+struct ExportAssetArgs {
+    /// Open .blend to export from (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Engine preset.
+    #[arg(long, value_enum, default_value = "gltf")]
+    preset: Preset,
+    /// Object names (children included); default: selected, else visible meshes/armatures.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Export this collection instead of --objects.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Output file; default `<blend folder>/export/<first object><ext>`.
+    #[arg(long, default_value = "")]
+    out: String,
+    /// One file per top-level object, at the world origin.
+    #[arg(long)]
+    batch: bool,
+    /// Skip animation.
+    #[arg(long)]
+    no_anim: bool,
+    /// Draco mesh compression (glTF presets).
+    #[arg(long)]
+    draco: bool,
+    /// Extra exporter kwargs as key=value.
+    #[arg(long, num_args = 0..)]
+    set: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct TurntableArgs {
+    /// Objects to frame; default: selected, else visible asset objects.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Light rig.
+    #[arg(long, value_enum, default_value = "studio")]
+    rig: turntable::Rig,
+    /// Environment image for the HDRI world (`//` is blend-relative).
+    #[arg(long)]
+    hdri: Option<String>,
+    /// HDRI world strength.
+    #[arg(long, default_value_t = 1.0)]
+    hdri_strength: f64,
+    /// Turntable frames; 1 makes a still, N loops frames 1..N.
+    #[arg(long, default_value_t = 120)]
+    frames: i64,
+    /// Camera focal length in mm.
+    #[arg(long, default_value_t = 85.0)]
+    lens: f64,
+    /// Add a grey cyclorama backdrop.
+    #[arg(long)]
+    backdrop: bool,
+    /// Camera elevation in degrees.
+    #[arg(long, default_value_t = 15.0)]
+    elevation: f64,
+    /// Save the .blend after the scene is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct PbrMaterialArgs {
+    /// Material name (reused if it exists; its node tree is rebuilt).
+    #[arg(long, default_value = "M_Material")]
+    name: String,
+    /// Texture files or folders (`//` is blend-relative); maps are found by filename suffix.
+    #[arg(long, num_args = 0..)]
+    textures: Vec<String>,
+    /// Measured preset instead of textures.
+    #[arg(long, value_enum)]
+    preset: Option<pbr_materials::Preset>,
+    /// sRGB 0-1 base color override for the preset.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"])]
+    color: Option<Vec<f64>>,
+    /// Objects to assign the material to.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// UV tile scale.
+    #[arg(long, default_value_t = 1.0)]
+    tile: f64,
+    /// Alpha mode for alpha-driven materials.
+    #[arg(long, value_enum)]
+    alpha: Option<pbr_materials::Alpha>,
+    /// Height displacement method.
+    #[arg(long, value_enum, default_value = "bump")]
+    displacement: pbr_materials::Displacement,
+    /// Treat the normal map as DirectX (green flipped).
+    #[arg(long)]
+    dx_normal: bool,
+    /// Save the .blend after the material is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct MakeLodsArgs {
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Decimate ratios per LOD level (default: 0.5 0.25 0.125).
+    #[arg(long, num_args = 0..)]
+    ratios: Vec<f64>,
+    /// Decimate symmetry.
+    #[arg(long)]
+    symmetry: bool,
+    /// Merge by distance, dissolve degenerate, delete loose before decimating.
+    #[arg(long)]
+    cleanup: bool,
+    /// Rename the source to `<base>_LOD0`.
+    #[arg(long)]
+    rename: bool,
+    /// Link LODs into this collection.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Save the .blend to this path after the run.
+    #[arg(long)]
+    save: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct MeshStatsArgs {
+    /// Open .blend to inspect (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Platform budget.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(mesh_stats::BUDGET_NAMES))]
+    budget: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ShapeKeysArgs {
+    /// Object with the shape keys (a Basis key is created if it has none).
+    #[arg(long)]
+    mesh: String,
+    /// Create the full key set.
+    #[arg(long, value_enum)]
+    create: Option<shapekeys::Create>,
+    /// Split a symmetric key into its left and right halves.
+    #[arg(long)]
+    split: Option<String>,
+    /// Mirror a sided key across the X axis.
+    #[arg(long)]
+    mirror: Option<String>,
+    /// Report unsculpted keys and missing ARKit names (default when no action is given).
+    #[arg(long)]
+    report: bool,
+    /// Wire a controller object's custom properties to drive the keys.
+    #[arg(long)]
+    drivers: Option<String>,
+    /// Blend width for `--split`.
+    #[arg(long, default_value_t = 0.02)]
+    falloff: f64,
+    /// Side naming style for `--split`.
+    #[arg(long, value_enum, default_value = "arkit")]
+    style: shapekeys::Style,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct AutoRetopoArgs {
+    /// Objects to retopologize; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Retopology method.
+    #[arg(long, value_enum, default_value = "quadriflow")]
+    method: retopo_uv::Method,
+    /// Triangle budget of the result.
+    #[arg(long, default_value_t = 10000)]
+    tris: i64,
+    /// Voxel size for quadriflow's pre-remesh; 0 derives it from --tris.
+    #[arg(long, default_value_t = 0.0)]
+    voxel: f64,
+    /// Quadriflow symmetry along X.
+    #[arg(long)]
+    symmetry: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct TexelDensityArgs {
+    /// Objects to measure; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Texture resolution the density is measured against.
+    #[arg(long, default_value_t = 2048)]
+    res: i64,
+    /// Target px/m: scale every island to it, then repack; 0 or absent only measures.
+    #[arg(long)]
+    set: Option<f64>,
+    /// Pixel margin between islands.
+    #[arg(long, default_value_t = 8)]
+    margin_px: i64,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct UvPackArgs {
+    /// Objects to unwrap and pack; default: selected.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Unwrap method.
+    #[arg(long, value_enum, default_value = "smart")]
+    method: retopo_uv::UvMethod,
+    /// Angle limit in degrees for smart projection and the unwrap fallback.
+    #[arg(long, default_value_t = 66.0)]
+    angle: f64,
+    /// Mark seams on edges sharper than this angle (degrees) before unwrapping.
+    #[arg(long)]
+    seams_from_sharp: Option<f64>,
+    /// Texture resolution the margin is measured against.
+    #[arg(long, default_value_t = 2048)]
+    res: i64,
+    /// Pixel margin between islands.
+    #[arg(long, default_value_t = 8)]
+    margin_px: i64,
+    /// Also pack a UVMap_Lightmap layer.
+    #[arg(long)]
+    lightmap: bool,
+    /// Packing shape: AABB is fast; CONCAVE is tightest but slow headless.
+    #[arg(long, value_enum, default_value = "AABB")]
+    shape: retopo_uv::Shape,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct GeometryNodesArgs {
+    /// JSON tree spec file.
+    #[arg(long)]
+    spec: Option<PathBuf>,
+    /// Object to receive a Geometry Nodes modifier running the built tree.
+    #[arg(long)]
+    apply: Option<String>,
+    /// `Name=value` modifier input (`@attr` reads an attribute); repeatable.
+    #[arg(long = "set", num_args = 1..)]
+    set: Vec<String>,
+    /// Node types to describe (sockets and properties); skips building.
+    #[arg(long, num_args = 1..)]
+    describe: Vec<String>,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Hair grooming from a surface (live curves) or from a curves object (game cards + atlas).
+#[derive(clap::Args)]
+struct HairGroomingArgs {
+    /// Surface mesh to groom (needs a UV map).
+    #[arg(long)]
+    surface: Option<String>,
+    /// Hair curves object to convert to cards.
+    #[arg(long)]
+    cards: Option<String>,
+    /// Surface vertex group used as the density mask.
+    #[arg(long)]
+    mask: Option<String>,
+    #[arg(long, default_value_t = 2000.0)]
+    density: f64,
+    #[arg(long, default_value_t = 100000.0)]
+    children: f64,
+    #[arg(long, default_value_t = 0.2)]
+    viewport: f64,
+    #[arg(long, default_value_t = 0.12)]
+    length: f64,
+    #[arg(long, default_value_t = 12)]
+    points: i64,
+    #[arg(long, default_value_t = 0.5)]
+    clump: f64,
+    #[arg(long, default_value_t = 0.0)]
+    curl: f64,
+    #[arg(long, default_value_t = 0.8)]
+    droop: f64,
+    #[arg(long, default_value_t = 0.003)]
+    noise: f64,
+    #[arg(long, default_value_t = 0.00005)]
+    radius: f64,
+    #[arg(long, default_value_t = 0.65)]
+    melanin: f64,
+    #[arg(long, default_value_t = 0.1)]
+    redness: f64,
+    #[arg(long, default_value_t = 0.3)]
+    roughness: f64,
+    #[arg(long, default_value_t = 0)]
+    seed: i64,
+    /// Name for the generated hair objects.
+    #[arg(long, default_value = "Hair")]
+    name: String,
+    #[arg(long, default_value_t = 120)]
+    card_count: i64,
+    #[arg(long, default_value_t = 0.012)]
+    card_width: f64,
+    #[arg(long, default_value_t = 8)]
+    atlas_columns: i64,
+    #[arg(long, default_value_t = 1024)]
+    atlas_res: i64,
+    /// Output directory for the atlas PNGs (`//` is blend-relative).
+    #[arg(long, default_value = "//textures")]
+    out: String,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Hard-surface modifier stack (booleans, Bevel, preset finish) with optional apply.
+#[derive(clap::Args)]
+struct ApplyStackArgs {
+    /// Mesh objects to finish; default: selected, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Stack preset.
+    #[arg(long, value_enum, default_value = "midpoly")]
+    preset: hardsurface_stack::Preset,
+    /// Bevel width in metres (default 1% of the largest dimension).
+    #[arg(long)]
+    width: Option<f64>,
+    /// Bevel segments (default per preset).
+    #[arg(long)]
+    segments: Option<i64>,
+    /// Bevel angle limit in degrees.
+    #[arg(long, default_value_t = 30.0)]
+    angle: f64,
+    /// Boolean cutter objects (wireframe, hidden from render).
+    #[arg(long, num_args = 0..)]
+    cutters: Vec<String>,
+    /// Boolean solver.
+    #[arg(long, value_enum, default_value = "exact")]
+    solver: hardsurface_stack::Solver,
+    /// Boolean operation.
+    #[arg(long, value_enum, default_value = "difference")]
+    operation: hardsurface_stack::Operation,
+    /// Add a Triangulate modifier (keeps custom normals).
+    #[arg(long)]
+    triangulate: bool,
+    /// Apply the stack's modifiers after building it.
+    #[arg(long)]
+    apply: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
+/// runs a subcommand once per `.blend` after `--`.
+#[derive(clap::Args)]
+struct BatchProcessArgs {
+    /// Folders, paths or globs (`*`, `?`, `**`) to process.
+    #[arg(long = "in", required = true, num_args = 1..)]
+    inputs: Vec<String>,
+    /// report | convert | run.
+    #[arg(long, value_enum, default_value_t = batch_process::Op::Report)]
+    op: batch_process::Op,
+    /// convert: target format.
+    #[arg(long, value_enum, default_value_t = batch_process::Target::Glb)]
+    to: batch_process::Target,
+    /// convert: output folder (default: beside each source file).
+    #[arg(long)]
+    out: Option<String>,
+    /// convert: exporter option `key=value`; true/false (any case) become booleans.
+    #[arg(long, num_args = 0..)]
+    set: Vec<String>,
+    /// Process only shard i of n (`i/n`) for parallel runs.
+    #[arg(long)]
+    shard: Option<String>,
+    /// run: the subcommand and its arguments, after `--`; each `.blend` is appended as `--blend`.
+    #[arg(last = true)]
+    child: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct RenderBatchArgs {
+    /// Render engine id: CYCLES, BLENDER_EEVEE or BLENDER_WORKBENCH (default: scene engine).
+    #[arg(long)]
+    engine: Option<String>,
+    /// Quality preset.
+    #[arg(long, value_enum, default_value_t = render_batch::Preset::Preview)]
+    preset: render_batch::Preset,
+    /// Resolution as X Y.
+    #[arg(long, num_args = 2, value_names = ["X", "Y"])]
+    res: Option<Vec<i64>>,
+    /// Resolution percentage override.
+    #[arg(long)]
+    percent: Option<i64>,
+    /// Sample count override.
+    #[arg(long)]
+    samples: Option<i64>,
+    /// Output path; `####` becomes the frame number; `//` is blend-relative.
+    #[arg(long, default_value = "//render/####")]
+    out: String,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = Format::Png)]
+    format: Format,
+    /// Frames: `1-120` or `1,12,24` (default: current frame).
+    #[arg(long)]
+    frames: Option<String>,
+    /// Camera object names (default: scene camera).
+    #[arg(long, num_args = 1..)]
+    cameras: Vec<String>,
+    /// View transform, e.g. AgX, "Khronos PBR Neutral", Standard.
+    #[arg(long)]
+    view: Option<String>,
+    /// Look name, e.g. "AgX - Punchy".
+    #[arg(long)]
+    look: Option<String>,
+    /// Force transparent film on.
+    #[arg(long, conflicts_with = "opaque")]
+    transparent: bool,
+    /// Force transparent film off.
+    #[arg(long)]
+    opaque: bool,
+    /// Cycles device: GPU or CPU.
+    #[arg(long, value_enum, default_value_t = Device::Gpu)]
+    device: Device,
+    /// Open .blend to render (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
+fn print_result(result: Result<Value>) -> ExitCode {
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::ExportAsset(a) => {
+            let req = Request {
+                preset: a.preset,
+                objects: a.objects,
+                collection: a.collection,
+                out: a.out,
+                batch: a.batch,
+                no_anim: a.no_anim,
+                draco: a.draco,
+                set: a.set,
+            };
+            print_result(export_asset::run(&req, a.blend.as_deref()))
+        }
+        Cmd::MakeLods(a) => {
+            let opts = LodOptions {
+                objects: a.objects,
+                ratios: a.ratios,
+                symmetry: a.symmetry,
+                cleanup: a.cleanup,
+                rename: a.rename,
+                collection: a.collection,
+                save: a.save,
+            };
+            print_result(make_lods::run(&opts, a.blend.as_deref()))
+        }
+        Cmd::MeshStats(a) => print_result(mesh_stats::run(
+            &a.objects,
+            a.budget.as_deref(),
+            a.blend.as_deref(),
+        )),
+        Cmd::ShapeKeys(a) => print_result(shapekeys::run(
+            &shapekeys::Options {
+                mesh: a.mesh,
+                create: a.create,
+                split: a.split,
+                mirror: a.mirror,
+                report: a.report,
+                drivers: a.drivers,
+                falloff: a.falloff,
+                style: a.style,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::AutoRetopo(a) => print_result(retopo_uv::run_retopo(
+            &retopo_uv::RetopoOptions {
+                objects: a.objects,
+                method: a.method,
+                tris: a.tris,
+                voxel: a.voxel,
+                symmetry: a.symmetry,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::TexelDensity(a) => print_result(retopo_uv::run_texel(
+            &retopo_uv::TexelOptions {
+                objects: a.objects,
+                res: a.res,
+                set: a.set,
+                margin_px: a.margin_px,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::UvPack(a) => print_result(retopo_uv::run_uv(
+            &retopo_uv::UvOptions {
+                objects: a.objects,
+                method: a.method,
+                angle: a.angle,
+                seams_from_sharp: a.seams_from_sharp,
+                res: a.res,
+                margin_px: a.margin_px,
+                lightmap: a.lightmap,
+                shape: a.shape,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::GeometryNodes(a) => print_result(geometry_nodes::run(
+            &geometry_nodes::Options {
+                spec: a.spec,
+                apply: a.apply,
+                set: a.set,
+                describe: a.describe,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::HairGrooming(a) => print_result(hair_grooming::run(
+            &hair_grooming::Options {
+                surface: a.surface,
+                cards: a.cards,
+                mask: a.mask,
+                density: a.density,
+                children: a.children,
+                viewport: a.viewport,
+                length: a.length,
+                points: a.points,
+                clump: a.clump,
+                curl: a.curl,
+                droop: a.droop,
+                noise: a.noise,
+                radius: a.radius,
+                melanin: a.melanin,
+                redness: a.redness,
+                roughness: a.roughness,
+                seed: a.seed,
+                name: a.name,
+                card_count: a.card_count,
+                card_width: a.card_width,
+                atlas_columns: a.atlas_columns,
+                atlas_res: a.atlas_res,
+                out: a.out,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::ApplyStack(a) => print_result(hardsurface_stack::run(
+            &hardsurface_stack::Options {
+                objects: a.objects,
+                preset: a.preset,
+                width: a.width,
+                segments: a.segments,
+                angle: a.angle,
+                cutters: a.cutters,
+                solver: a.solver,
+                operation: a.operation,
+                triangulate: a.triangulate,
+                apply: a.apply,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::Turntable(a) => print_result(turntable::run(
+            &turntable::Options {
+                objects: a.objects,
+                rig: a.rig,
+                hdri: a.hdri,
+                hdri_strength: a.hdri_strength,
+                frames: a.frames,
+                lens: a.lens,
+                backdrop: a.backdrop,
+                elevation: a.elevation,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::PbrMaterial(a) => print_result(pbr_materials::run(
+            &pbr_materials::Options {
+                name: a.name,
+                textures: a.textures,
+                preset: a.preset,
+                color: a.color.map(|c| [c[0], c[1], c[2]]),
+                objects: a.objects,
+                tile: a.tile,
+                alpha: a.alpha,
+                displacement: a.displacement,
+                dx_normal: a.dx_normal,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::RenderBatch(a) => print_result(render_batch::run(
+            &RenderOptions {
+                engine: a.engine,
+                preset: a.preset,
+                res: a.res.map(|v| (v[0], v[1])),
+                percent: a.percent,
+                samples: a.samples,
+                out: a.out,
+                format: a.format,
+                frames: a.frames,
+                cameras: a.cameras,
+                view: a.view,
+                look: a.look,
+                transparent: match (a.transparent, a.opaque) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                device: a.device,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::BatchProcess(a) => print_result(batch_process::run(&batch_process::Options {
+            inputs: a.inputs,
+            op: a.op,
+            to: a.to,
+            out: a.out,
+            set: a.set,
+            shard: a.shard,
+            child: a.child,
+        })),
+    }
+}

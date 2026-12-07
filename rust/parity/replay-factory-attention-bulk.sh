@@ -91,7 +91,7 @@ jq -c '{name:(input_filename | split("/")[-1] | rtrimstr(".json")), method:"POST
 reset() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
         -f "$source_dir/attention-receipts-fixtures.sql" \
-        -f "$source_dir/attention-read-all-fixtures.sql"
+        -f <(. "$source_dir/sql/attention-read-all-fixtures.sh"; attention_read_all_fixtures_sql)
 }
 mkdir "$root/recording"
 reset

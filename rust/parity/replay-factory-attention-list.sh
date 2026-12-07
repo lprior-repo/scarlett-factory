@@ -27,7 +27,7 @@ printf 'Attention list replay: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 \
-    -f "$source_dir/attention-get-fixtures.sql" -f "$source_dir/attention-get-edge-fixtures.sql"
+    -f <(. "$source_dir/sql/attention-get-fixtures.sh"; attention_get_fixtures_sql) -f <(. "$source_dir/sql/attention-get-edge-fixtures.sh"; attention_get_edge_fixtures_sql)
 cat "$source_dir/attention-get-local-inputs.jsonl" "$source_dir/attention-get-edge-inputs.jsonl" > "$root/inputs.jsonl"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-attention-list --http --no-traps \
