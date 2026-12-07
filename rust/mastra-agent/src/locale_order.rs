@@ -49,5 +49,11 @@ pub fn js_catalog_order(
     b_provider: &str,
     b_id: &str,
 ) -> Result<Ordering, CatalogError> {
-    Ok(catalog_order(collator()?, a_provider, a_id, b_provider, b_id))
+    Ok(catalog_order(
+        collator()?,
+        a_provider,
+        a_id,
+        b_provider,
+        b_id,
+    ))
 }

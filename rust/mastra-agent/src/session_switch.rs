@@ -50,7 +50,12 @@ pub trait SwitchPorts {
     ) -> Result<ModelCatalog, String>;
     /// `controller.setThreadModel({ resourceId, threadId, modelId })`; returns `live`. A failed
     /// write is the controller's error, propagated unchanged.
-    fn set_thread_model(&self, resource_id: &str, thread_id: &str, model_id: &str) -> Result<bool, String>;
+    fn set_thread_model(
+        &self,
+        resource_id: &str,
+        thread_id: &str,
+        model_id: &str,
+    ) -> Result<bool, String>;
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {

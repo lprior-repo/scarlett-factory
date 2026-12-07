@@ -245,7 +245,11 @@ fn tenant_access(
         .then_some(Access::ApiKey)
 }
 
-fn local_access(ports: &impl CatalogPorts, models: &[ModelEntry], provider: &str) -> Option<Access> {
+fn local_access(
+    ports: &impl CatalogPorts,
+    models: &[ModelEntry],
+    provider: &str,
+) -> Option<Access> {
     let auth_id = get_auth_provider_id(provider);
     if ports.stored_credential(auth_id) == Some(StoredCredential::OAuth) {
         return Some(Access::OAuth);
