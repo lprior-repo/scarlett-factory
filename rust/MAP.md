@@ -390,8 +390,11 @@ Not ported (no behavior is stubbed here):
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
 - The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, and the chat tools: other slices.
 - The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
-- `createChannelSessionResolver` composition, `createSlackChannelsConfig`, and `createChannelSessionStartHook`: not ported yet.
+- `createChannelSessionResolver` composition and `createChannelSessionStartHook`: not ported yet.
+- `createSlackChannelsConfig` wiring (the Chat SDK adapter, the handlers, and the resolvers it returns): not ported. Only its option defaults are, in `channels_config.rs` (`resolve_slack_options`).
 - `transcribeBatch` (voice clips) and `acknowledgeReceipt`'s adapter call: not ported; routing reports only the ack flag.
 - The `sets` (request-context writes) in `slack_handlers.jsonl` are captured but not compared; they are session bookkeeping.
 
 Owner context (`owner_context.rs`, `slack_owner_context.jsonl`, 13 cases, `tests/owner_context_replay.rs`). Captured from `prepareExistingSessionOwnerContext` by a throwaway Node 20 harness in `/tmp/slack-capture/gate/owner.mjs` (not committed) against the installed `slack.js`. The Rust port covers the branch decisions: access denied, organization mismatch and unresolved, the new-thread and session run factories, and the binding project lookup (`resolve_run_project`). The session store, thread store, run bindings, and `SessionRunPreparer` are traits the caller implements. Not ported: `prepareSessionRunContext`'s tenant-credential side effects (`SessionRunPreparer` returns only the organization verdict), the multi-provider duplicate-lookup throw, the ambiguous-binding rejection, and the work-items absence branch.
+
+Channels config defaults (`channels_config.rs`, `slack_channels_config.jsonl`, 9 cases, `tests/channels_config_replay.rs`). Captured from `createSlackChannelsConfig` by the throwaway Node 20 harness `/tmp/slack-capture/gate/channels-config.mjs` (not committed) on a `/tmp` copy of `slack.js`, reading the returned `adapters.slack` for each `adapterOptions` shape. The port resolves `streaming` (on unless `false`; `null` and missing both mean on) and `formatError` (the caller's value, else the default card). Extra option keys are passed through by the caller and are not modelled.

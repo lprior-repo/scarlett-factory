@@ -5,6 +5,7 @@
 
 pub mod announce;
 pub mod association;
+pub mod channels_config;
 pub mod connect;
 pub mod event;
 pub mod internal_thread;
