@@ -320,17 +320,19 @@ fn provider_item(raw: &str) -> Option<&'static str> {
             && host
                 .get(4..)
                 .is_some_and(|rest| rest.eq_ignore_ascii_case("github.com"));
-    if github_host {
-        let github_item = matches!(
+    if github_host
+        && matches!(
             segments.as_slice(),
             [owner, repo, kind, number, ..]
                 if !owner.is_empty()
                     && !repo.is_empty()
                     && (kind.eq_ignore_ascii_case("issues") || kind.eq_ignore_ascii_case("pull"))
                     && item_number(number)
-        );
-        return github_item.then_some("github");
+        )
+    {
+        return Some("github");
     }
+    // The original's GitLab item regex accepts any host, github.com included.
     let gitlab_item = segments.windows(4).any(|window| {
         !window[0].is_empty()
             && window[1] == "-"
