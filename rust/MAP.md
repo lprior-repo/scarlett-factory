@@ -406,3 +406,24 @@ Divergences and gaps:
 - No fixture capture: the behavior is pubsub-level, so it is tested with fakes and was checked by reading the JS.
 
 Not ported: none of the seven slice-16 files remains unported. The open gaps are listed under the issue reconcile worker and linked repositories changed subsections above.
+
+## factory-decisions: decision applicability, retry, consent, automation runs (slice 9)
+
+Ported: decision applicability (`decisionRetryable`, `decisionOvertaken`, `overtakenDecisionIds`, `skillDecisionRole`, `workStageCarries`) in `src/applicability.rs`; decision actions (`retryFactoryDecision`, `resolveFactoryProposal`) in `src/decision.rs`; consent resolution in `src/consent.rs`; automation-run body and handler (`replayMatchesRequest`, `boardSeatsRole`, the decision-query schema) in `src/automation_run.rs` and `src/query.rs`.
+
+Oracle fixtures in `factory-decisions/tests/fixtures/`, captured under Node 20 by throwaway scripts in `/tmp` (outside the repo; no JS committed):
+- `decisions_original.json`: `capture_frozen.mjs` imports the real `rules/decision-applicability.js`, `boards/legacy-plan-role.js`, and `work-items/decision-actions.js`, with `Date` frozen at 2026-12-07T12:00:00Z. Cases cover success and refusal paths (retry refused for non-retryable code, not failed, overtaken; resolve results).
+- `automation_handler.json`: `probe3.mjs` imports the real `routes/automation-runs.js` (`buildAutomationRunRoutes`) and drives its handler with fake deps. Rows include `committed` (202) and refusal outcomes with audit trails.
+- `automation_original.json`: `replayMatchesRequest` and `boardSeatsRole` are extracted verbatim from `routes/automation-runs.js` source text (the functions are not exported) and run via `new Function`; `decisionQuery` comes from `cap_decision_query.mjs`, which runs the real `decisionQuerySchema.safeParse`. Every capture asserts non-null outputs before writing.
+
+Caveats on the oracle:
+- `boardSeatsRole` is extracted from source, not imported. Its committed cases use a `facts` form (`hasWorkLane`, `workingContexts`) that the Rust fake reads, and that shape was reconstructed by hand from the `/tmp` capture, which used a `board` form. The `result` values are the JS output for the stated facts, but the facts-form regeneration step has no script in `/tmp`. Treat these cases as weaker than the other fixtures.
+- `automation_original.json` is the product of three scripts run in sequence, so the file is not a single capture run.
+
+Not ported:
+- Postgres-backed decision and automation-run stores.
+- Board definitions and `createBoardRegistry`; the board is a fixture input.
+- HTTP routing, auth scope resolution, and request parsing beyond the handler's body contract.
+- Pubsub and any event emission.
+
+Tests: `tests/decision_replay.rs`, `tests/consent_replay.rs`, `tests/automation_replay.rs` (11 tests). Shared board builder in `tests/common/`.
