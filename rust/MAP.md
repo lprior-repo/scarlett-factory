@@ -474,3 +474,34 @@ Not ported (no behavior is stubbed here):
 - The session start hook and `reportPreDispatchError` I/O: owned by the session and error-reporting slices.
 - The connect card (Chat SDK rendering), `channel-session-link-processor`, `memory-failure-post`, `run-error-card`, voice clips, the chat tools, and the subagent model: other slices.
 - The HTTP server layer and request timeouts: the crate returns replies; the transport is not implemented.
+
+## factory-turn (slice 4): turn resolution logic, partial
+
+Crate `rust/factory-turn`. Ports the pure, non-streaming parts of one agent turn in `@mastra/factory`. Nothing here sends a provider request.
+
+Ported and replayed:
+
+- `model-packs.js`: stored model selection parse, pack resolution, legacy pack set, default-model rewrite. Replay: `tests/replay_model_packs.rs` against `fixtures/model_packs.json`.
+- `session/routed-model-defaults.js` and `session/credential-policy.js`: routed defaults, session model route, billing authority. Replay: `tests/replay_routed_model_defaults.rs` against `fixtures/routed_model_defaults.json`.
+- `session/reply-credential-processor.js` (`runCredential`, `processOutputStep`): reply credential stamping. Replay: `tests/replay_reply_credential.rs` against `fixtures/reply_credential.json`.
+- `session/memory-settings-hydration.js` and the org-seeding half of `session/org-seed.js`: replay `tests/replay_memory_settings.rs` against `fixtures/memory_settings.json`.
+- `session/default-model-hydration.js`: replay `tests/replay_default_model.rs` against `fixtures/default_model_hydration.json` (15 captured cases).
+- `default-thinking-level.js`: a one-line re-export of `DEFAULT_THINKING_LEVEL` from `@mastra/factory-contract`. It is `"medium"` in the installed package and is the constant in `model_packs.rs`. No separate module.
+
+Capture method: throwaway `.mjs` scripts in `/tmp/s4cap` (`capture.mjs`, `credential.mjs`, `hydrate.mjs`, `routed.mjs`) import the installed `dist/` modules from the lab `node_modules` on Node 20 via mise, run fixed inputs, and write JSON fixtures into `rust/factory-turn/tests/fixtures`. Warnings are suppressed during capture. Undefined values are written as `null`, and in session state `null` means unset. Scripts are not committed. Captured outputs were checked as non-null.
+
+Dependencies are narrow traits in `src/ports.rs`. `rust/mastra-models` does not exist, so provider and default-model lookups are traits (`ProviderDefaults`, `TenantPriming`, `DefaultModelSession`), not a path dependency. Fake implementations are used in replay tests.
+
+Divergences from the JS, all disclosed in code:
+
+- Source org `None` clears the stored org. The JS path is not captured for that case.
+- A failed session write is fail-closed and pushed into the warnings list. The JS swallows the error.
+- The provider-error warning text lacks the JS console prefix.
+- The provider success path of default-model hydration is not captured, because the capture provider returns no model. Its unit cases (`provider_fallback_applies_resolved_model`, `provider_failure_warns_and_applies_no_model`) are hand-written and are labelled as not JS-captured in `tests/replay_default_model.rs`.
+
+Not ported (slice 4 remainder):
+
+- `session/factory-session.js` turn loop: prompt assembly, provider request body and headers, ordered tool calls, tool-loop continuation, persistence.
+- Provider adapter and Core `Agent`/`Mastra` LLM code. These belong to `rust/mastra-models`, which does not exist yet.
+- Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
+- Streaming (slice 5) and memory-embedder (slice 6).
