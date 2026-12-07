@@ -135,11 +135,16 @@ impl RunAudit {
     }
 
     /// `recordSessionRunStart`: open the row, audit the start, then record any
-    /// end the session already observed for this run.
-    pub fn record_run_start(&mut self, run: Run, actor_type: &str, observed_end: Option<&str>) {
+    /// end the session already observed for this run. `observed_end` is read
+    /// after those writes, as the original's `observedEnd()` is.
+    pub fn record_run_start(
+        &mut self,
+        run: Run,
+        actor_type: &str,
+        observed_end: impl FnOnce() -> Option<String>,
+    ) {
         let now = self.clock.now();
         let kickoff = run.kickoff_id().to_owned();
-        let observed = observed_end.map(str::to_owned);
         self.guarded(|s| {
             let mut row = serde_json::Map::new();
             row.insert("startedAt".to_owned(), now.into());
@@ -152,6 +157,7 @@ impl RunAudit {
                 None,
             );
             s.audit.record(&entry)?;
+            let observed = observed_end();
             s.record_run_ends(observed.as_deref(), Some(&kickoff))
         });
     }

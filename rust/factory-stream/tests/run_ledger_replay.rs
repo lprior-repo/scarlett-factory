@@ -18,7 +18,7 @@ use scenarios::run_scenario;
 #[test]
 fn replays_every_captured_scenario() -> TestResult {
     let records = load_fixture("run-ledger.jsonl")?;
-    ensure_eq("scenario count", &records.len(), &15)?;
+    ensure_eq("scenario count", &records.len(), &16)?;
     for record in &records {
         let name = record["scenario"].as_str().ok_or("scenario name")?;
         let actual = run_scenario::<Handle>(name)?;

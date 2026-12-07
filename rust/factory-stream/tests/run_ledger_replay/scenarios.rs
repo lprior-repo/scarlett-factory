@@ -1,4 +1,4 @@
-//! The fifteen captured open-run ledger scenarios of `session/run-audit.js`, driven
+//! The sixteen captured open-run ledger scenarios of `session/run-audit.js`, driven
 //! through a `Harness`: a ledger, audit sink, thread and clock that a test
 //! backs with its own storage (the in-memory double, or Postgres). Shared by the
 //! fixture replay and the Postgres comparison so both run the same bodies.
@@ -90,7 +90,7 @@ fn outcome<H: Harness>(handle: &H, audit: &RunAudit, results: Value) -> Outcome 
 fn completed_single_run<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(Some("thread-1"));
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(
         &mut audit,
         json!({"promptTokens": 10, "completionTokens": 4, "totalTokens": 14, "cachedInputTokens": 2, "bogus": "x"}),
@@ -106,8 +106,8 @@ fn completed_single_run<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
 fn shared_turn_across_two_runs<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(Some("thread-1"));
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
-    audit.record_run_start(run("k2", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
+    audit.record_run_start(run("k2", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 7, "totalTokens": 7}));
     agent_end(&mut audit, "completed");
     Ok(outcome(&handle, &audit, Value::Null))
@@ -117,10 +117,10 @@ fn refused_record_keeps_usage_for_retry<H: Harness>() -> Result<Outcome, Box<dyn
     let handle = H::fresh(Some("thread-1"));
     handle.queue_audit(&[AuditAnswer::Accept(true), AuditAnswer::Accept(false)]);
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 3}));
     agent_end(&mut audit, "error");
-    audit.record_run_start(run("k2", &[])?, "user", None);
+    audit.record_run_start(run("k2", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 8}));
     agent_end(&mut audit, "completed");
     Ok(outcome(&handle, &audit, Value::Null))
@@ -129,7 +129,7 @@ fn refused_record_keeps_usage_for_retry<H: Harness>() -> Result<Outcome, Box<dyn
 fn suspended_end_records_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(Some("thread-1"));
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 9}));
     agent_end(&mut audit, "suspended");
     Ok(outcome(&handle, &audit, Value::Null))
@@ -138,7 +138,7 @@ fn suspended_end_records_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>
 fn already_ended_elsewhere_is_unreported<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(Some("thread-1"));
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 4}));
     handle.end_row_elsewhere("k1", "aborted", NOW - 5000)?;
     agent_end(&mut audit, "completed");
@@ -148,17 +148,33 @@ fn already_ended_elsewhere_is_unreported<H: Harness>() -> Result<Outcome, Box<dy
 fn observed_end_on_start_is_recorded<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(Some("thread-1"));
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", None);
+    audit.record_run_start(run("k1", &[])?, "user", || None);
     usage(&mut audit, json!({"promptTokens": 2}));
     agent_end(&mut audit, "error");
-    audit.record_run_start(run("k2", &[])?, "agent", Some("completed"));
+    audit.record_run_start(run("k2", &[])?, "agent", || Some("completed".to_owned()));
+    Ok(outcome(&handle, &audit, Value::Null))
+}
+
+/// The observed end is read after the open write: the closure answers `completed`
+/// only once `ledger.open` has run, so a read taken before the writes records `error`.
+fn observed_end_read_after_open<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
+    let handle = H::fresh(Some("thread-1"));
+    let mut audit = audit_over(&handle);
+    let probe = handle.clone();
+    audit.record_run_start(run("k1", &[])?, "user", move || {
+        let opened = probe
+            .calls()
+            .as_array()
+            .is_some_and(|calls| calls.iter().any(|call| call["call"] == "ledger.open"));
+        Some(if opened { "completed" } else { "error" }.to_owned())
+    });
     Ok(outcome(&handle, &audit, Value::Null))
 }
 
 fn no_thread_session_records_nothing<H: Harness>() -> Result<Outcome, Box<dyn Error>> {
     let handle = H::fresh(None);
     let mut audit = audit_over(&handle);
-    audit.record_run_start(run("k1", &[])?, "user", Some("completed"));
+    audit.record_run_start(run("k1", &[])?, "user", || Some("completed".to_owned()));
     agent_end(&mut audit, "completed");
     let listed = audit.list_session_open_runs()?;
     Ok(outcome(
@@ -344,6 +360,7 @@ pub fn run_scenario<H: Harness>(name: &str) -> Result<Outcome, Box<dyn Error>> {
         "suspended_end_records_nothing" => suspended_end_records_nothing::<H>(),
         "already_ended_elsewhere_is_unreported" => already_ended_elsewhere_is_unreported::<H>(),
         "observed_end_on_start_is_recorded" => observed_end_on_start_is_recorded::<H>(),
+        "observed_end_read_after_open" => observed_end_read_after_open::<H>(),
         "no_thread_session_records_nothing" => no_thread_session_records_nothing::<H>(),
         "takeover_success" => takeover_success::<H>(),
         "takeover_audit_refused_keeps_lost_run_open" => {
