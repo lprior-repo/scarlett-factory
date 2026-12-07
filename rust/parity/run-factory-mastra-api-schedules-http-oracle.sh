@@ -113,7 +113,7 @@ run_inner() {
       fi
       jq -nc --arg name "$name" --argjson status "$status" --argjson table_state "$table_state" \
         --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
-        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update" or $name == "cron-update-bad-timezone-read") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
+        {name:$name,status:$status,body:((if $body == "" then null else ($body|try fromjson catch $body) end) | if ($name == "schedule-fixture-resume" or $name == "schedule-fixture-update" or $name == "schedule-fixture-read-after-update" or $name == "cron-update-bad-timezone-read") then del(.updatedAt) elif $name == "schedule-static-agent-create" then del(.createdAt,.updatedAt,.createdAtZ,.updatedAtZ,.activeVersionId,.resolvedVersionId,.versionId) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-run$")) then del(.claimId,.scheduledFireAt) elif ($name|test("^(schedule-run-fixture|schedule-agent-run-fixture|schedule-code-agent[a-z-]*-run-fixture|schedule-workflow-builder[a-z-]*-run-fixture)-triggers")) then (.triggers |= map(del(.id,.runId,.scheduledFireAt,.actualFireAt))) else . end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}
         + (if $table_state == null then {} else {tables:($table_state | .schedules |= map(del(.updated_at,.last_run_id,.last_fire_at)) | .triggers |= map(del(.id,.run_id,.scheduled_fire_at,.actual_fire_at)) | .triggers |= sort_by(.schedule_id,.outcome,.trigger_kind,(.error // ""),(.parent_trigger_id // ""),((.metadata // null)|tostring)) | .schedules |= map(del(.updated_at)))} end)'
     done <"$input"
   }
@@ -154,6 +154,18 @@ run_inner() {
       and ($code_triggers | length) == 1
       and $code_triggers[0].body.triggers == [{
         scheduleId: "schedule-code-agent-run-fixture",
+        outcome: "failed",
+        triggerKind: "manual",
+        error: "No model available: this run started without a controller session context, so no model selection could be resolved."
+      }]
+      and ([.[] | select(.name == "schedule-workflow-builder-thread-run-fixture-triggers")][0].body.triggers | map({scheduleId,outcome,triggerKind,error})) == [{
+        scheduleId: "schedule-workflow-builder-thread-run-fixture",
+        outcome: "failed",
+        triggerKind: "manual",
+        error: "No model available: this run started without a controller session context, so no model selection could be resolved."
+      }]
+      and ([.[] | select(.name == "schedule-workflow-builder-missing-thread-run-fixture-triggers")][0].body.triggers | map({scheduleId,outcome,triggerKind,error})) == [{
+        scheduleId: "schedule-workflow-builder-missing-thread-run-fixture",
         outcome: "failed",
         triggerKind: "manual",
         error: "No model available: this run started without a controller session context, so no model selection could be resolved."

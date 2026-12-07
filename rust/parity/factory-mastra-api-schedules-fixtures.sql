@@ -130,3 +130,14 @@ INSERT INTO "mastra_schedules" (
   ('cron-err-nth', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '* * * * 1#6', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
   ('cron-err-weekday-range', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '* * * * 9#2', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL),
   ('cron-err-w-range', '{"type":"workflow","workflowId":"missing-workflow","inputData":{}}'::jsonb, '* * 32W * *', 'UTC', 'paused', 4102444800000, NULL, NULL, 1700000000000, 1700000000000, NULL, NULL, NULL, NULL, NULL);
+
+INSERT INTO "mastra_schedules" (
+  "id", "target", "cron", "timezone", "status", "next_fire_at",
+  "last_fire_at", "last_run_id", "created_at", "updated_at", "metadata",
+  "owner_type", "owner_id", "run_at", "end_at"
+) VALUES
+  ('schedule-workflow-builder-thread-run-fixture', '{"type":"agent","agentId":"workflow-builder","threadId":"oracle-thread","resourceId":"oracle-resource","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb, '0 0 1 JAN *', 'UTC', 'active', 1798761600000, NULL, NULL, 1700000000000, 1700000000000, NULL, 'agent', 'workflow-builder', NULL, NULL),
+  ('schedule-workflow-builder-missing-thread-run-fixture', '{"type":"agent","agentId":"workflow-builder","threadId":"missing-thread","resourceId":"oracle-resource","prompt":"Reply with exactly: scheduled","providerOptions":{}}'::jsonb, '0 0 1 JAN *', 'UTC', 'active', 1798761600000, NULL, NULL, 1700000000000, 1700000000000, NULL, 'agent', 'workflow-builder', NULL, NULL);
+
+INSERT INTO "mastra_threads" ("id", "resourceId", "title", "metadata", "createdAt", "updatedAt")
+VALUES ('oracle-thread', 'oracle-resource', 'Oracle thread', NULL, now(), now());

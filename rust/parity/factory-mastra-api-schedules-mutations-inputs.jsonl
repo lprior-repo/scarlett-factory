@@ -50,3 +50,7 @@
 {"name":"cron-err-w-range-resume","method":"POST","path":"/api/schedules/cron-err-w-range/resume"}
 {"name":"cron-create-builtin-bad-field-count","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 * * *\"}"}
 {"name":"cron-create-builtin-valid","method":"POST","path":"/api/schedules","headers":{"Content-Type":"application/json"},"body":"{\"agentId\":\"dataset-item-generator\",\"prompt\":\"Reply.\",\"cron\":\"0 9 * * *\"}"}
+{"name":"schedule-workflow-builder-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-workflow-builder-thread-run-fixture/run"}
+{"name":"schedule-workflow-builder-thread-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-workflow-builder-thread-run-fixture/triggers"}
+{"name":"schedule-workflow-builder-missing-thread-run-fixture-run","method":"POST","path":"/api/schedules/schedule-workflow-builder-missing-thread-run-fixture/run"}
+{"name":"schedule-workflow-builder-missing-thread-run-fixture-triggers","method":"GET","path":"/api/schedules/schedule-workflow-builder-missing-thread-run-fixture/triggers"}

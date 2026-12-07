@@ -45,11 +45,6 @@ pub(super) async fn handle(pool: &PgPool, row: ScheduleRow, headers: HeaderMap) 
                 tracing::debug!(%error, "could not self-clean missing-agent schedule");
             }
             Some(format!("agent \"{agent_id}\" no longer registered"))
-        } else if thread_id.is_none() {
-            // The worker's agent.generate call fails without model selection; record the
-            // observed no-model failure without making a provider request
-            // (worker-3v9MNKg9.js:448-495).
-            Some("No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned())
         } else if has_resource_id && agent_id == "code-agent" {
             // code-agent's memory is tenant-gated by @mastra/code-sdk: getMemory() runs
             // prepareCredentialTenant, which throws unresolvedTenantError when no tenant
@@ -57,15 +52,19 @@ pub(super) async fn handle(pool: &PgPool, row: ScheduleRow, headers: HeaderMap) 
             // (code-sdk dist/agents/credential-resolver.js:44-53, worker-3v9MNKg9.js:283).
             // The worker therefore records no trigger.
             None
-        } else if has_resource_id {
-            // Registered agents without the tenant gate (workflow-builder) reach the memory
-            // thread lookup and sendSignal path, which is not ported yet
-            // (worker-3v9MNKg9.js:283-325); this branch must not claim a result for them.
-            return database_error(&headers);
-        } else {
+        } else if thread_id.is_some() && !has_resource_id {
             // The worker rejects a thread without a resource before calling getMemory
             // (worker-3v9MNKg9.js:265-270).
             Some("resourceId required when threadId is set".to_owned())
+        } else {
+            // Without a controller session the agent's dynamic model fails
+            // (code-sdk agents/model.js getDynamicModel) before any model request. The
+            // schedule worker records that failure for threadless runs and for registered
+            // agents without the tenant gate. workflow-builder has no memory, so the worker
+            // skips the thread lookup and goes straight to sendSignal; that wake run fails
+            // the same way (recorded against the original for threaded and threadless runs).
+            // The sendSignal persistence/lease machinery itself is not ported.
+            Some("No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned())
         };
         if let Some(reason) = reason {
             record_agent_trigger(pool, &row.id, &claim_id, scheduled_fire_at, &reason).await;
