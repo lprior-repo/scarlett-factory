@@ -100,7 +100,7 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
 }
 
 /// `threadRunBinding`: no lookup without a thread id.
-fn thread_run_binding(
+pub(crate) fn thread_run_binding(
     deps: &Deps<'_>,
     org_id: &str,
     resource_id: &str,

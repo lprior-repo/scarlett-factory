@@ -3,6 +3,8 @@
 //! original (`deps.sourceControl`, `deps.projects`, `deps.modelDefaults`,
 //! `deps.workItems`); the storage adapters live outside this crate.
 
+use serde_json::{Map, Value};
+
 use crate::FactoryError;
 use crate::model_packs::ModelPack;
 use crate::request::RequestContext;
@@ -70,8 +72,34 @@ pub struct ThreadRef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonalDefaults {
     pub thinking_level: Option<String>,
+    /// The user's default model (`modelId`), when one is set.
+    pub model_id: Option<String>,
     pub model_packs: Vec<ModelPack>,
     pub default_model_pack_id: Option<String>,
+}
+
+/// The session's mutable state map: `session.state.get()` and `set()`.
+pub trait SessionState {
+    fn values(&self) -> &Map<String, Value>;
+    /// Writes `updates` into the state; `None` removes the key (JavaScript `undefined`).
+    fn set(&mut self, updates: Vec<(&'static str, Option<Value>)>) -> Result<(), FactoryError>;
+}
+
+/// The failures the original logs with `console.warn`, in the order they occurred.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HydrationReport {
+    pub warnings: Vec<FactoryError>,
+}
+
+/// JavaScript truthiness for a state value.
+pub fn is_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(_) | Value::Object(_)) => true,
+    }
 }
 
 pub trait SourceControl {

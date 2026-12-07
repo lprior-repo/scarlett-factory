@@ -160,6 +160,7 @@ fn personal(
 ) -> PersonalDefaults {
     PersonalDefaults {
         thinking_level: thinking.map(str::to_owned),
+        model_id: None,
         model_packs: packs,
         default_model_pack_id: default.map(str::to_owned),
     }

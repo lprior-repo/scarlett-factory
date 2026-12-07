@@ -7,10 +7,10 @@ use std::error::Error;
 
 use factory_turn::FactoryError;
 use factory_turn::memory_settings::{
-    DEFAULT_OBSERVATION_THRESHOLD, DEFAULT_REFLECTION_THRESHOLD, SessionState, has_resolved_org,
+    DEFAULT_OBSERVATION_THRESHOLD, DEFAULT_REFLECTION_THRESHOLD, has_resolved_org,
     hydrate_session_memory_settings,
 };
-use factory_turn::ports::{SourceControl, SourceSession};
+use factory_turn::ports::{SessionState, SourceControl, SourceSession};
 use serde_json::{Map, Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -28,9 +28,14 @@ impl SessionState for State {
         &self.values
     }
 
-    fn merge(&mut self, updates: Map<String, Value>) -> Result<(), FactoryError> {
+    fn set(&mut self, updates: Vec<(&'static str, Option<Value>)>) -> Result<(), FactoryError> {
         self.merges += 1;
-        self.values.extend(updates);
+        for (key, value) in updates {
+            match value {
+                Some(value) => self.values.insert(key.to_owned(), value),
+                None => self.values.remove(key),
+            };
+        }
         Ok(())
     }
 }
