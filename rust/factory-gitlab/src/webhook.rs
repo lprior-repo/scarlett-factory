@@ -21,7 +21,8 @@ pub const SUPPORTED_GITLAB_WEBHOOK_EVENTS: [&str; 4] =
 ///
 /// The original awaits a Promise; this port is synchronous, and its error type
 /// is the caller's. A failing ingest propagates unchanged from
-/// [`handle_gitlab_webhook`].
+/// [`handle_gitlab_webhook`]. The hook is optional: the original calls it only
+/// when `ingestFactoryEvent` is configured.
 pub trait FactoryEventIngest {
     type Error;
 
@@ -60,13 +61,15 @@ impl WebhookOutcome {
 /// Authenticates a raw direct webhook request, then ingests supported events.
 ///
 /// Refusals short-circuit before ingestion. Unsupported events return
-/// `Accepted { ignored: true }` without calling `ingest`. Ingest failures are
-/// returned as `Err`.
+/// `Accepted { ignored: true }` without calling `ingest`. With no ingester
+/// (`ingest` is `None`), supported events are accepted without ingestion, as
+/// in the original when `ingestFactoryEvent` is not configured. Ingest failures
+/// are returned as `Err`.
 pub fn handle_gitlab_webhook<I: FactoryEventIngest>(
     secret: &str,
     headers: GitLabWebhookHeaders<'_>,
     raw_body: &[u8],
-    ingest: &mut I,
+    ingest: Option<&mut I>,
 ) -> Result<WebhookOutcome, I::Error> {
     let delivery = match parse_gitlab_webhook(secret, headers, raw_body) {
         Ok(delivery) => delivery,
@@ -75,6 +78,8 @@ pub fn handle_gitlab_webhook<I: FactoryEventIngest>(
     if !SUPPORTED_GITLAB_WEBHOOK_EVENTS.contains(&delivery.event.as_str()) {
         return Ok(WebhookOutcome::Accepted { ignored: true });
     }
-    ingest.ingest(&delivery)?;
+    if let Some(ingest) = ingest {
+        ingest.ingest(&delivery)?;
+    }
     Ok(WebhookOutcome::Accepted { ignored: false })
 }

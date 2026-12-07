@@ -53,7 +53,13 @@ fn handle_fixtures_replay_original_outputs() -> Result<(), Box<dyn Error>> {
             fail_with: case["ingestFails"].as_str().map(str::to_owned),
             ..Recorder::default()
         };
-        let result = handle_gitlab_webhook(secret, headers, body.as_bytes(), &mut recorder);
+        let has_ingester = case["ingester"].as_bool().ok_or("ingester flag")?;
+        let result = handle_gitlab_webhook(
+            secret,
+            headers,
+            body.as_bytes(),
+            has_ingester.then_some(&mut recorder),
+        );
 
         if let Some(expected_error) = case["expect"]["error"].as_str() {
             assert_eq!(result.err().as_deref(), Some(expected_error), "{name}");
