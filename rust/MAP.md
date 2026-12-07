@@ -528,6 +528,9 @@ Crate [`factory-live-sessions`](factory-live-sessions/) ports three pure pieces 
 - `org_seed`: the request-context org id read, the resolved-org check and the seed plan (`session/org-seed.js`).
 - `live_sessions`: the `LiveSessions` registry of materialized sessions: parked-suspension state, running flag, thread and project lookups, and the event rules that decide when run listeners are notified (`session/live-sessions.js`).
 - `session_sandbox` and `session_setup`: the memoized session sandbox (`SessionSandboxes`, keyed by session with its workdir resolution and failed-setup memo) and the repository and environment setup gates with their shell command strings (`sandbox/session-sandbox.js`).
+- `session_attach`: the thread attach decisions of `AgentController.createSession`: the fresh-session branch (bind the scoped most-recent thread, create one, or stay unbound), the resume-only guard, the existing-session branch (keep, switch or create the thread) and the resource-mismatch refusals. Pure over thread rows; the caller reads threads from storage and performs the bind and create.
+
+Oracle for `session_attach`: `factory-live-sessions/parity/session_attach.json` (seed rows plus 18 `createSession` scenarios with exact per-step results). Captured from the real `@mastra/core` `AgentController` over an in-memory store under Node 20 by a throwaway script in `/tmp/attach-capture/capture.mjs` (not committed); every expected value is non-null. Replayed by `tests/session_attach_parity.rs`, which compares each call's bound thread or refusal exactly.
 
 Public API: the modules above, all re-exported from `lib.rs`. Host code plugs in through three traits: `LiveSession` (the materialized session view), `SessionOrgStore` (org state read and write) and `SandboxHandle` (run a command, get its output, with `SandboxError` for sandbox-gone). `SessionSandboxes::get_or_construct` takes a sandbox factory and `resolve_session_workdir` takes a `SandboxHandle`; the caller owns the provider.
 
@@ -536,9 +539,9 @@ Oracle: `factory-live-sessions/parity/` holds three JSON fixtures (`org_seed.jso
 Divergences from the JS (representation only): `LiveSessions` is generic over the session type and reads the view through `LiveSession`, not a class; the parity snapshot is assembled in the test from the registry's public getters.
 
 Not ported, and still running in the original:
-- `AgentController` create, get and delete (`deleteSession` teardown), and the sandbox provider start and destroy through `LocalSandbox`. The Rust side only sees the `SandboxHandle` trait.
+- `AgentController` `getSession`, `deleteSession` teardown, the `live.state` get and set, and the sandbox provider start and destroy through `LocalSandbox`. Create-time thread attach is ported as `session_attach`. The Rust side only sees the `SandboxHandle` trait.
 - The async session-retirement coordinator and its locks, and the session unloader (`session-unloader.js`), including `countRunningSessionSandboxes`.
-- Feed touching of sessions and the `timedPhase` and stderr-log hooks.
+- FGA check and thread lock around create.
 - The failed-setup memo as read by host start; the Rust memo stores it per session but no `rust/app` route reads it yet.
 - Route wiring in `rust/app` (`routes/source-control-sessions.js` sandbox start, recreate, conversation-open and delete teardown). No route is wired to this crate in this change.
 
