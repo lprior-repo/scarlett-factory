@@ -19,3 +19,4 @@
 {"name":"catalog-session-post-valid-address","method":"POST","path":"/web/config/models?resourceId=resource&threadId=thread","headers":{"accept":"application/json","content-type":"application/json"},"body":"{}"}
 {"name":"catalog-session-malformed-query-invalid-address","method":"GET","path":"/web/config/models?resourceId=&threadId=thread&sessionId=%zz","headers":{"accept":"application/json"}}
 {"name":"catalog-session-foreign-host-invalid-address","method":"GET","path":"/web/config/models?resourceId=&threadId=thread","headers":{"accept":"application/json","host":"evil.example.invalid"}}
+{"name":"providers-post-not-found","method":"POST","path":"/web/config/providers","headers":{"accept":"application/json","content-type":"application/json"},"body":"{}"}
