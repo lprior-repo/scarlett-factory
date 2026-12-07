@@ -7,7 +7,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json};
+use super::{
+    Original, ProjectReads, factory_health, factory_mastra_api_workflows, native_json,
+    native_raw_json,
+};
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 #[derive(serde::Deserialize)]
@@ -201,9 +204,12 @@ pub(crate) async fn handle(
         && !body_bytes.trim_ascii().is_empty()
         && let Some(message) = super::factory_js_text::json_parse_error(&body_bytes)
     {
-        return native_json(
+        return native_raw_json(
             StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "body", "message": message}]}),
+            format!(
+                r#"{{"error":"Invalid request body","issues":[{{"field":"body","message":{}}}]}}"#,
+                super::factory_js_text::json_string_literal(&message)
+            ),
             request.headers(),
         );
     }

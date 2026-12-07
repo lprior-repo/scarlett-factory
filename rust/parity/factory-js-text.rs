@@ -1,5 +1,7 @@
 //! Text boundaries shared by Factory's JavaScript-compatible query parsers.
 
+use indexmap::IndexMap;
+
 /// ECMAScript WhiteSpace and LineTerminator, not Unicode's White_Space property.
 pub(super) fn is_whitespace(c: char) -> bool {
     matches!(
@@ -166,7 +168,7 @@ fn is_decimal_literal(body: &str) -> bool {
 ///
 /// Decoded as undici does: a leading UTF-8 BOM is dropped and invalid UTF-8 becomes U+FFFD.
 /// Positions are UTF-16 code units, as V8 reports them.
-pub(super) fn json_parse_error(source: &[u8]) -> Option<String> {
+pub(super) fn json_parse_error(source: &[u8]) -> Option<Vec<u16>> {
     let text = String::from_utf8_lossy(source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source));
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut parser = JsonScan {
@@ -179,21 +181,41 @@ pub(super) fn json_parse_error(source: &[u8]) -> Option<String> {
         .map(|failure| failure.render(&units, &text))
 }
 
+/// A JavaScript value as `Response.json()` yields it. Strings keep their UTF-16 code units, so a
+/// lone surrogate escape stays a lone unit as V8 keeps it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum JsValue {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(Vec<u16>),
+    Array(Vec<JsValue>),
+    /// Own properties in insertion order; a repeated key keeps its first position.
+    Object(IndexMap<Vec<u16>, JsValue>),
+}
+
+impl JsValue {
+    /// The own property `key` of an object.
+    pub(super) fn get(&self, key: &str) -> Option<&JsValue> {
+        let Self::Object(fields) = self else {
+            return None;
+        };
+        fields.get(key.encode_utf16().collect::<Vec<u16>>().as_slice())
+    }
+}
+
 /// Builds the value `Response.json()` produces for a body V8 accepts, without recursion.
 ///
-/// Validation runs first, so the builder sees only well-formed JSON. A lone surrogate escape has no
-/// `String` form and becomes U+FFFD; V8 keeps it as a lone code unit.
-pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
-    use serde_json::{Map, Value};
-
+/// Validation runs first, so the builder sees only well-formed JSON.
+pub(super) fn json_value(source: &[u8]) -> Result<JsValue, Vec<u16>> {
     if let Some(message) = json_parse_error(source) {
         return Err(message);
     }
     let text = String::from_utf8_lossy(source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source));
     let bytes = text.as_bytes();
     enum Frame {
-        Array(Vec<Value>),
-        Object(Map<String, Value>, String),
+        Array(Vec<JsValue>),
+        Object(IndexMap<Vec<u16>, JsValue>, Vec<u16>),
     }
     let mut stack: Vec<Frame> = Vec::new();
     let mut at = skip_json_space(bytes, 0);
@@ -203,7 +225,7 @@ pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
                 at = skip_json_space(bytes, at + 1);
                 if bytes[at] == b']' {
                     at += 1;
-                    Value::Array(Vec::new())
+                    JsValue::Array(Vec::new())
                 } else {
                     stack.push(Frame::Array(Vec::new()));
                     continue 'value;
@@ -213,15 +235,15 @@ pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
                 at = skip_json_space(bytes, at + 1);
                 if bytes[at] == b'}' {
                     at += 1;
-                    Value::Object(Map::new())
+                    JsValue::Object(IndexMap::new())
                 } else {
                     let key = json_string(&text, &mut at);
                     at = skip_json_colon(bytes, at);
-                    stack.push(Frame::Object(Map::new(), key));
+                    stack.push(Frame::Object(IndexMap::new(), key));
                     continue 'value;
                 }
             }
-            b'"' => Value::String(json_string(&text, &mut at)),
+            b'"' => JsValue::String(json_string(&text, &mut at)),
             _ => {
                 let start = at;
                 while !matches!(
@@ -230,7 +252,7 @@ pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
                 ) {
                     at += 1;
                 }
-                json_number(&text[start..at])
+                json_literal(&text[start..at])
             }
         };
         loop {
@@ -252,18 +274,27 @@ pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
             }
             at += 1;
             value = match stack.pop() {
-                Some(Frame::Array(items)) => Value::Array(items),
-                Some(Frame::Object(map, _)) => Value::Object(map),
+                Some(Frame::Array(items)) => JsValue::Array(items),
+                Some(Frame::Object(map, _)) => JsValue::Object(map),
                 None => unreachable!("the frame that took this value is still open"),
             };
         }
     }
 }
 
-/// A validated JSON number as V8 holds it. A literal beyond f64 range becomes Infinity, which
-/// `JSON.stringify` writes as `null`.
-fn json_number(literal: &str) -> serde_json::Value {
-    serde_json::from_str(literal).unwrap_or(serde_json::Value::Null)
+/// A validated JSON literal: `null`, `true`, `false`, or a number. A number beyond f64 range
+/// becomes Infinity, which `JSON.stringify` writes as `null`.
+fn json_literal(literal: &str) -> JsValue {
+    match literal {
+        "null" => JsValue::Null,
+        "true" => JsValue::Bool(true),
+        "false" => JsValue::Bool(false),
+        _ => JsValue::Number(
+            literal
+                .parse()
+                .expect("json_parse_error accepted this number"),
+        ),
+    }
 }
 
 fn skip_json_space(bytes: &[u8], mut at: usize) -> usize {
@@ -279,50 +310,36 @@ fn skip_json_colon(bytes: &[u8], at: usize) -> usize {
 }
 
 /// Decodes the string whose opening quote is at `*at`, leaving `*at` past its closing quote.
-fn json_string(text: &str, at: &mut usize) -> String {
+///
+/// Escapes become their code units directly, so a lone surrogate escape stays one unit.
+fn json_string(text: &str, at: &mut usize) -> Vec<u16> {
     let bytes = text.as_bytes();
-    let mut out = String::new();
+    let mut out: Vec<u16> = Vec::new();
     let mut start = *at + 1;
     let mut index = start;
     loop {
         match bytes[index] {
             b'"' => {
-                out.push_str(&text[start..index]);
+                out.extend(text[start..index].encode_utf16());
                 *at = index + 1;
                 return out;
             }
             b'\\' => {
-                out.push_str(&text[start..index]);
+                out.extend(text[start..index].encode_utf16());
                 let escape = bytes[index + 1];
                 index += 2;
-                let decoded = match escape {
+                match escape {
                     b'u' => {
-                        let unit = json_hex4(&bytes[index..index + 4]);
+                        out.push(json_hex4(&bytes[index..index + 4]));
                         index += 4;
-                        let paired = (0xD800..0xDC00).contains(&unit)
-                            && bytes
-                                .get(index..)
-                                .is_some_and(|rest| rest.starts_with(b"\\u"));
-                        let low = if paired {
-                            json_hex4(&bytes[index + 2..index + 6])
-                        } else {
-                            0
-                        };
-                        if paired && (0xDC00..0xE000).contains(&low) {
-                            index += 6;
-                            0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
-                        } else {
-                            unit
-                        }
                     }
-                    b'b' => 0x08,
-                    b'f' => 0x0C,
-                    b'n' => 0x0A,
-                    b'r' => 0x0D,
-                    b't' => 0x09,
-                    other => u32::from(other),
-                };
-                out.push(char::from_u32(decoded).unwrap_or('\u{FFFD}'));
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0C),
+                    b'n' => out.push(0x0A),
+                    b'r' => out.push(0x0D),
+                    b't' => out.push(0x09),
+                    other => out.push(u16::from(other)),
+                }
                 start = index;
             }
             _ => index += 1,
@@ -330,9 +347,9 @@ fn json_string(text: &str, at: &mut usize) -> String {
     }
 }
 
-fn json_hex4(digits: &[u8]) -> u32 {
+fn json_hex4(digits: &[u8]) -> u16 {
     digits.iter().fold(0, |code, &digit| {
-        (code << 4) | char::from(digit).to_digit(16).unwrap_or(0)
+        (code << 4) | char::from(digit).to_digit(16).unwrap_or(0) as u16
     })
 }
 
@@ -345,40 +362,200 @@ enum JsonFailure {
 }
 
 impl JsonFailure {
-    fn render(self, units: &[u16], text: &str) -> String {
+    fn render(self, units: &[u16], text: &str) -> Vec<u16> {
         match self {
-            Self::At { prefix, at } => positioned(prefix, at, units),
+            Self::At { prefix, at } => js_units(&positioned(prefix, at, units)),
             Self::Unexpected { at } => unexpected_token(at, units, text),
         }
     }
 }
 
-fn unexpected_token(at: usize, units: &[u16], text: &str) -> String {
+/// V8's `ReportUnexpectedToken` message. The offending unit and its excerpt are copied raw, so a
+/// lone surrogate stays one code unit for the caller to encode.
+fn unexpected_token(at: usize, units: &[u16], text: &str) -> Vec<u16> {
     let Some(&unit) = units.get(at) else {
-        return "Unexpected end of JSON input".to_owned();
+        return js_units("Unexpected end of JSON input");
     };
     match unit {
-        0x22 => positioned("Unexpected string in JSON", at, units),
-        0x2D | 0x30..=0x39 => positioned("Unexpected number in JSON", at, units),
+        0x22 => js_units(&positioned("Unexpected string in JSON", at, units)),
+        0x2D | 0x30..=0x39 => js_units(&positioned("Unexpected number in JSON", at, units)),
         _ if matches!(text, "[object Object]" | "NaN" | "Infinity" | "undefined") => {
-            format!("\"{text}\" is not valid JSON")
+            js_units(&format!("\"{text}\" is not valid JSON"))
         }
         _ => {
-            let token = String::from_utf16_lossy(&units[at..=at]);
             let len = units.len();
-            let excerpt = |range: std::ops::Range<usize>| String::from_utf16_lossy(&units[range]);
-            let context = if len < 21 {
-                format!("\"{}\"", excerpt(0..len))
-            } else if at < 10 {
-                format!("\"{}\"...", excerpt(0..at + 10))
-            } else if at < len - 10 {
-                format!("...\"{}\"...", excerpt(at - 10..at + 10))
-            } else {
-                format!("...\"{}\"", excerpt(at - 10..len))
+            let mut out = js_units("Unexpected token '");
+            out.push(unit);
+            out.extend(js_units("', "));
+            let quoted = |out: &mut Vec<u16>, range: std::ops::Range<usize>| {
+                out.push(0x22);
+                out.extend_from_slice(&units[range]);
+                out.push(0x22);
             };
-            format!("Unexpected token '{token}', {context} is not valid JSON")
+            if len < 21 {
+                quoted(&mut out, 0..len);
+            } else if at < 10 {
+                quoted(&mut out, 0..at + 10);
+                out.extend(js_units("..."));
+            } else if at < len - 10 {
+                out.extend(js_units("..."));
+                quoted(&mut out, at - 10..at + 10);
+                out.extend(js_units("..."));
+            } else {
+                out.extend(js_units("..."));
+                quoted(&mut out, at - 10..len);
+            }
+            out.extend(js_units(" is not valid JSON"));
+            out
         }
     }
+}
+
+/// UTF-16 code units of ASCII or Rust text.
+pub(super) fn js_units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// `JSON.stringify` of a value. The output is well-formed: a lone surrogate becomes a `\uXXXX`
+/// escape, and a non-finite number becomes `null`.
+pub(super) fn json_stringify(value: &JsValue) -> String {
+    let mut out = String::new();
+    write_js_json(value, &mut out);
+    out
+}
+
+/// A JavaScript string as `JSON.stringify` writes it, quotes included.
+pub(super) fn json_string_literal(units: &[u16]) -> String {
+    let mut out = String::new();
+    write_js_string(units, &mut out);
+    out
+}
+
+fn write_js_json(value: &JsValue, out: &mut String) {
+    match value {
+        JsValue::Null => out.push_str("null"),
+        JsValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+        JsValue::Number(number) if number.is_finite() => out.push_str(&js_number_string(*number)),
+        JsValue::Number(_) => out.push_str("null"),
+        JsValue::String(units) => write_js_string(units, out),
+        JsValue::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_js_json(item, out);
+            }
+            out.push(']');
+        }
+        JsValue::Object(fields) => {
+            out.push('{');
+            for (index, (key, field)) in ordered_fields(fields).enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_js_string(key, out);
+                out.push(':');
+                write_js_json(field, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// An object's own keys in `OrdinaryOwnPropertyKeys` order: array indices ascending, then the
+/// rest in insertion order.
+fn ordered_fields(
+    fields: &IndexMap<Vec<u16>, JsValue>,
+) -> impl Iterator<Item = (&Vec<u16>, &JsValue)> {
+    let mut indices: Vec<(u32, &Vec<u16>)> = fields
+        .keys()
+        .filter_map(|key| array_index(key).map(|index| (index, key)))
+        .collect();
+    indices.sort_unstable_by_key(|&(index, _)| index);
+    indices
+        .into_iter()
+        .map(|(_, key)| key)
+        .chain(fields.keys().filter(|key| array_index(key).is_none()))
+        .map(|key| (key, &fields[key]))
+}
+
+/// The array index a property key names: a canonical decimal below 2^32 - 1.
+fn array_index(key: &[u16]) -> Option<u32> {
+    let [first, ..] = key else {
+        return None;
+    };
+    if key.len() > 10 || (*first == u16::from(b'0') && key.len() > 1) {
+        return None;
+    }
+    let mut value: u64 = 0;
+    for &unit in key {
+        let digit = u8::try_from(unit).ok().filter(u8::is_ascii_digit)?;
+        value = value * 10 + u64::from(digit - b'0');
+    }
+    u32::try_from(value).ok().filter(|&index| index != u32::MAX)
+}
+
+fn write_js_string(units: &[u16], out: &mut String) {
+    out.push('"');
+    for unit in char::decode_utf16(units.iter().copied()) {
+        match unit {
+            Ok('"') => out.push_str("\\\""),
+            Ok('\\') => out.push_str("\\\\"),
+            Ok('\u{8}') => out.push_str("\\b"),
+            Ok('\u{c}') => out.push_str("\\f"),
+            Ok('\n') => out.push_str("\\n"),
+            Ok('\r') => out.push_str("\\r"),
+            Ok('\t') => out.push_str("\\t"),
+            Ok(c @ '\0'..='\u{1f}') => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            Ok(c) => out.push(c),
+            Err(lone) => out.push_str(&format!("\\u{:04x}", lone.unpaired_surrogate())),
+        }
+    }
+    out.push('"');
+}
+
+/// JavaScript's `String(number)`: the shortest round-trip digits, laid out as `Number::toString` does.
+pub(super) fn js_number_string(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return String::from(if value > 0.0 { "Infinity" } else { "-Infinity" });
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    // `{:e}` prints the shortest round-trip digits as `d[.ddd]e<exponent>`.
+    let scientific = format!("{:e}", value.abs());
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("`{:e}` always prints an exponent");
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = digits.len() as i64;
+    let n = exponent
+        .parse::<i64>()
+        .expect("`{:e}` exponent is an integer")
+        + 1;
+    let body = if (k..=21).contains(&n) {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if (1..=21).contains(&n) {
+        let (int, frac) = digits.split_at(n as usize);
+        format!("{int}.{frac}")
+    } else if (-5..=0).contains(&n) {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let exp = n - 1;
+        let exp_sign = if exp < 0 { '-' } else { '+' };
+        let (head, tail) = digits.split_at(1);
+        if tail.is_empty() {
+            format!("{head}e{exp_sign}{}", exp.abs())
+        } else {
+            format!("{head}.{tail}e{exp_sign}{}", exp.abs())
+        }
+    };
+    format!("{sign}{body}")
 }
 
 fn positioned(prefix: &str, at: usize, units: &[u16]) -> String {
@@ -800,7 +977,9 @@ mod tests {
         ];
         for (source, message) in cases {
             assert_eq!(
-                json_parse_error(source.as_bytes()).as_deref(),
+                json_parse_error(source.as_bytes())
+                    .map(|units| String::from_utf16_lossy(&units))
+                    .as_deref(),
                 Some(*message),
                 "source {source:?}"
             );
@@ -829,40 +1008,78 @@ mod tests {
         let source = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
         let mut value = json_value(source.as_bytes()).expect("V8 accepts depth 300");
         for _ in 0..depth {
-            let items = value.as_array().expect("array level");
+            let JsValue::Array(items) = value else {
+                panic!("array level");
+            };
             assert_eq!(items.len(), 1);
-            value = items[0].clone();
+            value = items.into_iter().next().expect("one element");
         }
-        assert_eq!(value, serde_json::json!(1));
+        assert_eq!(value, JsValue::Number(1.0));
     }
 
     #[test]
-    fn json_value_decodes_escapes_and_surrogate_pairs() {
-        let value = json_value(b"{\"a\":\"\\ud83d\\ude00\\n\\u00e9\",\"b\":[1,{\"c\":null}]}")
+    fn json_value_keeps_escaped_surrogates_as_code_units() {
+        let value = json_value(b"{\"a\":\"\\ud83d\\ude00\\ud800\\n\",\"b\":[1,{\"c\":null}]}")
             .expect("valid document");
-        assert_eq!(
-            value,
-            serde_json::json!({"a": "\u{1F600}\né", "b": [1, {"c": null}]})
-        );
+        let mut expected: Vec<u16> = "\u{1F600}".encode_utf16().collect();
+        expected.extend([0xD800, 0x0A]);
+        assert_eq!(value.get("a"), Some(&JsValue::String(expected)));
     }
 
     #[test]
     fn json_value_reports_the_parse_error_v8_reports() {
         assert_eq!(
-            json_value(b"[1,").err().as_deref(),
-            Some("Unexpected end of JSON input"),
+            json_value(b"[1,")
+                .err()
+                .map(|units| String::from_utf16_lossy(&units)),
+            Some("Unexpected end of JSON input".to_owned()),
         );
     }
 
     #[test]
     fn json_value_strips_a_leading_bom() {
         let value = json_value(b"\xEF\xBB\xBF{\"skills\":[],\"total\":0}").expect("BOM is dropped");
-        assert_eq!(value, serde_json::json!({"skills": [], "total": 0}));
+        assert_eq!(value.get("total"), Some(&JsValue::Number(0.0)));
+        assert_eq!(value.get("skills"), Some(&JsValue::Array(Vec::new())));
     }
 
     #[test]
-    fn json_value_maps_overflowing_numbers_to_null_as_json_stringify_does() {
-        let value = json_value(b"{\"skills\":[],\"total\":1e400}").expect("V8 accepts 1e400");
-        assert_eq!(value, serde_json::json!({"skills": [], "total": null}));
+    fn write_js_json_follows_json_stringify() {
+        let value = json_value(
+            b"{\"2\":1,\"b\":-0,\"1\":\"\\ud800\",\"a\":1e400,\"c\":[null,true,\"\\u0007\"]}",
+        )
+        .expect("valid document");
+        let mut text = String::new();
+        write_js_json(&value, &mut text);
+        assert_eq!(
+            text,
+            r#"{"1":"\ud800","2":1,"b":0,"a":null,"c":[null,true,"\u0007"]}"#
+        );
+    }
+
+    #[test]
+    fn js_number_string_matches_number_to_string() {
+        assert_eq!(js_number_string(10.0), "10");
+        assert_eq!(js_number_string(-0.0), "0");
+        assert_eq!(js_number_string(1e20), "100000000000000000000");
+        assert_eq!(js_number_string(1e21), "1e+21");
+        assert_eq!(js_number_string(1.5e-7), "1.5e-7");
+        assert_eq!(js_number_string(0.000001), "0.000001");
+        assert_eq!(js_number_string(123.456), "123.456");
+        assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
+    }
+
+    /// `JSON.stringify` writes a lone surrogate as a lowercase `\uXXXX` escape and a non-finite
+    /// number as `null`; key order follows `OrdinaryOwnPropertyKeys`.
+    #[test]
+    fn json_stringify_matches_node() {
+        let mut fields = IndexMap::new();
+        fields.insert(js_units("b"), JsValue::Number(f64::NAN));
+        fields.insert(js_units("2"), JsValue::String(vec![0xd800]));
+        fields.insert(js_units("a"), JsValue::Number(-0.0));
+        assert_eq!(
+            json_stringify(&JsValue::Object(fields)),
+            r#"{"2":"\ud800","b":null,"a":0}"#
+        );
     }
 }

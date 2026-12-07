@@ -10,12 +10,15 @@ use axum::body::to_bytes;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::response::Response;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::factory_js_text;
+use super::factory_js_text::{
+    self, JsValue, js_number_string, js_units, json_string_literal, json_stringify,
+};
 use super::{native_json, native_raw_json};
+use indexmap::IndexMap;
 
 const BODY_LIMIT: usize = 4_718_592;
 
@@ -337,7 +340,7 @@ async fn skills_sh_search(request: Request) -> Response {
         js_number_string(number_param(&request, "limit", 10.0))
     );
     skills_sh_get(&url, request, |data| {
-        Ok(search_body(&search, skill_list(data)?, data).to_string())
+        Ok(search_body(&search, skill_list(data)?, data))
     })
     .await
 }
@@ -414,7 +417,13 @@ async fn skills_sh_preview(request: Request) -> Response {
         }
         Err(message) => return error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
     };
-    ok(json!({"content": content}), &request)
+    let mut body = IndexMap::new();
+    body.insert(js_units("content"), content);
+    native_raw_json(
+        StatusCode::OK,
+        json_stringify(&JsValue::Object(body)),
+        request.headers(),
+    )
 }
 
 const SKILLS_SH_API_URL: &str = "https://skills-api-production.up.railway.app";
@@ -429,17 +438,18 @@ static SKILLS_SH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 enum UpstreamError {
     /// The upstream answered with a non-2xx status.
     Status(StatusCode),
-    /// The request or body read failed; the message is what Node's `fetch` rejects with.
-    Failed(String),
+    /// The request or body read failed; the message is what Node's `fetch` rejects with, or what
+    /// `Response.json()` rejects with, as UTF-16 code units.
+    Failed(Vec<u16>),
 }
 
 /// Node's `fetch` followed by `response.json()`. The timeout covers the request until headers
 /// arrive: the shipped route clears its timer once `fetch` resolves, so the body read is unbounded.
-async fn fetch_skills_sh(url: &str) -> Result<Value, UpstreamError> {
+async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
     let sent = tokio::time::timeout(SKILLS_SH_TIMEOUT, SKILLS_SH_CLIENT.get(url).send())
         .await
-        .map_err(|_| UpstreamError::Failed("This operation was aborted".to_owned()))?;
-    let response = sent.map_err(|_| UpstreamError::Failed("fetch failed".to_owned()))?;
+        .map_err(|_| UpstreamError::Failed(js_units("This operation was aborted")))?;
+    let response = sent.map_err(|_| UpstreamError::Failed(js_units("fetch failed")))?;
     let status = response.status();
     if !status.is_success() {
         return Err(UpstreamError::Status(status));
@@ -447,7 +457,7 @@ async fn fetch_skills_sh(url: &str) -> Result<Value, UpstreamError> {
     let bytes = response
         .bytes()
         .await
-        .map_err(|_| UpstreamError::Failed("terminated".to_owned()))?;
+        .map_err(|_| UpstreamError::Failed(js_units("terminated")))?;
     factory_js_text::json_value(&bytes).map_err(UpstreamError::Failed)
 }
 
@@ -462,9 +472,11 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
             ),
             request,
         ),
-        UpstreamError::Failed(message) => {
-            error(StatusCode::INTERNAL_SERVER_ERROR, message, request)
-        }
+        UpstreamError::Failed(message) => native_raw_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
+            request.headers(),
+        ),
     }
 }
 
@@ -473,7 +485,7 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
 async fn skills_sh_get(
     url: &str,
     request: Request,
-    body: impl FnOnce(&Value) -> Result<String, String>,
+    body: impl FnOnce(&JsValue) -> Result<String, String>,
 ) -> Response {
     let data = match fetch_skills_sh(url).await {
         Ok(data) => data,
@@ -491,49 +503,6 @@ fn number_param(request: &Request, name: &str, default: f64) -> f64 {
     })
 }
 
-/// JavaScript's `String(number)`: the shortest round-trip digits, laid out as `Number::toString` does.
-fn js_number_string(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value.is_infinite() {
-        return String::from(if value > 0.0 { "Infinity" } else { "-Infinity" });
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    // `{:e}` prints the shortest round-trip digits as `d[.ddd]e<exponent>`.
-    let scientific = format!("{:e}", value.abs());
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`{:e}` always prints an exponent");
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = digits.len() as i64;
-    let n = exponent
-        .parse::<i64>()
-        .expect("`{:e}` exponent is an integer")
-        + 1;
-    let body = if (k..=21).contains(&n) {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if (1..=21).contains(&n) {
-        let (int, frac) = digits.split_at(n as usize);
-        format!("{int}.{frac}")
-    } else if (-5..=0).contains(&n) {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let exp = n - 1;
-        let exp_sign = if exp < 0 { '-' } else { '+' };
-        let (head, tail) = digits.split_at(1);
-        if tail.is_empty() {
-            format!("{head}e{exp_sign}{}", exp.abs())
-        } else {
-            format!("{head}.{tail}e{exp_sign}{}", exp.abs())
-        }
-    };
-    format!("{sign}{body}")
-}
-
 /// `encodeURIComponent`: escapes every byte outside its unreserved set.
 fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
@@ -549,19 +518,19 @@ fn encode_uri_component(value: &str) -> String {
 
 /// Copies each `(key, field)` that `source` has; JavaScript omits `undefined` properties
 /// when the response is serialised.
-fn copy_present(into: &mut Map<String, Value>, source: &Value, pairs: &[(&str, &str)]) {
+fn copy_present(into: &mut IndexMap<Vec<u16>, JsValue>, source: &JsValue, pairs: &[(&str, &str)]) {
     for (key, field) in pairs {
-        if let Some(value) = source.get(*field) {
-            into.insert((*key).to_owned(), value.clone());
+        if let Some(value) = source.get(field) {
+            into.insert(js_units(key), value.clone());
         }
     }
 }
 
-fn skill_entry(entry: &Value) -> Result<Value, String> {
-    if entry.is_null() {
+fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
+    if matches!(entry, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skillId')".to_owned());
     }
-    let mut skill = Map::new();
+    let mut skill = IndexMap::new();
     copy_present(
         &mut skill,
         entry,
@@ -572,69 +541,61 @@ fn skill_entry(entry: &Value) -> Result<Value, String> {
             ("topSource", "source"),
         ],
     );
-    Ok(Value::Object(skill))
+    Ok(JsValue::Object(skill))
 }
 
 /// `data.skills.map(...)`; the errors are the TypeError messages V8 reports for each shape.
-fn skill_list(data: &Value) -> Result<Vec<Value>, String> {
-    let skills = match data {
-        Value::Null => return Err("Cannot read properties of null (reading 'skills')".to_owned()),
-        Value::Object(fields) => fields.get("skills"),
-        _ => None,
-    };
-    match skills {
-        Some(Value::Array(entries)) => entries.iter().map(skill_entry).collect(),
-        Some(Value::Null) => Err("Cannot read properties of null (reading 'map')".to_owned()),
+fn skill_list(data: &JsValue) -> Result<Vec<JsValue>, String> {
+    if matches!(data, JsValue::Null) {
+        return Err("Cannot read properties of null (reading 'skills')".to_owned());
+    }
+    match data.get("skills") {
+        Some(JsValue::Array(entries)) => entries.iter().map(skill_entry).collect(),
+        Some(JsValue::Null) => Err("Cannot read properties of null (reading 'map')".to_owned()),
         None => Err("Cannot read properties of undefined (reading 'map')".to_owned()),
         Some(_) => Err("data.skills.map is not a function".to_owned()),
     }
 }
 
-fn search_body(search: &str, skills: Vec<Value>, data: &Value) -> Value {
-    let mut body = Map::new();
-    body.insert("query".to_owned(), json!(search));
-    body.insert("searchType".to_owned(), json!("query"));
-    body.insert("skills".to_owned(), Value::Array(skills));
+fn search_body(search: &str, skills: Vec<JsValue>, data: &JsValue) -> String {
+    let mut body = IndexMap::new();
+    body.insert(js_units("query"), JsValue::String(js_units(search)));
+    body.insert(js_units("searchType"), JsValue::String(js_units("query")));
+    body.insert(js_units("skills"), JsValue::Array(skills));
     copy_present(&mut body, data, &[("count", "total")]);
-    Value::Object(body)
+    json_stringify(&JsValue::Object(body))
 }
 
-fn popular_body(skills: Vec<Value>, data: &Value, limit: f64, offset: f64) -> String {
-    let mut body = Map::new();
-    body.insert("skills".to_owned(), Value::Array(skills));
+/// `limit` and `offset` are JavaScript numbers, which `JSON.stringify` writes with
+/// `Number::toString`; serde_json would print large integers in exponent form instead.
+fn popular_body(skills: Vec<JsValue>, data: &JsValue, limit: f64, offset: f64) -> String {
+    let mut body = IndexMap::new();
+    body.insert(js_units("skills"), JsValue::Array(skills));
     copy_present(&mut body, data, &[("count", "total")]);
-    // `limit` and `offset` are written as JavaScript number text: serde_json prints integers past
-    // 2^53 in exponent form, which `JSON.stringify` does not. `skills` is always present, so the
-    // object always ends with a closing brace to replace.
-    let mut text = Value::Object(body).to_string();
-    text.pop();
-    text.push_str(&format!(
-        r#","limit":{},"offset":{}}}"#,
-        js_number_string(limit),
-        js_number_string(offset)
-    ));
-    text
+    body.insert(js_units("limit"), JsValue::Number(limit));
+    body.insert(js_units("offset"), JsValue::Number(offset));
+    json_stringify(&JsValue::Object(body))
 }
 
 /// `data.instructions || data.raw`: the first truthy candidate, `None` when none is truthy.
-fn first_truthy(data: &Value, keys: &[&str]) -> Result<Option<Value>, String> {
-    if data.is_null() {
+fn first_truthy(data: &JsValue, keys: &[&str]) -> Result<Option<JsValue>, String> {
+    if matches!(data, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'instructions')".to_owned());
     }
     Ok(keys
         .iter()
-        .filter_map(|key| data.get(*key))
+        .filter_map(|key| data.get(key))
         .find(|value| is_truthy(value))
         .cloned())
 }
 
-fn is_truthy(value: &Value) -> bool {
+fn is_truthy(value: &JsValue) -> bool {
     match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
+        JsValue::Null => false,
+        JsValue::Bool(flag) => *flag,
+        JsValue::Number(number) => *number != 0.0,
+        JsValue::String(units) => !units.is_empty(),
+        JsValue::Array(_) | JsValue::Object(_) => true,
     }
 }
 
@@ -643,20 +604,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn js_number_string_matches_number_to_string() {
-        assert_eq!(js_number_string(10.0), "10");
-        assert_eq!(js_number_string(-0.0), "0");
-        assert_eq!(js_number_string(1e20), "100000000000000000000");
-        assert_eq!(js_number_string(1e21), "1e+21");
-        assert_eq!(js_number_string(1.5e-7), "1.5e-7");
-        assert_eq!(js_number_string(0.000001), "0.000001");
-        assert_eq!(js_number_string(123.456), "123.456");
-        assert_eq!(js_number_string(f64::NEG_INFINITY), "-Infinity");
-    }
-
-    #[test]
     fn popular_body_writes_limit_and_offset_as_js_numbers() {
-        let text = popular_body(Vec::new(), &json!({}), 1e20, 0.0);
+        let text = popular_body(Vec::new(), &JsValue::Object(IndexMap::new()), 1e20, 0.0);
         assert_eq!(
             text,
             r#"{"skills":[],"limit":100000000000000000000,"offset":0}"#
