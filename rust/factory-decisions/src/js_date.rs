@@ -1,5 +1,5 @@
 //! `new Date(string)` for the ISO-8601 forms V8 accepts, replayed against node 20 by the corpus test
-//! (`tests/fixtures/js_date_corpus.json`, captured by `tests/fixtures/js_date_capture.mjs`).
+//! (`tests/fixtures/js_date_corpus.json`, captured from node 20 `Date.parse` under TZ=UTC and TZ=Asia/Kolkata; the throwaway capture script is not committed).
 //!
 //! Grammar, matched to V8's ISO parser:
 //! - date: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or a six-digit signed year `±YYYYYY` (`-000000` is invalid
