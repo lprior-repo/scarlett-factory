@@ -396,12 +396,17 @@ Ported (`src/transition/`):
 - `board.rs`: the board's phase table as the rules read it (`TransitionBoard::from_json`), keeping declaration order because `boardFlow`'s `find`/`findLast` depend on it. Phases carry kind, name, `runner.context`, granted tools, and `exitTool.id`.
 - `flow.rs`: `board_flow` (`boardFlow`): initial, completed/canceled, triage, pull-request review, self-review, build, build role. Replayed against the JS for the real Work board, a defined board with no build, and a synthetic review board with self and pull-request review.
 - `actor.rs`: `actorId`, `auditActorOf`, `isAgentActor`, `isFactoryPrincipalId`. Checked against the JS source by reading; not replayed.
+- `request.rs`: `TransitionRequest` (the fields the rules read), `isHumanTransition`, `currentStage`, `reachedTarget` (agent-only stale answer).
+- `rejection.rs`: `rejection` (reason cut to 512 UTF-16 units), `staleRejection` text, `isRevisionConflict`. Deviation: a character that straddles unit 512 is dropped whole; JS `slice` keeps its lone high surrogate, which a Rust `String` cannot hold.
+- `consent.rs`: `consentEffect`, `acceptsWork`, `stageTransitionMessage`.
+- `decision.rs`: `startsRun`, `runAlreadyUnderway` over a caller-supplied `RunDecision`.
+- Replay: `tests/transition_rules_replay.rs` (12 tests). Expectations were derived by reading the JS branches, not by capture: these helpers are not exported from `dist`. Only `currentStage`, `auditActorOf` and `markRunInterrupted` are exported, and the rest are reached only through the service. The Work-board cases use the real fixture.
 
 Fixtures (`tests/fixtures/transition_boards.json`, `transition_board_flow.json`). Capture: the original JS under node 20 (mise) from a throwaway `flow_capture.mjs` in /tmp, importing `boards/registry.js` (`defaultBoards`), `boards/define-board.js`, and `boards/semantics.js`. Boards are the installed objects serialised with `JSON.stringify`; flows are `boardFlow(board)` output. The script fails if any flow is empty. Not committed.
 
 Not ported (this slice is incomplete):
 - `evaluateAndCommit` and the evaluation order (causal depth, board and phase checks, cross-board rules, approval gate, policy, timeout, rule error).
-- Rejection shaping (`rejection` reason slice, stale and revision-conflict messages), consent (`autonomy`, `consentedBy`), `acceptsWork`, `phaseRunDecision`, run-in-flight checks, stage transition messages.
+- `phaseRunDecision` (the runner that produces `RunDecision` values); `startsRun` and `runAlreadyUnderway` take a decision the caller supplies.
 - Storage commit, the policy runner (`transitionPolicy`), and the `card_busy` check are behind traits not yet defined.
 - `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
 

@@ -3,10 +3,20 @@
 
 pub mod actor;
 pub mod board;
+pub mod consent;
+pub mod decision;
 pub mod flow;
+pub mod rejection;
+pub mod request;
 
 pub use actor::{
     AuditActor, TransitionActor, audit_actor_of, is_agent_actor, is_factory_principal_id,
 };
 pub use board::{Phase, PhaseKind, SourceClosed, TransitionBoard};
+pub use consent::{
+    Autonomy, ConsentEffect, accepts_work, consent_effect, stage_transition_message,
+};
+pub use decision::{DecisionKind, RunDecision, run_already_underway, starts_run};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use rejection::{CurrentPosition, Rejection, is_revision_conflict, rejection, stale_rejection};
+pub use request::{Ingress, TransitionRequest, current_stage, reached_target};
