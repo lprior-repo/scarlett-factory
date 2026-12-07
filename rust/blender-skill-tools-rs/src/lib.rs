@@ -1,6 +1,7 @@
 //! Native helpers for the Blender Factory skills. Rust owns arguments, validation and judgement;
 //! the `bpy` work runs inside headless Blender as generated programs (see [`bpy`]).
 
+pub mod addon;
 pub mod bpy;
 pub mod env;
 pub mod garment;

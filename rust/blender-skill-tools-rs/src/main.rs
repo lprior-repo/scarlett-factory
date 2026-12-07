@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{env, garment, garment::GarmentArgs, kit, kit::KitArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -37,6 +37,8 @@ enum Cmd {
     EnvReport,
     /// Build or check game clothing on a body.
     Garment(GarmentArgs),
+    /// Write a Blender 4.2+ extension skeleton (manifest, package, operator, panel, preferences).
+    AddonTemplate(AddonArgs),
     /// Validate modular kit pieces so they snap together.
     KitCheck(KitArgs),
 }
@@ -71,6 +73,7 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         }
         Cmd::EnvReport => emit(env::run(&exe, blend, cli.user_prefs)?),
         Cmd::Garment(args) => emit(garment::run(&exe, blend, cli.user_prefs, args)?),
+        Cmd::AddonTemplate(args) => emit(addon::run(args)?),
         Cmd::KitCheck(args) => emit(kit::run(&exe, blend, cli.user_prefs, args)?),
     }
 }
