@@ -38,7 +38,10 @@ pub fn split_source_ids(source_ids: &[String]) -> SplitSources {
             None => project_ids.push(id.clone()),
         }
     }
-    SplitSources { project_ids, team_ids }
+    SplitSources {
+        project_ids,
+        team_ids,
+    }
 }
 
 /// Sorted, de-duplicated copy of `values` (JS `[...new Set(v)].sort()`).
@@ -87,8 +90,16 @@ pub fn decode_list_cursor(
     let split = split_source_ids(source_ids);
     let Some(cursor) = cursor.filter(|c| !c.is_empty()) else {
         return Ok(ResumeState {
-            projects: if split.project_ids.is_empty() { Resume::Done } else { Resume::Start },
-            teams: if split.team_ids.is_empty() { Resume::Done } else { Resume::Start },
+            projects: if split.project_ids.is_empty() {
+                Resume::Done
+            } else {
+                Resume::Start
+            },
+            teams: if split.team_ids.is_empty() {
+                Resume::Done
+            } else {
+                Resume::Start
+            },
         });
     };
     let invalid = || LinearError::InvalidCursor;

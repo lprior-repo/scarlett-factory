@@ -6,9 +6,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use factory_linear::error::LinearError;
-use factory_linear::oauth::{
-    self, Connection, ConnectionStore, OAuthApp,
-};
+use factory_linear::oauth::{self, Connection, ConnectionStore, OAuthApp};
 use factory_linear::transport::{HttpBody, HttpRequest, HttpResponse, LinearHttp};
 use serde_json::{Map, Value, json};
 
@@ -39,10 +37,17 @@ impl LinearHttp for ScriptedToken {
             .find(|(name, _)| *name == "content-type")
             .map(|(_, value)| value.clone())
             .unwrap_or_default();
-        if request.url != next.url || content_type != next.content_type || Value::Object(form) != next.form {
+        if request.url != next.url
+            || content_type != next.content_type
+            || Value::Object(form) != next.form
+        {
             return Err(LinearError::Transport("token request mismatch".to_owned()));
         }
-        Ok(HttpResponse { status: next.status, retry_after: None, body: next.body })
+        Ok(HttpResponse {
+            status: next.status,
+            retry_after: None,
+            body: next.body,
+        })
     }
 }
 
@@ -57,8 +62,18 @@ impl ConnectionStore for MemStore {
         Ok(self.row.borrow().clone())
     }
 
-    fn update(&self, org_id: &str, apply: &dyn Fn(Connection) -> Connection) -> Result<(), LinearError> {
-        let current = self.row.borrow_mut().take().ok_or_else(|| LinearError::NoConnection { org_id: org_id.to_owned() })?;
+    fn update(
+        &self,
+        org_id: &str,
+        apply: &dyn Fn(Connection) -> Connection,
+    ) -> Result<(), LinearError> {
+        let current = self
+            .row
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| LinearError::NoConnection {
+                org_id: org_id.to_owned(),
+            })?;
         *self.row.borrow_mut() = Some(apply(current));
         self.writes.borrow_mut().push(org_id.to_owned());
         Ok(())
@@ -71,7 +86,8 @@ const CLIENT_SECRET: &str = "csec";
 
 /// Loads a scenario: its input, the recorded token requests, and the expected result.
 fn load(name: &str) -> (Value, VecDeque<Recorded>, Value) {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/linear-oauth.json")).unwrap_or(Value::Null);
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/linear-oauth.json")).unwrap_or(Value::Null);
     let scenario = fixture["scenarios"]
         .as_array()
         .and_then(|list| list.iter().find(|s| s["name"] == name))
@@ -85,13 +101,20 @@ fn load(name: &str) -> (Value, VecDeque<Recorded>, Value) {
         .iter()
         .map(|r| Recorded {
             url: r["url"].as_str().unwrap_or_default().to_owned(),
-            content_type: r["headers"]["content-type"].as_str().unwrap_or_default().to_owned(),
+            content_type: r["headers"]["content-type"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             form: r["form"].clone(),
             status: r["responseStatus"].as_u64().unwrap_or(200) as u16,
             body: r["responseBody"].to_string(),
         })
         .collect();
-    (scenario["input"].clone(), requests, scenario["result"].clone())
+    (
+        scenario["input"].clone(),
+        requests,
+        scenario["result"].clone(),
+    )
 }
 
 fn connection_from(value: &Value) -> Option<Connection> {
@@ -120,23 +143,47 @@ fn row_json(row: &Option<Connection>) -> Value {
 
 /// The fixture's error shape, built from a `LinearError`.
 fn assert_error(name: &str, error: &LinearError, expected: &Value) {
-    assert_eq!(expected["ok"], json!(false), "{name}: unexpected error {error}");
-    assert_eq!(error.to_string(), expected["error"]["message"].as_str().unwrap_or_default(), "{name}: message");
-    assert_eq!(error.is_reauth(), expected["error"]["isReauth"] == json!(true), "{name}: isReauth");
+    assert_eq!(
+        expected["ok"],
+        json!(false),
+        "{name}: unexpected error {error}"
+    );
+    assert_eq!(
+        error.to_string(),
+        expected["error"]["message"].as_str().unwrap_or_default(),
+        "{name}: message"
+    );
+    assert_eq!(
+        error.is_reauth(),
+        expected["error"]["isReauth"] == json!(true),
+        "{name}: isReauth"
+    );
 }
 
 /// Runs a freshness scenario and compares the token, the stored row and the writes.
 fn replay_fresh(name: &str) {
     let (input, requests, expected) = load(name);
-    let http = ScriptedToken { pending: RefCell::new(requests) };
-    let app = OAuthApp { http: &http, client_id: CLIENT_ID, client_secret: CLIENT_SECRET };
-    let store = MemStore { row: RefCell::new(connection_from(&input["store"])), writes: RefCell::new(Vec::new()) };
+    let http = ScriptedToken {
+        pending: RefCell::new(requests),
+    };
+    let app = OAuthApp {
+        http: &http,
+        client_id: CLIENT_ID,
+        client_secret: CLIENT_SECRET,
+    };
+    let store = MemStore {
+        row: RefCell::new(connection_from(&input["store"])),
+        writes: RefCell::new(Vec::new()),
+    };
     let now = input["nowMs"].as_i64().unwrap_or_default();
     let outcome = match connection_from(&input["connection"]) {
         Some(connection) => oauth::fresh_access_token(&app, &store, ORG, &connection, now),
         None => Err(LinearError::ReauthRequired),
     };
-    assert!(http.pending.borrow().is_empty(), "{name}: recorded requests left unused");
+    assert!(
+        http.pending.borrow().is_empty(),
+        "{name}: recorded requests left unused"
+    );
     match outcome {
         Ok(token) => {
             assert_eq!(expected["ok"], json!(true), "{name}: expected an error");
@@ -146,8 +193,17 @@ fn replay_fresh(name: &str) {
             for key in ["accessToken", "refreshToken", "expiresAtMs", "scope"] {
                 assert_eq!(stored[key], want[key], "{name}: stored {key}");
             }
-            let writes: Vec<Value> = store.writes.borrow().iter().map(|org| json!(["update", org])).collect();
-            assert_eq!(Value::Array(writes), expected["value"]["writes"], "{name}: writes");
+            let writes: Vec<Value> = store
+                .writes
+                .borrow()
+                .iter()
+                .map(|org| json!(["update", org]))
+                .collect();
+            assert_eq!(
+                Value::Array(writes),
+                expected["value"]["writes"],
+                "{name}: writes"
+            );
         }
         Err(error) => assert_error(name, &error, &expected),
     }
@@ -155,20 +211,41 @@ fn replay_fresh(name: &str) {
 
 fn replay_exchange(name: &str) {
     let (input, requests, expected) = load(name);
-    let http = ScriptedToken { pending: RefCell::new(requests) };
-    let app = OAuthApp { http: &http, client_id: CLIENT_ID, client_secret: CLIENT_SECRET };
+    let http = ScriptedToken {
+        pending: RefCell::new(requests),
+    };
+    let app = OAuthApp {
+        http: &http,
+        client_id: CLIENT_ID,
+        client_secret: CLIENT_SECRET,
+    };
     let now = input["nowMs"].as_i64().unwrap_or_default();
     let code = input["code"].as_str().unwrap_or_default();
     let redirect = input["redirectUri"].as_str().unwrap_or_default();
     let outcome = app.exchange_code(code, redirect, now);
-    assert!(http.pending.borrow().is_empty(), "{name}: recorded requests left unused");
+    assert!(
+        http.pending.borrow().is_empty(),
+        "{name}: recorded requests left unused"
+    );
     match outcome {
         Ok(tokens) => {
             assert_eq!(expected["ok"], json!(true), "{name}: expected an error");
             let want = &expected["value"]["tokens"];
-            assert_eq!(json!(tokens.access_token), want["accessToken"], "{name}: access token");
-            assert_eq!(json!(tokens.refresh_token), want["refreshToken"], "{name}: refresh token");
-            assert_eq!(json!(tokens.expires_at_ms.map(|e| e - now)), want["expiresInMs"], "{name}: expiry");
+            assert_eq!(
+                json!(tokens.access_token),
+                want["accessToken"],
+                "{name}: access token"
+            );
+            assert_eq!(
+                json!(tokens.refresh_token),
+                want["refreshToken"],
+                "{name}: refresh token"
+            );
+            assert_eq!(
+                json!(tokens.expires_at_ms.map(|e| e - now)),
+                want["expiresInMs"],
+                "{name}: expiry"
+            );
             assert_eq!(json!(tokens.scope), want["scope"], "{name}: scope");
         }
         Err(error) => assert_error(name, &error, &expected),
@@ -178,7 +255,11 @@ fn replay_exchange(name: &str) {
 fn replay_scope(name: &str) {
     let (input, _requests, expected) = load(name);
     let scope = input["scope"].as_str();
-    assert_eq!(json!(oauth::can_post_comments(scope)), expected["value"], "{name}");
+    assert_eq!(
+        json!(oauth::can_post_comments(scope)),
+        expected["value"],
+        "{name}"
+    );
 }
 
 #[test]
@@ -193,52 +274,96 @@ fn authorize_url_matches_capture() {
 }
 
 #[test]
-fn can_post_comments_null_scope_is_read_only() { replay_scope("can_post_comments null"); }
+fn can_post_comments_null_scope_is_read_only() {
+    replay_scope("can_post_comments null");
+}
 #[test]
-fn can_post_comments_empty_scope_is_read_only() { replay_scope("can_post_comments \"\""); }
+fn can_post_comments_empty_scope_is_read_only() {
+    replay_scope("can_post_comments \"\"");
+}
 #[test]
-fn can_post_comments_read_only_scope() { replay_scope("can_post_comments \"read\""); }
+fn can_post_comments_read_only_scope() {
+    replay_scope("can_post_comments \"read\"");
+}
 #[test]
-fn can_post_comments_create_scope_grants_posting() { replay_scope("can_post_comments \"read,comments:create\""); }
+fn can_post_comments_create_scope_grants_posting() {
+    replay_scope("can_post_comments \"read,comments:create\"");
+}
 #[test]
-fn can_post_comments_space_separated_write_grants_posting() { replay_scope("can_post_comments \"read write\""); }
+fn can_post_comments_space_separated_write_grants_posting() {
+    replay_scope("can_post_comments \"read write\"");
+}
 #[test]
-fn can_post_comments_admin_grants_posting() { replay_scope("can_post_comments \"admin\""); }
+fn can_post_comments_admin_grants_posting() {
+    replay_scope("can_post_comments \"admin\"");
+}
 #[test]
-fn can_post_comments_extra_separators_still_grant() { replay_scope("can_post_comments \"read  ,  comments:create\""); }
+fn can_post_comments_extra_separators_still_grant() {
+    replay_scope("can_post_comments \"read  ,  comments:create\"");
+}
 #[test]
-fn can_post_comments_prefix_of_scope_does_not_grant() { replay_scope("can_post_comments \"comments:create-ish\""); }
+fn can_post_comments_prefix_of_scope_does_not_grant() {
+    replay_scope("can_post_comments \"comments:create-ish\"");
+}
 
 #[test]
-fn exchange_code_success_normalizes_tokens() { replay_exchange("exchange_code_success"); }
+fn exchange_code_success_normalizes_tokens() {
+    replay_exchange("exchange_code_success");
+}
 #[test]
-fn exchange_code_rejected_is_a_token_error() { replay_exchange("exchange_code_rejected_400"); }
+fn exchange_code_rejected_is_a_token_error() {
+    replay_exchange("exchange_code_rejected_400");
+}
 #[test]
-fn exchange_code_without_access_token_is_an_error() { replay_exchange("exchange_code_no_access_token"); }
+fn exchange_code_without_access_token_is_an_error() {
+    replay_exchange("exchange_code_no_access_token");
+}
 
 #[test]
-fn fresh_token_is_returned_without_refresh() { replay_fresh("fresh_token_no_refresh"); }
+fn fresh_token_is_returned_without_refresh() {
+    replay_fresh("fresh_token_no_refresh");
+}
 #[test]
-fn token_without_expiry_never_refreshes() { replay_fresh("fresh_token_no_expiry"); }
+fn token_without_expiry_never_refreshes() {
+    replay_fresh("fresh_token_no_expiry");
+}
 #[test]
-fn token_inside_skew_window_refreshes() { replay_fresh("expiring_within_skew_refreshes"); }
+fn token_inside_skew_window_refreshes() {
+    replay_fresh("expiring_within_skew_refreshes");
+}
 #[test]
-fn expired_token_refreshes_and_stores_rotation() { replay_fresh("expired_token_refreshes"); }
+fn expired_token_refreshes_and_stores_rotation() {
+    replay_fresh("expired_token_refreshes");
+}
 #[test]
-fn refresh_without_rotated_refresh_token_clears_it() { replay_fresh("refresh_without_rotation_clears_refresh_token"); }
+fn refresh_without_rotated_refresh_token_clears_it() {
+    replay_fresh("refresh_without_rotation_clears_refresh_token");
+}
 #[test]
-fn expired_without_refresh_token_needs_reauth() { replay_fresh("expired_no_refresh_token_reauth"); }
+fn expired_without_refresh_token_needs_reauth() {
+    replay_fresh("expired_no_refresh_token_reauth");
+}
 #[test]
-fn expired_with_removed_row_needs_reauth() { replay_fresh("expired_connection_removed_reauth"); }
+fn expired_with_removed_row_needs_reauth() {
+    replay_fresh("expired_connection_removed_reauth");
+}
 #[test]
 fn expired_but_already_refreshed_by_another_caller_uses_stored_token() {
     replay_fresh("expired_stored_already_refreshed_by_other");
 }
 #[test]
-fn refresh_rejected_400_needs_reauth() { replay_fresh("refresh_rejected_400"); }
+fn refresh_rejected_400_needs_reauth() {
+    replay_fresh("refresh_rejected_400");
+}
 #[test]
-fn refresh_rejected_401_needs_reauth() { replay_fresh("refresh_rejected_401"); }
+fn refresh_rejected_401_needs_reauth() {
+    replay_fresh("refresh_rejected_401");
+}
 #[test]
-fn refresh_server_error_is_not_reauth() { replay_fresh("refresh_rejected_500"); }
+fn refresh_server_error_is_not_reauth() {
+    replay_fresh("refresh_rejected_500");
+}
 #[test]
-fn refresh_without_access_token_is_an_error() { replay_fresh("refresh_no_access_token"); }
+fn refresh_without_access_token_is_an_error() {
+    replay_fresh("refresh_no_access_token");
+}

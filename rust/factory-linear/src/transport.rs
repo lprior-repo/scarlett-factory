@@ -59,7 +59,9 @@ pub fn graphql_post(
         let errors = serde_json::from_str::<Value>(&response.body)
             .ok()
             .and_then(|body| body.get("errors").cloned());
-        let detail = first_error(&errors).and_then(|e| e.get("message")).and_then(Value::as_str);
+        let detail = first_error(&errors)
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str);
         let message = match detail.filter(|d| !d.is_empty()) {
             Some(d) => format!("Linear API request failed ({}): {d}", response.status),
             None => format!("Linear API request failed ({})", response.status),
@@ -72,8 +74,7 @@ pub fn graphql_post(
             path: None,
         });
     }
-    serde_json::from_str::<Value>(&response.body)
-        .map_err(|e| LinearError::Transport(e.to_string()))
+    serde_json::from_str::<Value>(&response.body).map_err(|e| LinearError::Transport(e.to_string()))
 }
 
 /// Run a query and return its `data` value. Mirrors `run` in `graphql.js`:
@@ -85,7 +86,11 @@ pub fn run(
     variables: Value,
 ) -> Result<Value, LinearError> {
     let mut body = graphql_post(http, access_token, query, variables)?;
-    if let Some(list) = body.get("errors").and_then(Value::as_array).filter(|l| !l.is_empty()) {
+    if let Some(list) = body
+        .get("errors")
+        .and_then(Value::as_array)
+        .filter(|l| !l.is_empty())
+    {
         let message = list
             .first()
             .and_then(|e| e.get("message"))
@@ -117,7 +122,10 @@ pub fn truthy(value: &Value) -> bool {
 }
 
 fn first_error(errors: &Option<Value>) -> Option<&Value> {
-    errors.as_ref().and_then(Value::as_array).and_then(|list| list.first())
+    errors
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|list| list.first())
 }
 
 fn error_code(errors: &Option<Value>) -> Option<String> {
@@ -156,7 +164,9 @@ fn node_number(value: &str) -> Option<f64> {
         _ => None,
     };
     match radix {
-        Some(radix) => i64::from_str_radix(&value[2..], radix).ok().map(|n| n as f64),
+        Some(radix) => i64::from_str_radix(&value[2..], radix)
+            .ok()
+            .map(|n| n as f64),
         None => value.parse::<f64>().ok(),
     }
 }

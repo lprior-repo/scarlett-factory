@@ -58,13 +58,15 @@ fn list_issues_mixed_cursor_roundtrip_replays() {
 #[test]
 fn list_issues_garbage_cursor_is_invalid_before_any_request() {
     replay("list_issues_garbage_cursor", |c| {
-        list_intake_issues(c, &s(&["p1"]), None, Some("%%%not-a-cursor"), &[]).map(|p| page_json(&p))
+        list_intake_issues(c, &s(&["p1"]), None, Some("%%%not-a-cursor"), &[])
+            .map(|p| page_json(&p))
     });
 }
 
 #[test]
 fn list_issues_foreign_cursor_is_invalid_before_any_request() -> Result<(), LinearError> {
-    let minted = encode_list_cursor(Some("cur-A"), None, &s(&["p1"]), &s(&["p1"])).ok_or(LinearError::NoData)?;
+    let minted = encode_list_cursor(Some("cur-A"), None, &s(&["p1"]), &s(&["p1"]))
+        .ok_or(LinearError::NoData)?;
     replay("list_issues_foreign_cursor", |c| {
         list_intake_issues(c, &s(&["p2"]), None, Some(&minted), &[]).map(|p| page_json(&p))
     });
@@ -95,16 +97,20 @@ fn list_issues_empty_sources_make_no_request() {
 #[test]
 fn list_issues_labels_are_normalized_on_the_wire() {
     replay("list_issues_labels_normalized", |c| {
-        list_intake_issues(c, &s(&["p1"]), None, None, &s(&[" bug ", "bug", "", "  "])).map(|p| page_json(&p))
+        list_intake_issues(c, &s(&["p1"]), None, None, &s(&[" bug ", "bug", "", "  "]))
+            .map(|p| page_json(&p))
     });
 }
 
 #[test]
 fn list_items_drops_team_only_issue_without_project_source() {
-    replay("list_issues_team_only_null_project_dropped_by_listItems", |c| {
-        let page = list_items(c, &s(&["linear-team:t1"]), None, None)?;
-        Ok(json!({ "items": page.items, "nextCursor": page.next_cursor }))
-    });
+    replay(
+        "list_issues_team_only_null_project_dropped_by_listItems",
+        |c| {
+            let page = list_items(c, &s(&["linear-team:t1"]), None, None)?;
+            Ok(json!({ "items": page.items, "nextCursor": page.next_cursor }))
+        },
+    );
 }
 
 #[test]
