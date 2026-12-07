@@ -65,6 +65,22 @@ fn text_ok(value: &Value, maximum: usize) -> bool {
     value.as_str().is_some_and(|text| valid_text(text, maximum))
 }
 
+/// `String(value)` for the scalars a stored definition can hold. Objects and arrays, and numbers
+/// with a fraction or past 2^53, stay unported.
+fn js_scalar(value: &Value) -> Option<String> {
+    const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+    match value {
+        Value::Null => Some("null".to_owned()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => number
+            .as_i64()
+            .filter(|whole| whole.unsigned_abs() <= MAX_SAFE_INTEGER)
+            .map(|whole| whole.to_string()),
+        Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
 /// `SKILL_NAME_RE`: lowercase ASCII letters and digits joined by single hyphens.
 fn skill_name(name: &str) -> bool {
     name.len() <= 128
@@ -318,7 +334,14 @@ fn check_runner(phase: &Phase) -> Check {
                 "Phase \"{id}\" names unknown agent \"{agent}\"; Factory runs \"{FACTORY_AGENT_ID}\"."
             ));
         }
-        Some(_) => return unported(),
+        Some(other) => {
+            let Some(agent) = js_scalar(other) else {
+                return unported();
+            };
+            return fail(format!(
+                "Phase \"{id}\" names unknown agent \"{agent}\"; Factory runs \"{FACTORY_AGENT_ID}\"."
+            ));
+        }
     }
     if let Some(skill) = runner.get("skill")
         && !skill.as_str().is_some_and(skill_name)
@@ -464,25 +487,18 @@ fn check_tools(phase: &Phase) -> Check {
         ));
     };
     for tool in tools {
-        match tool {
-            Value::String(name) if PHASE_TOOLS.contains(&name.as_str()) => {}
-            Value::String(name) => {
-                return fail(format!(
-                    "Phase \"{id}\" tools: {name} is not a Factory phase tool."
-                ));
-            }
-            Value::Null => {
-                return fail(format!(
-                    "Phase \"{id}\" tools: null is not a Factory phase tool."
-                ));
-            }
-            Value::Bool(flag) => {
-                return fail(format!(
-                    "Phase \"{id}\" tools: {flag} is not a Factory phase tool."
-                ));
-            }
-            _ => return unported(),
+        if tool
+            .as_str()
+            .is_some_and(|name| PHASE_TOOLS.contains(&name))
+        {
+            continue;
         }
+        let Some(text) = js_scalar(tool) else {
+            return unported();
+        };
+        return fail(format!(
+            "Phase \"{id}\" tools: {text} is not a Factory phase tool."
+        ));
     }
     Ok(())
 }

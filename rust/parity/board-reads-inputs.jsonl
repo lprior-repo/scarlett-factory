@@ -21,3 +21,5 @@
 {"name":"board-detail-malformed-blank-name","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-name"}
 {"name":"board-detail-malformed-working-initial","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-initial"}
 {"name":"board-detail-malformed-invalid-context","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-context"}
+{"name":"board-detail-malformed-bad-agent","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-agent"}
+{"name":"board-detail-malformed-bad-tool","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000003/boards/parity-bad-tool"}

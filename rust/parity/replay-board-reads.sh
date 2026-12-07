@@ -116,6 +116,10 @@ VALUES ('b3300000-0000-4000-8000-000000000001', 'local', 'a1000000-0000-4000-800
        ('b3300000-0000-4000-8000-000000000003', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-initial', 'Working initial fixture', 3, 1,
         'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
        ('b3300000-0000-4000-8000-000000000004', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'Bad context fixture', 4, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
+       ('b3300000-0000-4000-8000-000000000005', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-agent', 'Bad agent fixture', 5, 1,
+        'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z'),
+       ('b3300000-0000-4000-8000-000000000006', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-tool', 'Bad tool fixture', 6, 1,
         'local', '2026-02-03T10:00:00Z', 'local', '2026-02-03T10:00:00Z');
 INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, tools)
 VALUES ('b3300000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-name', 'intake', 0, 'Intake', 'resting', NULL, '["done"]', false, NULL),
@@ -124,7 +128,13 @@ VALUES ('b3300000-0000-4000-8000-000000000011', 'local', 'a1000000-0000-4000-800
        ('b3300000-0000-4000-8000-000000000014', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-initial', 'done', 1, 'Done', 'terminal', NULL, '[]', false, NULL),
        ('b3300000-0000-4000-8000-000000000015', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'intake', 0, 'Intake', 'resting', NULL, '["build"]', false, NULL),
        ('b3300000-0000-4000-8000-000000000016', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'build', 1, 'Build', 'working', '{"context":"nope"}', '["done"]', false, NULL),
-       ('b3300000-0000-4000-8000-000000000017', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL);
+       ('b3300000-0000-4000-8000-000000000017', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-context', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000021', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-agent', 'intake', 0, 'Intake', 'resting', NULL, '["build"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000022', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-agent', 'build', 1, 'Build', 'working', '{"agentId":7}', '["done"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000023', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-agent', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000031', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-tool', 'intake', 0, 'Intake', 'resting', NULL, '["build"]', false, NULL),
+       ('b3300000-0000-4000-8000-000000000032', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-tool', 'build', 1, 'Build', 'working', '{"context":"work"}', '["done"]', false, '["factory_review_source", 7]'),
+       ('b3300000-0000-4000-8000-000000000033', 'local', 'a1000000-0000-4000-8000-000000000003', 'parity-bad-tool', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL);
 COMMIT;
 SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
@@ -139,4 +149,4 @@ reset_unseeded_projects
     exit 1
 }
 cat -- "$report"
-jq -e '.passed == 23 and .total == 23 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
+jq -e '.passed == 25 and .total == 25 and .fallback.cases == 0 and (.fallback.names | length) == 0' "$report"
