@@ -158,7 +158,7 @@ start_native() {
     local label=$1 i
     shift
     [[ -z $(ss -Hln "sport = :$native_port") ]] || { printf "Port %s is occupied before %s.\n" "$native_port" "$label" >&2; return 1; }
-    "${clean[@]}" env "PORT=$native_port" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
+    "${clean[@]}" env "PORT=$native_port" "SCARLETT_PARITY_ORIGINAL_ROOT=$lab" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
     for ((i=0;i<600;i++)); do
         curl -q --noproxy '*' -fsS --max-time 1 "$native_base/health" >/dev/null 2>&1 && ss -Hlnp "sport = :$native_port" | grep -q "pid=$native_pid," && return 0
         kill -0 "$native_pid" 2>/dev/null || break
