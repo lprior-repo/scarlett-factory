@@ -88,9 +88,9 @@ impl TerrainArgs {
         if self
             .flatten
             .as_ref()
-            .is_some_and(|f| f.len() == 3 && f[2] < 0.0)
+            .is_some_and(|f| f.len() != 3 || !(f[2] > 0.0))
         {
-            bail!("--flatten radius must be non-negative");
+            bail!("--flatten needs X Y and a positive RADIUS");
         }
         if self.name.is_empty() {
             bail!("--name must not be empty");
@@ -334,6 +334,8 @@ def build(size, res, height, kind, scale, octaves, seed, heightmap, erosion, ter
     if ob is None:
         ob = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(ob)
+    elif ob.data != me:
+        ob.data = me
     res_d = {"ok": True, "object": ob.name, "size_m": size, "res": res, "cell_m": round(cell, 4),
              "tris": int(len(quads) * 2), "height_range_m": [round(float(h.min()), 3), round(float(h.max()), 3)],
              "slope_mean_deg": round(float(slope.mean()), 2), "rock_pct": round(float((slope > ROCK_DEG).mean()) * 100, 1)}
@@ -373,6 +375,7 @@ emit(res_d)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner;
 
     fn args() -> TerrainArgs {
         TerrainArgs {
@@ -450,6 +453,57 @@ mod tests {
         assert_eq!(v["rock_deg"], ROCK_DEG);
         assert!(v["save"].is_null());
         assert_eq!(v["export_splat"], "//T_Splat.png");
+        Ok(())
+    }
+
+    #[test]
+    fn flatten_radius_must_be_positive_and_finite() {
+        for radius in [0.0, -2.0, f64::NAN] {
+            assert!(
+                TerrainArgs {
+                    flatten: Some(vec![0.0, 0.0, radius]),
+                    ..args()
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        assert!(
+            TerrainArgs {
+                flatten: Some(vec![0.0, 0.0, 3.0]),
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    #[ignore = "needs a Blender install; run with --ignored"]
+    fn existing_object_with_other_mesh_name_gets_the_terrain_mesh() -> Result<()> {
+        let exe = runner::locate()?;
+        let dir = std::env::temp_dir().join(format!("terrain-assoc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let fixture = dir.join("in.blend");
+        let saved = dir.join("out.blend");
+        let setup = format!(
+            "import bpy; me = bpy.data.meshes.new('OldMesh'); ob = bpy.data.objects.new('Terrain', me); bpy.context.scene.collection.objects.link(ob); bpy.ops.wm.save_as_mainfile(filepath={:?})",
+            fixture.display().to_string()
+        );
+        runner::run_expr(&exe, None, false, &setup)?;
+        let args = TerrainArgs {
+            res: 9,
+            save: Some(saved.clone()),
+            ..args()
+        };
+        run(&exe, Some(&fixture), false, &args)?;
+        let check = runner::run_expr(
+            &exe,
+            Some(&saved),
+            false,
+            "import bpy; print('MESH=' + bpy.data.objects['Terrain'].data.name)",
+        )?;
+        assert!(check.contains("MESH=Terrain"), "{check}");
         Ok(())
     }
 }
