@@ -296,6 +296,83 @@
       },
       "tools": {},
       "events": {}
+    },
+    "report": {
+      "id": "report",
+      "name": "Report",
+      "title": "Report",
+      "initialPhase": "intake",
+      "phases": {
+        "intake": {
+          "name": "Intake",
+          "title": "Intake",
+          "kind": "resting",
+          "nextPhases": [
+            "build"
+          ]
+        },
+        "build": {
+          "name": "Building",
+          "title": "Building",
+          "kind": "working",
+          "nextPhases": [
+            "polish"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "work",
+            "skill": "factory-build"
+          },
+          "role": "work",
+          "exitTool": {
+            "id": "finish_build",
+            "autoApprove": false
+          }
+        },
+        "polish": {
+          "name": "Polishing",
+          "title": "Polishing",
+          "kind": "working",
+          "nextPhases": [
+            "closed"
+          ],
+          "runner": {
+            "agentId": "code-agent",
+            "context": "work",
+            "skill": "factory-polish"
+          },
+          "role": "work"
+        },
+        "closed": {
+          "name": "Closed",
+          "title": "Closed",
+          "kind": "terminal",
+          "nextPhases": []
+        }
+      },
+      "transitions": {
+        "intake": [
+          {
+            "outcome": null,
+            "to": "build"
+          }
+        ],
+        "build": [
+          {
+            "outcome": null,
+            "to": "polish"
+          }
+        ],
+        "polish": [
+          {
+            "outcome": null,
+            "to": "closed"
+          }
+        ],
+        "closed": []
+      },
+      "tools": {},
+      "events": {}
     }
   },
   "scenarios": [
@@ -3879,6 +3956,1291 @@
           "autonomyArmedAt": "2026-01-01T00:00:00.000Z",
           "triageType": null,
           "stageHistory": []
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_succeeded_accepts",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "build",
+                "tool": "finish_build",
+                "at": "2026-01-01T01:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "polish",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:x:polish:factory-polish",
+              "role": "work",
+              "skillName": "factory-polish",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:x:polish:factory-polish",
+                "role": "work",
+                "skillName": "factory-polish",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "polish"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "build",
+              "tool": "finish_build",
+              "at": "2026-01-01T01:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_at_entry_accepts",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "build",
+                "tool": "finish_build",
+                "at": "2026-01-01T00:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "polish",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:x:polish:factory-polish",
+              "role": "work",
+              "skillName": "factory-polish",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:x:polish:factory-polish",
+                "role": "work",
+                "skillName": "factory-polish",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "polish"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "build",
+              "tool": "finish_build",
+              "at": "2026-01-01T00:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_before_entry_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "build",
+                "tool": "finish_build",
+                "at": "2025-12-31T23:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "build",
+              "tool": "finish_build",
+              "at": "2025-12-31T23:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_other_phase_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "intake",
+                "tool": "finish_build",
+                "at": "2026-01-01T01:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "intake",
+              "tool": "finish_build",
+              "at": "2026-01-01T01:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_other_tool_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "build",
+                "tool": "other_tool",
+                "at": "2026-01-01T01:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "build",
+              "tool": "other_tool",
+              "at": "2026-01-01T01:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_reentered_entry_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "build",
+                "tool": "finish_build",
+                "at": "2026-01-01T01:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z",
+                "exitedAt": "2026-01-01T01:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "build",
+              "tool": "finish_build",
+              "at": "2026-01-01T01:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z",
+              "exitedAt": "2026-01-01T01:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_not_recorded_refused",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Building ends when finish_build succeeds; until then the card stays here. A person can also move it from the Factory board or a chat they are signed in to."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "build"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_completed_tool_accepts",
+      "input": {
+        "boards": [
+          "report"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "report",
+            "stages": [
+              "build"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {},
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "build",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "report",
+            "stage": "polish",
+            "completedTool": "finish_build"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "polish",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:x:polish:factory-polish",
+              "role": "work",
+              "skillName": "factory-polish",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "polish",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:x:polish:factory-polish",
+                "role": "work",
+                "skillName": "factory-polish",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "report",
+          "stages": [
+            "polish"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {},
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "build",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_plan_recorded_accepts",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "planning",
+                "tool": "submit_plan",
+                "at": "2026-01-01T01:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "planning",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "work",
+            "stage": "execute"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "accepted",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "revision": 2,
+          "stage": "execute",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "ing:x:execute:factory-build",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "Item w1",
+              "startsAfterOwnMove": true,
+              "goal": {
+                "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                "maxRuns": 20
+              }
+            }
+          ]
+        }
+      ],
+      "commits": [
+        {
+          "consentedBy": "agent:b1",
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "accepted",
+            "intents": {
+              "accepted": false
+            },
+            "decisions": [
+              {
+                "type": "invokeSkill",
+                "idempotencyKey": "ing:x:execute:factory-build",
+                "role": "work",
+                "skillName": "factory-build",
+                "arguments": "Item w1",
+                "startsAfterOwnMove": true,
+                "goal": {
+                  "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+                  "maxRuns": 20
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "execute"
+          ],
+          "revision": 2,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "planning",
+              "tool": "submit_plan",
+              "at": "2026-01-01T01:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "planning",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit_tool_plan_recorded_other_entry_refused",
+      "input": {
+        "boards": [
+          "work"
+        ],
+        "policies": [],
+        "items": [
+          {
+            "id": "w1",
+            "board": "work",
+            "stages": [
+              "planning"
+            ],
+            "revision": 1,
+            "title": "Item w1",
+            "externalSource": null,
+            "parentWorkItemId": null,
+            "workItem": {},
+            "metadata": {
+              "phaseExit": {
+                "phase": "planning",
+                "tool": "submit_plan",
+                "at": "2025-12-31T23:00:00.000Z"
+              }
+            },
+            "acceptedAt": null,
+            "autonomyArmedAt": null,
+            "triageType": null,
+            "stageHistory": [
+              {
+                "stage": "planning",
+                "enteredAt": "2026-01-01T00:00:00.000Z"
+              }
+            ]
+          }
+        ],
+        "requests": [
+          {
+            "orgId": "org1",
+            "factoryProjectId": "proj1",
+            "workItemId": "w1",
+            "expectedRevision": 1,
+            "actor": {
+              "type": "agent",
+              "bindingId": "b1",
+              "role": "work"
+            },
+            "ingress": {
+              "type": "agent",
+              "identity": "ing:x",
+              "transitionId": "tr-x"
+            },
+            "cause": "agent",
+            "board": "work",
+            "stage": "execute"
+          }
+        ],
+        "runInFlight": false,
+        "timeoutMs": null
+      },
+      "results": [
+        {
+          "status": "rejected",
+          "transitionId": "tr-x",
+          "itemId": "w1",
+          "code": "approval_required",
+          "reason": "Planning ends when submit_plan comes back with an approved plan; until then the card stays here. Call submit_plan and wait for a person to approve the plan (or for it to be approved automatically); its approval is the outcome that moves the card into Building."
+        }
+      ],
+      "commits": [
+        {
+          "orgId": "org1",
+          "factoryProjectId": "proj1",
+          "workItemId": "w1",
+          "expectedRevision": 1,
+          "destinationStage": "execute",
+          "actorId": "agent:b1",
+          "ingress": {
+            "identity": "ing:x",
+            "transitionId": "tr-x"
+          },
+          "causalChain": [],
+          "evaluation": {
+            "outcome": "rejected",
+            "code": "approval_required",
+            "reason": "Planning ends when submit_plan comes back with an approved plan; until then the card stays here. Call submit_plan and wait for a person to approve the plan (or for it to be approved automatically); its approval is the outcome that moves the card into Building."
+          }
+        }
+      ],
+      "finalItems": [
+        {
+          "id": "w1",
+          "board": "work",
+          "stages": [
+            "planning"
+          ],
+          "revision": 1,
+          "title": "Item w1",
+          "externalSource": null,
+          "parentWorkItemId": null,
+          "workItem": {},
+          "metadata": {
+            "phaseExit": {
+              "phase": "planning",
+              "tool": "submit_plan",
+              "at": "2025-12-31T23:00:00.000Z"
+            }
+          },
+          "acceptedAt": null,
+          "autonomyArmedAt": null,
+          "triageType": null,
+          "stageHistory": [
+            {
+              "stage": "planning",
+              "enteredAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
         }
       ]
     }

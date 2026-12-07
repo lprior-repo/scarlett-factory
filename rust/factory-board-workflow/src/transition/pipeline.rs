@@ -1,7 +1,7 @@
 //! The route checks, busy check, approval gate, policy, and rule decision of a transition
 //! (`#evaluateAndCommit` before its commit). A refusal is the code and reason the commit records.
 
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::actor::TransitionActor;
 use super::board::{PhaseKind, TransitionBoard};
@@ -236,8 +236,40 @@ pub(super) fn busy_check_applies(call: &TransitionCall, route: &Route<'_>) -> bo
         && may_start_run(route.board, &request.stage)
 }
 
+/// The card metadata key recording the last phase an exit tool finished (`PHASE_EXIT_METADATA_KEY`).
+const PHASE_EXIT_METADATA_KEY: &str = "phaseExit";
+
+/// Whether the exit tool of `stage` succeeded since the card last entered it (`exitToolSucceeded`).
+/// Timestamps are the store's fixed-width UTC ISO strings, so they compare as text.
+pub(super) fn exit_tool_succeeded(item: &WorkItem, stage: &str, tool: &str) -> bool {
+    let Some(exit) = item.metadata.get(PHASE_EXIT_METADATA_KEY) else {
+        return false;
+    };
+    let field = |key: &str| exit.get(key).and_then(Value::as_str);
+    let (Some(phase), Some(exited_tool), Some(at)) = (field("phase"), field("tool"), field("at"))
+    else {
+        return false;
+    };
+    if phase != stage || exited_tool != tool {
+        return false;
+    }
+    let entered = item.stage_history.as_array().and_then(|history| {
+        history.iter().rev().find(|entry| {
+            entry.get("stage").and_then(Value::as_str) == Some(stage)
+                && entry.get("exitedAt").is_none()
+        })
+    });
+    entered
+        .and_then(|entry| entry.get("enteredAt").and_then(Value::as_str))
+        .is_some_and(|entered_at| at >= entered_at)
+}
+
 /// Refuses a move that would leave the card's exit tool unfinished (`approval_required`).
-fn check_approval(call: &TransitionCall, route: &Route<'_>) -> Result<(), Refusal> {
+fn check_approval(
+    call: &TransitionCall,
+    route: &Route<'_>,
+    item: &WorkItem,
+) -> Result<(), Refusal> {
     let request = &call.request;
     let stage = request.stage.as_str();
     let from_phase = match route.from_board.phase(&route.from_stage) {
@@ -255,11 +287,11 @@ fn check_approval(call: &TransitionCall, route: &Route<'_>) -> Result<(), Refusa
     if !gated {
         return Ok(());
     }
-    let satisfied = if exit_tool == "submit_plan" {
+    let satisfied = (if exit_tool == "submit_plan" {
         call.plan_approved
     } else {
         call.completed_tool.as_deref() == Some(exit_tool)
-    };
+    }) || exit_tool_succeeded(item, &route.from_stage, exit_tool);
     if satisfied {
         return Ok(());
     }
@@ -402,7 +434,7 @@ pub(super) fn decide(
 ) -> Result<Accepted, Refusal> {
     let request = &call.request;
     let stage = request.stage.as_str();
-    check_approval(call, route)?;
+    check_approval(call, route, item)?;
     check_policy(call, route, item)?;
     let mut decisions = run_decisions(call, item, route);
     let entering = route.board.is_working(stage);
