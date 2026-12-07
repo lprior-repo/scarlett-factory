@@ -73,28 +73,20 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             return invalid_request(&headers, "body", &message);
         }
     };
-    let Some(messages) = input.get("messages").and_then(Value::as_array) else {
-        return invalid_request(&headers, "messages", "Invalid input");
+    let turns = match parse_turns(&input) {
+        Turns::Native(turns) => turns,
+        Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+        Turns::Failed(message) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":message}),
+                &headers,
+            );
+        }
+        Turns::Proxy => {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
     };
-    if messages
-        .iter()
-        .any(|message| message.get("role").and_then(Value::as_str).is_none())
-    {
-        return invalid_request(&headers, "messages", "Invalid input");
-    }
-    if let Some(message) = messages.iter().find_map(integer_content_error) {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":message}),
-            &headers,
-        );
-    }
-    if messages
-        .iter()
-        .any(|message| message.get("content").and_then(Value::as_str).is_none())
-    {
-        return invalid_request(&headers, "messages", "Invalid input");
-    }
     if !input
         .get("activeTools")
         .and_then(Value::as_array)
@@ -128,19 +120,14 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    let mut provider_input =
-        Vec::with_capacity(messages.len() + usize::from(!instructions.is_empty()));
+    if action == "stream" && (turns.len() > 1 || turns.iter().any(|turn| turn.role != "user")) {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
+    let mut provider_input = Vec::with_capacity(turns.len() + 1);
     if !instructions.is_empty() {
         provider_input.push(json!({"role":"system","content":instructions}));
     }
-    for message in messages {
-        let role = message["role"].as_str().unwrap_or_default();
-        let content = message["content"].as_str().unwrap_or_default();
-        provider_input.push(json!({
-            "role":role,
-            "content":[{"type":"input_text","text":content}]
-        }));
-    }
+    provider_input.extend(turns.iter().map(provider_message));
     let mut provider_body = json!({"input":provider_input,"model":model_id});
     let is_stream = action == "stream";
     if is_stream {
@@ -215,6 +202,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         generate_result(
             model_id,
             &provider_body,
+            &turns,
             &provider_response,
             &provider_headers,
             &headers,
@@ -227,6 +215,79 @@ fn integer_content_error(message: &Value) -> Option<String> {
     Some(format!(
         "Cannot use 'in' operator to search for 'format' in {content}"
     ))
+}
+
+struct Turn<'a> {
+    role: &'a str,
+    text: &'a str,
+}
+
+enum Turns<'a> {
+    Native(Vec<Turn<'a>>),
+    Invalid,
+    Failed(String),
+    Proxy,
+}
+
+fn parse_turns(input: &Value) -> Turns<'_> {
+    match input.get("messages") {
+        Some(Value::String(text)) if text.is_empty() => Turns::Proxy,
+        Some(Value::String(text)) => Turns::Native(vec![Turn { role: "user", text }]),
+        Some(Value::Array(messages)) => parse_message_array(messages),
+        _ => Turns::Invalid,
+    }
+}
+
+fn parse_message_array(messages: &[Value]) -> Turns<'_> {
+    if messages
+        .iter()
+        .any(|message| message.get("role").and_then(Value::as_str).is_none())
+    {
+        return Turns::Invalid;
+    }
+    if let Some(message) = messages.iter().find_map(integer_content_error) {
+        return Turns::Failed(message);
+    }
+    let mut turns = Vec::with_capacity(messages.len());
+    for message in messages {
+        let role = message["role"].as_str().unwrap_or_default();
+        match role {
+            "system" | "user" | "assistant" => {}
+            "tool" => return Turns::Proxy,
+            _ => return Turns::Failed(format!("Unsupported role: {role}")),
+        }
+        let text = match &message["content"] {
+            Value::String(text) => text.as_str(),
+            Value::Array(parts) if role != "system" => match parts.as_slice() {
+                [part] if part["type"] == "text" => match part["text"].as_str() {
+                    Some(text) => text,
+                    None => return Turns::Proxy,
+                },
+                _ => return Turns::Proxy,
+            },
+            Value::Array(_) => return Turns::Proxy,
+            _ => return Turns::Invalid,
+        };
+        turns.push(Turn { role, text });
+    }
+    Turns::Native(turns)
+}
+
+fn provider_message(turn: &Turn<'_>) -> Value {
+    if turn.role == "user" {
+        json!({"role":"user","content":[{"type":"input_text","text":turn.text}]})
+    } else {
+        json!({"role":turn.role,"content":turn.text})
+    }
+}
+
+fn stored_message(role: &str, text: &str, created_at: i64) -> Value {
+    json!({
+        "id":STABLE_UUID,
+        "role":role,
+        "createdAt":created_at,
+        "content":{"format":2,"parts":[{"type":"text","text":text,"createdAt":created_at}],"content":text}
+    })
 }
 
 fn parse_path(path: &str) -> Option<(&str, &str)> {
@@ -339,6 +400,7 @@ fn provider_headers(headers: &HeaderMap) -> Value {
 fn generate_result(
     model_id: &str,
     request: &Value,
+    turns: &[Turn<'_>],
     provider_response: &Value,
     response_headers: &HeaderMap,
     headers: &HeaderMap,
@@ -348,7 +410,6 @@ fn generate_result(
     let item_id = provider_response["output"][0]["id"]
         .as_str()
         .unwrap_or_default();
-    let user_text = last_user_text(request);
     let timestamp = chrono::Utc::now().timestamp_millis();
     let created_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = usage(provider_response);
@@ -366,12 +427,6 @@ fn generate_result(
         "uiMessages":[{"id":STABLE_UUID,"role":"assistant","metadata":{"modelId":model_id,"provider":"openai","createdAt":timestamp},"parts":[{"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id},"mastra":{"createdAt":timestamp}}}]}],
         "dbMessages":[{"id":STABLE_UUID,"role":"assistant","content":{"format":2,"parts":[{"type":"text","text":text,"providerMetadata":{"openai":{"itemId":item_id}},"createdAt":timestamp}],"content":text,"metadata":{"modelId":model_id,"provider":"openai"}},"createdAt":created_at}]
     });
-    let message_user = json!({
-        "id":STABLE_UUID,
-        "role":"user",
-        "createdAt":timestamp - 1,
-        "content":{"format":2,"parts":[{"type":"text","text":user_text,"createdAt":timestamp - 1}],"content":user_text}
-    });
     let message_assistant = json!({
         "id":STABLE_UUID,
         "role":"assistant",
@@ -386,11 +441,12 @@ fn generate_result(
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
         "usage":usage,"warnings":[],"request":request_data,"response":response_data
     });
-    let messages = if has_user_input(request) {
-        json!([message_user, message_assistant])
-    } else {
-        json!([message_assistant])
-    };
+    let mut messages: Vec<Value> = turns
+        .iter()
+        .filter(|turn| turn.role != "system")
+        .map(|turn| stored_message(turn.role, turn.text, timestamp - 1))
+        .collect();
+    messages.push(message_assistant);
     let body = json!({
         "files":[],"finishReason":"stop","messages":messages,
         "providerMetadata":provider_meta,"reasoning":[],"rememberedMessages":[],
