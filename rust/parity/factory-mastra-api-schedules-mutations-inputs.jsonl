@@ -51,6 +51,9 @@
 {"name":"cron-err-w-range-resume","method":"POST","path":"/api/schedules/cron-err-w-range/resume"}
 {"name":"cron-next-last-day-resume","method":"POST","path":"/api/schedules/cron-next-last-day/resume"}
 {"name":"cron-next-yearly-nickname-resume","method":"POST","path":"/api/schedules/cron-next-yearly-nickname/resume"}
+{"name":"cron-next-nth-chain-resume","method":"POST","path":"/api/schedules/cron-next-nth-chain/resume"}
+{"name":"cron-next-empty-nth-resume","method":"POST","path":"/api/schedules/cron-next-empty-nth/resume"}
+{"name":"cron-next-bad-timezone-resume","method":"POST","path":"/api/schedules/cron-next-bad-timezone/resume"}
 {"name":"cron-next-nearest-weekday-resume","method":"POST","path":"/api/schedules/cron-next-nearest-weekday/resume"}
 {"name":"cron-next-last-weekday-resume","method":"POST","path":"/api/schedules/cron-next-last-weekday/resume"}
 {"name":"cron-next-nth-weekday-resume","method":"POST","path":"/api/schedules/cron-next-nth-weekday/resume"}

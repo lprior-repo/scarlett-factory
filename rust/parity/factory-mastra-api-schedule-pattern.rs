@@ -247,8 +247,12 @@ fn day_fields(text: &str, last_day: bool, last_weekday: bool) -> Result<(u32, u3
 fn weekday_fields(text: &str) -> Result<[u8; 7], String> {
     let mut weekdays = [0_u8; 7];
     for token in text.split(',') {
-        let (value, nth) = match token.split_once('#') {
-            Some((value, nth)) => (value, Some(nth)),
+        let mut segments = token.split('#');
+        let head = segments.next().unwrap_or(token);
+        let (value, nth) = match segments.next() {
+            // croner reads only the segment after the first `#`; later `#` segments are ignored,
+            // and an empty nth falls back to every occurrence (croner's `i[1] || n`).
+            Some(nth) => (head, Some(nth).filter(|nth| !nth.is_empty())),
             None => match token.strip_suffix(['L', 'l']) {
                 Some(value) => (value, Some("L")),
                 None => (token, None),

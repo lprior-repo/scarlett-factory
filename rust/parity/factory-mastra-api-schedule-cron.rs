@@ -15,6 +15,13 @@ use chrono_tz::Tz;
 
 use super::schedule_pattern::Pattern;
 
+/// Croner's message when a stored timezone fails the `CronDate` conversion in `nextRun`.
+pub(super) fn timezone_error(zone: &str) -> String {
+    format!(
+        "CronDate: Failed to convert date to timezone '{zone}'. This may happen with invalid timezone names or dates. Original error: toTZ: Invalid timezone '{zone}' or date. Please provide a valid IANA timezone (e.g., 'America/New_York', 'Europe/Stockholm'). Original error: Invalid time zone specified: {zone}"
+    )
+}
+
 pub(super) fn next_fire_at(
     expression: &str,
     timezone: Option<&str>,
@@ -23,8 +30,7 @@ pub(super) fn next_fire_at(
     let after = DateTime::<Utc>::from_timestamp_millis(after_ms)
         .ok_or_else(|| format!("Invalid time value: {after_ms}"))?;
     let timezone = timezone.unwrap_or("UTC");
-    let zone =
-        Tz::from_str(timezone).map_err(|_| format!("Invalid time zone specified: {timezone}"))?;
+    let zone = Tz::from_str(timezone).map_err(|_| timezone_error(timezone))?;
     let pattern = Pattern::parse(expression)?;
     let wall = after.with_timezone(&zone).naive_local();
     let mut start = wall

@@ -5,6 +5,8 @@
 //! yields the exact message the original's `new Cron(cron)` throws. Only the validation
 //! path is ported; occurrence bitmaps are not built here.
 
+use super::schedule_cron::timezone_error;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Second,
@@ -71,9 +73,7 @@ pub(super) fn validation_error(cron: &str, timezone: Option<&str>) -> Option<Str
     let zone = timezone?;
     zone.parse::<chrono_tz::Tz>()
         .is_err()
-        .then(|| format!(
-            "Invalid timezone \"{zone}\": CronDate: Failed to convert date to timezone '{zone}'. This may happen with invalid timezone names or dates. Original error: toTZ: Invalid timezone '{zone}' or date. Please provide a valid IANA timezone (e.g., 'America/New_York', 'Europe/Stockholm'). Original error: Invalid time zone specified: {zone}"
-        ))
+        .then(|| format!("Invalid timezone \"{zone}\": {}", timezone_error(zone)))
 }
 
 fn parse_pattern(input: &str) -> Result<(), String> {
