@@ -466,7 +466,7 @@ fn unauthorized(mode: AuthMode, headers: &HeaderMap) -> Response {
     response
 }
 
-fn not_found(request: &Request) -> Response {
+pub(super) fn not_found(request: &Request) -> Response {
     let mut response = (
         StatusCode::NOT_FOUND,
         [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],

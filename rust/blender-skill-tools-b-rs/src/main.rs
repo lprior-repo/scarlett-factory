@@ -1,0 +1,451 @@
+//! `blender-tools-b`: native entry points for the group-B Blender skill helpers.
+//!
+//! Blender-side work is emitted as Python at runtime by [`py`] and run headless by [`blender`];
+//! no Python source is stored on disk.
+
+mod blender;
+mod helpers;
+mod py;
+mod pyrepr;
+mod skills;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use skills::export_asset::{self, Preset, Request};
+use skills::make_lods::{self, Options as LodOptions};
+use skills::mesh_stats;
+use skills::shapekeys;
+use skills::geometry_nodes;
+use skills::hair_grooming;
+use skills::hardsurface_stack;
+use skills::turntable;
+
+#[derive(Parser)]
+#[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Export objects/collections with an engine preset, then verify the files.
+    ExportAsset(ExportAssetArgs),
+    /// Budget report: tris/verts, materials, textures and VRAM against a platform budget.
+    MeshStats(MeshStatsArgs),
+    /// LOD chain `<name>_LOD1..N` via Decimate, optionally after a merge-by-distance cleanup.
+    MakeLods(MakeLodsArgs),
+    /// Face shape keys: create ARKit/viseme sets, split, mirror, report, drive.
+    ShapeKeys(ShapeKeysArgs),
+    /// Geometry-nodes trees from a JSON spec; apply as a modifier; describe node sockets.
+    GeometryNodes(GeometryNodesArgs),
+    /// Hair grooming: surface to live curves, or curves to game cards with a color atlas.
+    HairGrooming(HairGroomingArgs),
+    /// Hard-surface modifier stack: booleans, Bevel, preset finish, optional apply.
+    ApplyStack(ApplyStackArgs),
+    /// Look-dev scene: framed camera, studio/HDRI light rig, optional backdrop, looping turntable.
+    Turntable(TurntableArgs),
+}
+
+#[derive(clap::Args)]
+struct ExportAssetArgs {
+    /// Open .blend to export from (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Engine preset.
+    #[arg(long, value_enum, default_value = "gltf")]
+    preset: Preset,
+    /// Object names (children included); default: selected, else visible meshes/armatures.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Export this collection instead of --objects.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Output file; default `<blend folder>/export/<first object><ext>`.
+    #[arg(long, default_value = "")]
+    out: String,
+    /// One file per top-level object, at the world origin.
+    #[arg(long)]
+    batch: bool,
+    /// Skip animation.
+    #[arg(long)]
+    no_anim: bool,
+    /// Draco mesh compression (glTF presets).
+    #[arg(long)]
+    draco: bool,
+    /// Extra exporter kwargs as key=value.
+    #[arg(long, num_args = 0..)]
+    set: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct TurntableArgs {
+    /// Objects to frame; default: selected, else visible asset objects.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Light rig.
+    #[arg(long, value_enum, default_value = "studio")]
+    rig: turntable::Rig,
+    /// Environment image for the HDRI world (`//` is blend-relative).
+    #[arg(long)]
+    hdri: Option<String>,
+    /// HDRI world strength.
+    #[arg(long, default_value_t = 1.0)]
+    hdri_strength: f64,
+    /// Turntable frames; 1 makes a still, N loops frames 1..N.
+    #[arg(long, default_value_t = 120)]
+    frames: i64,
+    /// Camera focal length in mm.
+    #[arg(long, default_value_t = 85.0)]
+    lens: f64,
+    /// Add a grey cyclorama backdrop.
+    #[arg(long)]
+    backdrop: bool,
+    /// Camera elevation in degrees.
+    #[arg(long, default_value_t = 15.0)]
+    elevation: f64,
+    /// Save the .blend after the scene is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct MakeLodsArgs {
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Decimate ratios per LOD level (default: 0.5 0.25 0.125).
+    #[arg(long, num_args = 0..)]
+    ratios: Vec<f64>,
+    /// Decimate symmetry.
+    #[arg(long)]
+    symmetry: bool,
+    /// Merge by distance, dissolve degenerate, delete loose before decimating.
+    #[arg(long)]
+    cleanup: bool,
+    /// Rename the source to `<base>_LOD0`.
+    #[arg(long)]
+    rename: bool,
+    /// Link LODs into this collection.
+    #[arg(long)]
+    collection: Option<String>,
+    /// Save the .blend to this path after the run.
+    #[arg(long)]
+    save: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct MeshStatsArgs {
+    /// Open .blend to inspect (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+    /// Object names; default: selected meshes, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Platform budget.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(mesh_stats::BUDGET_NAMES))]
+    budget: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ShapeKeysArgs {
+    /// Object with the shape keys (a Basis key is created if it has none).
+    #[arg(long)]
+    mesh: String,
+    /// Create the full key set.
+    #[arg(long, value_enum)]
+    create: Option<shapekeys::Create>,
+    /// Split a symmetric key into its left and right halves.
+    #[arg(long)]
+    split: Option<String>,
+    /// Mirror a sided key across the X axis.
+    #[arg(long)]
+    mirror: Option<String>,
+    /// Report unsculpted keys and missing ARKit names (default when no action is given).
+    #[arg(long)]
+    report: bool,
+    /// Wire a controller object's custom properties to drive the keys.
+    #[arg(long)]
+    drivers: Option<String>,
+    /// Blend width for `--split`.
+    #[arg(long, default_value_t = 0.02)]
+    falloff: f64,
+    /// Side naming style for `--split`.
+    #[arg(long, value_enum, default_value = "arkit")]
+    style: shapekeys::Style,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct GeometryNodesArgs {
+    /// JSON tree spec file.
+    #[arg(long)]
+    spec: Option<PathBuf>,
+    /// Object to receive a Geometry Nodes modifier running the built tree.
+    #[arg(long)]
+    apply: Option<String>,
+    /// `Name=value` modifier input (`@attr` reads an attribute); repeatable.
+    #[arg(long = "set", num_args = 1..)]
+    set: Vec<String>,
+    /// Node types to describe (sockets and properties); skips building.
+    #[arg(long, num_args = 1..)]
+    describe: Vec<String>,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Hair grooming from a surface (live curves) or from a curves object (game cards + atlas).
+#[derive(clap::Args)]
+struct HairGroomingArgs {
+    /// Surface mesh to groom (needs a UV map).
+    #[arg(long)]
+    surface: Option<String>,
+    /// Hair curves object to convert to cards.
+    #[arg(long)]
+    cards: Option<String>,
+    /// Surface vertex group used as the density mask.
+    #[arg(long)]
+    mask: Option<String>,
+    #[arg(long, default_value_t = 2000.0)]
+    density: f64,
+    #[arg(long, default_value_t = 100000.0)]
+    children: f64,
+    #[arg(long, default_value_t = 0.2)]
+    viewport: f64,
+    #[arg(long, default_value_t = 0.12)]
+    length: f64,
+    #[arg(long, default_value_t = 12)]
+    points: i64,
+    #[arg(long, default_value_t = 0.5)]
+    clump: f64,
+    #[arg(long, default_value_t = 0.0)]
+    curl: f64,
+    #[arg(long, default_value_t = 0.8)]
+    droop: f64,
+    #[arg(long, default_value_t = 0.003)]
+    noise: f64,
+    #[arg(long, default_value_t = 0.00005)]
+    radius: f64,
+    #[arg(long, default_value_t = 0.65)]
+    melanin: f64,
+    #[arg(long, default_value_t = 0.1)]
+    redness: f64,
+    #[arg(long, default_value_t = 0.3)]
+    roughness: f64,
+    #[arg(long, default_value_t = 0)]
+    seed: i64,
+    /// Name for the generated hair objects.
+    #[arg(long, default_value = "Hair")]
+    name: String,
+    #[arg(long, default_value_t = 120)]
+    card_count: i64,
+    #[arg(long, default_value_t = 0.012)]
+    card_width: f64,
+    #[arg(long, default_value_t = 8)]
+    atlas_columns: i64,
+    #[arg(long, default_value_t = 1024)]
+    atlas_res: i64,
+    /// Output directory for the atlas PNGs (`//` is blend-relative).
+    #[arg(long, default_value = "//textures")]
+    out: String,
+    /// Save the .blend after building.
+    #[arg(long)]
+    save: Option<String>,
+    /// Blend file to operate on (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Hard-surface modifier stack (booleans, Bevel, preset finish) with optional apply.
+#[derive(clap::Args)]
+struct ApplyStackArgs {
+    /// Mesh objects to finish; default: selected, else visible meshes.
+    #[arg(long, num_args = 0..)]
+    objects: Vec<String>,
+    /// Stack preset.
+    #[arg(long, value_enum, default_value = "midpoly")]
+    preset: hardsurface_stack::Preset,
+    /// Bevel width in metres (default 1% of the largest dimension).
+    #[arg(long)]
+    width: Option<f64>,
+    /// Bevel segments (default per preset).
+    #[arg(long)]
+    segments: Option<i64>,
+    /// Bevel angle limit in degrees.
+    #[arg(long, default_value_t = 30.0)]
+    angle: f64,
+    /// Boolean cutter objects (wireframe, hidden from render).
+    #[arg(long, num_args = 0..)]
+    cutters: Vec<String>,
+    /// Boolean solver.
+    #[arg(long, value_enum, default_value = "exact")]
+    solver: hardsurface_stack::Solver,
+    /// Boolean operation.
+    #[arg(long, value_enum, default_value = "difference")]
+    operation: hardsurface_stack::Operation,
+    /// Add a Triangulate modifier (keeps custom normals).
+    #[arg(long)]
+    triangulate: bool,
+    /// Apply the stack's modifiers after building it.
+    #[arg(long)]
+    apply: bool,
+    /// Save the .blend after the edits.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+/// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
+fn print_result(result: Result<Value>) -> ExitCode {
+    match result {
+        Ok(value) => {
+            println!("{value}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            println!("{}", json!({"ok": false, "error": format!("{e:#}")}));
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::ExportAsset(a) => {
+            let req = Request {
+                preset: a.preset,
+                objects: a.objects,
+                collection: a.collection,
+                out: a.out,
+                batch: a.batch,
+                no_anim: a.no_anim,
+                draco: a.draco,
+                set: a.set,
+            };
+            print_result(export_asset::run(&req, a.blend.as_deref()))
+        }
+        Cmd::MakeLods(a) => {
+            let opts = LodOptions {
+                objects: a.objects,
+                ratios: a.ratios,
+                symmetry: a.symmetry,
+                cleanup: a.cleanup,
+                rename: a.rename,
+                collection: a.collection,
+                save: a.save,
+            };
+            print_result(make_lods::run(&opts, a.blend.as_deref()))
+        }
+        Cmd::MeshStats(a) => print_result(mesh_stats::run(
+            &a.objects,
+            a.budget.as_deref(),
+            a.blend.as_deref(),
+        )),
+        Cmd::ShapeKeys(a) => print_result(shapekeys::run(
+            &shapekeys::Options {
+                mesh: a.mesh,
+                create: a.create,
+                split: a.split,
+                mirror: a.mirror,
+                report: a.report,
+                drivers: a.drivers,
+                falloff: a.falloff,
+                style: a.style,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::GeometryNodes(a) => print_result(geometry_nodes::run(
+            &geometry_nodes::Options {
+                spec: a.spec,
+                apply: a.apply,
+                set: a.set,
+                describe: a.describe,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::HairGrooming(a) => print_result(hair_grooming::run(
+            &hair_grooming::Options {
+                surface: a.surface,
+                cards: a.cards,
+                mask: a.mask,
+                density: a.density,
+                children: a.children,
+                viewport: a.viewport,
+                length: a.length,
+                points: a.points,
+                clump: a.clump,
+                curl: a.curl,
+                droop: a.droop,
+                noise: a.noise,
+                radius: a.radius,
+                melanin: a.melanin,
+                redness: a.redness,
+                roughness: a.roughness,
+                seed: a.seed,
+                name: a.name,
+                card_count: a.card_count,
+                card_width: a.card_width,
+                atlas_columns: a.atlas_columns,
+                atlas_res: a.atlas_res,
+                out: a.out,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::ApplyStack(a) => print_result(hardsurface_stack::run(
+            &hardsurface_stack::Options {
+                objects: a.objects,
+                preset: a.preset,
+                width: a.width,
+                segments: a.segments,
+                angle: a.angle,
+                cutters: a.cutters,
+                solver: a.solver,
+                operation: a.operation,
+                triangulate: a.triangulate,
+                apply: a.apply,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::Turntable(a) => print_result(turntable::run(
+            &turntable::Options {
+                objects: a.objects,
+                rig: a.rig,
+                hdri: a.hdri,
+                hdri_strength: a.hdri_strength,
+                frames: a.frames,
+                lens: a.lens,
+                backdrop: a.backdrop,
+                elevation: a.elevation,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+    }
+}

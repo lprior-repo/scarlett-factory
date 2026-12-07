@@ -238,6 +238,10 @@ scan_one() {
   else
     ext=none
   fi
+  # rust-anything records HTTP response bodies as <case>.body beside the case toml; the tool fixes the name.
+  if [[ $ext == body && $rel == rust/app-cases/http/* ]]; then
+    return 0
+  fi
   case $ext in
     rs | sh | bash | toml | lock | md | markdown | css | json | jsonl | yaml | yml | csv | tsv | txt | ini | xml | service | timer | socket | env | example | gitignore | gitattributes | dockerignore | editorconfig | gitkeep | sha256)
       ;;

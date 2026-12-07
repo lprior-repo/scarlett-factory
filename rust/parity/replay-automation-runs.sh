@@ -100,7 +100,7 @@ normalize() {
 }
 # Warm migrations under the original, then record/replay only safe refusal requests.
 start original; stop
-sql -f "$source_dir/automation-run-fixtures.sql"
+sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql)
 mkdir "$root/recording"
 PORT="$port" "$recorder" app record "$root/recording" --name automation-run-safe-refusals --http --no-traps \
   --inputs "$source_dir/automation-run-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
@@ -111,7 +111,7 @@ chmod +x "$native"
 jq -e '.total == 3 and .passed == .total and .fallback.names == []' "$root/tool-replay.json"
 stop
 for mode in original native; do
-  if [[ $mode == original ]]; then sql -f "$source_dir/automation-run-fixtures.sql"; else
+  if [[ $mode == original ]]; then sql -f <(. "$source_dir/sql/automation-run-fixtures.sh"; automation_run_fixtures_sql); else
     # Keep the Work registry seeded by the original, but reset the card revisions and writes.
     sql -c "UPDATE factory_board_items SET revision=2 WHERE id='$item';
       DELETE FROM audit_events WHERE metadata::jsonb->>'requestId' LIKE '8b000000-0000-4000-8000-%';

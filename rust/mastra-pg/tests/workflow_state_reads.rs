@@ -10,7 +10,7 @@ mod support;
 async fn reads_historical_state_across_drafts_and_projects_keys_after_patches()
 -> Result<(), Box<dyn Error>> {
     let pool = support::pool().await?;
-    sqlx::raw_sql(include_str!("support/state_journal.sql"))
+    sqlx::raw_sql(support::fixtures::STATE_JOURNAL)
         .execute(&pool)
         .await?;
     let keys = [

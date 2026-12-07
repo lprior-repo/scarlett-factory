@@ -73,7 +73,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     psql -h 127.0.0.1 -p 55439 -U schema_check -d fresh -Xq -v ON_ERROR_STOP=1 \
       -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public"
     psql -h 127.0.0.1 -p 55439 -U schema_check -d fresh -Xq -v ON_ERROR_STOP=1 \
-      -f "$STAGE/rust/parity/whole-schema.sql"
+      -f <(. "$STAGE/rust/parity/sql/whole-schema.sh"; whole_schema_sql)
     pg_dump -h 127.0.0.1 -p 55439 -U schema_check -d fresh --schema-only \
       --no-owner --no-privileges --no-comments >"$LAB/fresh-schema.sql"
     sed -E "/^\\\\(un)?restrict [^[:space:]]+$/d" "$LAB/original-schema.sql" >"$LAB/original-normalized.sql"

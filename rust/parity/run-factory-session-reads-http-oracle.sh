@@ -72,11 +72,11 @@ inputs="$ROOT/factory-session-reads-project-inputs.jsonl"
 start_original; replay "$inputs" "$LAB/original-cold"; stop_server
 start_native; replay "$inputs" "$LAB/native-cold"; stop_server
 compare_pair "$LAB/original-cold" "$LAB/native-cold"
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/transcript-fixtures.sql"
+psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/transcript-fixtures.sh"; transcript_fixtures_sql)
 start_original; stop_server
 psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/project-storage-fixtures.sql"
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/session-storage-fixtures.sql"
-psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-session-reads-project-fixtures.sql"
+psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/session-storage-fixtures.sh"; session_storage_fixtures_sql)
+psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-session-reads-project-fixtures.sh"; factory_session_reads_project_fixtures_sql)
 start_original; replay "$inputs" "$LAB/original-seeded"; stop_server
 start_native; replay "$inputs" "$LAB/native-seeded"; stop_server
 compare_pair "$LAB/original-seeded" "$LAB/native-seeded"

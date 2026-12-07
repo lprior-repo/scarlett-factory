@@ -35,7 +35,7 @@ windows=$out/.request-windows.jsonl
 reset() {
     : > "$windows"
     sql -f "$source_dir/attention-receipts-fixtures.sql" >/dev/null
-    sql -f "$source_dir/attention-read-all-fixtures.sql" >/dev/null
+    sql -f <(. "$source_dir/sql/attention-read-all-fixtures.sh"; attention_read_all_fixtures_sql) >/dev/null
 }
 
 # Include earlier windows in a continuation chain, not merely the current write.

@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use regex::Regex;
 
 const OUTPUT_NAME: &str = "factory-request-gate-contract-routes.rs";
-const EXTRAS_NAME: &str = "factory-request-gate-extras.routes";
+const EXTRAS_NAME: &str = "factory-request-gate-extras.txt";
 
 /// `:camelCase` route parameters become `{snake_case}`.
 fn normalize_path(path: &str) -> Result<String> {

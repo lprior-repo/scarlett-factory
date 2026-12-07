@@ -13,6 +13,8 @@ This map tracks the **Scarlett-shipped Mastra Factory** in the wider Rust migrat
 
 Rust Anything's source analyzer calls Scarlett a library and does not enumerate the routes mounted by the vendored Factory package. Use the HTTP recorder for this server, and check the installed package's `dist/routes/contracts` and route implementations against the obligation ledger. Do not treat its incomplete inventory or the 128-case baseline as the app's contract.
 
+Bundled provider and model registries are the locked `@mastra/core` package's (`vendor/mastra-core-1.87.0-alpha.12.tgz`; `rust/parity/refresh-factory-provider-registries.sh`). Online, the original instead refreshes its registry from models.dev and rewrites its installed copy; that live refresh, and the catalogs it produces, are unported and unverified. Replays and oracles run the original offline, and `run-all-replays.sh` refuses a lab whose installed registry has drifted from the locked package.
+
 Characterize each service boundary, wire it into the native candidate, and replay the original cases. The full migration requires `rust-anything obligations . --check` and `rust-anything app lift . --json` to pass without waivers. For Scarlett, run the release build with no Node, npm, or vendored JavaScript available: exercise boot and restart against a copy of existing Factory data, an intake-to-completion lifecycle with a real provider and sandbox, live browser updates, and both worker service loops. Cutover also requires native deployment entry points. No coverage waivers, family attestations, or live cutover were applied.
 
 See [isolated recording and replay](parity/README.md) for commands and observed results.
@@ -151,17 +153,11 @@ For the route inventory, start at `MastraFactory.prepare` in the shipped `dist/f
 | Ingress and identity | `dist/auth.js`, `dist/mcp/routes.js`, integration registration and server adapters | Built-in local, bearer, and organization-scoped requests, webhook validation, and stream/connection lifecycle need independent evidence. |
 | Browser | Shipped Factory SPA routes and `rust/web` | Compare routes and flows, not just route counts. Record browser and HTTP evidence separately; a Dioxus flow that works through Node is not native backend evidence. |
 
-## Scanner scope: vendored GEPA mirror
-
-`.ignore` excludes `src/mastra/factory-skills/skill-writer/references/gepa-site/` from the Rust Anything scan. That directory is a third-party static-site mirror (GEPA docs, minified bundle) kept as skill reference material; it is not authored Scarlett code and has no Rust equivalent to port. This is a scan-scope decision, not a waiver: no obligation is waived or attested, and the gate must still pass for everything else. Excluding it removes 43 minified-bundle error-path blockers (52 to 9 on this branch; remaining blockers are Python skill scripts and two env reads). Approved by the repository owner.
-
 ## Skill and parity helper scripts
 
 The Python helpers that shipped with the Factory skills now live in [`skill-tools-rs`](skill-tools-rs/), one `skill-tools` binary with `validate`, `package`, `run-eval`, `aggregate-benchmark`, `generate-report`, `improve-description`, `run-loop`, `generate-review`, `check-eval-suite`, `trust-scan` and `rust-clean` subcommands. Its outputs were compared with the Python originals before they were deleted: identical `validate` results for all 97 skills, identical `.skill` archive entries, identical `check-eval-suite` and `trust-scan` text and JSON (including multi-line attributes, non-ASCII sources and repeated scope flags), identical `run-eval`, `run-loop` and `improve-description` artifacts with a stub runner, identical `generate-report` HTML, identical review-page data and server responses (except that a request whose body is shorter than its `Content-Length` now answers 400 where the Python server answered 200), and identical `rust-clean --dry-run` candidates. `aggregate-benchmark` matched except for floating-point rounding in timing means. Its tests are in `skill-tools-rs/tests/cli.rs`.
 
 The loopback fixtures used by the parity scripts are in [`parity-harness-rs`](parity-harness-rs/): `factory-feed-checks` (run by `replay-factory-work-item-patch.sh`) and `worker-service-parity` (run inside the bubblewrap lab by `run-worker-service.sh`). `run-worker-service.sh` stages the removed TypeScript workers from git history (`049d691^`, override with `PARITY_ORACLE_REV`) and ran end to end with Node 26 and the debug Rust workers: all six modes passed for both the TypeScript and native flavors, and the active-gate results matched between them. The native flavor gave the same results under the Python harness it replaced.
-
-`.ignore` also excludes `src/mastra/factory-skills/blender-*/scripts/` and the `.py` files in `blender-addon-development/assets/addon_template/` (its `blender_manifest.toml` stays in scope) from the Rust Anything scan. Those files are Blender skill helpers and an add-on template that import `bpy` and run only inside Blender's bundled Python, so they have no Rust equivalent. This is a scan-scope decision approved by the repository owner, not a waiver: no obligation is waived or attested.
 
 `generate-factory-request-gate-routes` (in [`parity-harness-rs`](parity-harness-rs/)) replaces the Python route-table generator. On a synthetic copy of the shipped `dist/routes` layout it produced byte-identical output to the Python original, including duplicate contract names, camelCase parameters, unknown-contract errors (exit 2) and `--check` staleness (exit 1); it was not run against the real `@mastra/factory` package because it is not installed in this checkout. `run-factory-request-gate-http-oracle.sh` now takes the generator binary as a third argument.
 
@@ -171,3 +167,43 @@ The loopback fixtures used by the parity scripts are in [`parity-harness-rs`](pa
 `skill-tools redqueen` ([`skill-tools-rs`](skill-tools-rs/)) replaces the Nushell `red-queen/liza-advanced.nu` (the Red Queen adversarial-QA state machine). Run against the original (nu 0.116.1, stub `bd`, HOME sandbox) over init, task-add, claim, gen-start/survivor/discard/end across five generations, equilibrium, regress (with and without `--force`), validate, coder-submit, approve, merge, show, findings, lineage, verdict, landscape, carnage, allocate, escalate, lineage-replay, export-json, spec-mine, mutate and quality-gate, its standard output matched line for line apart from the deliberate differences below; the YAML blackboard (`~/.local/share/liza/blackboard.yml`) is read and written compatibly. Deliberate differences: locked ratio-gate checks call `skill-tools redqueen check-ratio` instead of `nu -c`, so locked checks no longer need Nushell; passing gates always record `tests_run`; `assert-no-test-weakening` covers both `test/` and `tests/`; `lineage-replay` sorts the scorecard numerically; the happy-path error regex now alternates correctly (Nushell's `\|` was literal under ripgrep); `rca` output may be concatenated JSON documents and is parsed as such; counts are native rather than `rg | paste | bc`; `mutate` parses the real nested cargo-mutants `outcomes.json` shape; quality gates capture both stdout and stderr snippets; on one README input (fenced `echo hello` and `true` commands) the Nushell `spec-mine` exited 1 straight after "Mining README..." while the native command locked the checks and finished. Cause: the script's `open README.md` makes Nushell 0.116 parse the Markdown into a table, so `lines` fails (`only_supports_this_input_type`); the native command reads the README as text. This is also what made the earlier whole-transcript `lineage` count differ. Flags keep their exact names (`--spec_ref`, `--expect_exit`, `--actual_exit`, `--survivors_this_gen`) with hyphenated aliases.
 
 The planner no longer shells out to `cue`: the `#Task` contract from `task-schema.cue` is compiled into [`planner_task_schema`](skill-tools-rs/src/planner_task_schema.rs), and `task-schema.cue`, `bead-template.cue` and `enhanced-bead.cue` are removed (the last two were never read by the Nushell or Rust planner beyond an existence check). Against the real `cue vet ... -d '#Task'` (cue from mise), 3,191 mutants of a complete task (every path deleted, set to 36 values of other types and shapes, plus an unknown key in every object and non-object tasks) produced the same accept/reject verdict in every case. The comparison found one CUE quirk, now kept on purpose: entries of `ears.event_driven` and `ears.unwanted` (lists also bounded with `list.MinItems`) accept unknown fields, while every other level is closed. Error text is CUE-style (`path: message`) but not identical to CUE's wording or file positions. The per-bead `<bead>.cue` file that `generate-bead` writes is still emitted as a bead artifact; no authored `.cue` source remains.
+
+## blender-skill-tools-rs: residual Blender-side Python
+
+`blender-skill-tools-rs` (the `blender-tools` CLI) keeps native Rust for arguments, validation, planning, report formatting and every judgement (loop checks, kit checks, garment penetration bands, retarget map and plan). The Blender-side programs below are Python strings run inside Blender because `bpy` and `mathutils` exist only as Python APIs. **residual: bpy is Python-only, not natively ported.** Line counts are the string bodies.
+
+- `src/bpy.rs` `PRELUDE`: 24 lines (shared bootstrap for every program).
+- `src/env.rs` `BODY`: 40 lines (environment probe).
+- `src/garment.rs` `BODY`: 186 lines (garment fit, penetration probes).
+- `src/kit.rs` `BODY`: 81 lines (kit piece measurement).
+- `src/loop_check.rs` program: 67 lines (seam and pose sampling).
+- `src/bake_action.rs` programs: 55 + 73 lines (bake and list/follow/unmute).
+- `src/retarget.rs` `DUMP_PROGRAM`: 6 lines; `BAKE_PROGRAM`: 85 lines (rig dump and keyframe write).
+- `src/qa.rs` `BODY`: 328 lines (mesh measurement: topology, UV, coplanar and back-to-back pairs, floating islands); Rust judges the facts.
+- `src/bind.rs` `CLEANUP`: 29 lines (weight cleanup, shared with rig-check fix); `BODY`: 62 lines (bind-mesh: auto/proxy/envelope/group weights).
+- `src/rig_check.rs` `BODY`: 110 lines (skeleton, root, weight and KD-tree symmetry measurement; `CLEANUP` shared with bind-mesh); Rust judges against the profile.
+- `src/stress_poses.rs` `BODY`: 85 lines (bone role lookup, world-axis rotation and keying); the pose table and role patterns are Rust data.
+- `src/terrain.rs` `BODY`: 217 lines (noise field, heightmap import, erosion, flatten, mesh and attributes, material, PNG16/raw/splat exports); Rust owns args, grid checks and the engine-grid warning.
+- `src/scatter.rs` `BODY`: 214 lines (GN node-group build, layer exclusion, instance slope/height verification, point export); Rust owns args, validation, the default `ENV_<collection>` name and the empty-result warning.
+- `src/rigify_build.rs` `BODY`: 148 lines (metarig add/fit/face removal, Rigify generate, game-skeleton build and mesh retarget).
+- `src/review.rs` `BODY`: 129 lines (multi-view Workbench render and contact-sheet tiling); Rust owns the view grid and output path.
+- `src/addon.rs`: four `r#` raw strings (28 + 24 + 32 + 29 lines) are Python text written into a generated add-on, not executed by Rust; they are output templates, not residual execution.
+
+Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 + 328 + 129 + 29 + 62 + 110 + 85 + 148 = 1508 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
+
+## Blender skill tools (group B): residual embedded Blender-side Python
+
+Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, budget math, glTF/JSON analysis, report shaping and the Blender subprocess launch are native Rust. The `bpy`/`bmesh` operations themselves are emitted at runtime from typed builders in `src/py.rs` and executed by a headless Blender. Those emitted programs are **residual: bpy is Python-only, not natively ported**. Line counts are the Rust source that builds the Blender-side program, not the output size.
+
+- `src/helpers.rs`: 145 lines total; shared emitted prelude (`_emit`, object mode, selection, tri counts, save). Residual.
+- `src/skills/make_lods.rs`: 239 lines total; emitted decimate/cleanup programme. Residual.
+- `src/skills/mesh_stats.rs`: 314 lines total; emitted mesh/material/texture inspection programme. Residual.
+- `src/skills/export_asset.rs`: 944 lines total; emitted export and scene-prep programme. Residual.
+- `src/skills/shapekeys.rs`: 429 lines total; emitted face shape-key programme (create, split, mirror, report, drivers). Residual.
+- `src/skills/geometry_nodes.rs`: 792 lines total; emitted node-tree build, modifier apply and socket describe programme. Residual.
+- `src/skills/hair_grooming.rs`: 956 lines total; emitted hair-curves and hair-cards programme (Generate/Interpolate/asset stack, card ribbons, Cycles atlas). Residual.
+- `src/skills/hardsurface_stack.rs`: 311 lines total; emitted modifier-stack programme (booleans, Bevel, Weighted Normal or Subdivision + Smooth by Angle, triangulate, apply). Residual.
+- `src/skills/turntable.rs`: 603 lines total; emitted look-dev programme (studio/HDRI rigs, cyclorama, framed camera, looping pivot). Residual.
+- `src/py.rs`: 561 lines; the typed Python emitter itself (native Rust, not residual).
+
+Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`), `blender-facial-shapekeys` (`shape-keys`; its `shapekeys.py` and `_bpyx.py` removed), `blender-geometry-nodes` (`geometry-nodes`; its `gn_builder.py` and `_bpyx.py` removed), `blender-hair-grooming` (`hair-grooming`; its `groom.py` and `_bpyx.py` removed), `blender-hardsurface-modeling` (`apply-stack`; its `apply_stack.py` and `_bpyx.py` removed), `blender-lighting-lookdev` (`turntable`; its `turntable.py` and `_bpyx.py` removed). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.

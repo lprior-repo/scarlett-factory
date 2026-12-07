@@ -236,9 +236,9 @@ run_inner() {
       | first(.[] | select(.name == "models-invalid-scope")) as $invalid
       | first(.[] | select(.name == "models-missing-project")) as $missing
       | first(.[] | select(.name == "models-untrusted-origin")) as $untrusted
-      | $loopback.status == 200 and ($loopback.body.models | length) == 370
-        and $scope_user.status == 200 and ($scope_user.body.models | length) == 369
-        and $scope_org.status == 200 and ($scope_org.body.models | length) == 369
+      | $loopback.status == 200 and ($loopback.body.models | length) == 375
+        and $scope_user.status == 200 and ($scope_user.body.models | length) == 374
+        and $scope_org.status == 200 and ($scope_org.body.models | length) == 374
         and $invalid.status == 400 and $invalid.body.error == "invalid_model_scope"
         and $missing.status == 404 and $missing.body.error == "factory_project_not_found"
         and $precedence.status == 200 and $precedence.body == $scope_user.body
