@@ -14,3 +14,7 @@ src/mastra/public/
 *.duckdb.wal
 /rust/**/target/
 test-pg-data/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
