@@ -43,7 +43,7 @@ pub(crate) async fn discover(original_root: &Path) -> Option<Arc<Configuration>>
     let issuer = issuer.trim_matches(factory_js_text::is_whitespace);
     let mcp_enabled = !issuer.is_empty();
     let root = absolute_root(original_root)?;
-    let dotenv = RuntimeFiles::discover(dotenv_paths(&root)).await?;
+    let dotenv = RuntimeFiles::load(dotenv_paths(&root)).await;
     let metadata = if mcp_enabled {
         metadata_body(issuer)
     } else {

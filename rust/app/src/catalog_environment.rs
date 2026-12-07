@@ -112,11 +112,18 @@ pub(crate) struct RuntimeFiles<const N: usize> {
 
 impl<const N: usize> RuntimeFiles<N> {
     pub(crate) async fn discover(paths: [PathBuf; N]) -> Option<Self> {
+        let files = Self::load(paths).await;
+        files.still_absent().await.then_some(files)
+    }
+
+    /// Watches the files from startup. A file present then is observed and stays observed.
+    pub(crate) async fn load(paths: [PathBuf; N]) -> Self {
         let files = Self {
             paths,
             observed: AtomicBool::new(false),
         };
-        files.still_absent().await.then_some(files)
+        files.still_absent().await;
+        files
     }
 
     pub(crate) async fn still_absent(&self) -> bool {
