@@ -86,7 +86,7 @@ pub(super) async fn handle(
             plain_not_found(&headers)
         }
         (Method::PUT, p) if p.starts_with("/api/schedules/") => plain_not_found(&headers),
-        _ => super::original::proxy(State(original), request).await,
+        _ => plain_not_found(&headers),
     }
 }
 
