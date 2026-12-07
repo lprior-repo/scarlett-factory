@@ -74,3 +74,10 @@
 {"name":"agents-local-bearer-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer invalid-token"}}
 {"name":"tools-local-bearer-list","method":"GET","path":"/api/tools","headers":{"Authorization":"Bearer invalid-token"}}
 {"name":"agents-head-list","method":"HEAD","path":"/api/agents"}
+{"name":"agents-nonlocal-configured-secret-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-configured-secret-bearer-providers","method":"GET","path":"/api/agents/providers","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-configured-secret-bearer-tool","method":"GET","path":"/api/agents/code-agent/tools/task_write","headers":{"Host":"example.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-nonlocal-empty-bearer-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Bearer "}}
+{"name":"agents-nonlocal-basic-auth-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Basic b3JhY2xlOm9yYWNsZQ=="}}
+{"name":"agents-local-foreign-origin-configured-bearer","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid","Authorization":"Bearer oracle-local-only"}}
+{"name":"agents-local-bearer-configured-secret-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer oracle-local-only"}}
