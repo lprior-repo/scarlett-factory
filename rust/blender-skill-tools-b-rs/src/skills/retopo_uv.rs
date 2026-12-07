@@ -81,20 +81,6 @@ fn finished() -> Expr {
     call("set", vec![pos(list(vec![s("FINISHED")]))])
 }
 
-fn def_ctx(b: &mut Block) {
-    b.def("_ctx", &["ob"], |d| {
-        d.ret(name("bpy").attr("context").method(
-            "temp_override",
-            vec![
-                kw("object", name("ob")),
-                kw("active_object", name("ob")),
-                kw("selected_objects", list(vec![name("ob")])),
-                kw("selected_editable_objects", list(vec![name("ob")])),
-            ],
-        ));
-    });
-}
-
 /// `_apply_all(ob)`: applies every modifier of `ob` in order (names snapshotted first).
 fn def_apply_all(b: &mut Block) {
     b.def("_apply_all", &["ob"], |d| {
@@ -215,7 +201,7 @@ pub fn retopo_program(o: &RetopoOptions) -> Block {
     let mut b = Block::new();
     b.import("math");
     helpers::def_mesh_tris(&mut b);
-    def_ctx(&mut b);
+    helpers::def_ctx(&mut b);
     def_apply_all(&mut b);
     helpers::object_mode(&mut b);
     helpers::select_objects(&mut b, "_obs", &o.objects, &["MESH"]);
@@ -304,20 +290,6 @@ fn shoelace(pts: &str) -> Expr {
 
 fn sum_of(e: Expr) -> Expr {
     call("sum", vec![pos(e)])
-}
-
-/// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.
-fn select_only(b: &mut Block, objs: &str) {
-    b.for_(name("_o"), name("bpy").attr("context").attr("view_layer").attr("objects"), |g| {
-        g.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
-    });
-    b.for_(name("_o"), name(objs), |g| {
-        g.expr(name("_o").method("select_set", vec![pos(boolean(true))]));
-    });
-    b.assign(
-        name("bpy").attr("context").attr("view_layer").attr("objects").attr("active"),
-        ternary(name(objs), name(objs).at(int(0)), none()),
-    );
 }
 
 /// Texel-density options (`texel-density`).
@@ -522,7 +494,7 @@ pub fn texel_program(o: &TexelOptions) -> Block {
             f.expr(name("_bm").method("to_mesh", vec![pos(name("_ob").attr("data"))]));
             f.expr(name("_bm").method("free", vec![]));
             f.set("_sel", list(vec![name("_ob")]));
-            select_only(f, "_sel");
+            helpers::select_only(f, "_sel");
             f.expr(op("object", "mode_set", vec![kw("mode", s("EDIT"))]));
             f.expr(op("mesh", "select_all", vec![kw("action", s("SELECT"))]));
             f.expr(op("uv", "select_all", vec![kw("action", s("SELECT"))]));
@@ -732,7 +704,7 @@ pub fn uv_program(o: &UvOptions) -> Block {
             )]));
         });
     }
-    select_only(&mut b, "_obs");
+    helpers::select_only(&mut b, "_obs");
     b.expr(op("object", "mode_set", vec![kw("mode", s("EDIT"))]));
     b.expr(op("mesh", "select_all", vec![kw("action", s("SELECT"))]));
     match o.method {

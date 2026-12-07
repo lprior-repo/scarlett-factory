@@ -12,3 +12,6 @@ pub mod pbr_materials;
 pub mod batch_process;
 pub mod render_batch;
 pub mod retopo_uv;
+pub mod sculpt_ops;
+pub mod scene_audit;
+pub mod sim_setup;

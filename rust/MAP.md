@@ -208,6 +208,15 @@ Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, b
 - `src/skills/pbr_materials.rs`: 577 lines total; emitted Principled node-graph programme (texture hookup, DirectX normal flip, ORM split, preset values, material assign). Map classification and DX detection are native Rust. Residual.
 - `src/skills/batch_process.rs`: 517 lines total; file gathering, sharding, exporter kwargs and `run` are native Rust. The emitted report/convert bpy programme is residual.
 - `src/skills/render_batch.rs`: 484 lines total; frame-spec parsing, preset/format/device tables, the GPU backend probe, and the render-settings and per-camera frame loop are typed Rust builders. The emitted bpy programme is residual.
+- `src/skills/sculpt_ops.rs`: 350 lines total; emitted object-level sculpt ops (voxel remesh, mirror, multires, displace, smooth, apply) programme. Op parsing is native Rust. Residual.
+- `src/skills/scene_audit.rs`: 508 lines total; emitted scene facts and fix programme (unit, scale, names, root objects, images, orphans, far origins; purge, scale, paths). Fix parsing, classification and the report are native Rust. Residual.
 - `src/py.rs`: 561 lines; the typed Python emitter itself (native Rust, not residual).
 
 Blender-skill scripts ported so far: `blender-export-pipelines` (52d9ade), `blender-game-optimization` (2a49047, `mesh-stats`, `make-lods`), `blender-facial-shapekeys` (`shape-keys`; its `shapekeys.py` and `_bpyx.py` removed), `blender-geometry-nodes` (`geometry-nodes`; its `gn_builder.py` and `_bpyx.py` removed), `blender-hair-grooming` (`hair-grooming`; its `groom.py` and `_bpyx.py` removed), `blender-hardsurface-modeling` (`apply-stack`; its `apply_stack.py` and `_bpyx.py` removed), `blender-lighting-lookdev` (`turntable`; its `turntable.py` and `_bpyx.py` removed), `blender-pbr-materials` (`pbr-material`; its `build_pbr_material.py` and `_bpyx.py` removed), `blender-pipeline-automation` (`batch-process`; its `batch_process.py` and `_bpyx.py` removed), `blender-rendering` (`render-batch`; its `render_batch.py` and `_bpyx.py` removed), `blender-retopology-uv` (`auto-retopo`, `texel-density`, `uv-pack`; its `auto_retopo.py`, `texel_density.py`, `uv_pack.py` and `_bpyx.py` removed). Their SKILL.md wording and commit messages describe the Rust entry points; the embedded bpy programme stays residual as above.
+
+Blender-skill scripts ported, continued: `blender-scene-setup` (`scene-audit`; its `scene_audit.py` and `_bpyx.py` removed).
+
+Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` removed).
+
+Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
+- `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.

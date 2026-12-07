@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::py::{Block, boolean, call, comp, kw, list, name, pos, s, tuple};
+use crate::py::{Block, Expr, boolean, call, comp, int, kw, list, name, none, pos, s, ternary, tuple};
 
 /// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
 pub fn prelude() -> Block {
@@ -48,7 +48,7 @@ pub fn object_mode(b: &mut Block) {
 /// Binds `var` to the objects of `types` named in `names`; with no names, the selected ones, else
 /// all visible ones. Mirrors `_bpyx.objects`. Unknown names raise `KeyError`.
 pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]) {
-    let type_tuple = tuple(types.iter().map(|t| s(t)).collect());
+    let type_cond = (!types.is_empty()).then(|| name("o").attr("type").is_in(tuple(types.iter().map(|t| s(t)).collect())));
     if names.is_empty() {
         b.set(
             "_pool",
@@ -56,7 +56,7 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
                 name("o"),
                 name("o"),
                 name("bpy").attr("context").attr("scene").attr("objects"),
-                Some(name("o").attr("type").is_in(type_tuple)),
+                type_cond,
             ),
         );
         b.set(
@@ -159,4 +159,38 @@ pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
         None => std::env::current_dir()?,
     };
     Ok(base.join(rest))
+}
+
+/// `_ctx(ob)`: a temp-override context with `ob` as the only selection.
+pub fn def_ctx(b: &mut Block) {
+    b.def("_ctx", &["ob"], |d| {
+        d.ret(name("bpy").attr("context").method(
+            "temp_override",
+            vec![
+                kw("object", name("ob")),
+                kw("active_object", name("ob")),
+                kw("selected_objects", list(vec![name("ob")])),
+                kw("selected_editable_objects", list(vec![name("ob")])),
+            ],
+        ));
+    });
+}
+
+/// `next(iter(seq), None)`: the first item of `seq`, else None.
+pub fn first_or_none(seq: Expr) -> Expr {
+    call("next", vec![pos(call("iter", vec![pos(seq)])), pos(none())])
+}
+
+/// `_select_only(objs)`: selects exactly the list `objs` (name of a Python list), first one active.
+pub fn select_only(b: &mut Block, objs: &str) {
+    b.for_(name("_o"), name("bpy").attr("context").attr("view_layer").attr("objects"), |g| {
+        g.expr(name("_o").method("select_set", vec![pos(boolean(false))]));
+    });
+    b.for_(name("_o"), name(objs), |g| {
+        g.expr(name("_o").method("select_set", vec![pos(boolean(true))]));
+    });
+    b.assign(
+        name("bpy").attr("context").attr("view_layer").attr("objects").attr("active"),
+        ternary(name(objs), name(objs).at(int(0)), none()),
+    );
 }
