@@ -1,6 +1,10 @@
 //! Blender-side definitions shared by every emitted program (the former `_bpyx` module).
 //! Only helpers that a ported skill actually calls are emitted.
 
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+
 use crate::py::{Block, boolean, call, comp, kw, list, name, pos, s, tuple};
 
 /// Definitions every program starts with: `_emit`, which prints the single marked JSON line.
@@ -142,4 +146,17 @@ pub fn save_blend(b: &mut Block, path: &str) {
                 )],
             ),
     );
+}
+
+/// Host-side `bpy.path.abspath`: a leading `//` is relative to the loaded .blend's folder
+/// (the working directory when no .blend is loaded); any other path is returned unchanged.
+pub fn abspath(raw: &str, blend: Option<&Path>) -> Result<PathBuf> {
+    let Some(rest) = raw.strip_prefix("//") else {
+        return Ok(PathBuf::from(raw));
+    };
+    let base = match blend {
+        Some(b) => std::path::absolute(b)?.parent().map(Path::to_path_buf).unwrap_or_default(),
+        None => std::env::current_dir()?,
+    };
+    Ok(base.join(rest))
 }
