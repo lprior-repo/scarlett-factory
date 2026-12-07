@@ -249,11 +249,14 @@ fn RuleDecisions(project_id: String, group: Group) -> Element {
             let issued = *generation.peek();
             spawn(async move {
                 acting.set(Some((decision_id.clone(), act.verb())));
-                match api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await {
-                    // A feed that was reset meanwhile (navigation) is not refreshed for the old view.
-                    Ok(_) if *generation.peek() != issued => {}
-                    Ok(_) => load(true),
-                    Err(error) => failure.set(Some(error.to_string())),
+                let result =
+                    api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await;
+                // A feed that was reset meanwhile (navigation) shows nothing from the old view.
+                if *generation.peek() == issued {
+                    match result {
+                        Ok(_) => load(true),
+                        Err(error) => failure.set(Some(error.to_string())),
+                    }
                 }
                 acting.set(None);
             });
