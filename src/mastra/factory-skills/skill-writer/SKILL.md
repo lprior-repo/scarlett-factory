@@ -177,4 +177,3 @@ Additional resources for progressive disclosure:
 - [references/gepa-skill-optimization.md](references/gepa-skill-optimization.md)
 - [references/gepa-site/README.md](references/gepa-site/README.md)
 - [scripts/](scripts/)
-- [eval-viewer/](eval-viewer/)
