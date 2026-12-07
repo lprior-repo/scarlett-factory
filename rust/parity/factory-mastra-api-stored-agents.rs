@@ -209,6 +209,36 @@ async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error
     sqlx::query("SELECT to_jsonb(v) AS version FROM mastra_agent_versions v WHERE v.\"agentId\"=$1 ORDER BY v.\"versionNumber\" DESC")
         .bind(id).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
 }
+/// Original: a compared version that is absent, or owned by another agent, fails with the
+/// version-lookup message.
+async fn version_missing_response(
+    pool: &PgPool,
+    id: &str,
+    version_id: &str,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    match sqlx::query("SELECT \"agentId\" FROM mastra_agent_versions WHERE id=$1")
+        .bind(version_id)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) if row.get::<String, _>(0) != id => response(
+            StatusCode::NOT_FOUND,
+            format!("Version with id {version_id} not found for agent {id}"),
+            headers,
+        ),
+        Ok(_) => response(
+            StatusCode::NOT_FOUND,
+            format!("Version with id {version_id} not found"),
+            headers,
+        ),
+        Err(_) => response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        ),
+    }
+}
 fn parsed_version(mut version: Value) -> Value {
     if let Some(record) = version.as_object_mut() {
         record.remove("createdAtZ");
@@ -574,8 +604,11 @@ async fn versions(
         let to_version = versions
             .iter()
             .find(|version| version.get("id").and_then(Value::as_str) == Some(to));
-        let (Some(from_version), Some(to_version)) = (from_version, to_version) else {
-            return response(StatusCode::NOT_FOUND, "Version not found", headers);
+        let Some(from_version) = from_version else {
+            return version_missing_response(pool, id, from, headers).await;
+        };
+        let Some(to_version) = to_version else {
+            return version_missing_response(pool, id, to, headers).await;
         };
         let diffs = CONFIG
             .iter()
@@ -1330,7 +1363,7 @@ pub(super) async fn handle(
             ),
         };
     }
-    if segments.get(1) == Some(&"versions") {
+    if segments.get(1) == Some(&"versions") && !(method == Method::GET && segments.len() == 3) {
         let exists = sqlx::query("SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)")
             .bind(id)
             .fetch_one(&storage.pool)
