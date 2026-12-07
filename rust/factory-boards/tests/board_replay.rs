@@ -4,8 +4,10 @@
 
 use std::error::Error;
 
-use factory_boards::board::{BoardDecl, OutcomeDecl, PhaseDecl, RunnerDecl, SourceClosedDecl};
-use factory_boards::{Board, BoardFlow, board_flow};
+use factory_boards::decl::{
+    BoardDecl, Callable, ExitToolDecl, Flag, OutcomeDecl, PhaseDecl, RunnerDecl, SourceClosedDecl,
+};
+use factory_boards::{Board, BoardFlow, Phase, board_flow};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -41,29 +43,96 @@ fn optional_string(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// Reads one declaration as the original's `buildBoard` input.
+fn present<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key).filter(|found| !found.is_null())
+}
+
+/// A declared boolean: `Bool` for a JSON boolean, `Other` for any other present value.
+fn flag_of(value: &Value, key: &str) -> Option<Flag> {
+    present(value, key).map(|found| match found {
+        Value::Bool(on) => Flag::Bool(*on),
+        _ => Flag::Other,
+    })
+}
+
+/// A declared function. The capture encodes a JS function as `{ "__function": true }`.
+fn callable_of(value: &Value, key: &str) -> Option<Callable> {
+    present(value, key).map(|found| match found.get("__function") {
+        Some(Value::Bool(true)) => Callable::Function,
+        _ => Callable::Other,
+    })
+}
+
+/// Reads one declaration as the original's `buildBoard` input. The board id is `id`, or `key` in
+/// the seed cases; phases are an object keyed by phase, or a list of objects carrying `key`.
 fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
-    let phases = value
-        .get("phases")
-        .and_then(Value::as_object)
-        .ok_or("missing phases")?
-        .iter()
-        .map(|(key, phase)| Ok((key.clone(), phase_from_json(phase)?)))
-        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    let source_closed = match value.get("sourceClosed") {
-        None | Some(Value::Null) => None,
+    let id = value
+        .get("id")
+        .or_else(|| value.get("key"))
+        .and_then(Value::as_str)
+        .ok_or("missing board id")?;
+    let phases = phases_of(value)?;
+    let source_closed = match present(value, "sourceClosed") {
+        None => None,
         Some(closed) => Some(SourceClosedDecl {
             completed: str_of(closed, "completed")?.to_owned(),
             canceled: str_of(closed, "canceled")?.to_owned(),
         }),
     };
     Ok(BoardDecl {
-        id: str_of(value, "id")?.to_owned(),
+        id: id.to_owned(),
         name: optional_string(value, "name"),
+        title: optional_string(value, "title"),
+        transition_policy: callable_of(value, "transitionPolicy"),
         initial_phase: str_of(value, "initialPhase")?.to_owned(),
         source_closed,
         phases,
     })
+}
+
+fn phases_of(value: &Value) -> Result<Vec<(String, PhaseDecl)>, Box<dyn Error>> {
+    match value.get("phases").ok_or("missing phases")? {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, phase)| Ok((key.clone(), phase_from_json(phase)?)))
+            .collect(),
+        Value::Array(items) => items
+            .iter()
+            .map(|phase| Ok((str_of(phase, "key")?.to_owned(), phase_from_json(phase)?)))
+            .collect(),
+        _ => Err("phases must be an object or a list".into()),
+    }
+}
+
+/// An `exitTool` as declared: a string is the tool name, an object is read field by field, and any
+/// other type is kept as unknown so the original's bad-form refusal applies.
+fn exit_tool_of(value: &Value) -> Result<Option<ExitToolDecl>, Box<dyn Error>> {
+    let Some(exit) = present(value, "exitTool") else {
+        return Ok(None);
+    };
+    let decl = match exit {
+        Value::String(id) => ExitToolDecl {
+            id: id.clone(),
+            ..ExitToolDecl::default()
+        },
+        Value::Object(map) => ExitToolDecl {
+            id: map
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            auto_approve: flag_of(exit, "autoApprove"),
+            auto_approve_when: present(exit, "autoApproveWhen").is_some(),
+            unknown_keys: map
+                .keys()
+                .any(|key| !matches!(key.as_str(), "id" | "autoApprove" | "autoApproveWhen")),
+        },
+        _ => ExitToolDecl {
+            unknown_keys: true,
+            ..ExitToolDecl::default()
+        },
+    };
+    Ok(Some(decl))
 }
 
 fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
@@ -85,6 +154,7 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
     };
     Ok(PhaseDecl {
         name: optional_string(value, "name"),
+        title: optional_string(value, "title"),
         kind: str_of(value, "kind")?.to_owned(),
         next: optional_string(value, "next"),
         next_phases: if value.get("nextPhases").is_some() {
@@ -96,12 +166,16 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
         runner: value.get("runner").map(|runner| RunnerDecl {
             context: optional_string(runner, "context"),
         }),
-        auto_start: value.get("autoStart").and_then(Value::as_bool),
+        auto_start: flag_of(value, "autoStart"),
+        auto_start_when: present(value, "autoStartWhen").is_some(),
+        exit_tool: exit_tool_of(value)?,
         tools: value
             .get("tools")
             .map(|_| list_of(value, "tools"))
             .transpose()?,
         outcomes,
+        on_enter: present(value, "onEnter").is_some(),
+        on_exit: present(value, "onExit").is_some(),
     })
 }
 
@@ -264,6 +338,150 @@ fn captured_refusals_match_the_original_message() -> TestResult {
             str_of(expected, "message")?,
             "{label}: refusal message"
         );
+    }
+    Ok(())
+}
+
+/// Whether a declaration uses a rule group (`autoStartWhen`, `exitTool.autoApproveWhen`), which the
+/// port refuses as not ported.
+fn uses_rule_group(decl: &BoardDecl) -> bool {
+    decl.phases.iter().any(|(_, phase)| {
+        phase.auto_start_when
+            || phase
+                .exit_tool
+                .as_ref()
+                .is_some_and(|tool| tool.auto_approve_when)
+    })
+}
+
+fn pick(value: &Value, keys: &[&str]) -> Value {
+    Value::Object(
+        keys.iter()
+            .map(|key| {
+                (
+                    (*key).to_owned(),
+                    value.get(*key).cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn phase_summary(phase: &Phase) -> Value {
+    let mut out = pick(
+        &json!({
+            "kind": phase.kind.as_str(),
+            "name": phase.name,
+            "nextPhases": phase.next_phases,
+            "role": phase.role(),
+            "autoStart": phase.auto_start,
+        }),
+        &["kind", "name", "nextPhases", "role", "autoStart"],
+    );
+    if let (Some(tool), Some(map)) = (&phase.exit_tool, out.as_object_mut()) {
+        map.insert(
+            "exitTool".to_owned(),
+            json!({ "id": tool.id, "autoApprove": tool.auto_approve }),
+        );
+    }
+    out
+}
+
+/// The original's output for a gap case, compared on the fields the port models.
+fn compare_gap_success(
+    label: &str,
+    expected: &Value,
+    board: &Board,
+    warnings: &Value,
+) -> TestResult {
+    let expected_phases = expected
+        .get("phases")
+        .and_then(Value::as_object)
+        .ok_or("expected phases")?;
+    for phase in board.phases() {
+        let want = expected_phases
+            .get(&phase.key)
+            .ok_or_else(|| format!("{label}: unexpected phase {}", phase.key))?;
+        let mut got = phase_summary(phase);
+        let mut expect = pick(
+            want,
+            &[
+                "kind",
+                "name",
+                "nextPhases",
+                "role",
+                "autoStart",
+                "exitTool",
+            ],
+        );
+        if let Some(exit) = want.get("exitTool").filter(|exit| !exit.is_null()) {
+            expect["exitTool"] = pick(exit, &["id", "autoApprove"]);
+        }
+        for field in ["role", "autoStart", "exitTool"] {
+            if expect[field].is_null() {
+                expect.as_object_mut().map(|map| map.remove(field));
+                got.as_object_mut().map(|map| map.remove(field));
+            }
+        }
+        assert_eq!(got, expect, "{label}: phase {}", phase.key);
+    }
+    assert_eq!(
+        flow_json(&board_flow(board)),
+        expected.get("flow").cloned().unwrap_or(Value::Null),
+        "{label}: flow"
+    );
+    assert_eq!(
+        Value::Array(board.notices().iter().map(|n| json!(n)).collect()),
+        *warnings,
+        "{label}: warnings"
+    );
+    Ok(())
+}
+
+#[test]
+fn gap_cases_match_the_original_or_refuse_the_unported_rule_groups() -> TestResult {
+    let text = include_str!("fixtures/board_gaps.json");
+    let fixture: Value = serde_json::from_str(text)?;
+    let cases = fixture
+        .get("cases")
+        .and_then(Value::as_array)
+        .ok_or("missing cases")?;
+    for case in cases {
+        let label = str_of(case, "label")?;
+        let decl = decl_from_json(case.get("input").ok_or("missing input")?)?;
+        let expected = case.get("result").ok_or("missing result")?;
+        let rule_group = uses_rule_group(&decl);
+        let outcome = Board::define(&decl);
+        if expected.get("ok") == Some(&Value::Bool(true)) {
+            if rule_group {
+                let refusal = match outcome {
+                    Ok(_) => return Err(format!("{label}: accepted a rule group").into()),
+                    Err(error) => error,
+                };
+                if !refusal.message().contains("is not ported") {
+                    return Err(format!("{label}: {}", refusal.message()).into());
+                }
+                continue;
+            }
+            let board = outcome?;
+            let warnings = case.get("warnings").ok_or("missing warnings")?;
+            compare_gap_success(label, expected, &board, warnings)?;
+            continue;
+        }
+        let refusal = match outcome {
+            Ok(_) => {
+                return Err(format!("{label}: accepted a declaration the original refuses").into());
+            }
+            Err(error) => error,
+        };
+        let message = str_of(expected, "message")?;
+        if rule_group && message.contains("is not a valid condition") {
+            if !refusal.message().contains("is not ported") {
+                return Err(format!("{label}: {}", refusal.message()).into());
+            }
+        } else {
+            assert_eq!(refusal.message(), message, "{label}: refusal message");
+        }
     }
     Ok(())
 }

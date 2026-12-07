@@ -1,7 +1,8 @@
 //! Port of `boardFlow` (`dist/boards/semantics.js`): the phases a board's pull request loop runs
 //! through, derived from what each phase declares rather than from its key.
 
-use crate::board::{Board, PhaseKind};
+use crate::board::Board;
+use crate::phase::PhaseKind;
 
 /// A completion or cancellation target with the phase's display title.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +25,7 @@ pub struct BoardFlow {
 }
 
 /// Whether a working phase grants `tool` in the review seat.
-fn grants(phase: &crate::board::Phase, tool: &str) -> bool {
+fn grants(phase: &crate::phase::Phase, tool: &str) -> bool {
     phase.kind == PhaseKind::Working
         && phase.runner_context.as_deref() == Some("review")
         && phase.tools.iter().any(|granted| granted == tool)

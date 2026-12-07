@@ -4,7 +4,12 @@
 //! See `rust/MAP.md` § factory-boards for the validations that are not ported.
 
 pub mod board;
+pub mod decl;
+mod exit_tool;
 pub mod flow;
+mod notices;
+pub mod phase;
 
-pub use board::{Board, BoardDefinitionError, BoardResult, Phase, PhaseKind, SourceClosed};
+pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use phase::{Outcome, Phase, PhaseKind};

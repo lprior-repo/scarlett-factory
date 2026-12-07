@@ -299,11 +299,28 @@ Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files a
 
 ## factory-boards: board definitions and flow semantics
 
-Crate: `rust/factory-boards`. Ported: board declaration validation shape (`defineBoard`), `boardFlow` derivation (`src/flow.rs`) for work/review/self-review/plain/review-only boards.
+Crate: `rust/factory-boards`. Ported from `@mastra/factory/dist/boards/define-board.js` (`defineBoard`/`buildBoard`, in the original's validation order) and `semantics.js` (`boardFlow`, `src/flow.rs`):
+- phases: kind (resting/working/terminal), name with deprecated `title` fallback (both set and different is refused), `runner.context` with deprecated `role` (both set and different is refused; a resting or terminal phase cannot declare `role`), `autoStart` boolean (`autoStartWhen` needs `autoStart`), `tools` checked against the Factory phase tool list, `outcomes`, `nextPhases` with deprecated `next` alias.
+- `exitTool`: string or `{ id, autoApprove, autoApproveWhen }`; a working phase cannot exit with a move tool; `autoApprove` must be boolean.
+- Deprecation and ignored-field warnings (`src/notices.rs`), returned by `Board::notices()` for accepted boards.
+- Declared `transitionPolicy` must be a function; it is accepted and not evaluated.
 
-Fixture: `tests/fixtures/board_original.json` (5 boards + 8 refusals). Captured by a throwaway Node 20 script (mise `node@20`) in `/tmp` that calls the original `defineBoard` and `boardFlow` from `@mastra/factory/dist/boards/`; the script is not committed. Recapture re-derived every board's flow and matched the committed expectations exactly (no null flows).
+Fixtures:
+- `tests/fixtures/board_original.json`: 5 boards and 8 refusals.
+- `tests/fixtures/board_gaps.json`: 24 cases (9 accepted with flow, phases and warnings; 15 refusals). Each `result` is the original's output for `defineBoard` on that input; `warnings` is the original's `console.warn` text.
 
-Not ported: `autoStartWhen` rules, deprecated declaration fields (`phases.*.next` alias; the original warns but still accepts it, not modelled), `transitionPolicy`, `exitTool`. Triage board: no captured expectation, so triage behavior is unverified.
+Capture method (both files): a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, and the phase/start helpers. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations.
+
+Replay: `tests/board_replay.rs` (3 tests). Clippy `--all-targets -D warnings` clean.
+
+Not ported (refused, or silently not modelled, as stated):
+- `autoStartWhen` and `exitTool.autoApproveWhen` rule groups. The original accepts `start_when_ok` and `exit_obj_auto_ok` and rejects `start_when_bad_field` with a zod message. The port refuses all three with `... is not ported`; the replay checks only that refusal for them, not the accepted flow or the zod text. `Board::starts_automatically` returns the boolean `autoStart` flag only; the original's `startsAutomatically(stage, facts)` (`dist/boards/phase-automation.js`, which evaluates the `autoStartWhen` rule against card facts) is not ported, and neither is `autoApprovedExitTool` evaluation.
+- `compileStoredBoard` (`dist/boards/stored-board.js`): the work seed boards (`workSeedWithTriage`) compile through that path, which derives `initialPhase` from the first phase. It is a separate unit; the two seed captures were dropped from `board_gaps.json` for that reason.
+- Outcomes given as a map rather than a list, outcome keys beyond `key`/`label`/`to`, and `tools` that is not a list.
+- `validateToolRules`, `validateEventRules`, `description`, runner keys other than `context` (`agentId`, `skill`, `instructions`, `goal`).
+- `transitionPolicy` semantics (accepted as a function, never called).
+- The original deduplicates deprecation warnings per board id for the process lifetime; the port returns the warning per call and holds no process state.
+- Triage board (`workSeedWithTriage`, `dist/boards/work-seeds.js`): not captured as a definition, because it is a stored seed compiled by `compileStoredBoard`, which is not ported. Triage behaviour is unverified; `triageTypes` is in `board_gaps.json` only as a reference list.
 
 ## factory-github: GitHub webhook receiver (pure layers)
 
