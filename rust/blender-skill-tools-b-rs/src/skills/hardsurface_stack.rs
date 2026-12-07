@@ -38,8 +38,11 @@ impl Preset {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Solver {
+    #[value(name = "EXACT")]
     Exact,
+    #[value(name = "MANIFOLD")]
     Manifold,
+    #[value(name = "FLOAT")]
     Float,
 }
 
@@ -55,8 +58,11 @@ impl Solver {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Operation {
+    #[value(name = "DIFFERENCE")]
     Difference,
+    #[value(name = "UNION")]
     Union,
+    #[value(name = "INTERSECT")]
     Intersect,
 }
 

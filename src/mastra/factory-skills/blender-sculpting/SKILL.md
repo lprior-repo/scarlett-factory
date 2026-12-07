@@ -13,7 +13,7 @@ The execution model is in `blender-core`. The handoff goes to `blender-retopolog
 
 ## Agents: what you can and can't do
 - **Sculpt Mode operators crash Blender in background mode** (`-b`), including `mesh_filter`. Never enter Sculpt Mode headless.
-- Headless or MCP: use `blender-tools-b sculpt --objects Blob --op remesh=0.02 --op symmetrize=+X --op multires=3 --blend f.blend [--save out.blend]` for object-level ops: `remesh=SIZE`, `symmetrize=+X`, `multires=N`, `inflate=D`, `detail=STR,SCALE`, `smooth=N`, `apply`. Combine these with Geometry Nodes (`blender-geometry-nodes`: SDF grid booleans/fillets, noise displacement) and shape modeling for procedural organic forms.
+- Headless or MCP: use `blender-tools-b sculpt --objects Blob --ops remesh=0.02 symmetrize=+X multires=3 --blend f.blend [--save out.blend]` for object-level ops: `remesh=SIZE`, `symmetrize=+X`, `multires=N`, `inflate=D`, `detail=STR,SCALE`, `smooth=N`, `apply`. Combine these with Geometry Nodes (`blender-geometry-nodes`: SDF grid booleans/fillets, noise displacement) and shape modeling for procedural organic forms.
 - Live sessions with a UI: brush strokes via `bpy.ops.sculpt.brush_stroke(stroke=[...])` need a 3D View region override and are fragile. Prefer procedural ops, then show the user with `look`. Hand detailed brushwork to the human.
 
 ## Professional workflow

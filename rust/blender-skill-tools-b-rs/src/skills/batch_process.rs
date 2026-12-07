@@ -33,6 +33,7 @@ const IMPORTERS: &[(&[&str], &str)] = &[
 pub enum Op {
     Report,
     Convert,
+    #[value(name = "script")]
     Run,
 }
 
