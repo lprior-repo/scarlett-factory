@@ -290,7 +290,7 @@ fn is_server_owned(path: &str) -> bool {
 
 /// Strict percent-decoding. Returns `None` for a truncated or non-hex escape,
 /// bytes that are not UTF-8 after decoding, or an encoded NUL.
-fn percent_decode(raw: &str) -> Option<Cow<'_, str>> {
+pub(crate) fn percent_decode(raw: &str) -> Option<Cow<'_, str>> {
     if !raw.as_bytes().contains(&b'%') {
         return Some(Cow::Borrowed(raw));
     }

@@ -13,6 +13,7 @@ use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
 use super::persist::{self, SaveError, SecretError, VerifiedSave};
 use super::{BODY_LIMIT, ProjectReads, ProviderRow, SecretKey, native_json, save_error};
+use crate::factory_spa::percent_decode;
 
 pub(super) enum CheckError {
     Input(InputError),
@@ -50,12 +51,29 @@ impl CheckError {
     }
 }
 
+/// Hono matches the decoded path, so `ch%65ck` is the check route; an undecodable segment is not.
+fn is_check_path(path: &str) -> bool {
+    let mut segments = path.split('/');
+    ["", "web", "config", "custom-providers", "check"]
+        .iter()
+        .all(|expected| {
+            segments
+                .next()
+                .and_then(percent_decode)
+                .is_some_and(|segment| segment == *expected)
+        })
+        && segments.next().is_none()
+}
+
 pub(in super::super) async fn check(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.uri().path() != "/web/config/custom-providers/check" {
+    if !is_check_path(request.uri().path()) {
         return super::super::factory_request_gate::not_found(&request);
+    }
+    if !super::super::factory_request_gate::local_request(&request) {
+        return super::unauthorized(&request);
     }
     let key = storage.sandbox_env_key.as_ref();
     let client = &storage.provider_check_client;
