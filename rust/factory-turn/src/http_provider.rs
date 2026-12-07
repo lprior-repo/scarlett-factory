@@ -1,0 +1,116 @@
+//! The HTTP adapter behind `ChatProvider`: one POST per request to
+//! `{base_url}/chat/completions`, with the original's bearer auth and JSON body.
+//! A 2xx answer is read lazily as server-sent events, one parsed chunk per
+//! `data:` line, ending at `data: [DONE]`. A non-2xx answer is returned whole as
+//! `ChatReply::Status`, as the controller expects. Only transport failures are
+//! errors.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
+
+use serde_json::Value;
+
+use crate::FactoryError;
+use crate::controller_chat::{ChatProvider, ChatReply};
+
+/// Posts chat-completions requests to an OpenAI-compatible endpoint.
+pub struct HttpChatProvider {
+    agent: ureq::Agent,
+    url: String,
+    api_key: String,
+}
+
+impl HttpChatProvider {
+    pub fn new(base_url: &str, api_key: &str) -> Self {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
+        Self {
+            agent: ureq::Agent::new_with_config(config),
+            url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
+            api_key: api_key.to_owned(),
+        }
+    }
+}
+
+impl ChatProvider for HttpChatProvider {
+    fn stream(&self, body: &Value) -> Result<ChatReply, FactoryError> {
+        let payload = serde_json::to_string(body)
+            .map_err(|e| FactoryError::new(format!("request body: {e}")))?;
+        let response = self
+            .agent
+            .post(&self.url)
+            .header("authorization", format!("Bearer {}", self.api_key))
+            .header("content-type", "application/json")
+            .send(payload)
+            .map_err(|e| FactoryError::new(format!("transport: {e}")))?;
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut reader = BufReader::new(response.into_body().into_reader());
+        if (200..300).contains(&status) {
+            return Ok(ChatReply::Stream(Box::new(SseChunks {
+                lines: reader,
+                done: false,
+            })));
+        }
+        let mut text = String::new();
+        reader
+            .read_to_string(&mut text)
+            .map_err(|e| FactoryError::new(format!("transport: {e}")))?;
+        Ok(ChatReply::Status {
+            status,
+            url: self.url.clone(),
+            headers,
+            body: text,
+        })
+    }
+}
+
+/// Parses `data:` lines of a server-sent event stream, lazily.
+struct SseChunks<R: BufRead> {
+    lines: R,
+    done: bool,
+}
+
+impl<R: BufRead> Iterator for SseChunks<R> {
+    type Item = Result<Value, FactoryError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match self.lines.read_line(&mut line) {
+                Err(e) => {
+                    self.done = true;
+                    return Some(Err(FactoryError::new(format!("transport: {e}"))));
+                }
+                Ok(0) => {
+                    self.done = true;
+                    return None;
+                }
+                Ok(_) => {}
+            }
+            let Some(data) = line.trim_end().strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim_start();
+            if data == "[DONE]" {
+                self.done = true;
+                return None;
+            }
+            return Some(
+                serde_json::from_str(data)
+                    .map_err(|e| FactoryError::new(format!("stream chunk: {e}"))),
+            );
+        }
+    }
+}

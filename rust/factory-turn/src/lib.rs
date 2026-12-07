@@ -13,6 +13,7 @@ pub mod controller_rows;
 pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
+pub mod http_provider;
 pub mod memory_settings;
 pub mod message_store;
 pub mod model_packs;
