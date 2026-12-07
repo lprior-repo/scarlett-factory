@@ -28,7 +28,7 @@ pub(super) async fn collection(
     let Ok(Path(id)) = path else {
         return project_not_found(request.headers());
     };
-    match read::get(&storage.pool, LOCAL, &id, storage.sandbox_env_key.is_some()).await {
+    match read::get(&storage.pool, LOCAL, &id, true).await {
         Ok(read::Read::NotFound) => project_not_found(request.headers()),
         Ok(read::Read::Native(body)) => reply(StatusCode::OK, body, request.headers()),
         // Route resolution errors are returned before no-store response wrapping
@@ -78,16 +78,6 @@ pub(super) async fn named(
     if parts.method == Method::DELETE {
         return mutate(&storage, scope, store::Command::Delete, headers).await;
     }
-    let Some(key) = &storage.sandbox_env_key else {
-        return reply(
-            StatusCode::CONFLICT,
-            json!({
-                "error": "encryption_not_configured",
-                "message": "Configure a credential encryption key before saving sandbox environment variables."
-            }),
-            headers,
-        );
-    };
     if !headers
         .get(header::CONTENT_TYPE)
         .is_some_and(|h| input::json_content_type(h.as_bytes()))
@@ -135,7 +125,7 @@ pub(super) async fn named(
         }
     };
     if let Some(secret) = secret {
-        let Ok(encrypted) = key.encrypt(secret) else {
+        let Ok(encrypted) = storage.sandbox_env_key.encrypt(secret) else {
             return storage_failed(headers);
         };
         mutate(

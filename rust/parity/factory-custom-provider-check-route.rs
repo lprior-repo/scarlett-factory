@@ -83,7 +83,7 @@ pub(in super::super) async fn check(
     if !super::super::factory_request_gate::local_request(&request) {
         return super::unauthorized(&request);
     }
-    let key = storage.sandbox_env_key.as_ref();
+    let key = &storage.sandbox_env_key;
     let client = &storage.provider_check_client;
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
@@ -112,7 +112,7 @@ pub(in super::super) async fn check(
 async fn run_check(
     client: &Client,
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     parsed: CheckRequest<'_>,
 ) -> Result<Value, CheckError> {
     let row = requested_row(pool, parsed.personal, parsed.previous_id).await?;
@@ -161,7 +161,7 @@ async fn test_model(
 pub(super) async fn verify_save(
     client: &Client,
     pool: &PgPool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     draft: &Draft<'_>,
 ) -> Result<VerifiedSave, CheckError> {
     if draft.previous_id != Some(draft.id.as_str())
@@ -202,7 +202,7 @@ async fn requested_row(
 
 fn decode<'a>(
     row: Option<&'a ProviderRow>,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<Option<super::Decoded<'a>>, CheckError> {
     row.map(|row| row.decode(key))
         .transpose()

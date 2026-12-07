@@ -48,7 +48,7 @@ struct StateOfInit {
 
 pub(crate) struct CustomProviders {
     pool: PgPool,
-    key: Option<SandboxEnvKey>,
+    key: SandboxEnvKey,
     hosted: bool,
     init: Mutex<StateOfInit>,
     migrations: Arc<ReadinessOwner>,
@@ -56,7 +56,7 @@ pub(crate) struct CustomProviders {
 }
 
 impl CustomProviders {
-    pub(crate) fn new(pool: PgPool, key: Option<SandboxEnvKey>, hosted: bool) -> Self {
+    pub(crate) fn new(pool: PgPool, key: SandboxEnvKey, hosted: bool) -> Self {
         Self {
             pool,
             key,
@@ -74,17 +74,16 @@ impl CustomProviders {
             return Err(());
         }
         let credentials =
-            credential_readiness::list_initialized(&self.pool, LOCAL, LOCAL, self.key.as_ref())
+            credential_readiness::list_initialized(&self.pool, LOCAL, LOCAL, &self.key)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "model credential catalog read failed");
                 })?;
-        let providers =
-            reads::list_settings(&self.pool, LOCAL, LOCAL, self.hosted, self.key.as_ref())
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, "custom-provider catalog read failed");
-                })?;
+        let providers = reads::list_settings(&self.pool, LOCAL, LOCAL, self.hosted, &self.key)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "custom-provider catalog read failed");
+            })?;
         let providers = serde_json::to_value(providers).map_err(|error| {
             tracing::warn!(%error, "custom-provider catalog serialization failed");
         })?;
@@ -98,7 +97,7 @@ impl CustomProviders {
         }
         match self
             .credential_readiness
-            .ensure_ready_soft(&self.pool, self.key.as_ref())
+            .ensure_ready_soft(&self.pool, &self.key)
             .await
         {
             Ok(ready) => ready,
@@ -225,15 +224,7 @@ pub(super) async fn custom_providers(
             headers,
         );
     }
-    match reads::list_settings(
-        &domain.pool,
-        LOCAL,
-        LOCAL,
-        domain.hosted,
-        domain.key.as_ref(),
-    )
-    .await
-    {
+    match reads::list_settings(&domain.pool, LOCAL, LOCAL, domain.hosted, &domain.key).await {
         Ok(providers) => native_json(StatusCode::OK, json!({"providers": providers}), headers),
         Err(error) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -414,7 +414,7 @@ pub struct ProjectReads {
     pub absent_integration_status: bool,
     pub cold_session_integrations: Option<&'static [&'static str]>,
     pub cold_run_queue: bool,
-    pub sandbox_env_key: Option<SandboxEnvKey>,
+    pub sandbox_env_key: SandboxEnvKey,
     pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,

@@ -235,12 +235,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     original::report_fallbacks();
-    let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
-        Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
-            "the disposable Factory credential encryption key must contain 32 base64 bytes",
-        )?),
-        Err(std::env::VarError::NotPresent) => None,
+    let raw = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
+        Ok(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
+        Ok(_) | Err(std::env::VarError::NotPresent) => {
+            eprintln!("Error: FACTORY_CREDENTIAL_ENCRYPTION_KEY is required. See .env.example.");
+            std::process::exit(1);
+        }
         Err(error) => return Err(error.into()),
+    };
+    let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
+        eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
+        std::process::exit(1);
     };
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
