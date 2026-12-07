@@ -269,8 +269,11 @@ fn transcribe_clip<S: SpeechToText>(
 
 /// `transcribeAttachment`: the declared-size and missing-download checks run
 /// before the clip is transcribed on a worker thread under `timeout`. A late
-/// result is dropped. `timeout` is a parameter so tests can shorten it; the
-/// reported message always names [`VOICE_CLIP_TIMEOUT`].
+/// result is dropped. A provider call that never returns keeps its worker
+/// thread until it does: Rust cannot cancel a thread, and the JS
+/// `Promise.race` leaves the call running the same way. A worker that cannot
+/// be spawned fails the clip instead of panicking. `timeout` is a parameter so
+/// tests can shorten it; the reported message always names [`VOICE_CLIP_TIMEOUT`].
 fn transcribe_attachment<S: SpeechToText>(
     adapter: &Arc<S>,
     selection: &S::Selection,
@@ -293,11 +296,15 @@ fn transcribe_attachment<S: SpeechToText>(
     let (sender, receiver) = mpsc::channel();
     let adapter = Arc::clone(adapter);
     let selection = selection.clone();
-    thread::spawn(move || {
+    let spawned = thread::Builder::new().spawn(move || {
         let result = transcribe_clip(adapter.as_ref(), &selection, &fetch, &mime_type);
         // The receiver is gone after a timeout; the late result is dropped.
         let _ = sender.send(result);
     });
+    if spawned.is_err() {
+        // No worker ran, so the clip fails as an unclassified provider error.
+        return ClipResult::Failed(provider_failure(&unclassified_error()));
+    }
     match receiver.recv_timeout(timeout) {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => ClipResult::Failed(provider_failure(&error)),
@@ -305,11 +312,17 @@ fn transcribe_attachment<S: SpeechToText>(
         // The worker panicked before it sent a result. JS would see a throw
         // from the provider call, which is an unclassified error here.
         Err(RecvTimeoutError::Disconnected) => {
-            ClipResult::Failed(provider_failure(&ProviderError {
-                kind: "unknown".to_owned(),
-                fragment: "the speech-to-text provider returned an error".to_owned(),
-            }))
+            ClipResult::Failed(provider_failure(&unclassified_error()))
         }
+    }
+}
+
+/// The error a provider call is treated as when no classified error exists:
+/// a worker panic or a failed worker spawn.
+fn unclassified_error() -> ProviderError {
+    ProviderError {
+        kind: "unknown".to_owned(),
+        fragment: "the speech-to-text provider returned an error".to_owned(),
     }
 }
 
