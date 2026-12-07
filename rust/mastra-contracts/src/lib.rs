@@ -16,6 +16,7 @@ pub mod factory_board_run;
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_errors;
 pub mod factory_dispatch_maintenance;
+pub mod factory_dispatch_owed;
 pub mod factory_dispatch_policy;
 pub mod factory_dispatch_settle;
 pub mod factory_dispatch_wake;
