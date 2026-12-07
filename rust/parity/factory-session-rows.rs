@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike as _, SecondsFormat, Utc};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_card_decisions::{CardDecision, waiting_cards};
@@ -630,5 +630,249 @@ fn project_view<'a>(sessions: &'a [Session], query: &Query<'_>, now: i64) -> Sna
                 name: factory.then_some("Factory"),
             })
             .collect(),
+    }
+}
+
+// Work board phases that hold a session context (oracle `contextPhases`). Intake, done and
+// canceled hold none, so they never contribute a context and are not listed.
+#[derive(Clone, Copy)]
+struct Phase {
+    id: &'static str,
+    context: &'static str,
+    name: &'static str,
+}
+
+const WORK_PHASES: [Phase; 3] = [
+    Phase {
+        id: "planning",
+        context: "work",
+        name: "Planning",
+    },
+    Phase {
+        id: "execute",
+        context: "work",
+        name: "Building",
+    },
+    Phase {
+        id: "pr-review",
+        context: "review",
+        name: "Review",
+    },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SessionRef<'a> {
+    session_id: &'a str,
+    thread_id: &'a str,
+}
+
+/// One session a card holds, keyed by the context it serves (oracle `cardContextSessions`).
+struct CardContextSession<'a> {
+    context: &'a str,
+    label: String,
+    reference: SessionRef<'a>,
+    current: bool,
+}
+
+fn card_sessions(card: &Value) -> Option<&Map<String, Value>> {
+    card.get("sessions")?.as_object()
+}
+
+fn session_ref(value: &Value) -> Option<SessionRef<'_>> {
+    Some(SessionRef {
+        session_id: value.get("sessionId")?.as_str()?,
+        thread_id: value.get("threadId")?.as_str()?,
+    })
+}
+
+/// Oracle `contextSession`. The work board has no `plan` phase, so a planner still filed under
+/// the legacy `plan` key stands in for `work` until the card gets a `work` session.
+fn context_session<'a>(sessions: &'a Map<String, Value>, context: &str) -> Option<SessionRef<'a>> {
+    let legacy_planner = context == "work";
+    let value = sessions
+        .get(context)
+        .or_else(|| legacy_planner.then(|| sessions.get("plan")).flatten())?;
+    session_ref(value)
+}
+
+/// Oracle `contextLabel`: a context named after its one phase, else its well-known name.
+fn context_label(context: &str) -> String {
+    let named: Vec<&Phase> = WORK_PHASES
+        .iter()
+        .filter(|phase| phase.context == context)
+        .collect();
+    if let [only] = named.as_slice() {
+        return only.name.to_owned();
+    }
+    let known = match context {
+        "triage" => Some("Triage"),
+        "work" => Some("Work"),
+        "review" => Some("Review"),
+        "plan" => Some("Planning"),
+        "chat" => Some("Chat"),
+        _ => None,
+    };
+    known.map_or_else(|| capitalize(context), str::to_owned)
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Oracle `visitedContexts`: contexts holding a session, the current stage first, then the
+/// stage history from most recent to oldest.
+fn visited_contexts(
+    card: &Value,
+    sessions: &Map<String, Value>,
+    column_stage: &str,
+) -> Vec<&'static str> {
+    let history = card
+        .get("stageHistory")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let stages = std::iter::once(column_stage).chain(
+        history
+            .iter()
+            .rev()
+            .filter_map(|entry| entry.get("stage")?.as_str()),
+    );
+    let mut contexts: Vec<&'static str> = Vec::new();
+    for stage in stages {
+        let Some(context) = WORK_PHASES
+            .iter()
+            .find(|phase| phase.id == stage)
+            .map(|phase| phase.context)
+        else {
+            continue;
+        };
+        if !contexts.contains(&context) && context_session(sessions, context).is_some() {
+            contexts.push(context);
+        }
+    }
+    contexts
+}
+
+/// Oracle `cardContextSessions`: one session per context, the visited contexts first, then the
+/// rest in filing order. A session filed under two keys is listed once, under the first.
+fn card_context_sessions<'a>(
+    card: &'a Value,
+    column_stage: &str,
+) -> Option<Vec<CardContextSession<'a>>> {
+    let sessions = card_sessions(card)?;
+    let current = WORK_PHASES
+        .iter()
+        .find(|phase| phase.id == column_stage)
+        .map(|phase| phase.context);
+    let mut order: Vec<&'a str> = visited_contexts(card, sessions, column_stage);
+    for key in sessions.keys() {
+        if !order.contains(&key.as_str()) {
+            order.push(key);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for context in order {
+        let Some(reference) = context_session(sessions, context) else {
+            continue;
+        };
+        if !seen.insert((reference.session_id, reference.thread_id)) {
+            continue;
+        }
+        out.push(CardContextSession {
+            context,
+            label: context_label(context),
+            reference,
+            current: current == Some(context),
+        });
+    }
+    Some(out)
+}
+
+/// Oracle `cardSessionIndex`: session id to (card id, thread id). The `plan` key is indexed last
+/// so its thread wins. A session filed under two cards delegates to the original.
+fn card_session_index(cards: &[Value]) -> Option<HashMap<&str, (&str, &str)>> {
+    let mut index: HashMap<&str, (&str, &str)> = HashMap::new();
+    for card in cards {
+        let id = card.get("id")?.as_str()?;
+        let (plan, others): (Vec<_>, Vec<_>) = card_sessions(card)?
+            .iter()
+            .partition(|(key, _)| key.as_str() == "plan");
+        for (_, value) in others.into_iter().chain(plan) {
+            let reference = session_ref(value)?;
+            if index
+                .get(reference.session_id)
+                .is_some_and(|(owner, _)| *owner != id)
+            {
+                return None;
+            }
+            index.insert(reference.session_id, (id, reference.thread_id));
+        }
+    }
+    Some(index)
+}
+
+#[cfg(test)]
+mod card_session_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn legacy_plan_session_serves_the_work_context() {
+        let card = json!({
+            "id": "c1",
+            "stageHistory": [],
+            "sessions": {"plan": {"sessionId": "p", "threadId": "tp"}}
+        });
+        let contexts = card_context_sessions(&card, "planning").expect("sessions");
+        assert_eq!(contexts.len(), 1);
+        assert_eq!(contexts[0].context, "work");
+        assert_eq!(contexts[0].reference.session_id, "p");
+        assert!(contexts[0].current);
+    }
+
+    #[test]
+    fn current_then_visited_contexts_order_the_card_sessions() {
+        let card = json!({
+            "id": "c1",
+            "stageHistory": [{"stage": "planning"}],
+            "sessions": {
+                "work": {"sessionId": "w", "threadId": "tw"},
+                "review": {"sessionId": "r", "threadId": "tr"}
+            }
+        });
+        let contexts = card_context_sessions(&card, "pr-review").expect("sessions");
+        let order: Vec<(&str, &str, bool)> = contexts
+            .iter()
+            .map(|c| (c.context, c.label.as_str(), c.current))
+            .collect();
+        assert_eq!(order, [("review", "Review", true), ("work", "Work", false)]);
+    }
+
+    #[test]
+    fn plan_thread_wins_when_a_session_is_filed_under_plan_and_work() {
+        let cards = [json!({
+            "id": "c1",
+            "sessions": {
+                "plan": {"sessionId": "s", "threadId": "t1"},
+                "work": {"sessionId": "s", "threadId": "t2"}
+            }
+        })];
+        let index = card_session_index(&cards).expect("index");
+        assert_eq!(index.get("s"), Some(&("c1", "t1")));
+    }
+
+    #[test]
+    fn session_filed_under_two_cards_delegates() {
+        let cards = [
+            json!({"id": "c1", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
+            json!({"id": "c2", "sessions": {"work": {"sessionId": "s", "threadId": "t"}}}),
+        ];
+        assert!(card_session_index(&cards).is_none());
     }
 }
