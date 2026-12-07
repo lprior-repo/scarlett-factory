@@ -89,8 +89,10 @@ else
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
   "$ROOT/regen-factory-mastra-registry.sh" "$APP" "$LAB/factory-mastra-registry.generated.json"
-  if ! cmp -s "$ROOT/factory-mastra-registry.json" "$LAB/factory-mastra-registry.generated.json"; then
-    diff -u "$ROOT/factory-mastra-registry.json" "$LAB/factory-mastra-registry.generated.json" >&2 || true
+  # Both runtimes render the prompt's Date line per request, so it is not part of the snapshot.
+  undated() { sed -E 's/\\nDate: [0-9]{4}-[0-9]{2}-[0-9]{2}\\n/\\nDate: (per request)\\n/g' -- "$1"; }
+  if ! cmp -s <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json"); then
+    diff -u <(undated "$ROOT/factory-mastra-registry.json") <(undated "$LAB/factory-mastra-registry.generated.json") >&2 || true
     printf 'Mastra registry snapshot is stale; run regen-factory-mastra-registry.sh\n' >&2
     exit 1
   fi

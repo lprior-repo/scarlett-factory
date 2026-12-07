@@ -21,9 +21,43 @@ use super::{Original, local_mutation_request, native_json, original};
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
+/// Registry views that carry each agent's resolved instructions.
+const INSTRUCTION_VIEWS: [&str; 3] = ["agents", "partialAgents", "agentDetails"];
 
+/// The generated registry, with each agent prompt dated today.
+///
+/// The snapshot freezes its generation day into the prompt's `Date: YYYY-MM-DD` line; the
+/// original renders that line per request from the UTC date
+/// (`@mastra/code-sdk/dist/agents/instructions.js:44`).
 pub(super) fn registry() -> Option<Value> {
-    serde_json::from_str(REGISTRY).ok()
+    let mut registry: Value = serde_json::from_str(REGISTRY).ok()?;
+    let today = chrono::Utc::now().date_naive().to_string();
+    for view in INSTRUCTION_VIEWS {
+        let Some(agents) = registry.get_mut(view).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for agent in agents.values_mut() {
+            if let Some(Value::String(instructions)) = agent.get_mut("instructions") {
+                date_prompt(instructions, &today);
+            }
+        }
+    }
+    Some(registry)
+}
+
+/// Rewrites the prompt's `Date: YYYY-MM-DD` line to `today`, leaving any other text alone.
+fn date_prompt(instructions: &mut String, today: &str) {
+    const LABEL: &str = "\nDate: ";
+    let Some(start) = instructions.find(LABEL).map(|at| at + LABEL.len()) else {
+        return;
+    };
+    let end = start + today.len();
+    let dated = instructions
+        .get(start..end)
+        .is_some_and(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok());
+    if dated {
+        instructions.replace_range(start..end, today);
+    }
 }
 
 #[allow(dead_code)] // Used by the schedule-run module.
@@ -1079,4 +1113,35 @@ pub(super) async fn get_agent_listener(
         json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
         request.headers(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    #[test]
+    fn agent_prompts_carry_todays_utc_date_in_every_view() {
+        let before = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
+        let registry = super::registry();
+        let after = format!("\nDate: {}\n", chrono::Utc::now().date_naive());
+        assert!(registry.is_some());
+        let Some(registry) = registry else { return };
+        for view in super::INSTRUCTION_VIEWS {
+            let instructions = registry
+                .pointer(&format!("/{view}/code-agent/instructions"))
+                .and_then(Value::as_str);
+            assert!(
+                instructions.is_some_and(|text| text.contains(&before) || text.contains(&after)),
+                "{view} prompt is not dated today"
+            );
+        }
+    }
+
+    #[test]
+    fn date_prompt_leaves_a_non_date_line_alone() {
+        let original = "Platform: linux\nDate: unknown\nCurrent mode: build";
+        let mut text = String::from(original);
+        super::date_prompt(&mut text, "2026-12-07");
+        assert_eq!(text, original);
+    }
 }
