@@ -294,9 +294,13 @@ async fn read_json(
 }
 
 // Retirement of a local session: clear the board cards' references (revision bumped, as the
-// original's clearSessionReferences does) and delete the session row, in one transaction. A
-// sandbox id needs no provider call: the original's local destroy of a session it never opened
-// stops no process and removes no directory.
+// original's clearSessionReferences does) and delete the session row, in one transaction.
+// No sandbox is torn down here. Warm sandboxes (spawned processes, mounts) are created only by
+// the sandbox start and conversation-open paths, which the original still serves (see
+// `sandbox/start` in the route registry). Native-only mode has no original, so no warm sandbox
+// can exist there and this retirement is complete. Once sandbox start is ported natively, this
+// path must also destroy the session's tracked process group and directories, as the original's
+// reclaimDeletedSessionSandbox does; until then, comparison mode can leave an original-held VM.
 async fn retire_local_session(
     pool: &PgPool,
     session_id: &str,
