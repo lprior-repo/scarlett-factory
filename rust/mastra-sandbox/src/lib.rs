@@ -1,0 +1,9 @@
+//! Native Rust port of Scarlett's Factory sandbox seams (`@mastra/factory` `dist`):
+//! the local host sandbox spec (`sandbox/local-factory-sandbox.js`) and the pure
+//! sandbox-gone and error-bounding rules of `sandbox/session-retirement.js`.
+//!
+//! The retirement coordinator (locks, teardown, memo eviction, provider calls) is not
+//! ported; see `rust/MAP.md`.
+
+pub mod local_sandbox;
+pub mod retirement;
