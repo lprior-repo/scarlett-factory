@@ -10,6 +10,10 @@ pub struct Card {
     pub external_source: Option<Value>,
     pub metadata: Map<String, Value>,
     pub work_item_metadata: Map<String, Value>,
+    /// The phases the card occupies on its board; a single-phase card has exactly one.
+    pub stages: Vec<String>,
+    /// The board the card sits on; `None` is the default `work` board.
+    pub board: Option<String>,
 }
 
 impl Card {

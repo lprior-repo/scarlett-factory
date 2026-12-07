@@ -462,7 +462,30 @@ Ported in `rust/factory-jira` (pure mapping plus HTTP client, no env, no clock):
 
 - `src/routes/surface.rs` from `routes/surface.js` `disabledIntegrationStatusRoutes` (the `jira` branch): the `GET /web/jira/status` stub the SPA polls when Jira is absent or registered without a state signer. Replay `tests/replay_surface.rs` against `tests/fixtures/jira_status_stub.json` (5 captured branches over auth on/off, app database present/absent, and `configured` true/false). Fixture method: `/tmp/jira-capture/capture-surface.mjs` (throwaway, not committed) imports the installed `routes/surface.js` under Node and calls `assembleFactoryApiRoutes` with deep-stub `domains`, `audit`, `sourceControlStorage` and `auth`, then reads the `/web/jira/status` route's handler output; only the JSON is committed. A registered integration with a state signer gets the integration's own status (ported in `direct.rs`), not this stub.
 - Not in the package, so not ported: `routes/oauth.js` has no Jira references (verified: zero matches). No Jira webhook handler exists: the only "webhook" mentions in `integrations/jira/agent-tools.js` and `factory-contract` are comments. Jira poll normalization is in `src/intake.rs`.
-- Open: the Express/HTTP wiring of `mcp/routes.js` and `surface.js` (the host mounts the handlers). `attachJiraIssueReconciler` (`integrations/jira/issue-reconciler.js`, 101 lines) is not ported: its `JiraRules` construction is covered by `rules_ingest.rs`, but the sweep itself needs `createIssueReconciler` (`integrations/issue-reconciler.js`), `withIntakeDiscovery` (`integrations/intake-discovery.js`), and `workItemPhaseSemantics` / `toBoardSource` (`boards/semantics.js`, `boards/project-boards.js`), none of which are in this slice. `issueToIngress` is already in `issue_ingress.rs`. Re-checked after the factory-reconcile merge (d6d34b1): `factory-reconcile` now has `issue_reconciler.rs` (`IssueReconciler`, `ReconcilePolicy`) and `intake_discovery.rs` (`IntakeDiscovery`), so the sweep can be composed over them. Still blocking: `workItemPhaseSemantics` and `toBoardSource` (boards slice) are not ported anywhere, so `isTerminal` must be a host-supplied trait; `scopeJiraSourcesToProject` is already in `binding_scope.rs`; `listActiveIssues` I/O is not wired. A replay would need a capture driving the installed `issue-reconciler.js` and `intake-discovery.js` with fakes.
+- Open: the Express/HTTP wiring of `mcp/routes.js` and `surface.js` (the host mounts the handlers). `attachJiraIssueReconciler` is ported in `rust/factory-reconcile-attach` (see its section below).
+
+## factory-reconcile-attach: `attachJiraIssueReconciler`
+
+Source: `@mastra/factory/dist/integrations/jira/issue-reconciler.js` (101 lines), composing `createIssueReconciler` and `withIntakeDiscovery` from `factory-reconcile` and `scopeJiraSourcesToProject` from `factory-jira`.
+
+Ported (`src/`):
+- `attach.rs` `JiraAttachDeps::attach`: returns `None` when the Jira intake cannot resolve dispatches; the no-runtime refusal is the caller's `None` (`deps.and_then(JiraAttachDeps::attach)`). Otherwise builds one base reconcile over every card (`targets` undefined), wrapped in intake discovery over Jira projects, config and per-binding active-issue sources, with the rules-ingest sink.
+- `policy.rs` `JiraPolicy`: the `ReconcilePolicy` for Jira cards, with the terminal check delegated to the host.
+- `sources.rs` `JiraSources`: per-binding issue sources, via `scope_jira_sources_to_project`, with `batch_input` shaping the rules input.
+- `ingress.rs`: reuses `factory_jira::issue_ingress::issue_to_ingress`.
+
+Host traits (`src/host.rs`): `BoardSource` (installed boards by project and id) with `terminal.rs` `BoardTerminal`, which applies `workItemPhaseSemantics` kind `terminal` over `factory_board_engine::board::Board`; the default work board kinds are the `work_board_kinds.json` oracle, `RuleIngest` (`JiraRules.ingest`), `ActiveIssues` (`jira.listActiveIssues` one page), `Bindings` (`storage.intake.listBindings`). `IntakeBindingRules` comes from `factory-jira`.
+
+Oracle: `tests/fixtures/attach_capture.json`, sixteen scenarios captured from the installed JS under Node 20 by a throwaway script in `/tmp/attach-capture/capture.mjs` (not committed, zero-JS repo). The script drives the real `attachJiraIssueReconciler` with data-described fakes for storage, the Jira intake and the active list, and patches `JiraRules.prototype.ingest` to record its input and optionally throw. The recorded `output` covers the success path (update, close on non-terminal and terminal cards, missing external source, kept-card mode, ingest error recorded as a sweep error), terminal-phase cases (resting, undeclared stage, multi-stage, uninstalled board, canceled), two-page cursor continuation, the label slice, the refusals (no resolve, no runtime) and disabled discovery. Each scenario also records its full call log. Outputs are non-null and checked for each scenario.
+
+Tests: `cargo test -p factory-reconcile-attach`. `tests/attach_replay.rs` replays every scenario and compares exactly: the attach outcome, the sweep summary, and the full ordered host call log (JS-shaped entries: `projects.listAll`, `workItems.listShared`/`syncCard`, `jira.intake.resolveIntakeDispatch`, storage intake calls, `jira.listActiveIssues` with cursor and scopes, `rules.ingest` input). The fake host serves pages by cursor key.
+
+Not ported or not covered:
+- Label slices use an oracle inside the test (copied from `factory-jira/tests/common/mod.rs`); the label-slice logic is not a production module here, so it is not ported in `src/`.
+- Rules decisions: `JiraRules.ingest` is replaced at the boundary by the recorder; covered by `factory-jira`/`rules_ingest.rs`.
+- Clock is fixed at 0 (the capture pins `Date` to the epoch).
+- Stored-board `compileStoredBoard`/`mergeCodeBehaviour`, workSeedWithTriage, live-card stale run-binding sweep, dispatch execution and lease renewal are not ported by this crate.
+- No real Jira client, no real storage, no HTTP.
 
 ## factory-linear (slice 14): Linear GraphQL client
 
