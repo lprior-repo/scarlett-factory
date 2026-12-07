@@ -297,6 +297,14 @@ Also ported: `blender-texturing` (`decal`, `smart-material`; their `.py` files a
 - `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.
 - `src/skills/smart_material.rs`: emitted layer insertion, curvature attribute, bake-map and restore programme; option wiring and validation are native Rust. Residual.
 
+## factory-boards: board definitions and flow semantics
+
+Crate: `rust/factory-boards`. Ported: board declaration validation shape (`defineBoard`), `boardFlow` derivation (`src/flow.rs`) for work/review/self-review/plain/review-only boards.
+
+Fixture: `tests/fixtures/board_original.json` (5 boards + 8 refusals). Captured by a throwaway Node 20 script (mise `node@20`) in `/tmp` that calls the original `defineBoard` and `boardFlow` from `@mastra/factory/dist/boards/`; the script is not committed. Recapture re-derived every board's flow and matched the committed expectations exactly (no null flows).
+
+Not ported: `autoStartWhen` rules, deprecated declaration fields (`phases.*.next` alias; the original warns but still accepts it, not modelled), `transitionPolicy`, `exitTool`. Triage board: no captured expectation, so triage behavior is unverified.
+
 ## factory-github: GitHub webhook receiver (pure layers)
 
 Crate `rust/factory-github` ports `integrations/github/webhook.js` (`handleGithubWebhook`, `dispatchGithubWebhook`, `classifyGithubWebhook`, `isAuthorizedGithubSender`, `isIgnoredFactoryAppComment`), `review-verdict.js` (`requestsChangesVerdict`), `app-identity.js` (`GithubAppIdentity`), and the collaborator permission cache and REST path from `integration.js`. The crate owns no I/O.
