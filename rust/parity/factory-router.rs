@@ -903,6 +903,26 @@ pub fn router(
             any(factory_mastra_api_mcp::handle),
         )
         .route(
+            "/api/mcp/{server_id}/resources",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/events",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tasks",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/sse",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
+            "/api/mcp/{server_id}/tools/{tool_id}",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
             "/api/system/api-schema",
             any(factory_mastra_api_schedules::handle),
         )

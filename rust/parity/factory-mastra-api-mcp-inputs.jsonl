@@ -38,3 +38,9 @@
 {"name":"get-mcp-nested-unknown","method":"GET","path":"/api/mcp/no-such-server/mcp/extra"}
 {"name":"get-mcp-server-subpath","method":"GET","path":"/api/mcp/v0/servers/no-such-server/tools"}
 {"name":"get-mcp-unknown-root","method":"GET","path":"/api/mcp/unknown"}
+{"name":"get-resources-unknown-server","method":"GET","path":"/api/mcp/no-such-server/resources"}
+{"name":"get-events-unknown-server","method":"GET","path":"/api/mcp/no-such-server/events"}
+{"name":"get-event-stream-unknown-server","method":"GET","path":"/api/mcp/no-such-server/events/evt/stream"}
+{"name":"get-tasks-unknown-server","method":"GET","path":"/api/mcp/no-such-server/tasks"}
+{"name":"get-sse-unknown-server","method":"GET","path":"/api/mcp/no-such-server/sse"}
+{"name":"get-tool-unknown-server","method":"GET","path":"/api/mcp/no-such-server/tools/t1"}

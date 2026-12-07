@@ -218,6 +218,30 @@ fn transport_not_found(path: &str, headers: &axum::http::HeaderMap) -> Option<Re
     ))
 }
 
+fn server_scoped_not_found(path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
+    let (id, route) = path.strip_prefix("/api/mcp/")?.split_once('/')?;
+    if id.is_empty() {
+        return None;
+    }
+    let message = match route {
+        "sse" => format!("MCP server '{id}' not found"),
+        "resources" | "events" | "tasks" | "tools" => {
+            format!("MCP server with ID '{id}' not found")
+        }
+        _ => match route.strip_prefix("tools/") {
+            Some(tool) if !tool.is_empty() && !tool.contains('/') => {
+                format!("MCP server with ID '{id}' not found")
+            }
+            _ => return None,
+        },
+    };
+    Some(native_json(
+        StatusCode::NOT_FOUND,
+        json!({"error": message}),
+        headers,
+    ))
+}
+
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
@@ -289,16 +313,8 @@ pub(super) async fn handle(State(original_state): State<Original>, request: Requ
             request.headers(),
         );
     }
-    if let Some(id) = path
-        .strip_prefix("/api/mcp/")
-        .and_then(|suffix| suffix.strip_suffix("/tools"))
-        .filter(|id| !id.is_empty() && !id.contains('/'))
-    {
-        return native_json(
-            StatusCode::NOT_FOUND,
-            json!({"error": format!("MCP server with ID '{id}' not found")}),
-            request.headers(),
-        );
+    if let Some(response) = server_scoped_not_found(path, request.headers()) {
+        return response;
     }
     if let Some(response) = transport_not_found(path, request.headers()) {
         return response;
