@@ -29,9 +29,10 @@ for tool in curl jq psql realpath ss tail; do
 done
 [[ -x $candidate ]] || { printf 'Candidate must be executable.\n' >&2; exit 2; }
 happy_recording=$proof/happy/recording
+head_recording=$proof/head/recording
 malformed_recording=$proof/malformed/recording
 store_dir=$proof/store-error
-[[ -d $happy_recording/rust && -d $malformed_recording/rust && -s $store_dir/path && -s $store_dir/status && -s $store_dir/body ]] || {
+[[ -d $happy_recording/rust && -d $head_recording/rust && -d $malformed_recording/rust && -s $store_dir/path && -s $store_dir/status && -s $store_dir/body ]] || {
     printf 'Missing original subscriptions recordings under %s.\n' "$proof" >&2
     exit 2
 }
@@ -102,7 +103,7 @@ COMMIT;
 SQL
 }
 
-for recording in "$happy_recording" "$malformed_recording"; do
+for recording in "$happy_recording" "$head_recording" "$malformed_recording"; do
     seed_rows
     if [[ $recording == "$malformed_recording" ]]; then
         sql -c "UPDATE integration_subscriptions SET data = 'null'::jsonb WHERE id = 'f0000000-0000-4000-8000-000000000001';"

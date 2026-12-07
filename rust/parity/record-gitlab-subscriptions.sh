@@ -66,10 +66,10 @@ start_original() {
 }
 # Sets CASE_RECORDING and CASE_BODY for the recorded case.
 record_case() {
-    local name=$1 case_proof=$2 path=$3 inputs
+    local name=$1 case_proof=$2 path=$3 method=${4:-GET} inputs
     mkdir -p "$case_proof"
     inputs=$case_proof/inputs.jsonl
-    jq -nc --arg name "$name" --arg path "$path" '{name:$name,method:"GET",path:$path}' >"$inputs"
+    jq -nc --arg name "$name" --arg method "$method" --arg path "$path" '{name:$name,method:$method,path:$path}' >"$inputs"
     CASE_RECORDING=$case_proof/recording
     mkdir "$CASE_RECORDING"
     "${clean[@]}" "$recorder" app record "$CASE_RECORDING" --name "$name" --http --no-traps \
@@ -112,6 +112,12 @@ jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullN
 "${clean[@]}" "$recorder" app replay "$happy_recording"
 jq -e '. == {subscriptions:[{id:"f0000000-0000-4000-8000-000000000001",repoFullName:"acme/alpha",pullRequestNumber:42,status:"subscribed",updatedAt:"2026-01-01T00:00:00.000Z",url:"https://gitlab.example/acme/alpha/-/merge_requests/42"}]}' \
     "$happy_body" >/dev/null || { echo 'Replayed happy path response differed.' >&2; exit 1; }
+
+# HEAD returns no body and no Content-Length, so the recorded body must be empty.
+record_case subscriptions-head "$proof/head" "$happy_path" HEAD
+head_recording=$CASE_RECORDING head_body=$CASE_BODY
+[[ -f $head_body && ! -s $head_body ]] || { echo 'HEAD subscriptions response carried a body.' >&2; exit 1; }
+"${clean[@]}" "$recorder" app replay "$head_recording"
 
 # Store error: a request-time fault. Boot the original, rename its subscriptions table once it answers,
 # request, then restore it. The original's status and body are the oracle for the native replay.
