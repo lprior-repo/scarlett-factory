@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use factory_gitlab::subscriptions::{Subscription, SubscriptionFields, SubscriptionStore};
 use factory_gitlab::webhook_classify::GitLabNotification;
 use factory_gitlab::webhook_dispatch::{
-    DispatchError, DispatchObserver, NotificationSender, Ports, dispatch_gitlab_webhook,
+    DispatchError, DispatchObserver, NotificationSender, Outcome, Ports, dispatch_gitlab_webhook,
 };
 use factory_gitlab::webhook_signal::kind_wire;
 use factory_integration_core::Failure;
@@ -313,6 +313,28 @@ fn table_or_default(value: &Value, default: Value) -> Value {
     }
 }
 
+fn parsed_webhook(input: &Value) -> Result<ParsedGitLabWebhook, Box<dyn Error>> {
+    Ok(ParsedGitLabWebhook {
+        event: str_of(input, "event")?.to_owned(),
+        delivery_id: str_of(input, "deliveryId")?.to_owned(),
+        instance_host: input["instanceHost"].as_str().map(str::to_owned),
+        payload: input["payload"].clone(),
+    })
+}
+
+fn outcome_json(result: Result<Outcome, DispatchError>) -> Value {
+    match result {
+        Ok(outcome) => json!({
+            "delivered": outcome.delivered,
+            "failed": outcome.failed,
+            "skipped": outcome.skipped,
+            "ignored": outcome.ignored,
+        }),
+        Err(DispatchError::GitLabRequired) => json!({ "thrown": GITLAB_REQUIRED }),
+        Err(DispatchError::Listing(failure)) => json!({ "thrown": failure.0 }),
+    }
+}
+
 fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
     let input = &case["input"];
     let rows: Vec<Subscription> = serde_json::from_value(input["rows"].clone())?;
@@ -320,12 +342,7 @@ fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
         Value::Null => HashMap::new(),
         value => serde_json::from_value(value.clone())?,
     };
-    let parsed = ParsedGitLabWebhook {
-        event: str_of(input, "event")?.to_owned(),
-        delivery_id: str_of(input, "deliveryId")?.to_owned(),
-        instance_host: input["instanceHost"].as_str().map(str::to_owned),
-        payload: input["payload"].clone(),
-    };
+    let parsed = parsed_webhook(input)?;
     let source = input["sourceConnectionId"].as_str();
 
     let log: Log = Log::default();
@@ -368,16 +385,7 @@ fn run_case(case: &Value) -> Result<(), Box<dyn Error>> {
     };
     let ports = (!flag(input, "noGitlab")).then_some(&ports);
 
-    let actual = match dispatch_gitlab_webhook(&parsed, ports, source, &observer) {
-        Ok(outcome) => json!({
-            "delivered": outcome.delivered,
-            "failed": outcome.failed,
-            "skipped": outcome.skipped,
-            "ignored": outcome.ignored,
-        }),
-        Err(DispatchError::GitLabRequired) => json!({ "thrown": GITLAB_REQUIRED }),
-        Err(DispatchError::Listing(failure)) => json!({ "thrown": failure.0 }),
-    };
+    let actual = outcome_json(dispatch_gitlab_webhook(&parsed, ports, source, &observer));
     if actual != case["result"] {
         return Err(format!("result {actual} != {}", case["result"]).into());
     }

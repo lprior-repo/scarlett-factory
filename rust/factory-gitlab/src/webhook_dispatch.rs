@@ -108,9 +108,37 @@ where
         list_merge_request_subscriptions_for_webhook(&mr, include_terminal, ports.store)
             .map_err(DispatchError::Listing)?;
 
+    let (outcome, rejected) = deliver_all(
+        ports,
+        observer,
+        &notification,
+        &parsed.delivery_id,
+        source_connection_id,
+        &subscriptions,
+    );
+    if rejected {
+        observer.sender_rejected(&notification);
+    }
+    Ok(outcome)
+}
+
+/// Delivers to each listed subscription. Returns the tally and whether a sender was rejected.
+fn deliver_all<S, C>(
+    ports: &Ports<'_, S, C>,
+    observer: &dyn DispatchObserver,
+    notification: &GitLabNotification,
+    delivery_id: &str,
+    source_connection_id: Option<&str>,
+    subscriptions: &[Subscription],
+) -> (Outcome, bool)
+where
+    S: SubscriptionStore<Error = Failure>,
+    C: SessionController,
+    C::Session: NotificationSender,
+{
     let mut outcome = Outcome::default();
     let mut rejected = false;
-    for subscription in &subscriptions {
+    for subscription in subscriptions {
         if source_connection_id.is_some_and(|connection| {
             connection != subscription.fields.data.installation_external_id
         }) {
@@ -118,13 +146,7 @@ where
             observer.connection_mismatch(subscription);
             continue;
         }
-        match deliver_one(
-            ports,
-            observer,
-            &notification,
-            &parsed.delivery_id,
-            subscription,
-        ) {
+        match deliver_one(ports, observer, notification, delivery_id, subscription) {
             Ok(Step::Delivered) => outcome.delivered += 1,
             Ok(Step::Skipped) => {
                 outcome.skipped += 1;
@@ -137,10 +159,7 @@ where
             }
         }
     }
-    if rejected {
-        observer.sender_rejected(&notification);
-    }
-    Ok(outcome)
+    (outcome, rejected)
 }
 
 /// The per-subscription body of the JS `try` block.
