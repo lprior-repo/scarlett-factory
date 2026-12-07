@@ -97,10 +97,8 @@ fn opt_bool(args: &Value, key: &str) -> Option<bool> {
     args[key].as_bool()
 }
 
-fn page_arg(args: &Value) -> Option<u32> {
-    args["page"]
-        .as_u64()
-        .and_then(|page| u32::try_from(page).ok())
+fn page_arg(args: &Value) -> Option<i64> {
+    args["page"].as_i64()
 }
 
 fn int_list(args: &Value, key: &str) -> Option<Vec<i64>> {
@@ -212,7 +210,7 @@ fn dispatch_merge_request(
     let mr = int_arg(args, "mergeRequestIid");
     Ok(Some(match op {
         "listMergeRequests" => {
-            client.list_merge_requests(project, args["page"].as_u64(), opt_str(args, "state"))?
+            client.list_merge_requests(project, args["page"].as_i64(), opt_str(args, "state"))?
         }
         "getMergeRequest" => client.get_merge_request(project, mr)?,
         "createMergeRequest" => {

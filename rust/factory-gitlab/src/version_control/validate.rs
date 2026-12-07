@@ -37,11 +37,12 @@ pub fn positive_integer(value: &Value) -> Option<u64> {
 }
 
 /// Port of `parsePositiveCursor`. Absent means page 1. Any positive safe integer is accepted, as in JS.
-pub fn page_cursor(cursor: Option<&Value>) -> Result<u64, VcError> {
+pub fn page_cursor(cursor: Option<&Value>) -> Result<i64, VcError> {
     let Some(cursor) = cursor else {
         return Ok(1);
     };
     positive_integer(cursor)
+        .and_then(|page| i64::try_from(page).ok())
         .ok_or_else(|| bad_request("GitLab cursor must be a positive page number."))
 }
 

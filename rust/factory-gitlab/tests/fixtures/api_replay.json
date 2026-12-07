@@ -1118,6 +1118,618 @@
           }
         ]
       }
+    },
+    {
+      "name": "listProjectsPageZero",
+      "op": "listProjects",
+      "args": {
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=0&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectsPageNegative",
+      "op": "listProjects",
+      "args": {
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=-1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectsPagePastU32",
+      "op": "listProjects",
+      "args": {
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=4294967296&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectsPageMaxSafe",
+      "op": "listProjects",
+      "args": {
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=9007199254740991&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listIssuesPageZero",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42",
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=0&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listIssuesPageNegative",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42",
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=-1&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listIssuesPagePastU32",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42",
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=4294967296&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listIssuesPageMaxSafe",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42",
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=9007199254740991&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listNotesPageZero",
+      "op": "listNotes",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes?order_by=created_at&sort=asc&page=0&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listNotesPageNegative",
+      "op": "listNotes",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes?order_by=created_at&sort=asc&page=-1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listNotesPagePastU32",
+      "op": "listNotes",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes?order_by=created_at&sort=asc&page=4294967296&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listNotesPageMaxSafe",
+      "op": "listNotes",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes?order_by=created_at&sort=asc&page=9007199254740991&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestNotesPageZero",
+      "op": "listMergeRequestNotes",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes?order_by=created_at&sort=asc&page=0&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestNotesPageNegative",
+      "op": "listMergeRequestNotes",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes?order_by=created_at&sort=asc&page=-1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestNotesPagePastU32",
+      "op": "listMergeRequestNotes",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes?order_by=created_at&sort=asc&page=4294967296&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestNotesPageMaxSafe",
+      "op": "listMergeRequestNotes",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes?order_by=created_at&sort=asc&page=9007199254740991&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestDiscussionsPageZero",
+      "op": "listMergeRequestDiscussions",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions?page=0&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestDiscussionsPageNegative",
+      "op": "listMergeRequestDiscussions",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions?page=-1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestDiscussionsPagePastU32",
+      "op": "listMergeRequestDiscussions",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions?page=4294967296&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listMergeRequestDiscussionsPageMaxSafe",
+      "op": "listMergeRequestDiscussions",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions?page=9007199254740991&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectMembersPageZero",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42",
+        "query": "ad min",
+        "page": 0
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?query=ad+min&page=0&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectMembersPageNegative",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42",
+        "query": "ad min",
+        "page": -1
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?query=ad+min&page=-1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectMembersPagePastU32",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42",
+        "query": "ad min",
+        "page": 4294967296
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?query=ad+min&page=4294967296&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
+    },
+    {
+      "name": "listProjectMembersPageMaxSafe",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42",
+        "query": "ad min",
+        "page": 9007199254740991
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?query=ad+min&page=9007199254740991&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": []
+      }
     }
   ],
   "directErrors": [
