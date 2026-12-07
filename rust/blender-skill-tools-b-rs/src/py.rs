@@ -376,6 +376,9 @@ impl Block {
     pub fn brk(&mut self) -> &mut Self {
         self.push(Stmt::Break)
     }
+    pub fn cont(&mut self) -> &mut Self {
+        self.push(Stmt::Continue)
+    }
     pub fn raise(&mut self, e: Expr) -> &mut Self {
         self.push(Stmt::Raise(e))
     }

@@ -10,3 +10,4 @@ pub mod hardsurface_stack;
 pub mod turntable;
 pub mod pbr_materials;
 pub mod batch_process;
+pub mod render_batch;

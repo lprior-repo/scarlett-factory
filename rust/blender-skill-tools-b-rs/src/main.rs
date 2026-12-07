@@ -26,6 +26,7 @@ use skills::hardsurface_stack;
 use skills::turntable;
 use skills::pbr_materials;
 use skills::batch_process;
+use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
 #[command(name = "blender-tools-b", about = "Native Blender skill helpers (group B)")]
@@ -56,6 +57,8 @@ enum Cmd {
     PbrMaterial(PbrMaterialArgs),
     /// Batch over files: inventory, re-export, or run a subcommand once per `.blend`.
     BatchProcess(BatchProcessArgs),
+    /// Render stills or animations with quality presets, GPU selection and per-camera batches.
+    RenderBatch(RenderBatchArgs),
 }
 
 #[derive(clap::Args)]
@@ -387,6 +390,55 @@ struct BatchProcessArgs {
     child: Vec<String>,
 }
 
+#[derive(clap::Args)]
+struct RenderBatchArgs {
+    /// Render engine id: CYCLES, BLENDER_EEVEE or BLENDER_WORKBENCH (default: scene engine).
+    #[arg(long)]
+    engine: Option<String>,
+    /// Quality preset.
+    #[arg(long, value_enum, default_value_t = render_batch::Preset::Preview)]
+    preset: render_batch::Preset,
+    /// Resolution as X Y.
+    #[arg(long, num_args = 2, value_names = ["X", "Y"])]
+    res: Option<Vec<i64>>,
+    /// Resolution percentage override.
+    #[arg(long)]
+    percent: Option<i64>,
+    /// Sample count override.
+    #[arg(long)]
+    samples: Option<i64>,
+    /// Output path; `####` becomes the frame number; `//` is blend-relative.
+    #[arg(long, default_value = "//render/####")]
+    out: String,
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = Format::Png)]
+    format: Format,
+    /// Frames: `1-120` or `1,12,24` (default: current frame).
+    #[arg(long)]
+    frames: Option<String>,
+    /// Camera object names (default: scene camera).
+    #[arg(long, num_args = 1..)]
+    cameras: Vec<String>,
+    /// View transform, e.g. AgX, "Khronos PBR Neutral", Standard.
+    #[arg(long)]
+    view: Option<String>,
+    /// Look name, e.g. "AgX - Punchy".
+    #[arg(long)]
+    look: Option<String>,
+    /// Force transparent film on.
+    #[arg(long, conflicts_with = "opaque")]
+    transparent: bool,
+    /// Force transparent film off.
+    #[arg(long)]
+    opaque: bool,
+    /// Cycles device: GPU or CPU.
+    #[arg(long, value_enum, default_value_t = Device::Gpu)]
+    device: Device,
+    /// Open .blend to render (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Prints the JSON result line; failures are reported as `{"ok": false, "error": ...}`.
 fn print_result(result: Result<Value>) -> ExitCode {
     match result {
@@ -529,6 +581,28 @@ fn main() -> ExitCode {
                 displacement: a.displacement,
                 dx_normal: a.dx_normal,
                 save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
+        Cmd::RenderBatch(a) => print_result(render_batch::run(
+            &RenderOptions {
+                engine: a.engine,
+                preset: a.preset,
+                res: a.res.map(|v| (v[0], v[1])),
+                percent: a.percent,
+                samples: a.samples,
+                out: a.out,
+                format: a.format,
+                frames: a.frames,
+                cameras: a.cameras,
+                view: a.view,
+                look: a.look,
+                transparent: match (a.transparent, a.opaque) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                device: a.device,
             },
             a.blend.as_deref(),
         )),
