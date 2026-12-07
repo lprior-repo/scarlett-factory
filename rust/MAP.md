@@ -420,6 +420,23 @@ Not ported / not covered:
 - The policy timeout timer, and `commitTransition` storage (another slice).
 - `TransitionBoard` is separate from the engine's `Board` (a phase-kind view); they are not unified.
 
+## factory-board-workflow: start coordinator (`rules/start-coordinator.js`)
+
+Source: `@mastra/factory/dist/rules/start-coordinator.js` (`FactoryStartCoordinator`, `runMemoryResource`, `resolveSourceSession`, `sessionRepositorySlug`, `configureThread`).
+
+Ported (`src/start_coordinator.rs`): the full start-coordinator prepare path, including memory-resource isolation decisions, session resolution and repository validation, plugin-instruction management, and optional board transition at run start. The coordinator orchestrates session creation, repository resolution, credential priming, session hydration, thread configuration, run-start preparation, and board engine transitions.
+
+Dependency traits (narrow, owned elsewhere): `SessionController`, `FactoryStorage`, `Intake`, `BoardEngine`, `BoardsLoader`, `CredentialsPrimer`, `SessionHydrator`, `SessionModelResolver`. These traits define the interfaces to the underlying services without reimplementing their behavior.
+
+Not ported:
+- Actual storage I/O (sessions, repositories, connections, work items, run binding).
+- Controller session creation and thread management.
+- Intake repository resolution logic.
+- Board engine transition logic.
+- Credential priming and session hydration.
+- Model resolution logic.
+- Live request-context and user authentication.
+
 ## factory-gitlab (slice 12): direct webhook ingress (partial)
 
 Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook.js`, `handleGitLabWebhook` (192-197) and `processGitLabWebhook` (155-191, no-controller branch). Crate: `rust/factory-gitlab`.
