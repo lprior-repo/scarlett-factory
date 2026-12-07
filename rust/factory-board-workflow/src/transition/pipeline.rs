@@ -74,22 +74,7 @@ pub(super) fn route<'b>(
             "Factory rule causal depth exceeded.",
         ));
     }
-    if item.board.is_none() && find_board(boards, "work").is_none() {
-        return Err(refuse(
-            "invalid_transition",
-            "This legacy work item has no assigned board. Assign an installed board and phase through the work-item PATCH endpoint before transitioning it.",
-        ));
-    }
-    let item_board = item.board_id();
-    if request.board != item_board {
-        return Err(refuse(
-            "invalid_transition",
-            format!(
-                "The work item belongs to board \"{item_board}\", not \"{}\".",
-                request.board
-            ),
-        ));
-    }
+    check_card_board(boards, item, request)?;
     let from_board = &find_board(boards, &request.board)
         .ok_or_else(|| {
             refuse(
@@ -113,15 +98,7 @@ pub(super) fn route<'b>(
         )
     })?;
     let board = &installed.board;
-    let from_stage = match item.stages.as_slice() {
-        [only] if from_board.has_phase(only) => only.clone(),
-        _ => {
-            return Err(refuse(
-                "invalid_transition",
-                "The work item does not have one canonical phase on the requested board.",
-            ));
-        }
-    };
+    let from_stage = canonical_stage(from_board, item)?;
     check_transition(board, request, &from_stage, crosses)?;
     if crosses && !request.event_route {
         check_crossing(from_board, board, &from_stage, &request.stage)?;
@@ -133,6 +110,42 @@ pub(super) fn route<'b>(
         from_stage,
         crosses,
     })
+}
+
+/// Checks that the card's board is the request's board, or that a legacy card falls back to `work`.
+fn check_card_board(
+    boards: &[InstalledBoard],
+    item: &WorkItem,
+    request: &TransitionRequest,
+) -> Result<(), Refusal> {
+    if item.board.is_none() && find_board(boards, "work").is_none() {
+        return Err(refuse(
+            "invalid_transition",
+            "This legacy work item has no assigned board. Assign an installed board and phase through the work-item PATCH endpoint before transitioning it.",
+        ));
+    }
+    let item_board = item.board_id();
+    if request.board != item_board {
+        return Err(refuse(
+            "invalid_transition",
+            format!(
+                "The work item belongs to board \"{item_board}\", not \"{}\".",
+                request.board
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The card's one phase, which must be a phase of its board.
+fn canonical_stage(from_board: &TransitionBoard, item: &WorkItem) -> Result<String, Refusal> {
+    match item.stages.as_slice() {
+        [only] if from_board.has_phase(only) => Ok(only.clone()),
+        _ => Err(refuse(
+            "invalid_transition",
+            "The work item does not have one canonical phase on the requested board.",
+        )),
+    }
 }
 
 /// Whether the target phase exists and the declared transitions allow the move.

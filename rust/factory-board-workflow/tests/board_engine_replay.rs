@@ -147,6 +147,98 @@ fn request_of(call: &Value) -> Result<MoveRequest, String> {
     })
 }
 
+/// Applies a journal entry's change to the card's stored work item.
+fn apply_entry(items: &Items, card_id: &str, entry: &Value) {
+    let stages = entry.get("stages").cloned();
+    let revision = entry.get("revision").cloned();
+    if stages.as_ref().is_some_and(Value::is_null) {
+        items.0.borrow_mut().remove(card_id);
+    } else if let Some(item) = items
+        .0
+        .borrow_mut()
+        .get_mut(card_id)
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(stages) = stages {
+            item.insert("stages".to_owned(), stages);
+        }
+        if let Some(revision) = revision {
+            item.insert("revision".to_owned(), revision);
+        }
+    }
+}
+
+/// Runs an entry's call on the engine and checks the answer against the captured result.
+fn run_call(engine: &Engine<'_>, name: &str, entry: &Value) -> Result<(), String> {
+    let op = entry.get("op").and_then(Value::as_str).unwrap_or("");
+    let expected_result = entry.get("result").cloned().unwrap_or(Value::Null);
+    let call = entry.get("call").cloned().unwrap_or(Value::Null);
+    let method = call.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "requestMove" => {
+            let request = request_of(&call)?;
+            let answered = match expected_result.get("error").and_then(Value::as_str) {
+                Some(error) => Err(error.to_owned()),
+                None => Ok(expected_result.clone()),
+            };
+            let engine = Engine {
+                transitions: &Recorded(RefCell::new(vec![answered.clone()])),
+                ..*engine
+            };
+            let got = engine.request_move(&request);
+            match (&answered, &got) {
+                (Err(want), Err(have)) if want == have => {}
+                (Ok(want), Ok(have)) if want == have => {}
+                _ => return Err(format!("{name}/{op}: result {got:?} != {answered:?}")),
+            }
+        }
+        "runEnded" => {
+            let got = engine.run_ended(&run_end_of(&call)?)?;
+            if Value::Bool(got) != expected_result {
+                return Err(format!("{name}/{op}: runEnded {got} != {expected_result}"));
+            }
+        }
+        "runPaused" => engine.run_paused(&run_pause_of(&call)?)?,
+        "cardDeleted" => {
+            let id = call
+                .pointer("/args/0/workItemId")
+                .and_then(Value::as_str)
+                .ok_or("cardDeleted workItemId")?;
+            engine.card_deleted(id)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Checks the card's described state and stored run against the entry's captured values.
+fn check_entry(
+    engine: &Engine<'_>,
+    store: &Store,
+    card_id: &str,
+    name: &str,
+    entry: &Value,
+) -> Result<(), String> {
+    let op = entry.get("op").and_then(Value::as_str).unwrap_or("");
+    let expected_describe = entry.get("describe").cloned().unwrap_or(Value::Null);
+    let expected_run = entry.pointer("/run/payload").cloned();
+    let engine = Engine {
+        transitions: &Recorded(RefCell::new(vec![])),
+        ..*engine
+    };
+    let describe = engine.describe(card_id)?.unwrap_or(Value::Null);
+    if describe != expected_describe {
+        return Err(format!(
+            "{name}/{op}: describe {describe} != {expected_describe}"
+        ));
+    }
+    let stored = store.get(&mastra_contracts::factory_board_run::board_run_id(card_id))?;
+    if stored != expected_run {
+        return Err(format!("{name}/{op}: run {stored:?} != {expected_run:?}"));
+    }
+    Ok(())
+}
+
 fn run_scenario(scenario: &Value, facts: &Value) -> Result<usize, String> {
     let journal = scenario
         .get("journal")
@@ -170,29 +262,7 @@ fn run_scenario(scenario: &Value, facts: &Value) -> Result<usize, String> {
     let boards = Board0(board_from_facts(facts)?);
     let mut checked = 0;
     for entry in journal {
-        let op = entry.get("op").and_then(Value::as_str).unwrap_or("");
-        let stages = entry.get("stages").cloned();
-        let revision = entry.get("revision").cloned();
-        if stages.as_ref().is_some_and(Value::is_null) {
-            items.0.borrow_mut().remove(&card_id);
-        } else if let Some(item) = items
-            .0
-            .borrow_mut()
-            .get_mut(&card_id)
-            .and_then(Value::as_object_mut)
-        {
-            if let Some(stages) = stages {
-                item.insert("stages".to_owned(), stages);
-            }
-            if let Some(revision) = revision {
-                item.insert("revision".to_owned(), revision);
-            }
-        }
-        let expected_result = entry.get("result").cloned().unwrap_or(Value::Null);
-        let expected_describe = entry.get("describe").cloned().unwrap_or(Value::Null);
-        let expected_run = entry.pointer("/run/payload").cloned();
-        let call = entry.get("call").cloned().unwrap_or(Value::Null);
-        let method = call.get("method").and_then(Value::as_str).unwrap_or("");
+        apply_entry(&items, &card_id, entry);
         let engine = Engine {
             work_items: &items,
             boards: &boards,
@@ -201,54 +271,8 @@ fn run_scenario(scenario: &Value, facts: &Value) -> Result<usize, String> {
             auto_start: &NoAutoStart,
             outcomes: &NoOutcomes,
         };
-        match method {
-            "requestMove" => {
-                let request = request_of(&call)?;
-                let answered = match expected_result.get("error").and_then(Value::as_str) {
-                    Some(error) => Err(error.to_owned()),
-                    None => Ok(expected_result.clone()),
-                };
-                let engine = Engine {
-                    transitions: &Recorded(RefCell::new(vec![answered.clone()])),
-                    ..engine
-                };
-                let got = engine.request_move(&request);
-                match (&answered, &got) {
-                    (Err(want), Err(have)) if want == have => {}
-                    (Ok(want), Ok(have)) if want == have => {}
-                    _ => return Err(format!("{name}/{op}: result {got:?} != {answered:?}")),
-                }
-            }
-            "runEnded" => {
-                let got = engine.run_ended(&run_end_of(&call)?)?;
-                if Value::Bool(got) != expected_result {
-                    return Err(format!("{name}/{op}: runEnded {got} != {expected_result}"));
-                }
-            }
-            "runPaused" => engine.run_paused(&run_pause_of(&call)?)?,
-            "cardDeleted" => {
-                let id = call
-                    .pointer("/args/0/workItemId")
-                    .and_then(Value::as_str)
-                    .ok_or("cardDeleted workItemId")?;
-                engine.card_deleted(id)?;
-            }
-            _ => {}
-        }
-        let engine = Engine {
-            transitions: &Recorded(RefCell::new(vec![])),
-            ..engine
-        };
-        let describe = engine.describe(&card_id)?.unwrap_or(Value::Null);
-        if describe != expected_describe {
-            return Err(format!(
-                "{name}/{op}: describe {describe} != {expected_describe}"
-            ));
-        }
-        let stored = store.get(&mastra_contracts::factory_board_run::board_run_id(&card_id))?;
-        if stored != expected_run {
-            return Err(format!("{name}/{op}: run {stored:?} != {expected_run:?}"));
-        }
+        run_call(&engine, name, entry)?;
+        check_entry(&engine, &store, &card_id, name, entry)?;
         checked += 1;
     }
     Ok(checked)

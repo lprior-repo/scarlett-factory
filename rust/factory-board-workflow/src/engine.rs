@@ -70,16 +70,7 @@ impl Engine<'_> {
             .and_then(Value::as_str)
             .unwrap_or("");
         let run_decision = accepted
-            .then(|| {
-                result
-                    .get("decisions")
-                    .and_then(Value::as_array)
-                    .and_then(|decisions| {
-                        decisions
-                            .iter()
-                            .find(|d| d.get("type").and_then(Value::as_str) == Some("invokeSkill"))
-                    })
-            })
+            .then(|| Self::invoke_skill_decision(result))
             .flatten();
         let invoke_skill = match run_decision {
             Some(decision) => InvokeSkill::Yes {
@@ -105,6 +96,18 @@ impl Engine<'_> {
             &facts,
             self.auto_start,
         )
+    }
+
+    /// The `invokeSkill` decision an accepted move carries, if any.
+    fn invoke_skill_decision(result: &Value) -> Option<&Value> {
+        result
+            .get("decisions")
+            .and_then(Value::as_array)
+            .and_then(|decisions| {
+                decisions
+                    .iter()
+                    .find(|d| d.get("type").and_then(Value::as_str) == Some("invokeSkill"))
+            })
     }
 
     /// Tells the card's run that a session run of it ended. Returns whether a phase

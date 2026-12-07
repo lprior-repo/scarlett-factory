@@ -58,8 +58,37 @@ fn actor_from_json(value: &Value) -> Result<TransitionActor, String> {
 }
 
 fn call_from_json(value: &Value) -> Result<TransitionCall, String> {
+    let request = request_from_json(value)?;
+    Ok(TransitionCall {
+        org_id: str_field(value, "orgId")?.to_owned(),
+        factory_project_id: str_field(value, "factoryProjectId")?.to_owned(),
+        work_item_id: str_field(value, "workItemId")?.to_owned(),
+        request,
+        causal_chain: value
+            .get("causalChain")
+            .and_then(Value::as_array)
+            .map(|chain| {
+                chain
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        plan_approved: value
+            .get("planApproved")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        completed_tool: value
+            .get("completedTool")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    })
+}
+
+fn request_from_json(value: &Value) -> Result<TransitionRequest, String> {
     let ingress = value.get("ingress").ok_or("missing ingress")?;
-    let request = TransitionRequest {
+    Ok(TransitionRequest {
         board: str_field(value, "board")?.to_owned(),
         to_board: value
             .get("toBoard")
@@ -92,31 +121,6 @@ fn call_from_json(value: &Value) -> Result<TransitionCall, String> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         expected_revision: u64_field(value, "expectedRevision")?,
-    };
-    Ok(TransitionCall {
-        org_id: str_field(value, "orgId")?.to_owned(),
-        factory_project_id: str_field(value, "factoryProjectId")?.to_owned(),
-        work_item_id: str_field(value, "workItemId")?.to_owned(),
-        request,
-        causal_chain: value
-            .get("causalChain")
-            .and_then(Value::as_array)
-            .map(|chain| {
-                chain
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        plan_approved: value
-            .get("planApproved")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        completed_tool: value
-            .get("completedTool")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
     })
 }
 
