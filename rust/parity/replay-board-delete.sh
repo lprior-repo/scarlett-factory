@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Record comparison-mode refusals, then compare original and Rust-only removal in the isolated lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -63,7 +65,7 @@ trap stop_server EXIT
 # after stopping it so subsequent processes read the occupied board from storage.
 seed_state() {
     psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/board-delete-fixtures.sql"
-    start_server seed 4127 npm --prefix "$lab" run dev
+    start_server seed 4127 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     local project_url=$base$project_path key route name board order
     curl -fsS --max-time 10 "${headers[@]}" "$project_url/boards" >/dev/null
     curl -fsS --max-time 10 "${headers[@]}" "$project_url/intake-routes" >/dev/null
@@ -122,7 +124,7 @@ seed_state
 dump_state "$root/before.tsv"
 "$recorder" app record "$root" --name board-delete --http --no-traps \
     --inputs "$source_dir/board-delete-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root"
 dump_state "$root/original.tsv"
 diff -u "$root/before.tsv" "$root/original.tsv"
@@ -248,7 +250,7 @@ SQL
 }
 
 for mode in explicit cold-derived; do
-    exercise_delete "original-$mode" "$mode" npm --prefix "$lab" run dev
+    exercise_delete "original-$mode" "$mode" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
     exercise_delete "native-$mode" "$mode" "$wrapper"
     [[ ! -s $root/native-$mode.journal ]]
     for artifact in effects.tsv catalog.body detail.body; do

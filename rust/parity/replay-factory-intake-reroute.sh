@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare Factory's preview and direct placement effects against the original.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
     exit 2
@@ -84,7 +86,7 @@ SQL
 
 record() {
     "$recorder" app record "$1" --name factory-intake-reroute --http --no-traps \
-        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+        --inputs "$2" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 }
 
 run_preview() {
@@ -326,7 +328,7 @@ for mode in original native; do
     dir=$proof/live-$mode
     mkdir -- "$dir"
     if [[ $mode == original ]]; then
-        serve "$dir/server.log" npm --prefix "$lab" run dev
+        serve "$dir/server.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
         exercise "$dir" no
     else
         serve "$dir/server.log" "$native"

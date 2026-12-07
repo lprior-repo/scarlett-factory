@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run against the warmed, loopback-only Factory parity lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -60,7 +62,7 @@ reset
 recording=$proof/http
 mkdir -- "$recording"
 "$recorder" app record "$recording" --name factory-intake-order-write --http --no-traps \
-    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$recording/rust/app-cases/http
 jq -e '[.boards[].boardKey] == ["work","new","zebra","alpha"] and .origin == "explicit"
        and .evaluator == "route-list" and .comparison == {compared:200,differing:0,notRouted:0}' \
@@ -128,7 +130,7 @@ exercise() {
 }
 reset
 export FACTORY_INTAKE_EVALUATOR=intake-order
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$proof/original"
 stop_server
 reset

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare shipped PUT /web/user-sessions/:sessionId/title responses and storage effects.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
   printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
   exit 2
@@ -131,7 +133,7 @@ psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixture
 load_fixture
 PORT=4137 "$recorder" app record "$root" --name session-title --http --no-traps \
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
-  npm --prefix "$lab" run dev
+  env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 snapshot >"$root/original-state.tsv"
 assert_effects "$root/original-state.tsv"
 http="$root/rust/app-cases/http"

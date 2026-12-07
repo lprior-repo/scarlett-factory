@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare saved board edits, no-ops, refusals and their PostgreSQL effects in the isolated lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2
@@ -167,7 +169,7 @@ CREATE TRIGGER reject_board_replace_version_fixture BEFORE INSERT OR UPDATE ON f
 FOR EACH ROW EXECUTE FUNCTION reject_board_replace_version_fixture();
 SQL
 reset_state
-serve "$root/original.log" npm --prefix "$lab" run dev
+serve "$root/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$root/original"
 stop_server
 reset_state
@@ -197,7 +199,7 @@ jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --sl
 ' > "$root/inputs.jsonl"
 snapshot > "$root/before-record.json"
 "$recorder" app record "$root" --name board-replace --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$wrapper" --json > "$root/replay.json" || {
     cat "$root/replay.json" >&2
     exit 1
