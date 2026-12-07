@@ -246,6 +246,12 @@ run_case() {
       proof=$(tail -n 1 "$RUN_ROOT/logs/$key.record.log" | awk '{print $NF}')
       RECORDER="$RECORDER" bash "$script" "$proof" "$CANDIDATE"
       ;;
+    replay-factory-work-item-patch.sh)
+      # The feed checks are a loopback fixture of parity-harness-rs (see README "Local work-item edits").
+      cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks || return 1
+      bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" \
+        "${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks" "$@"
+      ;;
     replay-provider-capability-source.sh)
       bash "$script"
       ;;
