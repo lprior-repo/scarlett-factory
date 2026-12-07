@@ -258,9 +258,19 @@ Open dependencies (narrow ports, not implemented here):
 - `FactoryEventIngest` trait: stands in for `options.ingestFactoryEvent`, passed as `Option`. The original is async; this port is sync.
 - Controller branch (`dispatchGitLabWebhook`, `dispatch.js`): not ported. Callers with a controller must dispatch themselves. Dispatch needs the subscription store, GitLab member-access lookup, and the subscription-session trait (out of slice).
 
-Not yet ported in this crate: `subscriptions.js`, `webhook-dispatch.js`, and `dispatch` replay.
+Not yet ported in this crate: `webhook-dispatch.js` (`dispatchGitLabWebhook`, `classify`) and its `dispatch` replay. `subscriptions.js` is ported (below).
 
 Fixtures: `rust/factory-gitlab/tests/fixtures/webhook_handle.json` (18 cases, JSON only; `ingester` flags whether an ingest hook is configured). The 3 `no-ingester-*` cases were captured by `/tmp/gl-capture/capture-webhook-noingest.mjs`, which imports the same `dist/integrations/gitlab/webhook.js` build. Capture method: a throwaway Node script in `/tmp` (not committed) imported `dist/integrations/gitlab/webhook.js` and drove `handleGitLabWebhook` with a fake Hono-style context (`req.header(name)` lowercased lookup, `req.text()`), with a recording ingest stub. The `ingested` count per case is the count for that case alone. The original harness accumulated it across cases.
+
+## factory-gitlab (slice 12): merge-request subscriptions (`subscriptions.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/subscriptions.js`. Crate: `rust/factory-gitlab`, module `src/subscriptions.rs`.
+
+Ported: target keys, MR URLs, host normalization, and the subscribe, unsubscribe, list (by thread, by target, by webhook) and retire operations. All storage access goes through the narrow `SubscriptionStore` trait, which mirrors the `integrationStorage.subscriptions` calls the original makes (`listByTarget`, `listBySession`, `listByThread`, `create`, `updateStatus`, `delete`). Its error type is generic.
+
+Open dependency: `webhook-dispatch.js` needs the subscription-session trait, which is out of slice and not defined here.
+
+Fixture: `rust/factory-gitlab/tests/fixtures/subscriptions.json` (30 cases, JSON only), replayed by `tests/subscriptions_replay.rs`. It covers success and refusal paths for each op, and each case records the store calls in order. Capture method: `/tmp/gl-capture/capture-subscriptions.mjs` (throwaway, not committed) imports `/tmp/gl-dist/integrations/gitlab/subscriptions.js`, a copy of the `@mastra/factory` dist built for Node 26, and runs each op against a recording store stub. The stub filters rows as the original's storage does and fails a named method with `"<method> failed"` when a case asks for it.
 
 ## factory-gitlab (slice 12): GitLab REST client (`api.js`)
 

@@ -3,4 +3,5 @@
 //! Pinned source: `dist/integrations/gitlab/*.js`. See `rust/MAP.md`.
 
 pub mod api;
+pub mod subscriptions;
 pub mod webhook;

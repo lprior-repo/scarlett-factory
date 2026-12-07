@@ -98,6 +98,7 @@ name = "factory-gitlab"
 version = "0.1.0"
 dependencies = [
  "mastra-contracts",
+ "serde",
  "serde_json",
  "url",
 ]
