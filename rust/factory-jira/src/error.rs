@@ -19,3 +19,15 @@ pub enum JiraError {
     /// A 2xx body was not valid JSON where JSON was expected.
     Malformed(String),
 }
+
+impl JiraError {
+    /// The JS `err.message` of the failure.
+    pub fn message(&self) -> &str {
+        match self {
+            JiraError::Config(message)
+            | JiraError::Transport(message)
+            | JiraError::Malformed(message) => message,
+            JiraError::Api(api) => &api.message,
+        }
+    }
+}
