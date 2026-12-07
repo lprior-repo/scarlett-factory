@@ -205,14 +205,13 @@ fn pick_factory(
     })
 }
 
-fn place_session(
-    thread: &ChannelThread<'_>,
-    link: &SenderLink,
+/// The one source control that links this factory. Two links conflict; none
+/// reports whether any connection exists, to pick the message to the sender.
+fn linked_source<'a>(
+    sources: &[&'a dyn SourceControl],
     org_id: &str,
     factory: &str,
-    sources: &[&dyn SourceControl],
-    new_session_id: impl FnOnce() -> String,
-) -> Result<ChannelResource, ChannelError> {
+) -> Result<&'a dyn SourceControl, ChannelError> {
     let mut linked = Vec::new();
     for source in sources {
         if source.has_linked_repository(org_id, factory)? {
@@ -234,20 +233,39 @@ fn place_session(
         };
         return Err(ChannelError::SessionStart(message.to_owned()));
     };
-    let (project_repository_id, base_branch) = match source.primary_repository(org_id, factory)? {
+    Ok(source)
+}
+
+/// The primary repository and base branch the new session is created against.
+fn primary_repository_for(
+    source: &dyn SourceControl,
+    org_id: &str,
+    factory: &str,
+) -> Result<(String, String), ChannelError> {
+    match source.primary_repository(org_id, factory)? {
         PrimaryRepository::Found {
             project_repository_id,
             base_branch,
-        } => (project_repository_id, base_branch),
-        PrimaryRepository::Missing(MissingRepository::Connection) => {
-            return Err(ChannelError::SessionStart(
-                CONNECT_SOURCE_CONTROL.to_owned(),
-            ));
-        }
+        } => Ok((project_repository_id, base_branch)),
+        PrimaryRepository::Missing(MissingRepository::Connection) => Err(
+            ChannelError::SessionStart(CONNECT_SOURCE_CONTROL.to_owned()),
+        ),
         PrimaryRepository::Missing(MissingRepository::Repository) => {
-            return Err(ChannelError::SessionStart(LINK_REPOSITORY.to_owned()));
+            Err(ChannelError::SessionStart(LINK_REPOSITORY.to_owned()))
         }
-    };
+    }
+}
+
+fn place_session(
+    thread: &ChannelThread<'_>,
+    link: &SenderLink,
+    org_id: &str,
+    factory: &str,
+    sources: &[&dyn SourceControl],
+    new_session_id: impl FnOnce() -> String,
+) -> Result<ChannelResource, ChannelError> {
+    let source = linked_source(sources, org_id, factory)?;
+    let (project_repository_id, base_branch) = primary_repository_for(source, org_id, factory)?;
     let branch = thread_branch(thread.id);
     let resource_id = if thread.is_dm {
         link.user_id.clone()
