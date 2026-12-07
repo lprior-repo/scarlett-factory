@@ -680,6 +680,97 @@ async fn versions(
     response(StatusCode::NOT_FOUND, "Not Found", headers)
 }
 
+// Source branch: stored-agents.js:771-826 (no caller identity: author filter resolves to unrestricted, hiddenCount stays 0).
+async fn dependents(pool: &PgPool, id: &str, headers: &axum::http::HeaderMap) -> Response {
+    let exists = match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(exists) => exists,
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !exists {
+        return response(
+            StatusCode::NOT_FOUND,
+            format!("Stored agent with id {id} not found"),
+            headers,
+        );
+    }
+    let rows = match sqlx::query("SELECT to_jsonb(a) AS parent,to_jsonb(v) AS version FROM mastra_agents a LEFT JOIN mastra_agent_versions v ON v.id=a.\"activeVersionId\" WHERE a.status='published' ORDER BY a.\"createdAt\" DESC")
+        .fetch_all(pool)
+        .await
+    {
+        Ok(rows) => rows,
+        Err(_) => {
+            return response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let mut dependents = Vec::new();
+    for row in rows {
+        let mut record: Value = row.get("parent");
+        let version: Value = row.get("version");
+        if !version.is_null() {
+            merged(&mut record, &version);
+        }
+        if record.get("id").and_then(Value::as_str) == Some(id) {
+            continue;
+        }
+        if !references_target(record.get("agents").unwrap_or(&Value::Null), id) {
+            continue;
+        }
+        let record_id = record.get("id").cloned().unwrap_or(Value::Null);
+        let name = match record.get("name") {
+            Some(name) if !name.is_null() => name.clone(),
+            _ => record_id.clone(),
+        };
+        dependents.push(json!({"id": record_id, "name": name}));
+    }
+    native_json(
+        StatusCode::OK,
+        json!({"dependents": dependents, "hiddenCount": 0}),
+        headers,
+    )
+}
+
+// Source: stored-agents.js:771-826 referencesTarget: static object or array of `{ value, rules? }` variants.
+fn references_target(sub_agents: &Value, target_id: &str) -> bool {
+    match sub_agents {
+        Value::Array(variants) => variants.iter().any(|variant| {
+            variant.get("value").is_some_and(|value| {
+                matches!(value, Value::Object(_) | Value::Array(_)) && has_own(value, target_id)
+            })
+        }),
+        Value::Object(map) => map.contains_key(target_id),
+        _ => false,
+    }
+}
+
+fn has_own(value: &Value, key: &str) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key(key),
+        Value::Array(items) => {
+            key == "length"
+                || key
+                    .parse::<usize>()
+                    .is_ok_and(|index| index < items.len() && index.to_string() == key)
+        }
+        _ => false,
+    }
+}
+
 pub(super) async fn handle(
     State(original_state): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -724,6 +815,13 @@ pub(super) async fn handle(
         return response(StatusCode::NOT_FOUND, "Not Found", &headers);
     };
     let segments = tail.split('/').collect::<Vec<_>>();
+    if segments.len() == 2
+        && segments[1] == "dependents"
+        && !segments[0].is_empty()
+        && method == Method::GET
+    {
+        return dependents(&storage.pool, segments[0], &headers).await;
+    }
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
     {

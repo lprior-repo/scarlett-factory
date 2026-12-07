@@ -10,6 +10,10 @@
 {"name":"create-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions","headers":{"Content-Type":"application/json"},"body":"{\"changeMessage\":\"manual version\"}"}
 {"name":"activate-version","method":"POST","path":"/api/stored/agents/oracle-agent/versions/@latest/activate"}
 {"name":"read-active","method":"GET","path":"/api/stored/agents/oracle-agent"}
+{"name":"create-dependent-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"dependent-agent\",\"name\":\"Dependent Agent\",\"instructions\":\"Delegate\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"agents\":{\"oracle-agent\":{\"description\":\"sub\"}},\"autoPublish\":true}"}
+{"name":"dependents-of-oracle-agent","method":"GET","path":"/api/stored/agents/oracle-agent/dependents"}
+{"name":"dependents-of-dependent-agent","method":"GET","path":"/api/stored/agents/dependent-agent/dependents"}
+{"name":"dependents-unknown-agent","method":"GET","path":"/api/stored/agents/no-such-stored-agent/dependents"}
 {"name":"delete-active-version","method":"DELETE","path":"/api/stored/agents/oracle-agent/versions/@latest"}
 {"name":"delete-agent","method":"DELETE","path":"/api/stored/agents/oracle-agent"}
 {"name":"read-deleted","method":"GET","path":"/api/stored/agents/oracle-agent"}
