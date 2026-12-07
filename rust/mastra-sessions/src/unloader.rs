@@ -272,7 +272,13 @@ impl UnloadLedger {
         }
     }
 
-    fn watchers(&self, session_id: &str) -> u32 {
+    /// Open streams counted on a loaded session; `0` when not loaded.
+    pub fn watchers(&self, session_id: &str) -> u32 {
         self.by_id.get(session_id).map_or(0, |t| t.watchers)
+    }
+
+    /// Activity stamp of a loaded session, as the `now_ms` last given to `track`, `touch` or `unwatch`.
+    pub fn last_active_ms(&self, session_id: &str) -> Option<u64> {
+        self.by_id.get(session_id).map(|t| t.last_active_ms)
     }
 }
