@@ -770,3 +770,39 @@ Channels config defaults (`channels_config.rs`, `slack_channels_config.jsonl`, 9
 Channel session plan (`channel_session.rs`, `slack_channel_session.jsonl`, 7 cases, `tests/channel_session_replay.rs`). Captured from `createChannelSessionResolver` by the throwaway Node 20 harness `/tmp/slack-capture/gate/channel-session.mjs` (not committed) on a `/tmp` copy of `slack.js` with a stub single source-control provider and a stub run-binding store. The port covers the stored-thread choice (a stamped thread or a `channel:` resource is used as given; otherwise the controller's `queryThreadById` result, falling back to the thread), the `slack_thread_session_id` decision including the Unclaimed refusal text, the fallback to the thread's resource id, and the `tags.factoryProjectId` rule (set only for a non-empty project; no source-control lookup for `channel:` ids). Not ported: the multi-provider duplicate-lookup throw (`Factory session exists in multiple source-control providers`), which is a source-control slice dependency and was not captured as a fixture; the `controller.createSession` call (the caller performs it with the returned plan); and the stores, which are traits (`SessionStore`, `ThreadStore`, `RunBindings`) the caller implements.
 
 Channel start owner (`channel_start.rs`, `slack_channel_start.jsonl`, 8 cases, `tests/channel_start_replay.rs`). Captured from `createChannelSessionStartHook` by the throwaway Node 20 harness `/tmp/slack-capture/gate/start-hook.mjs` (not committed) on a `/tmp` copy of `slack.js`. The harness stubs the projects store (returning the source org and `modelScope: "hybrid"`) and the run-binding lookup, and makes the session's first owner write (`factoryProjectId`) throw, so the capture stops before model resolution and I/O. The port covers the skip gates in JS order (no projects, `channel:` thread, no source-control row, no project on the source row) and the owner choice: the binding's project when it has one, else the source row's project, with the source row's org and user. The `model_context` is captured indirectly: the stub project is `modelScope: "hybrid"`, where `effectiveModelScope` returns `factory` only for the `run` context (`binding ? "run" : "session"`, slack.js). The hook writes that scope as `factoryModelScope`, and the replay maps `ModelContext::Run` to `factory` and `Session` to `user`. The skip reasons are not captured: the JS does not expose them.
+
+## Scarlett entry `src/mastra/index.ts`: inventory against Rust (read-only source)
+
+Source: `/home/lewis/src/Scarlett/src/mastra/index.ts` (read only), against the installed `@mastra/factory` `dist/factory.js` `prepare()`. Each row says which Rust crate covers the setting and what is missing.
+
+Covered:
+
+- `LocalFactoryAuth` and loopback: `rust/app/src/main.rs` rejects non-loopback hosts and origins. Parity with `dist/auth.js` is evidenced by the `factory-mastra-api-auth` parity lane, not by a replay in this crate.
+- `server.host` `127.0.0.1`: `rust/app/src/main.rs` binds loopback.
+- `DATABASE_URL`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY` (32 base64 bytes): `rust/app/src/main.rs` reads both; the key feeds `units::SandboxEnvKey`.
+- `GITHUB_ACCESS_TOKEN`, then `gh auth token`, then disabled with the same warning text: `rust/app/src/environment.rs` (`gh_auth_token` closure, token mode only).
+- GitHub App keys, `GITHUB_APP_WEBHOOK_SECRET`, GitLab `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET`: `SourceControlConfig` in `rust/app/src/environment.rs`; token type in `rust/mastra-contracts/src/gitlab_token_type.rs`. The GitHub App and webhook-secret fields have no consumer in Rust yet.
+- Sandbox env allow-list (`SANDBOX_ENV_KEYS`) and per-session `TMPDIR`: `rust/mastra-sandbox/src/local_sandbox.rs` (`scarlett_session_env`). No caller in `rust/app` yet, so it is not wired.
+- `PgFactoryStorage`, `PgVector`: `rust/mastra-pg` (covered there, not re-derived here).
+- `contextModels.review` `openai/gpt-6-luna`: passed through by `dist/factory.js` L1513; the id is in `rust/mastra-agent/src/model_catalog.rs` (replay, round 6).
+- `dispatcher.maxInFlight` `8`: the JS option at `dist/rules/dispatcher.js` L481 overrides its default. MISMATCH: `rust/mastra-contracts/src/factory_dispatch_policy.rs` has `MAX_IN_FLIGHT = 10` as a constant with no configuration path, so the Rust scheduler would run 10 where this entry runs 8.
+
+Gaps (no Rust counterpart found by grep):
+
+- `coAuthor: false`: `dist/factory.js` L1135 uses `??`, so `false` is kept and no co-author is added. No Rust counterpart.
+- `stateSecret` (`FACTORY_STATE_SECRET`): `dist/factory.js` L618 builds a state signer. Rust reads it only in parity scripts.
+- `GithubIntegration` and `GitLabIntegration` objects: not ported here (other slices).
+- `SANDBOX_ROOT` = `~/src/isoloated/scarlett`: the Rust app does not build this path. Root comes from `MASTRACODE_LOCAL_SANDBOX_ROOT` or the local default (`rust/mastra-sandbox/src/local_sandbox.rs`), so an unset variable does not reproduce Scarlett's root.
+- `publicUrl` (`MASTRACODE_PUBLIC_URL`): read in slack and parity code; the default `http://localhost:4111` from `dist/factory.js` L455 has no app-level Rust unit.
+- `finalize()` (dispatcher start, session unloader, metrics): worker topology is outside this crate.
+
+Health and readiness (round 6):
+
+- The stock Mastra route is `GET /health` returning `{"success":true}` (`@mastra/deployer` `dist/server/index.js`, `healthHandler`). The original has no readiness route; a readiness probe would be an addition, not a port.
+- `rust/scarlett-health-rs/src/port.rs` ports the GET and OPTIONS responses. It has no fixtures or tests.
+- Capture (not committed): throwaway Node 20 script `/tmp/health-capture/capture.mjs` builds a `Mastra` with `logger: false` and the index.ts CORS options (`allowHeaders` Mcp-*, `exposeHeaders` WWW-Authenticate), mounts it with `createHonoServer` from the installed `@mastra/deployer/server`, and calls `/health` via `app.request` for GET and OPTIONS, with and without `Origin`.
+- Observed with the index.ts CORS config (no `allowedOrigins`): `Access-Control-Allow-Origin: *` on every response, including GET without Origin; OPTIONS `Vary` is `Access-Control-Request-Headers` with no `Origin`. The Rust port omits ACAO without `Origin`, reflects the caller's Origin, and sends `Vary: Origin, Access-Control-Request-Headers`.
+- The Rust app-cases oracle (`rust/app-cases/http/native-health-*.toml`) expects reflected origin and `Vary: Origin`, which matches an `allowedOrigins` configuration, not the index.ts entry as written. Open decision for Main; no health replay is committed until settled.
+
+MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 18, `tests/fixtures/mcp_replay.json`); `factory-jira` covers Jira routes from `mcp/routes.js` (`tests/fixtures/routes.json`).
+
