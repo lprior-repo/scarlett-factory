@@ -1,8 +1,8 @@
 //! Stale run-binding sweep against a real PostgreSQL server, replaying the rows and outputs that
 //! the shipped `revokeStaleRunBindings` produced (`parity/factory-run-bindings-sweep.json`).
 //!
-//! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test`.
-//! Without that variable the test is skipped. Each run uses its own schema.
+//! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
+//! The variable must be set: the test is `#[ignore]`d and fails loudly without it. Each run uses its own schema.
 
 use std::error::Error;
 use std::sync::Mutex;
@@ -61,11 +61,9 @@ impl RunBindingJudge for CapturedJudge {
     }
 }
 
-async fn fresh_pool(schema: &str) -> Result<Option<PgPool>, Box<dyn Error>> {
-    let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
-        eprintln!("skipping {schema}: SCARLETT_PG_TEST_URL is not set");
-        return Ok(None);
-    };
+async fn fresh_pool(schema: &str) -> Result<PgPool, Box<dyn Error>> {
+    let url = std::env::var("SCARLETT_PG_TEST_URL")
+        .map_err(|_| "SCARLETT_PG_TEST_URL must name a disposable PostgreSQL database")?;
     let admin = PgPool::connect(&url).await?;
     sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
         .execute(&admin)
@@ -90,7 +88,7 @@ async fn fresh_pool(schema: &str) -> Result<Option<PgPool>, Box<dyn Error>> {
         .connect(&url)
         .await?;
     sqlx::raw_sql(DDL).execute(&pool).await?;
-    Ok(Some(pool))
+    Ok(pool)
 }
 
 fn str_field<'a>(row: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -125,15 +123,7 @@ fn sorted_strings(value: &Value) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(items)
 }
 
-#[tokio::test]
-async fn sweep_matches_shipped_revoke_stale_run_bindings() -> TestResult {
-    let Some(pool) = fresh_pool("run_bindings_sweep").await? else {
-        return Ok(());
-    };
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let older_than_ms = fixture["olderThanMs"].as_i64().ok_or("olderThanMs")?;
-    let now_ms = fixture["nowMs"].as_i64().ok_or("nowMs")?;
-
+async fn seed_rows(pool: &PgPool, fixture: &Value) -> Result<(), Box<dyn Error>> {
     for row in fixture["input"].as_array().ok_or("input")? {
         sqlx::query(
             "INSERT INTO factory_run_bindings
@@ -157,9 +147,67 @@ async fn sweep_matches_shipped_revoke_stale_run_bindings() -> TestResult {
         .bind(str_field(row, "status")?)
         .bind(ms_field(row, "created_at")?.ok_or("created_at")? as f64)
         .bind(ms_field(row, "revoked_at")?.map(|ms| ms as f64))
-        .execute(&pool)
+        .execute(pool)
         .await?;
     }
+    Ok(())
+}
+
+async fn assert_expected_rows(pool: &PgPool, expected: &Value) -> Result<(), Box<dyn Error>> {
+    let rows = sqlx::query(
+        "SELECT id::text AS id, status,
+                FLOOR(EXTRACT(EPOCH FROM revoked_at) * 1000)::bigint AS revoked_at_ms
+         FROM factory_run_bindings ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut actual_rows = Vec::new();
+    for row in &rows {
+        let id: String = sqlx::Row::try_get(row, "id")?;
+        let status: String = sqlx::Row::try_get(row, "status")?;
+        let revoked_at_ms: Option<i64> = sqlx::Row::try_get(row, "revoked_at_ms")?;
+        actual_rows.push(json!({"id": id, "status": status, "revoked_at": revoked_at_ms}));
+    }
+    let mut expected_rows = expected["rows"]
+        .as_array()
+        .ok_or("expected rows")?
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "id": str_field(row, "id")?,
+                "status": str_field(row, "status")?,
+                "revoked_at": ms_field(row, "revoked_at")?,
+            }))
+        })
+        .collect::<Result<Vec<Value>, Box<dyn Error>>>()?;
+    expected_rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    assert_eq!(actual_rows, expected_rows);
+    Ok(())
+}
+
+fn binding_from_row(row: &Value) -> Result<RunBinding, Box<dyn Error>> {
+    Ok(RunBinding {
+        id: str_field(row, "id")?.to_owned(),
+        org_id: str_field(row, "org_id")?.to_owned(),
+        factory_project_id: str_field(row, "factory_project_id")?.to_owned(),
+        work_item_id: str_field(row, "work_item_id")?.to_owned(),
+        role: str_field(row, "role")?.to_owned(),
+        thread_id: str_field(row, "thread_id")?.to_owned(),
+        resource_id: str_field(row, "resource_id")?.to_owned(),
+        session_id: str_field(row, "session_id")?.to_owned(),
+        branch: str_field(row, "branch")?.to_owned(),
+        created_at_ms: ms_field(row, "created_at")?.ok_or("created_at")?,
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
+async fn sweep_matches_shipped_revoke_stale_run_bindings() -> TestResult {
+    let pool = fresh_pool("run_bindings_sweep").await?;
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let older_than_ms = fixture["olderThanMs"].as_i64().ok_or("olderThanMs")?;
+    let now_ms = fixture["nowMs"].as_i64().ok_or("nowMs")?;
+    seed_rows(&pool, &fixture).await?;
 
     let judge = CapturedJudge {
         keep_calls: Mutex::new(Vec::new()),
@@ -185,54 +233,18 @@ async fn sweep_matches_shipped_revoke_stale_run_bindings() -> TestResult {
         .clone();
     keep_calls.sort();
     assert_eq!(keep_calls, sorted_strings(&expected["keepCalls"])?);
+    assert_expected_rows(&pool, expected).await?;
+    assert_already_revoked_stays(&pool, &fixture, now_ms).await
+}
 
-    let rows = sqlx::query(
-        "SELECT id::text AS id, status,
-                FLOOR(EXTRACT(EPOCH FROM revoked_at) * 1000)::bigint AS revoked_at_ms
-         FROM factory_run_bindings ORDER BY id",
-    )
-    .fetch_all(&pool)
-    .await?;
-    let mut actual_rows = Vec::new();
-    for row in &rows {
-        let id: String = sqlx::Row::try_get(row, "id")?;
-        let status: String = sqlx::Row::try_get(row, "status")?;
-        let revoked_at_ms: Option<i64> = sqlx::Row::try_get(row, "revoked_at_ms")?;
-        actual_rows.push(json!({"id": id, "status": status, "revoked_at": revoked_at_ms}));
-    }
-    let mut expected_rows = expected["rows"]
-        .as_array()
-        .ok_or("expected rows")?
-        .iter()
-        .map(|row| {
-            Ok(json!({
-                "id": str_field(row, "id")?,
-                "status": str_field(row, "status")?,
-                "revoked_at": ms_field(row, "revoked_at")?,
-            }))
-        })
-        .collect::<Result<Vec<Value>, Box<dyn Error>>>()?;
-    expected_rows.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
-    assert_eq!(actual_rows, expected_rows);
-
+async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i64) -> TestResult {
     let already_revoked = fixture["input"]
         .as_array()
         .ok_or("input")?
         .iter()
         .find(|row| row["status"] == "revoked")
         .ok_or("fixture has no revoked row")?;
-    let already = RunBinding {
-        id: str_field(already_revoked, "id")?.to_owned(),
-        org_id: str_field(already_revoked, "org_id")?.to_owned(),
-        factory_project_id: str_field(already_revoked, "factory_project_id")?.to_owned(),
-        work_item_id: str_field(already_revoked, "work_item_id")?.to_owned(),
-        role: str_field(already_revoked, "role")?.to_owned(),
-        thread_id: str_field(already_revoked, "thread_id")?.to_owned(),
-        resource_id: str_field(already_revoked, "resource_id")?.to_owned(),
-        session_id: str_field(already_revoked, "session_id")?.to_owned(),
-        branch: str_field(already_revoked, "branch")?.to_owned(),
-        created_at_ms: ms_field(already_revoked, "created_at")?.ok_or("created_at")?,
-    };
-    assert!(!revoke_run_binding(&pool, &already, now_ms).await?);
+    let already = binding_from_row(already_revoked)?;
+    assert!(!revoke_run_binding(pool, &already, now_ms).await?);
     Ok(())
 }
