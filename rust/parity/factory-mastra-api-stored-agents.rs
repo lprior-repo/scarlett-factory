@@ -827,7 +827,11 @@ pub(super) async fn handle(
         && (method == Method::PUT || method == Method::DELETE)
     {
         // Original: requireBuilderFeature(mastra, "favorites") throws HTTPException(404, "Not Found"); the shipped app has no builder config, so the gate is always closed.
-        return native_json(StatusCode::NOT_FOUND, json!({"error":"Not Found"}), &headers);
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Not Found"}),
+            &headers,
+        );
     }
     if segments.first() == Some(&"preview-instructions")
         || (segments.len() > 1 && segments.get(1) != Some(&"versions"))
