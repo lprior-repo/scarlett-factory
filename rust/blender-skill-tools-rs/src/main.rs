@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, runner};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -45,6 +45,8 @@ enum Cmd {
     BakeAction(BakeArgs),
     /// Check that a cycle loops (end pose, seam speed); --fix keys the first frame onto the last.
     LoopCheck(LoopArgs),
+    /// Skin meshes to an armature (auto, proxy, envelope or group-only), then clean weights for export.
+    BindMesh(BindArgs),
     /// Check mesh/asset QA: z-fighting, detached parts, normals, topology, UVs, weights, materials.
     QaCheck(QaArgs),
     /// Retarget an animated source rig onto a target rig as a new constraint-free action.
@@ -90,6 +92,10 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::QaCheck(args) => {
             args.validate()?;
             emit(qa::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::BindMesh(args) => {
+            args.validate()?;
+            emit(bind::run(&exe, blend, cli.user_prefs, args)?)
         }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::ReviewShots(args) => {

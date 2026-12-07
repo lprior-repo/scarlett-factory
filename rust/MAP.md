@@ -184,10 +184,11 @@ The planner no longer shells out to `cue`: the `#Task` contract from `task-schem
 - `src/bake_action.rs` programs: 55 + 73 lines (bake and list/follow/unmute).
 - `src/retarget.rs` `DUMP_PROGRAM`: 6 lines; `BAKE_PROGRAM`: 85 lines (rig dump and keyframe write).
 - `src/qa.rs` `BODY`: 328 lines (mesh measurement: topology, UV, coplanar and back-to-back pairs, floating islands); Rust judges the facts.
+- `src/bind.rs` `CLEANUP`: 29 lines (weight cleanup, shared with rig_check fix); `BODY`: 62 lines (bind-mesh: auto/proxy/envelope/group weights).
 - `src/review.rs` `BODY`: 129 lines (multi-view Workbench render and contact-sheet tiling); Rust owns the view grid and output path.
 - `src/addon.rs`: four `r#` raw strings (28 + 24 + 32 + 29 lines) are Python text written into a generated add-on, not executed by Rust; they are output templates, not residual execution.
 
-Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 + 328 + 129 = 1074 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
+Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 + 328 + 129 + 29 + 62 = 1165 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
 
 ## Blender skill tools (group B): residual embedded Blender-side Python
 

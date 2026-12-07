@@ -2,6 +2,7 @@
 //! the `bpy` work runs inside headless Blender as generated programs (see [`bpy`]).
 
 pub mod addon;
+pub mod bind;
 pub mod bake_action;
 pub mod bpy;
 pub mod env;
