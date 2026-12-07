@@ -146,9 +146,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     if is_stream {
         provider_body["stream"] = Value::Bool(true);
     }
-    if is_stream && messages.is_empty() {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
     let Some(result) = post_responses(&provider_body).await else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
@@ -389,10 +386,7 @@ fn generate_result(
         "staticToolCalls":[],"staticToolResults":[],"text":text,"toolCalls":[],"toolResults":[],
         "usage":usage,"warnings":[],"request":request_data,"response":response_data
     });
-    let has_user = request["input"]
-        .as_array()
-        .is_some_and(|input| input.iter().any(|message| message["role"] == "user"));
-    let messages = if has_user {
+    let messages = if has_user_input(request) {
         json!([message_user, message_assistant])
     } else {
         json!([message_assistant])
@@ -406,6 +400,12 @@ fn generate_result(
     });
     native_json(StatusCode::OK, body, headers)
 }
+fn has_user_input(request: &Value) -> bool {
+    request["input"]
+        .as_array()
+        .is_some_and(|input| input.iter().any(|message| message["role"] == "user"))
+}
+
 fn last_user_text(request: &Value) -> &str {
     request["input"]
         .as_array()
@@ -477,10 +477,17 @@ fn stream_result(
         "role":"assistant",
         "content":[content.clone()]
     });
-    let all_messages = json!([user_message.clone(), assistant_message.clone()]);
+    let (all_messages, user_messages) = if has_user_input(request) {
+        (
+            json!([user_message, assistant_message.clone()]),
+            json!([user_message]),
+        )
+    } else {
+        (json!([assistant_message.clone()]), json!([]))
+    };
     let messages = json!({
         "all":all_messages,
-        "user":[user_message],
+        "user":user_messages,
         "nonUser":[assistant_message]
     });
     let metadata = json!({
