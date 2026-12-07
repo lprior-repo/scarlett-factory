@@ -1,0 +1,2258 @@
+{
+  "direct": [
+    {
+      "name": "getCurrentUser",
+      "op": "getCurrentUser",
+      "args": {},
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/user",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "getProject",
+      "op": "getProject",
+      "args": {
+        "projectId": "grp/sub app"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/grp%2Fsub%20app",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listProjects",
+      "op": "listProjects",
+      "args": {
+        "page": 3
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=3&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listIssues",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42",
+        "labels": [
+          "bug",
+          "a,b"
+        ]
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"iid\":5,\"labels\":[\"bug\",{\"name\":\"ui\",\"color\":\"#fff\"}]}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&labels=bug%2Ca%2Cb&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "iid": 5,
+            "labels": [
+              "bug",
+              "ui"
+            ],
+            "labelDetails": [
+              {
+                "name": "ui",
+                "color": "#fff"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "getIssue",
+      "op": "getIssue",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"iid\":5,\"labels\":[\"bug\",{\"name\":\"ui\"}]},{\"iid\":6}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?iids%5B%5D=5&state=all&scope=all&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "iid": 5,
+          "labels": [
+            "bug",
+            "ui"
+          ],
+          "labelDetails": [
+            {
+              "name": "ui"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "listNotes",
+      "op": "listNotes",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "page": 2
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes?order_by=created_at&sort=asc&page=2&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "createNote",
+      "op": "createNote",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "body": "hi there"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5/notes",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"hi there\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "updateIssueState",
+      "op": "updateIssueState",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "stateEvent": "close"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues/5",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"state_event\":\"close\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listMergeRequests",
+      "op": "listMergeRequests",
+      "args": {
+        "projectId": "42",
+        "state": "merged"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests?state=merged&order_by=updated_at&sort=desc&page=1&per_page=30",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "getMergeRequest",
+      "op": "getMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "createMergeRequest",
+      "op": "createMergeRequest",
+      "args": {
+        "projectId": "42",
+        "input": {
+          "sourceBranch": "a",
+          "targetBranch": "b",
+          "title": "t",
+          "description": "d",
+          "removeSourceBranch": true,
+          "squash": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"source_branch\":\"a\",\"target_branch\":\"b\",\"title\":\"t\",\"description\":\"d\",\"remove_source_branch\":true,\"squash\":false}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "updateMergeRequest",
+      "op": "updateMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "input": {
+          "title": "t",
+          "stateEvent": "close",
+          "reviewerIds": [
+            1,
+            2
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"title\":\"t\",\"state_event\":\"close\",\"reviewer_ids\":[1,2]}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "mergeMergeRequest",
+      "op": "mergeMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "options": {
+          "squash": true,
+          "mergeCommitMessage": "m",
+          "shouldRemoveSourceBranch": false
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/merge",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"squash\":true,\"merge_commit_message\":\"m\",\"should_remove_source_branch\":false}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listMergeRequestNotes",
+      "op": "listMergeRequestNotes",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes?order_by=created_at&sort=asc&page=1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "createMergeRequestNote",
+      "op": "createMergeRequestNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "body": "x"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"x\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "getMergeRequestNote",
+      "op": "getMergeRequestNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "noteId": 88
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes/88",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "updateMergeRequestNote",
+      "op": "updateMergeRequestNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "noteId": 88,
+        "body": "y"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes/88",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"y\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "deleteMergeRequestNote",
+      "op": "deleteMergeRequestNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "noteId": 88
+      },
+      "response": {
+        "status": 204,
+        "body": ""
+      },
+      "request": {
+        "method": "DELETE",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/notes/88",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "undefined"
+      }
+    },
+    {
+      "name": "listMergeRequestDiscussions",
+      "op": "listMergeRequestDiscussions",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "page": 4
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions?page=4&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "getMergeRequestDiscussion",
+      "op": "getMergeRequestDiscussion",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "discussionId": "a b/c"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions/a%20b%2Fc",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "resolveMergeRequestDiscussion",
+      "op": "resolveMergeRequestDiscussion",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "discussionId": "d1",
+        "resolved": true
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions/d1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"resolved\":true}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "setCommitStatus",
+      "op": "setCommitStatus",
+      "args": {
+        "projectId": "42",
+        "sha": "abc/def",
+        "status": {
+          "state": "success",
+          "name": "ci",
+          "ref": "main",
+          "description": "ok",
+          "targetUrl": "https://x/y"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/statuses/abc%2Fdef",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"state\":\"success\",\"name\":\"ci\",\"ref\":\"main\",\"description\":\"ok\",\"target_url\":\"https://x/y\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "createMergeRequestDiscussion",
+      "op": "createMergeRequestDiscussion",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "input": {
+          "body": "b",
+          "commitId": "c",
+          "position": {
+            "new_line": 3
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"b\",\"commit_id\":\"c\",\"position\":{\"new_line\":3}}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "addMergeRequestDiscussionNote",
+      "op": "addMergeRequestDiscussionNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "discussionId": "d1",
+        "body": "n"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions/d1/notes",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"n\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "updateMergeRequestDiscussionNote",
+      "op": "updateMergeRequestDiscussionNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "discussionId": "d1",
+        "noteId": 9,
+        "body": "n2"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions/d1/notes/9",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"body\":\"n2\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "deleteMergeRequestDiscussionNote",
+      "op": "deleteMergeRequestDiscussionNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "discussionId": "d1",
+        "noteId": 9
+      },
+      "response": {
+        "status": 204,
+        "body": ""
+      },
+      "request": {
+        "method": "DELETE",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/discussions/d1/notes/9",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "undefined"
+      }
+    },
+    {
+      "name": "getMergeRequestApprovals",
+      "op": "getMergeRequestApprovals",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/approvals",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "approveMergeRequest",
+      "op": "approveMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "sha": "abc"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/approve",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"sha\":\"abc\"}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "approveMergeRequestNoSha",
+      "op": "approveMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/approve",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "approveMergeRequestEmptySha",
+      "op": "approveMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "sha": ""
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/approve",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "unapproveMergeRequest",
+      "op": "unapproveMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "POST",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7/unapprove",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "setMergeRequestReviewers",
+      "op": "setMergeRequestReviewers",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "reviewerIds": [
+          5
+        ]
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "PUT",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/merge_requests/7",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123",
+          "content-type": "application/json"
+        },
+        "body": "{\"reviewer_ids\":[5]}"
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listProjectMembers",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42",
+        "query": "ad min"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?query=ad+min&page=1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "listProjectMembersNoQuery",
+      "op": "listProjectMembers",
+      "args": {
+        "projectId": "42"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"id\":1}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/members/all?page=1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "getProjectNumericPrefix",
+      "op": "getProject",
+      "args": {
+        "projectId": "42:grp/app"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "getProjectEmptyPath",
+      "op": "getProject",
+      "args": {
+        "projectId": ""
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listProjectsNoPage",
+      "op": "listProjects",
+      "args": {},
+      "response": {
+        "status": 200,
+        "body": "{\"id\":1}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects?membership=true&simple=true&with_issues_enabled=true&min_access_level=20&order_by=last_activity_at&sort=desc&page=1&per_page=100",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "listIssuesNoLabels",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42"
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"iid\":5,\"labels\":null}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://gitlab.example.com/base/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": [
+          {
+            "iid": 5,
+            "labels": []
+          }
+        ]
+      }
+    }
+  ],
+  "directErrors": [
+    {
+      "name": "emptySuccessBodyIsNotJson",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 200,
+        "body": ""
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "Unexpected end of JSON input",
+        "status": null,
+        "code": null,
+        "name": "SyntaxError"
+      }
+    },
+    {
+      "name": "notFoundMessage",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 404,
+        "body": "{\"message\":\"404 Not Found\"}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "404 Not Found",
+        "status": 404,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "unauthorizedError",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 401,
+        "body": "{\"error\":\"invalid_token\"}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "invalid_token",
+        "status": 401,
+        "code": "gitlab_auth_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "forbiddenNonJson",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 403,
+        "body": "<html>"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "GitLab API request failed (403)",
+        "status": 403,
+        "code": "gitlab_auth_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "serverEmptyMessageFallback",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 500,
+        "body": "{\"message\":\"\"}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "GitLab API request failed (500)",
+        "status": 500,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "messageEchoesToken",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 400,
+        "body": "{\"message\":\"bad tok-123 here\"}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "bad [REDACTED] here",
+        "status": 400,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "jsonArrayBodyFallback",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 422,
+        "body": "[\"message\"]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "GitLab API request failed (422)",
+        "status": 422,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "errorFieldWhenMessageMissing",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 409,
+        "body": "{\"error\":\"conflict\"}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "conflict",
+        "status": 409,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "noContentIsUndefined",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 204,
+        "body": ""
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "undefined"
+      }
+    },
+    {
+      "name": "malformedSuccessJson",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 200,
+        "body": "{not json"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+        "status": null,
+        "code": null,
+        "name": "SyntaxError"
+      }
+    },
+    {
+      "name": "nullSuccessJsonIsValue",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "status": 200,
+        "body": "null"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/1",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "value",
+        "value": null
+      }
+    },
+    {
+      "name": "listIssuesNonArray",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42"
+      },
+      "response": {
+        "status": 200,
+        "body": "{\"iid\":5}"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "(intermediate value).map is not a function",
+        "status": null,
+        "code": null,
+        "name": "TypeError"
+      }
+    },
+    {
+      "name": "listIssuesNullElement",
+      "op": "listIssues",
+      "args": {
+        "projectId": "42"
+      },
+      "response": {
+        "status": 200,
+        "body": "[null]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/42/issues?state=opened&scope=all&order_by=updated_at&sort=desc&page=1&per_page=30&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "Cannot destructure property 'labels' of 'response' as it is null.",
+        "status": null,
+        "code": null,
+        "name": "TypeError"
+      }
+    },
+    {
+      "name": "getIssueNotFound",
+      "op": "getIssue",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5
+      },
+      "response": {
+        "status": 200,
+        "body": "[]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/42/issues?iids%5B%5D=5&state=all&scope=all&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "GitLab issue 5 was not found",
+        "status": 404,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "getIssueNullCandidate",
+      "op": "getIssue",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5
+      },
+      "response": {
+        "status": 200,
+        "body": "[null]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/42/issues?iids%5B%5D=5&state=all&scope=all&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "Cannot read properties of null (reading 'iid')",
+        "status": null,
+        "code": null,
+        "name": "TypeError"
+      }
+    },
+    {
+      "name": "getIssueSkipsNonMatching",
+      "op": "getIssue",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5
+      },
+      "response": {
+        "status": 200,
+        "body": "[{\"iid\":\"5\"},\"x\",{\"iid\":5,\"labels\":\"bad\"}]"
+      },
+      "request": {
+        "method": "GET",
+        "url": "https://g.example/api/v4/projects/42/issues?iids%5B%5D=5&state=all&scope=all&with_labels_details=true",
+        "headers": {
+          "accept": "application/json",
+          "private-token": "tok-123"
+        },
+        "body": null
+      },
+      "outcome": {
+        "kind": "error",
+        "message": "(labels ?? []).filter is not a function",
+        "status": null,
+        "code": null,
+        "name": "TypeError"
+      }
+    },
+    {
+      "name": "transportErrorRedacted",
+      "op": "getProject",
+      "args": {
+        "projectId": "1"
+      },
+      "response": {
+        "throw": "connect ECONNREFUSED tok-123"
+      },
+      "request": null,
+      "outcome": {
+        "kind": "error",
+        "message": "connect ECONNREFUSED [REDACTED]",
+        "status": null,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    }
+  ],
+  "ctor": [
+    {
+      "name": "blankToken",
+      "config": {
+        "baseUrl": "https://g.example",
+        "accessToken": "   "
+      },
+      "outcome": {
+        "error": "GitLabApiClient is missing required config: accessToken."
+      }
+    },
+    {
+      "name": "badUrl",
+      "config": {
+        "baseUrl": "gitlab",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must be an absolute HTTP(S) URL."
+      }
+    },
+    {
+      "name": "ftp",
+      "config": {
+        "baseUrl": "ftp://g.example",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must be an absolute HTTP(S) URL."
+      }
+    },
+    {
+      "name": "credentials",
+      "config": {
+        "baseUrl": "https://u:p@g.example",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must not include credentials, query, or fragment."
+      }
+    },
+    {
+      "name": "usernameOnly",
+      "config": {
+        "baseUrl": "https://u@g.example",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must not include credentials, query, or fragment."
+      }
+    },
+    {
+      "name": "query",
+      "config": {
+        "baseUrl": "https://g.example/?x=1",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must not include credentials, query, or fragment."
+      }
+    },
+    {
+      "name": "emptyQuery",
+      "config": {
+        "baseUrl": "https://g.example/?",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "fragment",
+      "config": {
+        "baseUrl": "https://g.example/#x",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must not include credentials, query, or fragment."
+      }
+    },
+    {
+      "name": "emptyFragment",
+      "config": {
+        "baseUrl": "https://g.example/#",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "httpRemote",
+      "config": {
+        "baseUrl": "http://g.example",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must use HTTPS unless it targets a loopback host."
+      }
+    },
+    {
+      "name": "httpLoopbackV4",
+      "config": {
+        "baseUrl": "http://127.0.0.1:8080",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "httpLoopbackV4Short",
+      "config": {
+        "baseUrl": "http://127.1:8080",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "httpLoopbackV6",
+      "config": {
+        "baseUrl": "http://[::1]:8080",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "httpLocalhost",
+      "config": {
+        "baseUrl": "http://localhost:3000",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "ok": true
+      }
+    },
+    {
+      "name": "httpNotLoopback",
+      "config": {
+        "baseUrl": "http://127.0.0.1.nip.io",
+        "accessToken": "t"
+      },
+      "outcome": {
+        "error": "GitLabApiClient baseUrl must use HTTPS unless it targets a loopback host."
+      }
+    },
+    {
+      "name": "trailingSlashes",
+      "config": {
+        "baseUrl": "https://g.example/base///",
+        "accessToken": " t "
+      },
+      "outcome": {
+        "ok": true
+      }
+    }
+  ],
+  "platform": [
+    {
+      "name": "getProjectGetConfirmsAfter",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        },
+        {
+          "kind": "confirm"
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "name": "createNoteConfirmsBefore",
+      "op": "createNote",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "body": "hi"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "value",
+        "value": {
+          "id": 2
+        }
+      },
+      "events": [
+        {
+          "kind": "confirm"
+        },
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "POST",
+          "path": "/api/v4/projects/42/issues/5/notes",
+          "body": {
+            "body": "hi"
+          }
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 2
+        }
+      }
+    },
+    {
+      "name": "deleteNullIsUndefined",
+      "op": "deleteMergeRequestNote",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "noteId": 88
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "null"
+      },
+      "events": [
+        {
+          "kind": "confirm"
+        },
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "DELETE",
+          "path": "/api/v4/projects/42/merge_requests/7/notes/88",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "undefined"
+      }
+    },
+    {
+      "name": "nullGetIsUndefined",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "null"
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        },
+        {
+          "kind": "confirm"
+        }
+      ],
+      "outcome": {
+        "kind": "undefined"
+      }
+    },
+    {
+      "name": "noConfirmHookStillProxies",
+      "op": "createNote",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "body": "hi"
+      },
+      "confirm": "none",
+      "proxy": {
+        "kind": "value",
+        "value": {
+          "id": 3
+        }
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "POST",
+          "path": "/api/v4/projects/42/issues/5/notes",
+          "body": {
+            "body": "hi"
+          }
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "id": 3
+        }
+      }
+    },
+    {
+      "name": "plainErrorWithStatusUsesMessage",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "error",
+        "message": "plain msg",
+        "status": 403
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "plain msg",
+        "status": 403,
+        "code": "gitlab_auth_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "plainErrorWithoutStatus",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "error",
+        "message": "boom",
+        "status": null
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "boom",
+        "status": null,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "issueIidNonNumberPath",
+      "op": "getIssue",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "value",
+        "value": [
+          {
+            "iid": 5
+          }
+        ]
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42/issues?iids%5B%5D=5&state=all&scope=all&with_labels_details=true",
+          "body": null
+        },
+        {
+          "kind": "confirm"
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "iid": 5,
+          "labels": []
+        }
+      }
+    },
+    {
+      "name": "approveWithSha",
+      "op": "approveMergeRequest",
+      "args": {
+        "projectId": "42",
+        "mergeRequestIid": 7,
+        "sha": "abc"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "value",
+        "value": {
+          "approved": true
+        }
+      },
+      "events": [
+        {
+          "kind": "confirm"
+        },
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "POST",
+          "path": "/api/v4/projects/42/merge_requests/7/approve",
+          "body": {
+            "sha": "abc"
+          }
+        }
+      ],
+      "outcome": {
+        "kind": "value",
+        "value": {
+          "approved": true
+        }
+      }
+    },
+    {
+      "name": "connectStatusDetail",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "connectError",
+        "code": "platform_error",
+        "message": "msg",
+        "status": 404,
+        "detail": "gone"
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "gone",
+        "status": 404,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "connectStatusNoDetail",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "connectError",
+        "code": "platform_error",
+        "message": "upstream down",
+        "status": 502,
+        "detail": null
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "upstream down",
+        "status": 502,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "connectNoStatus",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "connectError",
+        "code": "transport",
+        "message": "socket hang up",
+        "status": null,
+        "detail": null
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "socket hang up",
+        "status": null,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "connectEmptyDetailUsesMessage",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "connectError",
+        "code": "platform_error",
+        "message": "fallback msg",
+        "status": 409,
+        "detail": null
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "fallback msg",
+        "status": 409,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "plainObjectWithStatus",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": true,
+      "proxy": {
+        "kind": "object",
+        "string": "[object Object]",
+        "status": 403
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "[object Object]",
+        "status": null,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    },
+    {
+      "name": "confirmFailsBeforeNonGet",
+      "op": "createNote",
+      "args": {
+        "projectId": "42",
+        "issueIid": 5,
+        "body": "hi"
+      },
+      "confirm": "fail",
+      "proxy": null,
+      "events": [
+        {
+          "kind": "confirm"
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "confirm denied",
+        "status": null,
+        "code": null,
+        "name": "Error"
+      }
+    },
+    {
+      "name": "confirmFailsAfterGet",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": "fail",
+      "proxy": {
+        "kind": "value",
+        "value": {
+          "id": 1
+        }
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        },
+        {
+          "kind": "confirm"
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "confirm denied",
+        "status": null,
+        "code": null,
+        "name": "Error"
+      }
+    },
+    {
+      "name": "proxyFailsSkipsGetConfirm",
+      "op": "getProject",
+      "args": {
+        "projectId": "42"
+      },
+      "confirm": "fail",
+      "proxy": {
+        "kind": "error",
+        "message": "nope",
+        "status": null
+      },
+      "events": [
+        {
+          "kind": "proxy",
+          "connectionId": "conn-1",
+          "method": "GET",
+          "path": "/api/v4/projects/42",
+          "body": null
+        }
+      ],
+      "outcome": {
+        "kind": "error",
+        "message": "nope",
+        "status": null,
+        "code": "gitlab_request_failed",
+        "name": "GitLabApiError"
+      }
+    }
+  ]
+}

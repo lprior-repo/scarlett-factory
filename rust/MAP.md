@@ -258,6 +258,23 @@ Open dependencies (narrow ports, not implemented here):
 - `FactoryEventIngest` trait: stands in for `options.ingestFactoryEvent`, passed as `Option`. The original is async; this port is sync.
 - Controller branch (`dispatchGitLabWebhook`, `dispatch.js`): not ported. Callers with a controller must dispatch themselves. Dispatch needs the subscription store, GitLab member-access lookup, and the subscription-session trait (out of slice).
 
-Not yet ported in this crate: `api.js` (GitLab REST client), `subscriptions.js`, `webhook-dispatch.js`, and `dispatch` replay.
+Not yet ported in this crate: `subscriptions.js`, `webhook-dispatch.js`, and `dispatch` replay.
 
 Fixtures: `rust/factory-gitlab/tests/fixtures/webhook_handle.json` (18 cases, JSON only; `ingester` flags whether an ingest hook is configured). The 3 `no-ingester-*` cases were captured by `/tmp/gl-capture/capture-webhook-noingest.mjs`, which imports the same `dist/integrations/gitlab/webhook.js` build. Capture method: a throwaway Node script in `/tmp` (not committed) imported `dist/integrations/gitlab/webhook.js` and drove `handleGitLabWebhook` with a fake Hono-style context (`req.header(name)` lowercased lookup, `req.text()`), with a recording ingest stub. The `ingested` count per case is the count for that case alone. The original harness accumulated it across cases.
+
+## factory-gitlab (slice 12): GitLab REST client (`api.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/api.js` (`GitLabApiClient`, direct and platform modes). Crate: `rust/factory-gitlab`, module `src/api/`.
+
+Ported: constructors (direct config validation, platform `connectionId` check), URL/base-URL validation, query and path encoding, the shared request core (status handling, JSON parsing, error extraction, token redaction, 15 s timeout as a request field), 204/null-as-undefined, and every endpoint method in `endpoints.rs`. Platform mode routes through `PlatformProxy` and calls `confirm_instance` before non-GET requests, as in the original.
+
+Deviations, recorded where the replay test reads them:
+- Malformed bodies (non-JSON, non-array list responses, `null` elements, non-object candidates) map to `MalformedResponse`. The original's V8 error text is not reproduced; the replay compares only the error kind for `SyntaxError`/`TypeError` outcomes.
+- The WHATWG URL parser is approximated by the `url` crate for the base-URL checks. Only the captured accept/reject cases are replayed.
+- The 15 s timeout is recorded as a field on `HttpRequest`. The actual I/O timeout behaviour is a residual of the transport implementation, not tested here.
+- A direct 2xx JSON `null` stays `Some(Value::Null)`; a platform `null` payload maps to `None` (`undefined`).
+- Platform errors: `ProxyError { status, detail, message }`. The adapter sets `detail` only for `MastraConnectError`, and the original prefers a non-empty `detail` over `message`. A thrown plain object has no status and its string form is the message.
+
+Open dependencies: `PlatformProxy` is the narrow port for the platform connection proxy (the original's `proxy` and `confirmInstance` hooks); the caller provides it.
+
+Fixtures: `rust/factory-gitlab/tests/fixtures/api_replay.json` (JSON only; 4 sections: `ctor` 16, `direct` 38, `directErrors` 17, `platform` 17). Replayed by `tests/api_replay.rs`. The `directErrors` section fixes its base URL and token to `https://g.example` / `tok-123`; the replay hard-codes those, since transport-throw cases record no request. Capture method: `/tmp/gl-capture/api/capture-api-replay.mjs` (throwaway, not committed) imports the same `dist/integrations/gitlab/api.js` build under Node 26 (`/tmp/gl-dist`) and drives each client method with a scripted `fetch` (direct) or a scripted proxy and `confirmInstance` hook (platform), recording every outbound request/proxy call and its order.

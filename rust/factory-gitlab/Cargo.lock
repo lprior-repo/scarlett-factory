@@ -99,6 +99,7 @@ version = "0.1.0"
 dependencies = [
  "mastra-contracts",
  "serde_json",
+ "url",
 ]
 
 [[package]]
