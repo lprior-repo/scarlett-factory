@@ -288,49 +288,27 @@ impl<'a> SlackConnect<'a> {
         if !consume_nonce(&mut self.consumed_nonces, &state.nonce, now_ms) {
             return Ok(error);
         }
+        let Some(claims) = self.exchange_id_token_claims(oidc, code, now_ms) else {
+            return Ok(error);
+        };
+        let (Some(team_id), Some(slack_user_id)) = (
+            claim_str(&claims, "https://slack.com/team_id"),
+            claim_str(&claims, "https://slack.com/user_id"),
+        ) else {
+            return Ok(error);
+        };
+        self.finish_oidc_connect(&state, &claims, team_id, slack_user_id)
+    }
 
-        let redirect_uri = oidc_redirect_uri(oidc);
-        let form = [
-            ("client_id", oidc.client_id.as_str()),
-            ("client_secret", oidc.client_secret.as_str()),
-            ("code", code.as_str()),
-            ("redirect_uri", redirect_uri.as_str()),
-        ];
-        // JS `.catch(() => null)`: a transport failure counts as a refused exchange.
-        let Ok(response) = self
-            .tokens
-            .post_form(SLACK_TOKEN_URL, &form, SLACK_TOKEN_TIMEOUT_MS)
-        else {
-            return Ok(error);
-        };
-        let id_token = match response.json {
-            Some(body) if response.ok && is_truthy(body.get("ok")) => body
-                .get("id_token")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            _ => None,
-        };
-        let Some(id_token) = id_token else {
-            return Ok(error);
-        };
-        let Some(claims) = decode_jwt_payload(&id_token) else {
-            return Ok(error);
-        };
-
-        let team_id = claim_str(&claims, "https://slack.com/team_id");
-        let slack_user_id = claim_str(&claims, "https://slack.com/user_id");
-        // JS: `typeof exp === "number" ? exp * 1e3 : null`; an overflowing literal is Infinity.
-        let expires_at_ms = match claims.get("exp") {
-            Some(Value::Number(exp)) => exp.to_string().parse::<f64>().ok().map(|exp| exp * 1000.0),
-            _ => None,
-        };
-        let trusted = claim_str(&claims, "iss") == Some("https://slack.com")
-            && claim_str(&claims, "aud") == Some(oidc.client_id.as_str())
-            && expires_at_ms.is_some_and(|expires_at| expires_at > now_ms);
-        let (Some(team_id), Some(slack_user_id), true) = (team_id, slack_user_id, trusted) else {
-            return Ok(error);
-        };
-
+    /// Saves the verified account link, primes the default factory, and
+    /// redirects to the connections page (JS success path).
+    fn finish_oidc_connect(
+        &self,
+        state: &VerifiedState,
+        claims: &Map<String, Value>,
+        team_id: &str,
+        slack_user_id: &str,
+    ) -> Result<Reply, StoreError> {
         let org_id = state.org_id.as_deref().filter(|org| !org.is_empty());
         let link = self.accounts.save_account_link(&SaveAccountLink {
             platform: "slack".to_owned(),
@@ -338,9 +316,8 @@ impl<'a> SlackConnect<'a> {
             external_user_id: slack_user_id.to_owned(),
             org_id: org_id.map(str::to_owned),
             user_id: state.user_id.clone(),
-            external_team_name: claim_str(&claims, "https://slack.com/team_name")
-                .map(str::to_owned),
-            external_user_name: claim_str(&claims, "name").map(str::to_owned),
+            external_team_name: claim_str(claims, "https://slack.com/team_name").map(str::to_owned),
+            external_user_name: claim_str(claims, "name").map(str::to_owned),
         })?;
 
         if let (Some(projects), Some(org)) = (self.projects, org_id) {
@@ -372,6 +349,46 @@ impl<'a> SlackConnect<'a> {
             "{}{success_path}?slack=connected",
             self.ui_origin()
         )))
+    }
+
+    /// Exchanges the authorization code and returns the ID token's claims when
+    /// the exchange succeeds and the token is trusted (issuer, audience,
+    /// unexpired). `None` is the JS error redirect.
+    fn exchange_id_token_claims(
+        &self,
+        oidc: &OidcConfig,
+        code: &str,
+        now_ms: f64,
+    ) -> Option<Map<String, Value>> {
+        let redirect_uri = oidc_redirect_uri(oidc);
+        let form = [
+            ("client_id", oidc.client_id.as_str()),
+            ("client_secret", oidc.client_secret.as_str()),
+            ("code", code),
+            ("redirect_uri", redirect_uri.as_str()),
+        ];
+        // JS `.catch(() => null)`: a transport failure counts as a refused exchange.
+        let response = self
+            .tokens
+            .post_form(SLACK_TOKEN_URL, &form, SLACK_TOKEN_TIMEOUT_MS)
+            .ok()?;
+        let id_token = match response.json {
+            Some(body) if response.ok && is_truthy(body.get("ok")) => body
+                .get("id_token")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        }?;
+        let claims = decode_jwt_payload(&id_token)?;
+        // JS: `typeof exp === "number" ? exp * 1e3 : null`; an overflowing literal is Infinity.
+        let expires_at_ms = match claims.get("exp") {
+            Some(Value::Number(exp)) => exp.to_string().parse::<f64>().ok().map(|exp| exp * 1000.0),
+            _ => None,
+        };
+        let trusted = claim_str(&claims, "iss") == Some("https://slack.com")
+            && claim_str(&claims, "aud") == Some(oidc.client_id.as_str())
+            && expires_at_ms.is_some_and(|expires_at| expires_at > now_ms);
+        trusted.then_some(claims)
     }
 
     fn list_accounts(&self) -> Result<Reply, StoreError> {

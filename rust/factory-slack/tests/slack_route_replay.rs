@@ -147,6 +147,53 @@ fn key() -> AccountKey {
     }
 }
 
+fn linked_sender_result(
+    thread: &Thread,
+    message: &InboundMessage,
+    accounts: &Accounts,
+    addressed: bool,
+    public_url: Option<&str>,
+) -> Value {
+    match resolve_linked_sender(thread, message, accounts, addressed, public_url) {
+        Ok(gate) => match gate {
+            factory_slack::slack_dispatch::SenderGate::Linked { link, key } => json!({
+                "status": "linked",
+                "link": link_json(&link),
+                "key": {
+                    "platform": key.platform,
+                    "externalTeamId": key.external_team_id,
+                    "externalUserId": key.external_user_id,
+                },
+            }),
+            factory_slack::slack_dispatch::SenderGate::Blocked => {
+                json!({ "status": "blocked" })
+            }
+        },
+        Err(err) => panic!("store error {err:?}"),
+    }
+}
+
+fn ungated_sender_result(
+    thread: &Thread,
+    message: &InboundMessage,
+    addressed: bool,
+    public_url: Option<&str>,
+) -> Value {
+    let no_projects: Option<&Projects> = None;
+    match gate_dispatch(
+        thread,
+        message,
+        None::<&Accounts>,
+        no_projects,
+        addressed,
+        public_url,
+        |_| panic!("owner must not be consulted without links"),
+    ) {
+        Ok(Gate::Unlinked) => json!({ "status": "ungated" }),
+        other => panic!("expected ungated, got {other:?}"),
+    }
+}
+
 fn sender_case(input: &Value) -> Value {
     let is_dm = input.get("isDM").and_then(Value::as_bool).unwrap_or(false);
     let addressed = input
@@ -175,38 +222,10 @@ fn sender_case(input: &Value) -> Value {
         .get("accountLinks")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let no_projects: Option<&Projects> = None;
     let result = if has_links {
-        match resolve_linked_sender(&thread, &message, &accounts, addressed, public_url) {
-            Ok(gate) => match gate {
-                factory_slack::slack_dispatch::SenderGate::Linked { link, key } => json!({
-                    "status": "linked",
-                    "link": link_json(&link),
-                    "key": {
-                        "platform": key.platform,
-                        "externalTeamId": key.external_team_id,
-                        "externalUserId": key.external_user_id,
-                    },
-                }),
-                factory_slack::slack_dispatch::SenderGate::Blocked => {
-                    json!({ "status": "blocked" })
-                }
-            },
-            Err(err) => panic!("store error {err:?}"),
-        }
+        linked_sender_result(&thread, &message, &accounts, addressed, public_url)
     } else {
-        match gate_dispatch(
-            &thread,
-            &message,
-            None::<&Accounts>,
-            no_projects,
-            addressed,
-            public_url,
-            |_| panic!("owner must not be consulted without links"),
-        ) {
-            Ok(Gate::Unlinked) => json!({ "status": "ungated" }),
-            other => panic!("expected ungated, got {other:?}"),
-        }
+        ungated_sender_result(&thread, &message, addressed, public_url)
     };
     json!({ "result": result, "posts": thread.posts.into_inner() })
 }

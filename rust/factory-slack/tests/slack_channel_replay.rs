@@ -237,76 +237,85 @@ fn channel_resource_replay() {
         count += 1;
         let case: Value = serde_json::from_str(line).unwrap();
         let name = case["name"].as_str().unwrap();
-        let input = &case["input"];
-
-        let log: SharedLog = Rc::new(RefCell::new(Log {
-            existing_session: input["existingSession"].as_str().map(str::to_owned),
-            create_throws: input["createThrows"] == true,
-            ..Log::default()
-        }));
-        let accounts = accounts_for(input);
-        let projects = projects_for(input);
-        let sources: Vec<MockSource> = input["providers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|provider| MockSource {
-                provider: provider.clone(),
-                log: Rc::clone(&log),
-            })
-            .collect();
-        let source_refs: Vec<&dyn SourceControl> = sources
-            .iter()
-            .map(|source| source as &dyn SourceControl)
-            .collect();
-
-        let thread_id = input["threadId"].as_str().unwrap_or("C1:1.5");
-        let thread = ChannelThread {
-            id: thread_id,
-            is_dm: input["isDM"] == true,
-        };
-        let message = InboundMessage {
-            author_user_id: input["message"]["userId"].as_str().unwrap().to_owned(),
-            raw: input["message"]["raw"].clone(),
-        };
-
-        let result = resolve_channel_resource_id(
-            "slack",
-            &thread,
-            &message,
-            accounts
-                .as_ref()
-                .map(|accounts| accounts as &dyn AccountLinks),
-            projects
-                .as_ref()
-                .map(|projects| projects as &dyn ProjectDirectory),
-            &source_refs,
-            || "<uuid>".to_owned(),
-        );
-
-        assert_eq!(
-            result_json(result),
-            case["expected"]["result"],
-            "{name}: result"
-        );
-        let log = log.borrow();
-        assert_eq!(
-            Value::Array(log.create.clone()),
-            case["expected"]["create"],
-            "{name}: create"
-        );
-        assert_eq!(
-            Value::Array(log.get_for_branch.clone()),
-            case["expected"]["getForBranch"],
-            "{name}: getForBranch"
-        );
-        if let Some(accounts) = &accounts {
-            assert_eq!(
-                *accounts.set_default_calls.borrow(),
-                0,
-                "{name}: the channel resolver never stamps a default factory"
-            );
-        }
+        let (result, log, accounts) = run_channel_resource_case(&case["input"]);
+        assert_channel_resource_case(name, &case["expected"], result, &log, accounts.as_ref());
     }
     assert_eq!(count, 26);
+}
+
+/// Builds the mocks from a fixture input and runs the channel resolver once.
+fn run_channel_resource_case(input: &Value) -> (Value, SharedLog, Option<MockAccounts>) {
+    let log: SharedLog = Rc::new(RefCell::new(Log {
+        existing_session: input["existingSession"].as_str().map(str::to_owned),
+        create_throws: input["createThrows"] == true,
+        ..Log::default()
+    }));
+    let accounts = accounts_for(input);
+    let projects = projects_for(input);
+    let sources: Vec<MockSource> = input["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|provider| MockSource {
+            provider: provider.clone(),
+            log: Rc::clone(&log),
+        })
+        .collect();
+    let source_refs: Vec<&dyn SourceControl> = sources
+        .iter()
+        .map(|source| source as &dyn SourceControl)
+        .collect();
+
+    let thread_id = input["threadId"].as_str().unwrap_or("C1:1.5");
+    let thread = ChannelThread {
+        id: thread_id,
+        is_dm: input["isDM"] == true,
+    };
+    let message = InboundMessage {
+        author_user_id: input["message"]["userId"].as_str().unwrap().to_owned(),
+        raw: input["message"]["raw"].clone(),
+    };
+
+    let result = resolve_channel_resource_id(
+        "slack",
+        &thread,
+        &message,
+        accounts
+            .as_ref()
+            .map(|accounts| accounts as &dyn AccountLinks),
+        projects
+            .as_ref()
+            .map(|projects| projects as &dyn ProjectDirectory),
+        &source_refs,
+        || "<uuid>".to_owned(),
+    );
+    (result_json(result), log, accounts)
+}
+
+fn assert_channel_resource_case(
+    name: &str,
+    expected: &Value,
+    result: Value,
+    log: &SharedLog,
+    accounts: Option<&MockAccounts>,
+) {
+    assert_eq!(result, expected["result"], "{name}: result");
+    let log = log.borrow();
+    assert_eq!(
+        Value::Array(log.create.clone()),
+        expected["create"],
+        "{name}: create"
+    );
+    assert_eq!(
+        Value::Array(log.get_for_branch.clone()),
+        expected["getForBranch"],
+        "{name}: getForBranch"
+    );
+    if let Some(accounts) = accounts {
+        assert_eq!(
+            *accounts.set_default_calls.borrow(),
+            0,
+            "{name}: the channel resolver never stamps a default factory"
+        );
+    }
 }
