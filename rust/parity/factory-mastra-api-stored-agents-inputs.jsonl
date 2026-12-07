@@ -22,6 +22,10 @@
 {"name":"export-durable-unknown-key-order","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":{\"foo\":1,\"cleanupTimeoutMs\":-1}}"}
 {"name":"export-durable-string","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":\"yes\"}"}
 {"name":"export-durable-fractional-timeout","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"durable\":{\"cleanupTimeoutMs\":1.5}}"}
+{"name":"export-default-options-mismatch","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"maxSteps\":\"x\",\"runId\":5,\"activeTools\":\"no\"}}"}
+{"name":"export-default-options-array-element","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"activeTools\":[\"a\",2]}}"}
+{"name":"export-default-options-variant","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":[{\"value\":{\"savePerStep\":\"yes\"}}]}"}
+{"name":"export-default-options-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"defaultOptions\":{\"maxSteps\":3,\"activeTools\":[\"a\"],\"runId\":\"r\"}}"}
 {"name":"export-malformed-json","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"create-dependent-agent","method":"POST","path":"/api/stored/agents","headers":{"Content-Type":"application/json"},"body":"{\"id\":\"dependent-agent\",\"name\":\"Dependent Agent\",\"instructions\":\"Delegate\",\"model\":{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"},\"agents\":{\"oracle-agent\":{\"description\":\"sub\"}},\"autoPublish\":true}"}
 {"name":"dependents-of-oracle-agent","method":"GET","path":"/api/stored/agents/oracle-agent/dependents"}

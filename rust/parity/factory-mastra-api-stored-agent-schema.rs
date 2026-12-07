@@ -480,10 +480,80 @@ fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
     );
 }
 
+/// `defaultOptionsSchema` (passthrough): the `runId`, `savePerStep`, `maxSteps`,
+/// `activeTools`, and `maxProcessorRetries` members, in schema key order.
+fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    let Some(map) = value.and_then(Value::as_object) else {
+        return vec![expected_issue(field, "object", value)];
+    };
+    let mut issues = Vec::new();
+    if let Some(run_id) = map.get("runId").filter(|value| !value.is_string()) {
+        issues.push(expected_issue(
+            &format!("{field}.runId"),
+            "string",
+            Some(run_id),
+        ));
+    }
+    if let Some(save) = map.get("savePerStep").filter(|value| !value.is_boolean()) {
+        issues.push(expected_issue(
+            &format!("{field}.savePerStep"),
+            "boolean",
+            Some(save),
+        ));
+    }
+    if let Some(max_steps) = map.get("maxSteps").filter(|value| !value.is_number()) {
+        issues.push(expected_issue(
+            &format!("{field}.maxSteps"),
+            "number",
+            Some(max_steps),
+        ));
+    }
+    if let Some(active) = map.get("activeTools") {
+        match active.as_array() {
+            Some(items) => issues.extend(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| !item.is_string())
+                    .map(|(index, item)| {
+                        expected_issue(
+                            &format!("{field}.activeTools.{index}"),
+                            "string",
+                            Some(item),
+                        )
+                    }),
+            ),
+            None => issues.push(expected_issue(
+                &format!("{field}.activeTools"),
+                "array",
+                Some(active),
+            )),
+        }
+    }
+    if let Some(retries) = map
+        .get("maxProcessorRetries")
+        .filter(|value| !value.is_number())
+    {
+        issues.push(expected_issue(
+            &format!("{field}.maxProcessorRetries"),
+            "number",
+            Some(retries),
+        ));
+    }
+    issues
+}
+
+/// `defaultOptions: conditionalFieldSchema(defaultOptionsSchema).optional()`.
+fn default_options_issues(body: &Map<String, Value>) -> Vec<Issue> {
+    body.get("defaultOptions").map_or_else(Vec::new, |value| {
+        conditional_issues("defaultOptions", value, default_options_static)
+    })
+}
+
 /// zod issues for the snapshot config fields of an export or change-request body, in
 /// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
-/// `defaultOptions`, `toolProviders`, `inputProcessors`, `outputProcessors`, `memory`,
-/// `workspace`.
+/// `toolProviders`, `inputProcessors`, `outputProcessors`, `memory`, `workspace`, and the
+/// `toolChoice` / `modelSettings` members of `defaultOptions`.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);
@@ -496,6 +566,7 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     union_issue(&mut issues, body, "tools", |value| {
         conditional_valid(value, tool_record_valid)
     });
+    push_issues(&mut issues, default_options_issues(body));
     union_issue(&mut issues, body, "workflows", |value| {
         conditional_valid(value, tool_record_valid)
     });
