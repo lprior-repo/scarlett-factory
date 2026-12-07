@@ -5,6 +5,7 @@
 //! non-union fields carry zod's typed messages and nested paths.
 
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 use super::factory_mastra_api_stored_agents::{received, received_or_undefined};
 
@@ -472,6 +473,223 @@ fn durable_object_issues(value: &Value) -> Vec<Issue> {
     issues
 }
 
+/// JavaScript `String.prototype.trim`: Unicode White_Space without U+0085, plus U+FEFF.
+fn js_trim(text: &str) -> &str {
+    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
+/// A non-aborting zod issue, such as a `min`, `max`, or `regex` check.
+fn soft_issue(field: &str, message: &str) -> Issue {
+    Issue {
+        field: field.to_owned(),
+        message: message.to_owned(),
+        aborted: false,
+    }
+}
+
+/// `z.string().min(1)`: a missing or non-string value aborts, while an empty string does not.
+fn min_one_string_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    match value.and_then(Value::as_str) {
+        None => vec![aborted_issue(field, "Invalid input")],
+        Some("") => vec![soft_issue(
+            field,
+            "Too small: expected string to have >=1 characters",
+        )],
+        Some(_) => Vec::new(),
+    }
+}
+
+/// `labelSchema`: `min(1)`, `max(32)`, then the character class. Every check continues, so an
+/// empty label reports both the `min` and the `regex` message.
+fn connection_label_issues(field: &str, label: &str) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if label.is_empty() {
+        issues.push(soft_issue(field, "Connection label is required"));
+    }
+    if label.encode_utf16().count() > 32 {
+        issues.push(soft_issue(
+            field,
+            "Connection label must be \u{2264} 32 characters",
+        ));
+    }
+    if label.is_empty()
+        || !label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+    {
+        issues.push(soft_issue(
+            field,
+            "Connection label may only contain letters, digits, spaces, _ and -",
+        ));
+    }
+    issues
+}
+
+/// `connectionSchema`: `kind`, `toolkit`, `connectionId`, then the optional `label` and `scope`.
+fn connection_issues(field: &str, value: &Value) -> Vec<Issue> {
+    let Some(map) = value.as_object() else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    let mut issues = Vec::new();
+    let kind_ok = map
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| matches!(kind, "author" | "invoker" | "platform"));
+    if !kind_ok {
+        issues.push(aborted_issue(&format!("{field}.kind"), "Invalid input"));
+    }
+    issues.extend(min_one_string_issues(
+        &format!("{field}.toolkit"),
+        map.get("toolkit"),
+    ));
+    if !string_field(map, "connectionId") {
+        issues.push(aborted_issue(
+            &format!("{field}.connectionId"),
+            "Invalid input",
+        ));
+    }
+    if let Some(label) = map.get("label") {
+        match label.as_str() {
+            Some(text) => issues.extend(connection_label_issues(&format!("{field}.label"), text)),
+            None => issues.push(aborted_issue(&format!("{field}.label"), "Invalid input")),
+        }
+    }
+    let scope_ok = map.get("scope").is_none_or(|scope| {
+        scope
+            .as_str()
+            .is_some_and(|scope| matches!(scope, "shared" | "per-author" | "caller-supplied"))
+    });
+    if !scope_ok {
+        issues.push(aborted_issue(&format!("{field}.scope"), "Invalid input"));
+    }
+    issues
+}
+
+/// `connections: z.record(z.string(), z.array(connectionSchema))`.
+fn connections_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    let Some(map) = value.and_then(Value::as_object) else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    map.iter()
+        .flat_map(|(toolkit, list)| {
+            let list_field = format!("{field}.{toolkit}");
+            match list.as_array() {
+                Some(list) => list
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, conn)| {
+                        connection_issues(&format!("{list_field}.{index}"), conn)
+                    })
+                    .collect::<Vec<Issue>>(),
+                None => vec![aborted_issue(&list_field, "Invalid input")],
+            }
+        })
+        .collect()
+}
+
+/// `toolMetaSchema`: an optional non-empty `toolkit` and an optional `description` string.
+fn tool_meta_issues(field: &str, value: &Value) -> Vec<Issue> {
+    let Some(map) = value.as_object() else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    let mut issues = Vec::new();
+    if let Some(toolkit) = map.get("toolkit") {
+        issues.extend(min_one_string_issues(
+            &format!("{field}.toolkit"),
+            Some(toolkit),
+        ));
+    }
+    if map
+        .get("description")
+        .is_some_and(|description| !description.is_string())
+    {
+        issues.push(aborted_issue(
+            &format!("{field}.description"),
+            "Invalid input",
+        ));
+    }
+    issues
+}
+
+/// `tools: z.record(z.string(), toolMetaSchema)`.
+fn tools_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    let Some(map) = value.and_then(Value::as_object) else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    map.iter()
+        .flat_map(|(name, meta)| tool_meta_issues(&format!("{field}.{name}"), meta))
+        .collect()
+}
+
+/// `toolProviderConfigSchema`: the `tools` and `connections` records, then the label
+/// `superRefine`, which zod runs only when the object shape raised no aborting issue.
+fn tool_provider_config_issues(field: &str, value: &Value) -> Vec<Issue> {
+    let Some(map) = value.as_object() else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    let mut issues = tools_issues(&format!("{field}.tools"), map.get("tools"));
+    issues.extend(connections_issues(
+        &format!("{field}.connections"),
+        map.get("connections"),
+    ));
+    if issues.iter().any(|issue| issue.aborted) {
+        return issues;
+    }
+    if let Some(connections) = map.get("connections").and_then(Value::as_object) {
+        issues.extend(connection_label_rule_issues(field, connections));
+    }
+    issues
+}
+
+/// The `superRefine` over each toolkit with two or more connections: labels must be non-blank
+/// and unique case-insensitively. These issues do not abort.
+fn connection_label_rule_issues(field: &str, connections: &Map<String, Value>) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for (toolkit, list) in connections {
+        let Some(list) = list.as_array().filter(|list| list.len() >= 2) else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        for (index, conn) in list.iter().enumerate() {
+            let label = conn.get("label").and_then(Value::as_str);
+            let trimmed = label.map_or("", js_trim);
+            let path = format!("{field}.connections.{toolkit}.{index}.label");
+            if trimmed.is_empty() {
+                issues.push(soft_issue(
+                    &path,
+                    &format!("Connection label is required on toolkit \"{toolkit}\" once it has two or more connections"),
+                ));
+            } else if !seen.insert(trimmed.to_lowercase()) {
+                issues.push(soft_issue(
+                    &path,
+                    &format!(
+                        "Duplicate connection label \"{}\" on toolkit \"{toolkit}\" (labels must be unique case-insensitively)",
+                        label.unwrap_or_default()
+                    ),
+                ));
+            }
+        }
+    }
+    issues
+}
+
+/// `toolProvidersSchema`: `z.record(z.string(), toolProviderConfigSchema)`.
+fn tool_provider_record_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
+    let Some(map) = value.and_then(Value::as_object) else {
+        return vec![aborted_issue(field, "Invalid input")];
+    };
+    map.iter()
+        .flat_map(|(key, config)| tool_provider_config_issues(&format!("{field}.{key}"), config))
+        .collect()
+}
+
+/// `toolProviders: conditionalFieldSchema(toolProvidersSchema).optional()`.
+fn tool_providers_issues(body: &Map<String, Value>) -> Vec<Issue> {
+    body.get("toolProviders").map_or_else(Vec::new, |value| {
+        conditional_issues("toolProviders", value, tool_provider_record_issues)
+    })
+}
+
 fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
     issues.extend(
         found
@@ -576,6 +794,7 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     union_issue(&mut issues, body, "integrationTools", |value| {
         conditional_valid(value, mcp_tools_record_valid)
     });
+    push_issues(&mut issues, tool_providers_issues(body));
     union_issue(&mut issues, body, "mcpClients", |value| {
         conditional_valid(value, mcp_tools_record_valid)
     });
