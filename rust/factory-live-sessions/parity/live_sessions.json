@@ -1,0 +1,124 @@
+{
+  "steps": [
+    {
+      "label": "tool_suspended c1 at 2000",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        },
+        "b": null
+      },
+      "running": {
+        "a": true,
+        "b": false
+      },
+      "onThread": {
+        "t1": "a",
+        "t2": "b"
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "tool_suspended c0 same ms",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        }
+      },
+      "parkedInP": [
+        {
+          "sessionId": "a",
+          "run": {
+            "toolName": "askUser",
+            "suspendedAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "label": "message_update ignored",
+      "notify": false,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        }
+      }
+    },
+    {
+      "label": "agent_end suspended",
+      "notify": false,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        }
+      }
+    },
+    {
+      "label": "tool_suspension_cancelled c0",
+      "notify": true,
+      "parked": {
+        "a": {
+          "toolName": "askUser",
+          "suspendedAt": 2000
+        }
+      }
+    },
+    {
+      "label": "agent_end done",
+      "notify": true,
+      "parked": {
+        "a": null
+      },
+      "running": {
+        "a": false
+      }
+    },
+    {
+      "label": "thread_changed",
+      "notify": true,
+      "onThread": {
+        "t1": null,
+        "t3": "a"
+      }
+    },
+    {
+      "label": "text_delta ignored",
+      "notify": false
+    },
+    {
+      "label": "b suspended, seen-at fallback unused",
+      "notify": true,
+      "parked": {
+        "b": {
+          "toolName": "q",
+          "suspendedAt": 3300
+        }
+      }
+    },
+    {
+      "label": "deleted b",
+      "notify": true,
+      "parked": {
+        "b": null
+      },
+      "parkedInP": []
+    }
+  ],
+  "seenAtFallback": {
+    "createdAt": 1000
+  }
+}

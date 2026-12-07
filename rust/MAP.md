@@ -521,3 +521,25 @@ Divergences from the JS (behavior-equivalent, representation-only):
 - JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
 
 Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
+
+## factory-live-sessions: live-session registry, org seed, session sandbox (partial)
+
+Crate [`factory-live-sessions`](factory-live-sessions/) ports three pure pieces of `@mastra/factory` dist, with `mastra-workspace` and `mastra-contracts` by path dependency for the naming and marker logic:
+- `org_seed`: the request-context org id read, the resolved-org check and the seed plan (`session/org-seed.js`).
+- `live_sessions`: the `LiveSessions` registry of materialized sessions: parked-suspension state, running flag, thread and project lookups, and the event rules that decide when run listeners are notified (`session/live-sessions.js`).
+- `session_sandbox` and `session_setup`: the memoized session sandbox (`SessionSandboxes`, keyed by session with its workdir resolution and failed-setup memo) and the repository and environment setup gates with their shell command strings (`sandbox/session-sandbox.js`).
+
+Public API: the modules above, all re-exported from `lib.rs`. Host code plugs in through three traits: `LiveSession` (the materialized session view), `SessionOrgStore` (org state read and write) and `SandboxHandle` (run a command, get its output, with `SandboxError` for sandbox-gone). `SessionSandboxes::get_or_construct` takes a sandbox factory and `resolve_session_workdir` takes a `SandboxHandle`; the caller owns the provider.
+
+Oracle: `factory-live-sessions/parity/` holds three JSON fixtures (`org_seed.json`, `live_sessions.json`, `session_sandbox.json`) with the scenarios of the JS module. They were copied from the JS capture made for this slice (installed `@mastra/factory` dist under Node 20) and were not re-captured in this change. `tests/parity.rs` replays each scenario and compares the full output exactly: sandbox commands, hook commands, layout and error text for the sandbox scenarios; each step's snapshot, notify flag and parked state for the registry; every seed write for the org seed. `cargo test -p factory-live-sessions` runs them.
+
+Divergences from the JS (representation only): `LiveSessions` is generic over the session type and reads the view through `LiveSession`, not a class; the parity snapshot is assembled in the test from the registry's public getters.
+
+Not ported, and still running in the original:
+- `AgentController` create, get and delete (`deleteSession` teardown), and the sandbox provider start and destroy through `LocalSandbox`. The Rust side only sees the `SandboxHandle` trait.
+- The async session-retirement coordinator and its locks, and the session unloader (`session-unloader.js`), including `countRunningSessionSandboxes`.
+- Feed touching of sessions and the `timedPhase` and stderr-log hooks.
+- The failed-setup memo as read by host start; the Rust memo stores it per session but no `rust/app` route reads it yet.
+- Route wiring in `rust/app` (`routes/source-control-sessions.js` sandbox start, recreate, conversation-open and delete teardown). No route is wired to this crate in this change.
+
+Status: `cargo fmt --check`, `cargo clippy -q --all-targets -- -D warnings` and `cargo test` pass in the crate. Nothing is pushed.
