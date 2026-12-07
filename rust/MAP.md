@@ -360,7 +360,9 @@ Dispatch fidelity (`slack_route.jsonl`, 20 cases): the public URL is the first t
 Caller contracts (not checked by the oracle):
 - `ReplyThread::post_ephemeral_card` must post with `fallbackToDM: true`, as the JS does; the replay double records this.
 - The caller resolves the public URL with `web_public_url` before calling the gate.
-- `gate_dispatch` is the Rust composition of the same steps. `gateDispatch` is not exported by `slack.js`, so it has no captured oracle; its parts are verified individually by the route fixtures.
+- `gate_dispatch` is checked by `slack_gate.jsonl` (9 cases, `tests/gate_replay.rs`), captured from `gateDispatch`. The installed `slack.js` does not export `gateDispatch`; the capture copy in `/tmp/slack-capture/gate/` adds one line, `export { gateDispatch };`, and the function body is unchanged. The replay compares only the sender stamp (`senderStamp` in `requestContextSets`) and the `home` flag; posts and the full request-context trace are not compared.
+- `memory_resource.jsonl` (6 cases, `tests/association_replay.rs`) captures `memoryResourceOf` from `session/session-threads.js` (`/tmp/slack-capture/gate/memory.mjs`). Empty `originSessionId` and empty own resource are not truthy, as in the JS.
+- The empty-org stamp fix (`sender_has_org`) is pinned by the `slack_gate.jsonl` case `empty org with existing default does not stamp`.
 
 Residual deviations:
 - The projects listing is reduced to ids only, because the route reads only ids.

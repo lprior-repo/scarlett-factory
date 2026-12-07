@@ -353,7 +353,7 @@ where
         SenderGate::Blocked => Ok(Gate::Stop),
         SenderGate::Linked { link, key } => {
             let owner = owner(&link)?;
-            let sender_has_org = link.org_id.is_some();
+            let sender_has_org = link.org_id.as_deref().is_some_and(|org| !org.is_empty());
             gate_linked(thread, owner, sender_has_org, || {
                 resolve_factory_for_link(thread, &link, &key, accounts, projects, public_url)
             })

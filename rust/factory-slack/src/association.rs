@@ -143,8 +143,13 @@ pub fn memory_resource_of(
         .branch
         .as_deref()
         .is_some_and(|branch| branch.starts_with("slack/"));
-    let shared_branch = slack_branch || session.origin_session_id.is_some();
+    let side_session = session
+        .origin_session_id
+        .as_deref()
+        .is_some_and(|origin| !origin.is_empty());
+    let shared_branch = slack_branch || side_session;
 
+    let own_resource = own_resource.filter(|own| !own.is_empty());
     let shared = if shared_branch {
         match session.visibility {
             Visibility::Private => Some(session.user_id.as_str()).filter(|id| !id.is_empty()),
