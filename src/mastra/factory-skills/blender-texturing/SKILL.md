@@ -16,7 +16,7 @@ The execution model is in `blender-core`. Material wiring and measured values ar
 scripts/smart_material.py -- --objects Crate --wear 0.5 --grime 0.4 --dust 0.3
 scripts/smart_material.py -- --objects Crate --rust 0.6 --under-color 0.3 0.29 0.28    # rusty iron
 scripts/smart_material.py -- --objects SM_Crate --wear 0.5 --curvature-map //tex/T_Crate_CURV.png --ao-map //tex/T_Crate_AO.png
-scripts/decal.py -- --target Wall --at 0 -0.1 1.5 --image //decals/hazard.png --size 0.4
+blender-tools-b decal --target Wall --at 0 -0.1 1.5 --image //decals/hazard.png --size 0.4
 scripts/smart_material.py -- --objects Crate --remove                                  # exact restore
 ```
 
@@ -41,7 +41,7 @@ Pure curvature looks procedural and even. Always multiply in noise so wear is he
 ## To game engines
 Engines don't run Blender node trees. Bake the result into a texture set: `bake_maps.py -- --low SM_Crate --maps basecolor roughness metallic normal --pack-orm` (self-bake, no `--high`). Then `build_pbr_material.py --textures` and export. Check the result with `blender-asset-qa` and a lit `look`.
 
-## Decals (decal.py)
+## Decals (`blender-tools-b decal`)
 - Places a subdivided plane at the closest surface point to `--at`, oriented to the normal and spun by `--rotation`. A Shrinkwrap (project, above surface) keeps it `--offset` (2 mm) off the surface. It's parented, has no shadow, uses Dithered alpha, and its height follows the image aspect.
 - It measures the gap at every triangle like `blender-asset-qa` does, and doubles `--subdiv` (to 128) until flat triangles stop dipping over convex creases. The result reports `gap_min_m`/`gap_max_m`. Never place decals at 0 offset: that's guaranteed z-fighting.
 - Games: mesh decals cost a draw call each and need alpha sorting. Merge decals that share an atlas into one mesh, use engine projectors (UE Decal Actor, Unity URP Decal Projector, Godot `Decal`) for dynamic ones, or bake them into the base texture.

@@ -220,3 +220,6 @@ Also ported: `blender-sculpting` (`sculpt`; its `sculpt_ops.py` and `_bpyx.py` r
 
 Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py` removed).
 - `src/skills/sim_setup.rs`: emitted rigid-body, classic-cloth, node-cloth, collider and bake programme; preset/shape tables, `--set` parsing and option wiring are native Rust. Residual.
+
+Also ported: `blender-texturing` (`decal`; its `decal.py` removed, `_bpyx.py` kept until `smart_material.py` is ported).
+- `src/skills/decal.rs`: emitted placement, shrinkwrap, gap-measure and refinement programme; option wiring and naming are native Rust. Residual.

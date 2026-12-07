@@ -30,6 +30,7 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+use skills::decal;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -75,6 +76,8 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+    /// Decal mesh conformed to a surface: shrinkwrap at a fixed offset, measured gap, alpha material.
+    Decal(DecalArgs),
 }
 
 #[derive(clap::Args)]
@@ -495,6 +498,44 @@ struct SceneAuditArgs {
     blend: Option<PathBuf>,
 }
 
+/// Decal mesh conformed to a surface without z-fighting.
+#[derive(clap::Args)]
+struct DecalArgs {
+    /// Object the decal conforms to.
+    #[arg(long)]
+    target: String,
+    /// World point near the surface.
+    #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_hyphen_values = true)]
+    at: Vec<f64>,
+    /// Image file (`//` is blend-relative).
+    #[arg(long)]
+    image: Option<String>,
+    /// Linear RGB when there is no image.
+    #[arg(long, num_args = 3, value_names = ["R", "G", "B"], default_values_t = [0.8, 0.8, 0.8])]
+    color: Vec<f64>,
+    /// Width in m (height from image aspect).
+    #[arg(long, default_value_t = 0.5)]
+    size: f64,
+    /// Degrees about the surface normal.
+    #[arg(long, default_value_t = 0.0)]
+    rotation: f64,
+    /// Metres above the surface.
+    #[arg(long, default_value_t = 0.002)]
+    offset: f64,
+    /// Starting grid subdivisions (auto-doubles to 128 when the gap is too small).
+    #[arg(long, default_value_t = 16)]
+    subdiv: i64,
+    /// Object name (default `DC_<image stem>` or `DC_Decal`).
+    #[arg(long)]
+    name: Option<String>,
+    /// Save the .blend after the decal is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to edit (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
 /// Simulation setup and bake: rigid bodies, classic cloth presets, node cloth, colliders, then bake.
 #[derive(clap::Args)]
 struct SimSetupArgs {
@@ -803,6 +844,21 @@ fn main() -> ExitCode {
                     )
                 }),
         ),
+        Cmd::Decal(a) => print_result(decal::run(
+            &decal::Options {
+                target: a.target,
+                at: [a.at[0], a.at[1], a.at[2]],
+                image: a.image,
+                color: [a.color[0], a.color[1], a.color[2]],
+                size: a.size,
+                rotation: a.rotation,
+                offset: a.offset,
+                subdiv: a.subdiv,
+                name: a.name,
+                save: a.save,
+                blend: a.blend,
+            },
+        )),
         Cmd::SimSetup(a) => print_result(sim_setup::Preset::parse(&a.preset).and_then(|preset| {
             let set = a.set.iter().map(|raw| sim_setup::parse_set(raw)).collect::<anyhow::Result<Vec<_>>>()?;
             sim_setup::run(
