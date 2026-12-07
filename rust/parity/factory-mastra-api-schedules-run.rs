@@ -27,30 +27,38 @@ pub(super) async fn handle(
             .get("agentId")
             .and_then(Value::as_str)
             .unwrap_or("undefined");
-        if row
+        let thread_id = row
             .target
             .0
             .get("threadId")
             .and_then(Value::as_str)
-            .is_some()
-            || row
-                .target
-                .0
-                .get("providerOptions")
-                .and_then(Value::as_object)
-                .is_some_and(|options| !options.is_empty())
-        {
-            // Threaded schedules use sendSignal and configured provider adapters execute
+            .filter(|value| !value.is_empty());
+        let has_resource_id = row
+            .target
+            .0
+            .get("resourceId")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty());
+        let registered = agent_is_registered(agent_id);
+        if thread_id.is_some() && (has_resource_id || !registered) {
+            // Threaded schedules with a resource use sendSignal and configured provider adapters execute
             // agent.generate; the native server has no equivalent worker (worker-3v9MNKg9.js:265-495).
+            // A threaded run with an unregistered agent keeps the original self-clean path.
             return original::proxy(original, request).await;
         }
         let scheduled_fire_at = chrono::Utc::now().timestamp_millis();
         let claim_id = format!("manual_{}_{}", row.id, scheduled_fire_at);
-        let reason = if agent_is_registered(agent_id) {
-            // The worker's agent.generate call fails without model selection; record the
-            // observed no-model failure without making a provider request
-            // (worker-3v9MNKg9.js:448-495).
-            "No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned()
+        let reason = if registered {
+            if thread_id.is_some() {
+                // The worker rejects a thread without a resource before calling getMemory
+                // (worker-3v9MNKg9.js:265-270).
+                "resourceId required when threadId is set".to_owned()
+            } else {
+                // The worker's agent.generate call fails without model selection; record the
+                // observed no-model failure without making a provider request
+                // (worker-3v9MNKg9.js:448-495).
+                "No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned()
+            }
         } else {
             if let Err(error) = sqlx::query("DELETE FROM \"mastra_schedules\" WHERE id = $1")
                 .bind(&row.id)

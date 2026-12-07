@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use axum::body::to_bytes;
 use axum::extract::{Extension, State};
-use axum::http::{Method, StatusCode, header};
-use axum::response::Response;
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -18,7 +18,9 @@ use super::factory_pg_collection::{CollectionSchema, Column, ColumnType, ensure_
 mod schedule_cron;
 #[path = "factory-mastra-api-schedules-run.rs"]
 mod schedule_run;
-use super::{Original, ProjectReads, local_mutation_request, native_json, native_raw_json};
+use super::{
+    Original, ProjectReads, add_cors, local_mutation_request, native_json, native_raw_json,
+};
 
 const API_SCHEMA: &str = include_str!("factory-mastra-api-schema.json");
 const PACKAGES: &str = include_str!("factory-mastra-packages-response.json");
@@ -70,6 +72,10 @@ pub(super) async fn handle(
         (Method::POST, schedule_path) if schedule_path.starts_with("/api/schedules/") => {
             schedule_action(&projects.pool, State(original), schedule_path, request).await
         }
+        (Method::PUT | Method::PATCH | Method::DELETE, "/api/schedules") => {
+            plain_not_found(&headers)
+        }
+        (Method::PUT, p) if p.starts_with("/api/schedules/") => plain_not_found(&headers),
         _ => super::original::proxy(State(original), request).await,
     }
 }
@@ -419,6 +425,16 @@ fn schedule_not_found(headers: &axum::http::HeaderMap) -> Response {
         json!({"error": "Schedule not found"}),
         headers,
     )
+}
+
+fn plain_not_found(headers: &axum::http::HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    add_cors(headers, response.headers_mut());
+    response
 }
 
 async fn list_schedules(pool: &PgPool, query: &str, headers: &axum::http::HeaderMap) -> Response {
@@ -924,7 +940,16 @@ async fn schedule_action(
                     ("active", next)
                 }
                 Ok(_) => ("completed", row.next_fire_at),
-                Err(()) => return super::original::proxy(original, request).await,
+                Err(()) => match schedule_cron::invalid_field_count_message(&row.cron) {
+                    Some(message) => {
+                        return native_json(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"error": message}),
+                            &headers,
+                        );
+                    }
+                    None => return super::original::proxy(original, request).await,
+                },
             };
         if sqlx::query(
             "UPDATE \"mastra_schedules\" SET status = $1, next_fire_at = $2, updated_at = $3 WHERE id = $4",
