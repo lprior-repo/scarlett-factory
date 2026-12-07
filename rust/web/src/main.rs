@@ -4,6 +4,7 @@ mod board;
 mod board_run_queue;
 mod board_settings;
 mod card_metadata;
+mod card_page;
 mod card_timeline;
 mod create_board;
 mod dates;
@@ -170,6 +171,17 @@ enum Route {
     UserSession {
         project_id: String,
         thread_id: String,
+    },
+    #[route("/factories/:project_id/cards/:work_item_id")]
+    Card {
+        project_id: String,
+        work_item_id: String,
+    },
+    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
+    CardDraft {
+        project_id: String,
+        work_item_id: String,
+        draft_session_id: String,
     },
     #[route("/settings/connections")]
     FirstFactoryConnections {},
@@ -597,6 +609,18 @@ fn UserSession(project_id: String, thread_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
+#[component]
+fn Card(project_id: String, work_item_id: String) -> Element {
+    let child = rsx! { card_page::CardPage { project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
+#[component]
+fn CardDraft(project_id: String, work_item_id: String, draft_session_id: String) -> Element {
+    let child = rsx! { card_page::CardDraftPage { project_id: project_id.clone(), work_item_id: work_item_id.clone(), draft_session_id } };
+    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
+}
+
 fn intake_route(project_id: &str, board_id: &str) -> Route {
     intake_focus(project_id, board_id, None, None, String::new())
 }
@@ -698,6 +722,14 @@ mod tests {
 
     #[test]
     fn shipped_client_addresses_reach_their_pages_not_the_not_found_page() {
+        assert!(matches!(
+            route("/factories/f1/cards/abc"),
+            Route::Card { work_item_id, .. } if work_item_id == "abc"
+        ));
+        assert!(matches!(
+            route("/factories/f1/cards/abc/new/def"),
+            Route::CardDraft { work_item_id, draft_session_id, .. } if work_item_id == "abc" && draft_session_id == "def"
+        ));
         assert!(matches!(
             route("/factories/f1/settings"),
             Route::SettingsIndex { .. }
