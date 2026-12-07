@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Stand-in for git, gh, jj and moon (installed under each of those names). Records every call
 # as `<tool> [<cwd relative to HOME>] <args>` in $HOME/calls.log and answers from $HOME/scn/*,
 # so a merge pass never touches a real repository, GitHub or gate.
