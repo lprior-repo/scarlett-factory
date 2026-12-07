@@ -14,5 +14,6 @@ pub mod issue_reconciler;
 pub mod kept_cards;
 pub mod linked_repositories_changed;
 pub mod pull_request_source;
+pub mod slack_thread;
 pub mod summary;
 pub mod time;
