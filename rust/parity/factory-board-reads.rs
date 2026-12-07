@@ -343,7 +343,7 @@ fn refused_detail(stored: &StoredBoard, message: String) -> Value {
             "key": stored.key,
             "name": stored.definition["name"],
             "description": stored.definition["description"],
-            "phases": stored.definition["phases"],
+            "phases": stored_phases(&stored.definition["phases"]),
             "revision": stored.revision,
             "source": "stored",
             "editable": true,
@@ -352,6 +352,45 @@ fn refused_detail(stored: &StoredBoard, message: String) -> Value {
         },
         "canEdit": true,
     })
+}
+
+/// Phases in the original's key order; the stored jsonb value sorts keys by length.
+fn stored_phases(phases: &Value) -> Value {
+    const ORDER: [&str; 11] = [
+        "key",
+        "name",
+        "description",
+        "kind",
+        "runner",
+        "nextPhases",
+        "autoStart",
+        "autoStartWhen",
+        "exitTool",
+        "tools",
+        "outcomes",
+    ];
+    let Some(phases) = phases.as_array() else {
+        return phases.clone();
+    };
+    Value::Array(
+        phases
+            .iter()
+            .map(|phase| match phase.as_object() {
+                Some(object) => Value::Object(
+                    ORDER
+                        .iter()
+                        .map(|key| {
+                            (
+                                (*key).to_owned(),
+                                object.get(*key).cloned().unwrap_or(Value::Null),
+                            )
+                        })
+                        .collect(),
+                ),
+                None => phase.clone(),
+            })
+            .collect(),
+    )
 }
 
 pub(super) async fn review_board_in_use<'c>(
