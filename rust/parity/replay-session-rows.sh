@@ -14,6 +14,8 @@ if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expect
     printf 'Use the disposable Scarlett database with synthetic GitHub and GitLab integrations.\n' >&2
     exit 2
 fi
+# The GitLab-linked rows need the synthetic token, or the original never registers GitLab.
+export GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token
 while IFS=: read -r interface _; do
     [[ $interface != *'|'* ]] || continue
     if [[ ${interface//[[:space:]]/} != lo ]]; then
