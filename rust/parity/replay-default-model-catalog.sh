@@ -21,7 +21,7 @@ root=$(mktemp -d "$lab/default-model-catalog.XXXXXX")
 printf 'Default model catalog replay: %s\n' "$root"
 mkdir -p "$root/home" "$root/empty" "$root/populated" "$root/data"
 inputs=$root/model-inputs.jsonl
-jq -c 'select((.path | startswith("/web/config/models")) and
+jq -c 'select(((.path | startswith("/web/config/models")) or .name == "providers-post-not-found") and
     .name != "catalog-defaulted-session-address" and .name != "catalog-valid-session-precedes-scope")' \
     "$source_dir/model-catalog-inputs.jsonl" >"$inputs"
 count=$(jq -s length "$inputs"); [[ $count -gt 0 ]]

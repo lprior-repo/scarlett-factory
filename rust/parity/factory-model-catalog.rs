@@ -110,8 +110,10 @@ pub(super) async fn provider_inventory(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    if request.method() != Method::GET {
+        return super::factory_route_registry::not_found(request.headers());
+    }
     if storage.cold_model_catalog
-        && request.method() == Method::GET
         && plain_loopback_request(&request)
         && let Some(key) = storage.sandbox_env_key.as_ref()
         && let Some(collation) = collation()
