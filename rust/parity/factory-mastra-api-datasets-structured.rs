@@ -3,8 +3,7 @@
 //! text format, then zod-style validation of the parsed object. Generated items are returned
 //! for review and never persisted.
 
-use super::super::factory_mastra_api_agent_generate::{output_text, post_responses};
-use super::super::factory_mastra_api_agents::models_dev_provider;
+use super::super::factory_mastra_model_dispatch::structured_output_text;
 use super::*;
 
 const GENERATE_ITEMS_SYSTEM_PROMPT: &str = r#"You are a test data generation expert. Your job is to generate realistic, diverse test data items for an AI agent evaluation dataset.
@@ -250,21 +249,6 @@ fn clusters_shape() -> Shape {
             ])),
         ),
     ])
-}
-
-/// Splits `provider/model` like mastra's model router; only `openai` is served natively.
-fn split_model_id(model: &str) -> Result<(&str, &str), (StatusCode, String)> {
-    model
-        .split_once('/')
-        .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
-        .ok_or_else(|| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Attempted to parse provider/model from {model} but this ID doesn't appear to contain a provider"
-                ),
-            )
-        })
 }
 
 /// Mirrors @mastra/core's object handler: crop to the `<|message|>` channel, unwrap a
@@ -596,34 +580,6 @@ fn repair_partial_json(input: &str) -> String {
     scanner.finish(&chars)
 }
 
-/// Mastra's `ModelsDevGateway.getApiKey` checks, in its order, before any request is sent.
-fn models_dev_credentials(provider: &str, model: &str) -> Result<(), (StatusCode, String)> {
-    let config = models_dev_provider(provider).ok_or_else(|| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Could not find config for provider {provider} with model id {model}"),
-        )
-    })?;
-    let names: Vec<&str> = match config.get("apiKeyEnvVar") {
-        Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
-        Some(Value::String(name)) => vec![name.as_str()],
-        _ => Vec::new(),
-    };
-    if names
-        .iter()
-        .any(|name| std::env::var(name).is_ok_and(|key| !key.is_empty()))
-    {
-        return Ok(());
-    }
-    Err((
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!(
-            "Could not find API key process.env.{} for model id {model}",
-            names.join(" or ")
-        ),
-    ))
-}
-
 /// Runs one structured-output generation and returns the validated object.
 async fn generate_structured(
     model: &str,
@@ -631,57 +587,8 @@ async fn generate_structured(
     user: &str,
     shape: &Shape,
 ) -> Result<Value, (StatusCode, String)> {
-    let (provider, model_id) = split_model_id(model)?;
-    if provider != "openai" {
-        models_dev_credentials(provider, model)?;
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            "Model provider request failed".to_owned(),
-        ));
-    }
-    let body = json!({
-        "model": model_id,
-        "input": [
-            {"role":"system","content":system},
-            {"role":"user","content":[{"type":"input_text","text":user}]}
-        ],
-        "text": {"format": {
-            "type":"json_schema",
-            "name":"structured_output",
-            "schema":shape.json_schema()
-        }}
-    });
-    let response = match post_responses(&body).await {
-        Some(Ok(response)) if response.status().is_success() => response,
-        Some(Ok(response)) => {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                format!(
-                    "Model provider returned HTTP {}",
-                    response.status().as_u16()
-                ),
-            ));
-        }
-        None | Some(Err(_)) => {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                "Model provider request failed".to_owned(),
-            ));
-        }
-    };
-    let raw = response.bytes().await.map_err(|_| {
-        (
-            StatusCode::BAD_GATEWAY,
-            "Model provider request failed".to_owned(),
-        )
-    })?;
-    let provider_response: Value = serde_json::from_slice(&raw).map_err(|_| {
-        (
-            StatusCode::BAD_GATEWAY,
-            "Invalid response from model provider".to_owned(),
-        )
-    })?;
-    let parsed = output_text(&provider_response).and_then(parse_structured_text);
+    let text = structured_output_text(model, system, user, &shape.json_schema()).await?;
+    let parsed = text.as_deref().and_then(parse_structured_text);
     let mut issues = Vec::new();
     validate(shape, parsed.as_ref(), "", &mut issues);
     match parsed {

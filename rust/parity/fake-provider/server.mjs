@@ -48,12 +48,25 @@ const RAW_OUTPUTS = [
   ['[raw-extra-keys]', '{"items":[{"input":"extra keys","unexpected":true}],"note":"ignored"}'],
 ];
 
+const SCHEMA_PROMPT = 'Return JSON that conforms to the following schema: ';
+
+// Mastra's DeepSeek model sends `json_object` and injects the schema into a leading system message.
+function requestSchema(request) {
+  if (request.text?.format?.type === 'json_schema') return request.text.format.schema;
+  if (request.response_format?.type === 'json_schema') return request.response_format.json_schema?.schema;
+  if (request.response_format?.type !== 'json_object') return undefined;
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  const prompt = messages.find((message) => typeof message?.content === 'string' && message.content.startsWith(SCHEMA_PROMPT));
+  return prompt ? JSON.parse(prompt.content.slice(SCHEMA_PROMPT.length)) : undefined;
+}
+
 function structuredText(request, text) {
-  if (request.text?.format?.type !== 'json_schema') return null;
+  const schema = requestSchema(request);
+  if (schema === undefined) return null;
   const raw = RAW_OUTPUTS.find(([marker]) => text.includes(marker));
   if (raw) return raw[1];
   if (text.includes('[schema-invalid]')) return null;
-  return JSON.stringify(schemaValue(request.text.format.schema, ''));
+  return JSON.stringify(schemaValue(schema, ''));
 }
 
 function responseText(request) {
