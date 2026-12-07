@@ -6,9 +6,11 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
+mastra-contracts = { path = "../mastra-contracts" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+ryu-js = "=1.0.4"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -539,3 +539,36 @@ Divergences from the JS (behavior-equivalent, representation-only):
 - JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
 
 Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
+## factory-board-engine: board-engine phase semantics (slice 10)
+
+Ported: `boards/phase-automation.js` (`phase_automation.rs`, see its replay test), `boards/transition-policy.js` (`transition_policy.rs`), `boards/phase-outcomes.js` via the shared `mastra-contracts::factory_phase_outcomes::pending_phase_outcome` (reused, not duplicated; the replay pins it to the original), and the pure helpers of `@mastra/factory` factory-contract:
+- event helpers (`board_events.rs`): `authorTrusted`, `trustedPullRequestSource`, `closeReason`, `eventMovesCard`, `arrivalKinds`, `combineChanges`, `listChange`, `updateEventFacts`, `combineUpdates`, `eventRuleFacts`, `routeEventsProblem`;
+- intake routes (`intake_routes.rs`): `placesArrivals`, `kindsTakenWhole`, `endsInCatchAll`;
+- pull requests (`pull_requests.rs`): `pullRequestSources` (as indices), `pullRequestSourceNumber`, `isOpenPullRequestSource`, `workingPullRequest`, `pointedPullRequest`. `closedUnmerged` is private to the original, so it is ported as a private helper and covered through `workingPullRequest` and `pointedPullRequest` rows.
+- card relocation (`relocate.rs`, `rules/relocate.js` `moveCardToBoard`): target board and stage resolution, the legacy planner rule, the optimistic `update` with its expected revision and board, and the decision supersede call. Replay: `fixtures/relocate.json` (21 rows: success, refusal and store-failure paths, each with the exact writes).
+- phase outcome move (`phase_outcome_move.rs`, `rules/phase-outcome-move.js` `applyPhaseOutcome`): the pending-outcome lookup (through the shared `pending_phase_outcome`), stale retry up to three attempts, the refusal error (`code: message`, `settled` false only for stale), and the discovery call on review entry. Replay: `fixtures/phase_outcome_move.json` (12 rows, every `requestMove` payload compared exactly).
+- store errors (`store.rs`): `DependencyError` (`Conflict`, `Failed`) shared by the traits below.
+
+Oracles (JSON only, committed under `rust/factory-board-engine/tests/fixtures/`): `phase_automation.json`, `phase_outcomes.json` (13 rows), `transition_policy.json` (35 rows), `board_events.json` (75 rows across the 11 event helpers), `board_events_gaps.json` (27 rows, see below), `contract_helpers.json` (74 rows: placesArrivals 17, kindsTakenWhole 17, endsInCatchAll 8, pullRequestSourceNumber 11, isOpenPullRequestSource 11, pullRequestSources 4, workingPullRequest 12, pointedPullRequest 6 (`closedUnmerged` covered through the working and pointer rows)).
+
+Capture method: throwaway scripts in `/tmp/bdcap/` (`capture.mjs`, `helpers.mjs`, not committed) run under node 20.20.2 (mise). Each imports the installed `@mastra/factory/dist` modules (`factory-contract/dist/index.js` for the helpers, the board modules for the others) and records each function's output for success and refusal inputs. Each row's input is stored as its own JSON copy. Values the original returns as `undefined` are recorded as `null`. Non-null outputs were checked (row counts above are the non-null and refusal rows together). Replay: `cargo test -p factory-board-engine` compares each row exactly.
+
+Decisions:
+- Reason length (`transition-policy.js`): zod 4.6.7 counts code points for string `min`/`max`, not UTF-16 units. The captured rows settle it (256 emoji accepted; 512 BMP plus one emoji refused). The Rust port counts `chars()`.
+- `routeEventsProblem` takes the `when` as a typed condition tree; a `null` `when` is absent, as in JS.
+- External ids: a pull request source's `externalId` is any JSON value, rendered as the JS template literal renders it (`null`, numbers as `f64` JS text, arrays joined by `,`, objects `[object Object]`, missing as `undefined`). Replay: `fixtures/board_events_gaps.json`, 21 rows from the original.
+- `UpdateEvent.pullRequest`: an explicit JSON `null` is present, as the original's `!== void 0` treats it; absence is `None`. Replay: `fixtures/board_events_gaps.json` (6 combine rows).
+- Source fields (`provider`, `externalId`, `state`, `metadata`, `sourceType`) are read as any JSON value. A `null` counts as absent where the original uses `??`; an omitted field is `None`.
+- Intake route fields are typed by schema: `on` is a list of strings, `operator` a string, `when` a condition group or leaf. A `when` or leaf the helpers cannot read as a field condition is `Other` and tests nothing, matching the original's `"field" in only` check. A missing `when` and an explicit `null` are both `None`.
+- Relocation and outcome traits, each implemented by the caller's store/adapter: `WorkItemStore`, `BoardRegistry` (relocate); `OutcomeStore`, `BoardSource`, `BoardEngine`, `ReviewLinks`, `PullRequestDiscovery` (outcome move). The traits are the only deps; the tests use recorder fakes that log every call, and the captured JS fakes did the same.
+- Capture for the two new fixtures: the same `/tmp/bdcap/` method. `capture_relocate.mjs` and `capture_outcome.mjs` drive the installed `boards/relocate.js` and `rules/phase-outcome-move.js` with recording fakes under node 20.20.2. Each row records its output (returned value or thrown error name, code, settled, message) and the ordered calls. Only JSON is committed.
+- `reportedStatus` is ported only for settlement (merged or closed, through the state, the `merged` flag, or `metadata.state`). The draft and open statuses are not used by these helpers and stay with the source-state slice.
+
+Not ported (owned by other slices or not covered by the oracle, no behavior stubbed):
+- `board-engine/engine.js` orchestration (the run loop and side effects): only the relocation and outcome-move decisions above are ported. The rest of `engine.js` is not ported, and no `WorkflowRunner` trait exists because `engine.js` has no such seam.
+- `ReviewLinks` is a trait only. `hasPullRequest` and `reviewedOnLinkedCard` (linked-card lookup) are not ported. The replay fake answers no linked cards, so the review-linked branch is not exercised by a captured row.
+- `relocate.js` supersede: the decision `Date` (wall clock) is omitted from the supersede args, so the captured writes never pin a timestamp. The real adapter must supply it.
+- Update outcomes (`WorkItemStore::update_board`): `Ok(false)` (refused) and `Err(Conflict)` both return `skipped`; `Err(Failed)` throws. Replay rows `update refused`, `update conflicts`, `update throws unexpected error`.
+- A board without an initial phase fails with `Failed` in relocation (the original throws); the JS `phases[stage]` prototype-key quirk is unprobed.
+- factory-contract helpers beyond those above: `isPullRequestCard`, `externallyAuthored`, `reviewedPullRequest` (a one-line wrapper over `workingPullRequest`, not captured), `deriveIntakeOrder`, `reconcileIntakeOrder`, `closedWorkItemIds`, and the route-facts builders. Not captured, so not ported.
+- `reportedStatus` draft and open statuses, and `fromSource` (status normalization): owned by the source-state slice.

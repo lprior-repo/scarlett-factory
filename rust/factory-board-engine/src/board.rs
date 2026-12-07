@@ -26,6 +26,7 @@ pub fn group_matches<R: RuleEvaluator>(
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
     phases: Map<String, Value>,
+    initial_phase: Option<String>,
 }
 
 /// Boards by id, as `boards.get(...)` reads them.
@@ -33,20 +34,34 @@ pub type Boards = std::collections::BTreeMap<String, Board>;
 
 impl Board {
     pub fn new(phases: Map<String, Value>) -> Self {
-        Self { phases }
+        Self {
+            phases,
+            initial_phase: None,
+        }
+    }
+
+    /// The board's `initialPhase`: where a card lands when moved without a named stage.
+    pub fn with_initial_phase(mut self, phase: &str) -> Self {
+        self.initial_phase = Some(phase.to_owned());
+        self
+    }
+
+    pub fn initial_phase(&self) -> Option<&str> {
+        self.initial_phase.as_deref()
     }
 
     pub fn phases(&self) -> &Map<String, Value> {
         &self.phases
     }
 
-    fn kind(&self, phase: &str) -> Option<&str> {
+    /// The phase's `kind` (`resting`, `working`, `terminal`), when it is defined.
+    pub fn phase_kind(&self, phase: &str) -> Option<&str> {
         self.phases.get(phase)?.get("kind")?.as_str()
     }
 
     /// The role a working phase runs under: its runner's context. Other phases have none.
     pub fn role_for_phase(&self, phase: &str) -> Option<&str> {
-        if self.kind(phase)? != "working" {
+        if self.phase_kind(phase)? != "working" {
             return None;
         }
         self.phases
@@ -67,7 +82,7 @@ impl Board {
         let Some(definition) = self.phases.get(phase) else {
             return false;
         };
-        if self.kind(phase) != Some("working")
+        if self.phase_kind(phase) != Some("working")
             || definition.get("autoStart") != Some(&Value::Bool(true))
         {
             return false;
