@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use axum::Extension;
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -68,9 +68,7 @@ pub(super) async fn save(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    let Some(key) =
-        mutation_key(&original, &storage, &request).filter(|_| storage.cold_model_catalog)
-    else {
+    let Some(key) = mutation_key(&original, &storage, &request) else {
         return original::proxy(State(original), request).await;
     };
     let (parts, body) = request.into_parts();
