@@ -1,5 +1,8 @@
 //! Blender-side program composition. Rust owns the arguments, validation and judgement; the
 //! `bpy` work runs inside Blender, so each op is emitted as a Blender-side program at runtime.
+//! residual: bpy is Python-only, not natively ported. The Blender-side Python in this crate
+//! (PRELUDE here; BODY in env, garment and kit; programs in loop_check, bake_action, retarget)
+//! is listed with line counts in rust/MAP.md ("blender-skill-tools-rs: residual Blender-side Python").
 
 use base64::Engine;
 use serde_json::Value;

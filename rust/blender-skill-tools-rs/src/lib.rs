@@ -8,6 +8,7 @@ pub mod env;
 pub mod garment;
 pub mod kit;
 pub mod loop_check;
+pub mod retarget;
 pub mod runner;
 
 /// Round to `n` decimal places (for compact report numbers).
