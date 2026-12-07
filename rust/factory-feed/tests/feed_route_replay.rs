@@ -64,71 +64,97 @@ struct Conn {
 /// same shape: per-connection status and text, listener counts, and the
 /// keepalive interval delays of streams that opened.
 fn run_case(record: &Value, broker: &MemoryBroker) -> Result<Value, Box<dyn Error>> {
-    let mut conns: std::collections::BTreeMap<String, Conn> = Default::default();
-    let mut listeners = Vec::new();
-    let mut interval_delays: Vec<u64> = Vec::new();
+    let mut run = CaseRun::default();
     let steps = record
         .get("steps")
         .and_then(Value::as_array)
         .ok_or("case has no steps")?;
     for step in steps {
+        run.apply(step, broker)?;
+        run.drain_streams();
+    }
+    Ok(run.into_json())
+}
+
+#[derive(Default)]
+struct CaseRun {
+    conns: std::collections::BTreeMap<String, Conn>,
+    listeners: Vec<Value>,
+    interval_delays: Vec<u64>,
+}
+
+impl CaseRun {
+    fn apply(&mut self, step: &Value, broker: &MemoryBroker) -> TestResult {
         match str_field(step, "op")? {
-            "open" => {
-                let key = str_field(step, "conn")?.to_owned();
-                let project = project_from_path(str_field(step, "path")?)?;
-                let header = step["headers"]["x-tenant"].as_str().unwrap_or("none");
-                let tenant = tenant_for(header);
-                let conn = match gate(tenant.as_ref(), project, &Store) {
-                    Err(error) => Conn {
-                        status: error.status(),
-                        text: error.body(),
-                        stream: None,
-                    },
-                    Ok(scope) => {
-                        let stream = FeedStream::open(broker, &scope)?;
-                        interval_delays.push(FEED_KEEPALIVE_MS);
-                        Conn {
-                            status: 200,
-                            text: PING_FRAME.to_owned(),
-                            stream: Some(stream),
-                        }
-                    }
-                };
-                conns.insert(key, conn);
-            }
-            "publish" => publish_step(step, broker)?,
+            "open" => self.open(step, broker),
+            "publish" => publish_step(step, broker),
             "tick" => {
-                for conn in conns.values_mut().filter(|conn| conn.stream.is_some()) {
+                for conn in self.conns.values_mut().filter(|conn| conn.stream.is_some()) {
                     conn.text.push_str(PING_FRAME);
                 }
+                Ok(())
             }
             "disconnect" => {
-                let key = str_field(step, "conn")?;
-                if let Some(conn) = conns.get_mut(key) {
+                if let Some(conn) = self.conns.get_mut(str_field(step, "conn")?) {
                     conn.stream = None;
                 }
+                Ok(())
             }
             "listeners" => {
                 let topic = str_field(step, "topic")?;
-                listeners.push(json!({ "topic": topic, "count": broker.subscriber_count(topic) }));
+                self.listeners
+                    .push(json!({ "topic": topic, "count": broker.subscriber_count(topic) }));
+                Ok(())
             }
-            other => return Err(format!("unknown op {other}").into()),
+            other => Err(format!("unknown op {other}").into()),
         }
-        for conn in conns.values_mut() {
+    }
+
+    fn open(&mut self, step: &Value, broker: &MemoryBroker) -> TestResult {
+        let key = str_field(step, "conn")?.to_owned();
+        let project = project_from_path(str_field(step, "path")?)?;
+        let header = step["headers"]["x-tenant"].as_str().unwrap_or("none");
+        let tenant = tenant_for(header);
+        let conn = match gate(tenant.as_ref(), project, &Store) {
+            Err(error) => Conn {
+                status: error.status(),
+                text: error.body(),
+                stream: None,
+            },
+            Ok(scope) => {
+                let stream = FeedStream::open(broker, &scope)?;
+                self.interval_delays.push(FEED_KEEPALIVE_MS);
+                Conn {
+                    status: 200,
+                    text: PING_FRAME.to_owned(),
+                    stream: Some(stream),
+                }
+            }
+        };
+        self.conns.insert(key, conn);
+        Ok(())
+    }
+
+    fn drain_streams(&mut self) {
+        for conn in self.conns.values_mut() {
             if let Some(stream) = &conn.stream {
                 conn.text.push_str(&stream.drain());
             }
         }
     }
-    let streams: serde_json::Map<String, Value> = conns
-        .into_iter()
-        .map(|(key, conn)| (key, json!({ "status": conn.status, "text": conn.text })))
-        .collect();
-    Ok(json!({
-        "streams": streams,
-        "listenerCounts": listeners,
-        "intervalDelays": interval_delays,
-    }))
+
+    fn into_json(self) -> Value {
+        let streams: serde_json::Map<String, Value> = self
+            .conns
+            .into_iter()
+            .map(|(key, conn)| (key, json!({ "status": conn.status, "text": conn.text })))
+            .collect();
+        json!({
+            "streams": streams,
+            "listenerCounts": self.listeners,
+            "intervalDelays": self.interval_delays,
+        })
+    }
 }
 
 fn publish_step(step: &Value, broker: &MemoryBroker) -> TestResult {
