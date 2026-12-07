@@ -943,6 +943,10 @@ pub fn router(
             any(factory_mastra_api_mcp::handle),
         )
         .route(
+            "/api/mcp/{server_id}/events/{event_name}/stream",
+            any(factory_mastra_api_mcp::handle),
+        )
+        .route(
             "/api/mcp/{server_id}/tasks/find",
             any(factory_mastra_api_mcp::handle),
         )

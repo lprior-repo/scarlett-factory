@@ -91,3 +91,15 @@
 {"name":"post-resources-read-bad-json","method":"POST","path":"/api/mcp/no-such-server/resources/read","headers":{"Content-Type":"application/json"},"body":"{"}
 {"name":"get-v0-deeper-servers","method":"GET","path":"/api/mcp/v0/servers/no-such-server/tools"}
 {"name":"get-v0-deeper-servers-two","method":"GET","path":"/api/mcp/v0/servers/a/b/c"}
+{"name":"post-stream-unknown-server","method":"POST","path":"/api/mcp/no-such-server/events/evt/stream","headers":{"Content-Type":"application/json"},"body":"{}"}
+{"name":"post-stream-array-body","method":"POST","path":"/api/mcp/no-such-server/events/evt/stream","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"head-v0-servers","method":"HEAD","path":"/api/mcp/v0/servers"}
+{"name":"post-poll-max-events-zero","method":"POST","path":"/api/mcp/no-such-server/events/evt/poll","headers":{"Content-Type":"application/json"},"body":"{\"maxEvents\":0}"}
+{"name":"post-poll-max-events-too-big","method":"POST","path":"/api/mcp/no-such-server/events/evt/poll","headers":{"Content-Type":"application/json"},"body":"{\"maxEvents\":1001}"}
+{"name":"post-execute-string-body","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"\"x\""}
+{"name":"get-tasks-limit-zero","method":"GET","path":"/api/mcp/no-such-server/tasks?limit=0"}
+{"name":"get-tasks-limit-too-big","method":"GET","path":"/api/mcp/no-such-server/tasks?limit=201"}
+{"name":"get-v0-servers-page-nan","method":"GET","path":"/api/mcp/v0/servers?page=NaN"}
+{"name":"post-messages-trailing-comma-json","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"{\"a\":1,}"}
+{"name":"post-messages-truncated-literal-json","method":"POST","path":"/api/mcp/no-such-server/tools/t1/execute","headers":{"Content-Type":"application/json"},"body":"tru"}
+{"name":"post-poll-number-string-max-events","method":"POST","path":"/api/mcp/no-such-server/events/evt/poll","headers":{"Content-Type":"application/json"},"body":"{\"maxEvents\":\"5\"}"}
