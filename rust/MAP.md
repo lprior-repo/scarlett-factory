@@ -361,4 +361,10 @@ Divergences from the JS (behavior-equivalent, representation-only):
 - JS keys the cache by a NUL-joined string of scope fields; Rust keys by the `Scope` struct.
 - JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
 
-Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
+### issue reconciler (`issue-reconciler.js`)
+
+Ported: `createIssueReconciler`'s sweep (`IssueReconciler::run`), the per-card decision (missing-marker recheck window, resolve, fetch, closed/open metadata, the `{...stored, ...changes}` write patch with the marker cleared), and the card helpers (`card.rs`, `time.rs`). Storage, intake, policy and clock are traits; the JS `options.cards` (kept) and `options.projects` (storage) paths map to `CardSource::kept()`.
+
+Oracle: `factory-reconcile/tests/fixtures/issue_reconciler_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `createIssueReconciler` with fake storage, intake, policy and clock over 36 scenarios (kept and storage modes, listing and per-card errors, resolve null/absent/throw, issue null/throw, closed handlers, targets including `throw`). Each run records its summary, its error, and the ordered calls made to storage, intake and policy. `undefined` is encoded as `{"$undefined": true}`. `tests/issue_reconciler_replay.rs` replays every input and compares all three exactly.
+
+Not ported yet: intake discovery, the reconcile worker, and linked-repository fanout (slice 16 remainder).

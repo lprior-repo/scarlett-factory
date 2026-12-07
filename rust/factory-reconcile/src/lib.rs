@@ -5,6 +5,9 @@
 //! Storage, provider HTTP, intake, pubsub, leases, and clocks sit behind traits defined beside
 //! each port. See `rust/MAP.md` § factory-reconcile for what is and is not ported.
 
+pub mod card;
 pub mod config;
+pub mod issue_reconciler;
 pub mod kept_cards;
 pub mod summary;
+pub mod time;
