@@ -197,10 +197,9 @@ fn is_js_whitespace(character: char) -> bool {
 async fn main() -> Result<(), Box<dyn Error>> {
     launch_environment::load(generated_original::root())?;
     let database_url = disposable_database_url()?;
-    let port = match std::env::var("PORT") {
-        Ok(port) => port.parse()?,
-        Err(std::env::VarError::NotPresent) => 8080,
-        Err(error) => return Err(error.into()),
+    let port = match launch_environment::var("PORT") {
+        Some(port) => port.parse()?,
+        None => 8080,
     };
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
@@ -213,7 +212,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 &["github"][..]
             }
         });
-    let ui_dist = match std::env::var_os("MASTRACODE_UI_DIST") {
+    let ui_dist = match launch_environment::var("MASTRACODE_UI_DIST") {
         Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
         _ => None,
     };
@@ -233,7 +232,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+    if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
                 .fetch_one(&mut *connection)
@@ -254,13 +253,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     original::report_fallbacks();
-    let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
-        Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
-            "the disposable Factory credential encryption key must contain 32 base64 bytes",
-        )?),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
+    let sandbox_env_key = launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY")
+        .map(|raw| {
+            units::SandboxEnvKey::from_config(&raw).ok_or(
+                "the disposable Factory credential encryption key must contain 32 base64 bytes",
+            )
+        })
+        .transpose()?;
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
@@ -312,7 +311,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::pin!(signal);
     let dispatch_enabled = native_only
         && native_features
-        && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run");
+        && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
     let stage_messages = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
         let worker_shutdown = worker_shutdown.clone();

@@ -9,13 +9,7 @@ use std::sync::OnceLock;
 /// Read by the original's dev command, in this order; a later file overrides an earlier one.
 const DOTENV_FILES: [&str; 3] = [".env", ".env.local", ".env.development"];
 
-#[derive(Default)]
-struct Loaded {
-    values: HashMap<String, String>,
-    files_found: bool,
-}
-
-static LOADED: OnceLock<Loaded> = OnceLock::new();
+static LOADED: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// Reads the dotenv files once, at boot. The original keeps its loaded configuration in memory, so
 /// later edits do not change what this process serves. An existing file that cannot be read is a
@@ -26,13 +20,13 @@ pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
     } else {
         env::current_dir()?.join(repo_root)
     };
-    let loaded = if skip_dotenv() {
-        Loaded::default()
+    let values = if skip_dotenv() {
+        HashMap::new()
     } else {
         read_files(&root)?
     };
     LOADED
-        .set(loaded)
+        .set(values)
         .map_err(|_| io::Error::other("the launch environment is already loaded"))
 }
 
@@ -40,31 +34,23 @@ pub(crate) fn load(repo_root: PathBuf) -> io::Result<()> {
 pub(crate) fn var(name: &str) -> Option<String> {
     env::var_os(name)
         .map(|value| value.to_string_lossy().into_owned())
-        .or_else(|| LOADED.get()?.values.get(name).cloned())
-}
-
-/// Whether any dotenv file was present when the launch environment was loaded.
-pub(crate) fn dotenv_files_found() -> bool {
-    LOADED.get().is_some_and(|loaded| loaded.files_found)
+        .or_else(|| LOADED.get()?.get(name).cloned())
 }
 
 fn skip_dotenv() -> bool {
     matches!(env::var("MASTRA_SKIP_DOTENV").as_deref(), Ok("true" | "1"))
 }
 
-fn read_files(root: &Path) -> io::Result<Loaded> {
-    let mut loaded = Loaded::default();
+fn read_files(root: &Path) -> io::Result<HashMap<String, String>> {
+    let mut values = HashMap::new();
     for name in DOTENV_FILES {
         match std::fs::read_to_string(root.join(name)) {
-            Ok(content) => {
-                loaded.files_found = true;
-                parse_into(&mut loaded.values, &content);
-            }
+            Ok(content) => parse_into(&mut values, &content),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
-    Ok(loaded)
+    Ok(values)
 }
 
 /// Parses one dotenv file with dotenv 17 semantics: `export` prefixes, `:` or `=` separators,

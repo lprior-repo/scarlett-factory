@@ -1,11 +1,12 @@
-//! Detect how the original was launched, from the launch environment.
+//! Detect how the original was launched, from the launch environment and the app data directory.
 
 use std::env;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use crate::launch_environment;
 
-/// What the original serves from the model catalog, fixed when it boots.
+/// What the original serves from the model catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CatalogState {
     /// No credentials are configured and no auth file exists: the catalog is empty.
@@ -26,8 +27,8 @@ impl CatalogState {
     }
 }
 
-/// The original reads local configuration once at boot and keeps it in memory, so files that
-/// appear later do not change what it serves.
+/// Launch configuration is read once at boot, as the original keeps it in memory. The auth file is
+/// checked on every call, because the original reads it when a model catalog request arrives.
 pub(crate) fn catalog_state() -> CatalogState {
     if env::args_os().nth(1).is_some() {
         return CatalogState::Unavailable;
@@ -39,24 +40,34 @@ pub(crate) fn catalog_state() -> CatalogState {
         (true, false, false) => CatalogState::Deployment,
         (false, true, false) => CatalogState::GatewayKey,
         (false, false, true) => CatalogState::GatewayV2NoKey,
-        (false, false, false)
-            if !launch_environment::dotenv_files_found() && app_data_dir_configured() =>
-        {
-            CatalogState::Uncredentialed
-        }
+        (false, false, false) if no_auth_credentials() => CatalogState::Uncredentialed,
         _ => CatalogState::Unavailable,
     }
 }
 
-fn app_data_dir_configured() -> bool {
-    nonempty_env_path("MASTRA_APP_DATA_DIR")
-        .or_else(|| nonempty_env_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
-        .or_else(|| nonempty_env_path("HOME").map(|path| path.join(".local/share/mastracode")))
-        .is_some()
+/// The original's `getAppDataDir()`: `MASTRA_APP_DATA_DIR`, else `XDG_DATA_HOME/mastracode`, else
+/// `$HOME/.local/share/mastracode`. A missing file or an empty JSON object holds no credentials, so
+/// the state stays native. Any other content may serve credentials, so it is not answered natively.
+fn no_auth_credentials() -> bool {
+    app_data_dir().is_some_and(|dir| auth_file_holds_no_credentials(&dir.join("auth.json")))
 }
 
-fn nonempty_env_path(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
+fn app_data_dir() -> Option<PathBuf> {
+    nonempty_launch_path("MASTRA_APP_DATA_DIR")
+        .or_else(|| nonempty_launch_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
+        .or_else(|| nonempty_launch_path("HOME").map(|path| path.join(".local/share/mastracode")))
+}
+
+fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
+    launch_environment::var(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+fn auth_file_holds_no_credentials(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+            .is_ok_and(|entries| entries.is_empty()),
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
 }
