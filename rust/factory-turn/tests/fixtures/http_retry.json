@@ -1,0 +1,1295 @@
+{
+ "cases": [
+  {
+   "name": "retry-503",
+   "input": [
+    "RETRY x"
+   ],
+   "requests": [
+    {
+     "body": {
+      "model": "stub-model",
+      "messages": [
+       {
+        "role": "system",
+        "content": "be brief"
+       },
+       {
+        "role": "user",
+        "content": "RETRY x"
+       }
+      ],
+      "tools": [
+       {
+        "type": "function",
+        "function": {
+         "name": "echo",
+         "description": "Echo the text back.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "ask_user",
+         "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "question": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question to ask the user. Should be clear and specific."
+           },
+           "options": {
+            "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "label": {
+               "type": "string",
+               "description": "Short display text for this option (1-5 words)"
+              },
+              "description": {
+               "description": "Explanation of what this option means",
+               "type": "string"
+              },
+              "recommended": {
+               "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+               "type": "boolean"
+              }
+             },
+             "required": [
+              "label"
+             ],
+             "additionalProperties": false
+            }
+           },
+           "selectionMode": {
+            "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+            "type": "string",
+            "enum": [
+             "single_select",
+             "multi_select"
+            ]
+           }
+          },
+          "required": [
+           "question"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "submit_plan",
+         "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "path": {
+            "type": "string",
+            "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`)."
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_write",
+         "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "tasks": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+              },
+              "content": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Task description in imperative form (e.g., 'Fix authentication bug')"
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+               ],
+               "description": "Current task status"
+              },
+              "activeForm": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')"
+              }
+             },
+             "required": [
+              "content",
+              "status",
+              "activeForm"
+             ],
+             "additionalProperties": false
+            },
+            "description": "The complete updated task list"
+           }
+          },
+          "required": [
+           "tasks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_update",
+         "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           },
+           "content": {
+            "description": "New task description in imperative form",
+            "type": "string",
+            "minLength": 1
+           },
+           "status": {
+            "description": "New task status",
+            "type": "string",
+            "enum": [
+             "pending",
+             "in_progress",
+             "completed"
+            ]
+           },
+           "activeForm": {
+            "description": "New present continuous form shown during execution",
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_complete",
+         "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_check",
+         "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         }
+        }
+       }
+      ],
+      "tool_choice": "auto",
+      "stream": true
+     },
+     "status": 503,
+     "body_text": "{\"error\": {\"message\": \"busy\", \"type\": \"server_error\", \"code\": \"overloaded\"}}"
+    },
+    {
+     "body": {
+      "model": "stub-model",
+      "messages": [
+       {
+        "role": "system",
+        "content": "be brief"
+       },
+       {
+        "role": "user",
+        "content": "RETRY x"
+       }
+      ],
+      "tools": [
+       {
+        "type": "function",
+        "function": {
+         "name": "echo",
+         "description": "Echo the text back.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "ask_user",
+         "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "question": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question to ask the user. Should be clear and specific."
+           },
+           "options": {
+            "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "label": {
+               "type": "string",
+               "description": "Short display text for this option (1-5 words)"
+              },
+              "description": {
+               "description": "Explanation of what this option means",
+               "type": "string"
+              },
+              "recommended": {
+               "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+               "type": "boolean"
+              }
+             },
+             "required": [
+              "label"
+             ],
+             "additionalProperties": false
+            }
+           },
+           "selectionMode": {
+            "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+            "type": "string",
+            "enum": [
+             "single_select",
+             "multi_select"
+            ]
+           }
+          },
+          "required": [
+           "question"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "submit_plan",
+         "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "path": {
+            "type": "string",
+            "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`)."
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_write",
+         "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "tasks": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+              },
+              "content": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Task description in imperative form (e.g., 'Fix authentication bug')"
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+               ],
+               "description": "Current task status"
+              },
+              "activeForm": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')"
+              }
+             },
+             "required": [
+              "content",
+              "status",
+              "activeForm"
+             ],
+             "additionalProperties": false
+            },
+            "description": "The complete updated task list"
+           }
+          },
+          "required": [
+           "tasks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_update",
+         "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           },
+           "content": {
+            "description": "New task description in imperative form",
+            "type": "string",
+            "minLength": 1
+           },
+           "status": {
+            "description": "New task status",
+            "type": "string",
+            "enum": [
+             "pending",
+             "in_progress",
+             "completed"
+            ]
+           },
+           "activeForm": {
+            "description": "New present continuous form shown during execution",
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_complete",
+         "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_check",
+         "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         }
+        }
+       }
+      ],
+      "tool_choice": "auto",
+      "stream": true
+     },
+     "status": 200,
+     "chunks": [
+      {
+       "id": "chatcmpl-1",
+       "object": "chat.completion.chunk",
+       "created": 1,
+       "model": "stub-model",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {
+          "role": "assistant",
+          "content": "x"
+         },
+         "finish_reason": null
+        }
+       ]
+      },
+      {
+       "id": "chatcmpl-1",
+       "object": "chat.completion.chunk",
+       "created": 1,
+       "model": "stub-model",
+       "choices": [
+        {
+         "index": 0,
+         "delta": {},
+         "finish_reason": "stop"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "retry-exhausted",
+   "input": [
+    "RETRYALL x"
+   ],
+   "requests": [
+    {
+     "body": {
+      "model": "stub-model",
+      "messages": [
+       {
+        "role": "system",
+        "content": "be brief"
+       },
+       {
+        "role": "user",
+        "content": "RETRYALL x"
+       }
+      ],
+      "tools": [
+       {
+        "type": "function",
+        "function": {
+         "name": "echo",
+         "description": "Echo the text back.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "ask_user",
+         "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "question": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question to ask the user. Should be clear and specific."
+           },
+           "options": {
+            "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "label": {
+               "type": "string",
+               "description": "Short display text for this option (1-5 words)"
+              },
+              "description": {
+               "description": "Explanation of what this option means",
+               "type": "string"
+              },
+              "recommended": {
+               "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+               "type": "boolean"
+              }
+             },
+             "required": [
+              "label"
+             ],
+             "additionalProperties": false
+            }
+           },
+           "selectionMode": {
+            "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+            "type": "string",
+            "enum": [
+             "single_select",
+             "multi_select"
+            ]
+           }
+          },
+          "required": [
+           "question"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "submit_plan",
+         "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "path": {
+            "type": "string",
+            "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`)."
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_write",
+         "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "tasks": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+              },
+              "content": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Task description in imperative form (e.g., 'Fix authentication bug')"
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+               ],
+               "description": "Current task status"
+              },
+              "activeForm": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')"
+              }
+             },
+             "required": [
+              "content",
+              "status",
+              "activeForm"
+             ],
+             "additionalProperties": false
+            },
+            "description": "The complete updated task list"
+           }
+          },
+          "required": [
+           "tasks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_update",
+         "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           },
+           "content": {
+            "description": "New task description in imperative form",
+            "type": "string",
+            "minLength": 1
+           },
+           "status": {
+            "description": "New task status",
+            "type": "string",
+            "enum": [
+             "pending",
+             "in_progress",
+             "completed"
+            ]
+           },
+           "activeForm": {
+            "description": "New present continuous form shown during execution",
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_complete",
+         "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_check",
+         "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         }
+        }
+       }
+      ],
+      "tool_choice": "auto",
+      "stream": true
+     },
+     "status": 503,
+     "body_text": "{\"error\": {\"message\": \"busy\", \"type\": \"server_error\", \"code\": \"overloaded\"}}"
+    },
+    {
+     "body": {
+      "model": "stub-model",
+      "messages": [
+       {
+        "role": "system",
+        "content": "be brief"
+       },
+       {
+        "role": "user",
+        "content": "RETRYALL x"
+       }
+      ],
+      "tools": [
+       {
+        "type": "function",
+        "function": {
+         "name": "echo",
+         "description": "Echo the text back.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "ask_user",
+         "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "question": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question to ask the user. Should be clear and specific."
+           },
+           "options": {
+            "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "label": {
+               "type": "string",
+               "description": "Short display text for this option (1-5 words)"
+              },
+              "description": {
+               "description": "Explanation of what this option means",
+               "type": "string"
+              },
+              "recommended": {
+               "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+               "type": "boolean"
+              }
+             },
+             "required": [
+              "label"
+             ],
+             "additionalProperties": false
+            }
+           },
+           "selectionMode": {
+            "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+            "type": "string",
+            "enum": [
+             "single_select",
+             "multi_select"
+            ]
+           }
+          },
+          "required": [
+           "question"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "submit_plan",
+         "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "path": {
+            "type": "string",
+            "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`)."
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_write",
+         "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "tasks": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+              },
+              "content": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Task description in imperative form (e.g., 'Fix authentication bug')"
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+               ],
+               "description": "Current task status"
+              },
+              "activeForm": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')"
+              }
+             },
+             "required": [
+              "content",
+              "status",
+              "activeForm"
+             ],
+             "additionalProperties": false
+            },
+            "description": "The complete updated task list"
+           }
+          },
+          "required": [
+           "tasks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_update",
+         "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           },
+           "content": {
+            "description": "New task description in imperative form",
+            "type": "string",
+            "minLength": 1
+           },
+           "status": {
+            "description": "New task status",
+            "type": "string",
+            "enum": [
+             "pending",
+             "in_progress",
+             "completed"
+            ]
+           },
+           "activeForm": {
+            "description": "New present continuous form shown during execution",
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_complete",
+         "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_check",
+         "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         }
+        }
+       }
+      ],
+      "tool_choice": "auto",
+      "stream": true
+     },
+     "status": 503,
+     "body_text": "{\"error\": {\"message\": \"busy\", \"type\": \"server_error\", \"code\": \"overloaded\"}}"
+    },
+    {
+     "body": {
+      "model": "stub-model",
+      "messages": [
+       {
+        "role": "system",
+        "content": "be brief"
+       },
+       {
+        "role": "user",
+        "content": "RETRYALL x"
+       }
+      ],
+      "tools": [
+       {
+        "type": "function",
+        "function": {
+         "name": "echo",
+         "description": "Echo the text back.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "text"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "ask_user",
+         "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "question": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question to ask the user. Should be clear and specific."
+           },
+           "options": {
+            "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "label": {
+               "type": "string",
+               "description": "Short display text for this option (1-5 words)"
+              },
+              "description": {
+               "description": "Explanation of what this option means",
+               "type": "string"
+              },
+              "recommended": {
+               "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+               "type": "boolean"
+              }
+             },
+             "required": [
+              "label"
+             ],
+             "additionalProperties": false
+            }
+           },
+           "selectionMode": {
+            "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+            "type": "string",
+            "enum": [
+             "single_select",
+             "multi_select"
+            ]
+           }
+          },
+          "required": [
+           "question"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "submit_plan",
+         "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first \u2014 do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "path": {
+            "type": "string",
+            "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`)."
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_write",
+         "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "tasks": {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+              },
+              "content": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Task description in imperative form (e.g., 'Fix authentication bug')"
+              },
+              "status": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "in_progress",
+                "completed"
+               ],
+               "description": "Current task status"
+              },
+              "activeForm": {
+               "type": "string",
+               "minLength": 1,
+               "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')"
+              }
+             },
+             "required": [
+              "content",
+              "status",
+              "activeForm"
+             ],
+             "additionalProperties": false
+            },
+            "description": "The complete updated task list"
+           }
+          },
+          "required": [
+           "tasks"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_update",
+         "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           },
+           "content": {
+            "description": "New task description in imperative form",
+            "type": "string",
+            "minLength": 1
+           },
+           "status": {
+            "description": "New task status",
+            "type": "string",
+            "enum": [
+             "pending",
+             "in_progress",
+             "completed"
+            ]
+           },
+           "activeForm": {
+            "description": "New present continuous form shown during execution",
+            "type": "string",
+            "minLength": 1
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_complete",
+         "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates."
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
+        }
+       },
+       {
+        "type": "function",
+        "function": {
+         "name": "task_check",
+         "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+         "parameters": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+         }
+        }
+       }
+      ],
+      "tool_choice": "auto",
+      "stream": true
+     },
+     "status": 503,
+     "body_text": "{\"error\": {\"message\": \"busy\", \"type\": \"server_error\", \"code\": \"overloaded\"}}"
+    }
+   ]
+  }
+ ]
+}

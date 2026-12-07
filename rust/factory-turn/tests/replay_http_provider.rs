@@ -17,7 +17,16 @@ use serde_json::Value;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/controller_turn.json");
+const RETRY_FIXTURE: &str = include_str!("fixtures/http_retry.json");
 const API_KEY: &str = "test-key";
+
+fn expected_request(body: Value) -> Seen {
+    Seen {
+        path: "/v1/chat/completions".to_owned(),
+        authorization: format!("Bearer {API_KEY}"),
+        body,
+    }
+}
 
 /// What the stub saw for one request.
 #[derive(Debug, PartialEq)]
@@ -27,53 +36,95 @@ struct Seen {
     body: Value,
 }
 
-/// Serves one request with `response` (raw HTTP bytes after the headers).
+/// One scripted answer: status line, content type, extra header lines and payload.
+struct Reply {
+    status_line: &'static str,
+    content_type: &'static str,
+    extra_headers: &'static str,
+    payload: String,
+}
+
+impl Reply {
+    fn new(status_line: &'static str, content_type: &'static str, payload: String) -> Self {
+        Self {
+            status_line,
+            content_type,
+            extra_headers: "",
+            payload,
+        }
+    }
+}
+
+/// Answers one connection per scripted reply, in order, recording each request.
+fn serve_script(
+    listener: TcpListener,
+    replies: Vec<Reply>,
+) -> thread::JoinHandle<Result<Vec<Seen>, std::io::Error>> {
+    thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (stream, _) = listener.accept()?;
+            seen.push(answer(stream, &reply)?);
+        }
+        Ok(seen)
+    })
+}
+
+fn answer(stream: std::net::TcpStream, reply: &Reply) -> Result<Seen, std::io::Error> {
+    let mut reader = BufReader::new(stream);
+    let mut path = String::new();
+    let mut authorization = String::new();
+    let mut length = 0_usize;
+    let mut first = true;
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            break;
+        }
+        if first {
+            path = trimmed.split(' ').nth(1).unwrap_or_default().to_owned();
+            first = false;
+        } else if let Some((name, value)) = trimmed.split_once(':') {
+            match name.to_ascii_lowercase().as_str() {
+                "authorization" => authorization = value.trim().to_owned(),
+                "content-length" => length = value.trim().parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    let mut raw = vec![0_u8; length];
+    reader.read_exact(&mut raw)?;
+    let body = serde_json::from_slice(&raw).map_err(std::io::Error::other)?;
+    let mut stream = reader.into_inner();
+    write!(
+        stream,
+        "{}\r\ncontent-type: {}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n{}",
+        reply.status_line,
+        reply.content_type,
+        reply.extra_headers,
+        reply.payload.len(),
+        reply.payload
+    )?;
+    Ok(Seen {
+        path,
+        authorization,
+        body,
+    })
+}
+
+/// Serves one request with `payload` under `status_line`.
 fn serve_once(
     listener: TcpListener,
     status_line: &'static str,
     content_type: &'static str,
     payload: String,
-) -> thread::JoinHandle<Result<Seen, std::io::Error>> {
-    thread::spawn(move || {
-        let (stream, _) = listener.accept()?;
-        let mut reader = BufReader::new(stream);
-        let mut path = String::new();
-        let mut authorization = String::new();
-        let mut length = 0_usize;
-        let mut first = true;
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line)?;
-            let trimmed = line.trim_end();
-            if trimmed.is_empty() {
-                break;
-            }
-            if first {
-                path = trimmed.split(' ').nth(1).unwrap_or_default().to_owned();
-                first = false;
-            } else if let Some((name, value)) = trimmed.split_once(':') {
-                match name.to_ascii_lowercase().as_str() {
-                    "authorization" => authorization = value.trim().to_owned(),
-                    "content-length" => length = value.trim().parse().unwrap_or(0),
-                    _ => {}
-                }
-            }
-        }
-        let mut raw = vec![0_u8; length];
-        reader.read_exact(&mut raw)?;
-        let body = serde_json::from_slice(&raw).map_err(std::io::Error::other)?;
-        let mut stream = reader.into_inner();
-        write!(
-            stream,
-            "{status_line}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
-            payload.len()
-        )?;
-        Ok(Seen {
-            path,
-            authorization,
-            body,
-        })
-    })
+) -> thread::JoinHandle<Result<Vec<Seen>, std::io::Error>> {
+    serve_script(
+        listener,
+        vec![Reply::new(status_line, content_type, payload)],
+    )
 }
 
 fn sse_payload(chunks: &[Value]) -> String {
@@ -124,11 +175,11 @@ fn streams_captured_turn_over_http() -> TestResult {
     let seen = server.join().map_err(|_| "stub thread panicked")??;
     assert_eq!(
         seen,
-        Seen {
+        vec![Seen {
             path: "/v1/chat/completions".to_owned(),
             authorization: format!("Bearer {API_KEY}"),
             body: request,
-        }
+        }]
     );
     assert_eq!(received, chunks);
     Ok(())
@@ -156,7 +207,8 @@ fn returns_captured_refusal_whole() -> TestResult {
     let provider = HttpChatProvider::new(&base, API_KEY);
     let reply = provider.stream(&request).map_err(|e| format!("{e:?}"))?;
     let seen = server.join().map_err(|_| "stub thread panicked")??;
-    assert_eq!(seen.body, request);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].body, request);
     let ChatReply::Status {
         status: got,
         url,
@@ -173,5 +225,114 @@ fn returns_captured_refusal_whole() -> TestResult {
         Some("application/json")
     );
     assert_eq!(got_body, body);
+    Ok(())
+}
+
+/// Each captured request is one JSON object: the body it posted, then the answer.
+fn captured_requests(name: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    let fixture: Value = serde_json::from_str(RETRY_FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    let case = cases
+        .iter()
+        .find(|case| case["name"] == name)
+        .ok_or_else(|| format!("no captured case {name}"))?;
+    Ok(case["requests"]
+        .as_array()
+        .cloned()
+        .ok_or("requests is not an array")?)
+}
+
+/// The captured answer for one request: a status or a stream of chunks.
+fn captured_reply(request: &Value) -> Result<Reply, Box<dyn Error>> {
+    let status = request["status"]
+        .as_u64()
+        .ok_or("captured status missing")?;
+    if status == 200 {
+        let chunks = request["chunks"]
+            .as_array()
+            .ok_or("captured stream has no chunks")?;
+        return Ok(Reply::new(
+            "HTTP/1.1 200 OK",
+            "text/event-stream",
+            sse_payload(chunks),
+        ));
+    }
+    let body = request["body_text"]
+        .as_str()
+        .ok_or("captured body missing")?
+        .to_owned();
+    Ok(Reply {
+        status_line: "HTTP/1.1 503 Service Unavailable",
+        content_type: "application/json",
+        extra_headers: "retry-after: 0\r\n",
+        payload: body,
+    })
+}
+
+#[test]
+fn retries_captured_503_with_same_body() -> TestResult {
+    let requests = captured_requests("retry-503")?;
+    let [failed, served] = requests.as_slice() else {
+        return Err("expected two captured requests".into());
+    };
+    let body = failed["body"].clone();
+    if served["body"] != body {
+        return Err("captured retry does not repeat the body".into());
+    }
+    let chunks = served["chunks"]
+        .as_array()
+        .cloned()
+        .ok_or("captured stream has no chunks")?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = serve_script(
+        listener,
+        vec![captured_reply(failed)?, captured_reply(served)?],
+    );
+
+    let provider = HttpChatProvider::new(&base, API_KEY);
+    let reply = provider.stream(&body).map_err(|e| format!("{e:?}"))?;
+    let ChatReply::Stream(iter) = reply else {
+        return Err("expected a stream reply after the retry".into());
+    };
+    let received = iter
+        .collect::<Result<Vec<Value>, _>>()
+        .map_err(|e| format!("{e:?}"))?;
+
+    let seen = server.join().map_err(|_| "stub thread panicked")??;
+    assert_eq!(
+        seen,
+        vec![expected_request(body.clone()), expected_request(body)]
+    );
+    assert_eq!(received, chunks);
+    Ok(())
+}
+
+#[test]
+fn returns_last_503_after_two_retries() -> TestResult {
+    let requests = captured_requests("retry-exhausted")?;
+    let body = requests[0]["body"].clone();
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let replies = requests
+        .iter()
+        .map(captured_reply)
+        .collect::<Result<Vec<_>, _>>()?;
+    let server = serve_script(listener, replies);
+
+    let provider = HttpChatProvider::new(&base, API_KEY);
+    let reply = provider.stream(&body).map_err(|e| format!("{e:?}"))?;
+    let seen = server.join().map_err(|_| "stub thread panicked")??;
+    assert_eq!(seen.len(), 3);
+    assert!(seen.iter().all(|request| request.body == body));
+    let ChatReply::Status {
+        status, body: text, ..
+    } = reply
+    else {
+        return Err("expected the last status after exhausted retries".into());
+    };
+    assert_eq!(status, 503);
+    let last = requests.last().ok_or("no captured requests")?;
+    assert_eq!(Some(text.as_str()), last["body_text"].as_str());
     Ok(())
 }
