@@ -23,19 +23,75 @@ mod subscriptions_read;
 #[path = "factory-gitlab-subscriptions-result.rs"]
 mod subscriptions_result;
 
-pub(super) use issue_read::handle as handle_issue;
-pub(super) use mr_read::handle as handle_merge_request;
+pub(super) async fn handle_issue(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let head = native_head(&storage, &request);
+    let response = issue_read::handle(State(original), Extension(storage), request).await;
+    if head {
+        head_without_body(response)
+    } else {
+        response
+    }
+}
+
+pub(super) async fn handle_merge_request(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let head = native_head(&storage, &request);
+    let response = mr_read::handle(State(original), Extension(storage), request).await;
+    if head {
+        head_without_body(response)
+    } else {
+        response
+    }
+}
+
+pub(super) async fn handle_subscriptions(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    let head = native_head(&storage, &request);
+    let response = subscriptions_read::handle(State(original), Extension(storage), request).await;
+    if head {
+        head_without_body(response)
+    } else {
+        response
+    }
+}
+
 pub(super) use projects::handle as handle_projects;
 pub(super) use registration::handle as handle_registration;
-pub(super) use subscriptions_read::handle as handle_subscriptions;
+
+/// The native read gate passes HEAD exactly when GitLab is configured.
+fn native_head(storage: &ProjectReads, request: &Request) -> bool {
+    request.method() == Method::HEAD && storage.gitlab.is_some()
+}
+
+/// HEAD answers like the pinned Hono server: no body and no Content-Length (see factory-mcp-metadata.rs).
+fn head_without_body(response: Response) -> Response {
+    let (mut parts, _) = response.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(
+        parts,
+        Body::from_stream(futures_util::stream::empty::<Result<Bytes, Infallible>>()),
+    )
+}
 
 use std::borrow::Cow;
+use std::convert::Infallible;
 use std::error::Error;
 use std::time::Duration;
 
 use axum::Extension;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
 use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, Url};
@@ -276,28 +332,56 @@ fn auth_failure(message: &str) -> StatusResponse {
     }
 }
 
-/// One percent-decoded route segment; the raw segment stays when the decoded bytes are not UTF-8.
+/// Percent-decodes one route segment like Hono's `tryDecodeURIComponent`: each maximal run of
+/// `%XX` escapes decodes on its own, and a run whose bytes are not UTF-8 stays raw.
 fn path_segment(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escape = match bytes[index..] {
-            [b'%', high, low, ..] => hex_digit(high).zip(hex_digit(low)),
-            _ => None,
-        };
-        match escape {
-            Some((high, low)) => {
-                decoded.push((high << 4) | low);
-                index += 3;
-            }
-            None => {
-                decoded.push(bytes[index]);
-                index += 1;
-            }
+    let mut decoded = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('%') {
+        let (literal, escaped) = rest.split_at(start);
+        decoded.push_str(literal);
+        let run = escape_run_len(escaped.as_bytes());
+        if run == 0 {
+            // A `%` without two hex digits is literal.
+            let (percent, tail) = escaped.split_at(1);
+            decoded.push_str(percent);
+            rest = tail;
+            continue;
         }
+        let (run_text, tail) = escaped.split_at(run);
+        match decode_escape_run(run_text) {
+            Some(text) => decoded.push_str(&text),
+            None => decoded.push_str(run_text),
+        }
+        rest = tail;
     }
-    String::from_utf8(decoded).unwrap_or_else(|_| raw.to_owned())
+    decoded.push_str(rest);
+    decoded
+}
+
+/// Byte length of the maximal leading run of `%XX` escapes.
+fn escape_run_len(bytes: &[u8]) -> usize {
+    bytes
+        .chunks_exact(3)
+        .take_while(|&escape| match *escape {
+            [b'%', high, low] => hex_digit(high).is_some() && hex_digit(low).is_some(),
+            _ => false,
+        })
+        .count()
+        * 3
+}
+
+/// Decodes a run of `%XX` escapes; `None` when the decoded bytes are not UTF-8.
+fn decode_escape_run(run: &str) -> Option<String> {
+    let bytes = run
+        .as_bytes()
+        .chunks_exact(3)
+        .map(|escape| match *escape {
+            [b'%', high, low] => Some((hex_digit(high)? << 4) | hex_digit(low)?),
+            _ => None,
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -359,4 +443,24 @@ pub(super) async fn handle(
     let token = String::from_utf8_lossy(status.token.as_bytes());
     let mapped = map_status(&status.endpoint_host, outcome, &token);
     native_json(mapped.status, mapped.body, request.headers())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_segment;
+
+    #[test]
+    fn invalid_escape_runs_stay_raw_while_other_runs_decode() {
+        assert_eq!(path_segment("gitlab-issue%FFx%20"), "gitlab-issue%FFx ");
+        assert_eq!(path_segment("%E3%81%82"), "あ");
+        assert_eq!(path_segment("%E3%81"), "%E3%81");
+        assert_eq!(path_segment("%41%FF%42"), "%41%FF%42");
+    }
+
+    #[test]
+    fn bare_percent_signs_stay_literal() {
+        assert_eq!(path_segment("%ZZ%41"), "%ZZA");
+        assert_eq!(path_segment("a%20b%2"), "a b%2");
+        assert_eq!(path_segment("100%"), "100%");
+    }
 }
