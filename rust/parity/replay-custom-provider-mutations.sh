@@ -88,7 +88,7 @@ record() {
     jq -e --argjson total "$3" '.total == $total and .passed == $total and .fallback.cases == 0' "$dir/replay.json"
 }
 
-# Scenario 2: undecodable id delete against a DB that has providers.
+# Scenario 1: undecodable id delete against a DB that has providers.
 truncate_state
 start_original keyed_env undecodable-seed
 save '{"name":"Alpha","scope":"user","url":"https://fixture.example.invalid/v1","models":["a"],"apiKey":"synthetic-provider-key","check":false}'
@@ -100,7 +100,7 @@ JSON
 record keyed_env undecodable 2
 jq -e '[.providers[].id] == ["alpha"]' "$root/undecodable/rust/app-cases/http/settings-after-undecodable.body"
 
-# Scenario 3: hosted refusal on save and on both check paths. The legacy row
+# Scenario 2: hosted refusal on save and on both check paths. The legacy row
 # keeps an http URL that a hosted Factory must refuse before any outbound call.
 truncate_state
 start_original keyed_env hosted-seed
