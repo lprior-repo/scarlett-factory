@@ -1,6 +1,28 @@
 [
   {
     "name": "all_issues_binding_with_label_sibling_excluded",
+    "input": {
+      "factoryProjectId": "P1",
+      "selectedIds": [
+        "s1"
+      ],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P1",
+          "labels": null,
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        },
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P2",
+          "labels": [
+            "ops"
+          ],
+          "createdAt": "2026-01-02T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [
       "s1"
     ],
@@ -32,6 +54,30 @@
   },
   {
     "name": "label_binding_takes_when_carries_label",
+    "input": {
+      "factoryProjectId": "P2",
+      "selectedIds": [
+        "s1",
+        "s9"
+      ],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P2",
+          "labels": [
+            "Ops",
+            "triage"
+          ],
+          "createdAt": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P1",
+          "labels": null,
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [
       "s1"
     ],
@@ -71,6 +117,31 @@
   },
   {
     "name": "overlap_older_label_binding_wins",
+    "input": {
+      "factoryProjectId": "PA",
+      "selectedIds": [
+        "s1"
+      ],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "PA",
+          "labels": [
+            "x"
+          ],
+          "createdAt": "2026-01-05T00:00:00.000Z"
+        },
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "PB",
+          "labels": [
+            "x",
+            "y"
+          ],
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [
       "s1"
     ],
@@ -105,6 +176,31 @@
   },
   {
     "name": "older_wins_pb_side",
+    "input": {
+      "factoryProjectId": "PB",
+      "selectedIds": [
+        "s1"
+      ],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "PA",
+          "labels": [
+            "x"
+          ],
+          "createdAt": "2026-01-05T00:00:00.000Z"
+        },
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "PB",
+          "labels": [
+            "x",
+            "y"
+          ],
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [
       "s1"
     ],
@@ -137,6 +233,20 @@
   },
   {
     "name": "unbound_project_empty",
+    "input": {
+      "factoryProjectId": "PZ",
+      "selectedIds": [
+        "s1"
+      ],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P1",
+          "labels": null,
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [],
     "scopes": [],
     "takes": [
@@ -149,6 +259,18 @@
   },
   {
     "name": "unselected_source_dropped",
+    "input": {
+      "factoryProjectId": "P1",
+      "selectedIds": [],
+      "bindings": [
+        {
+          "sourceId": "s1",
+          "factoryProjectId": "P1",
+          "labels": null,
+          "createdAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    },
     "sourceIds": [],
     "scopes": [],
     "takes": [
