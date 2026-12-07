@@ -135,6 +135,9 @@ mkdir -p "$root/authfree-data" "$root/authjson-data"
 single_profile authfree catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authfree-data"
 printf '{}\n' >"$root/authjson-data/auth.json"
 single_profile authjson catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authjson-data"
+mkdir -p "$root/authstored-data"
+printf '%s\n' '{"apikey:anthropic":{"type":"api_key","key":"synthetic-anthropic-key"}}' >"$root/authstored-data/auth.json"
+single_profile authstored catalog-unscoped "MASTRA_APP_DATA_DIR=$root/authstored-data"
 
 native_port=4153
 native_base=http://127.0.0.1:$native_port
