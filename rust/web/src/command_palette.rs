@@ -2,11 +2,12 @@ use dioxus::html::input_data::keyboard_types::Key;
 use dioxus::prelude::*;
 use web_sys::KeyboardEvent;
 
-use crate::Route;
+use crate::{Route, api};
+use api::Project;
 
 #[derive(Clone, PartialEq)]
 struct Command {
-    label: &'static str,
+    label: String,
     category: &'static str,
     route: Route,
 }
@@ -21,19 +22,30 @@ fn current_project_id() -> Option<String> {
     }
 }
 
+/// One switch command per factory other than the current one, in list order.
+fn switch_commands(current: Option<&str>, factories: &[Project]) -> Vec<Command> {
+    factories
+        .iter()
+        .filter(|factory| Some(factory.id.as_str()) != current)
+        .map(|factory| Command {
+            label: format!("Switch to {}", factory.name),
+            category: "Factories",
+            route: Route::FactoryHome {
+                project_id: factory.id.clone(),
+            },
+        })
+        .collect()
+}
+
 /// Commands offered for the current location. Factory commands appear only inside a factory.
-fn commands(project_id: Option<&str>) -> Vec<Command> {
-    let mut commands = vec![Command {
-        label: "Switch factory",
-        category: "Navigation",
-        route: Route::Home {},
-    }];
+fn commands(project_id: Option<&str>, factories: &[Project]) -> Vec<Command> {
+    let mut commands = switch_commands(project_id, factories);
     let Some(project_id) = project_id else {
         return commands;
     };
     let project_id = project_id.to_string();
-    let factory = |label, category, route| Command {
-        label,
+    let factory = |label: &str, category, route| Command {
+        label: label.to_string(),
         category,
         route,
     };
@@ -97,6 +109,13 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
     let navigator = use_navigator();
     let mut query = use_signal(String::new);
     let mut active = use_signal(|| 0usize);
+    let factories = use_resource(move || async move {
+        if is_open() {
+            Some(api::projects().await)
+        } else {
+            None
+        }
+    });
 
     if !is_open() {
         return rsx! {};
@@ -104,10 +123,17 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
 
     let needle = query().to_lowercase();
     let project_id = current_project_id();
-    let filtered: Vec<Command> = commands(project_id.as_deref())
-        .into_iter()
-        .filter(|cmd| needle.is_empty() || cmd.label.to_lowercase().contains(&needle))
-        .collect();
+    let filtered: Vec<Command> = {
+        let loaded = factories.read();
+        let list: &[Project] = match &*loaded {
+            Some(Some(Ok(list))) => list,
+            _ => &[],
+        };
+        commands(project_id.as_deref(), list)
+    }
+    .into_iter()
+    .filter(|cmd| needle.is_empty() || cmd.label.to_lowercase().contains(&needle))
+    .collect();
     let count = filtered.len();
     let selected = if count == 0 {
         0
@@ -181,7 +207,7 @@ pub(super) fn CommandPalette(is_open: Signal<bool>) -> Element {
                     } else {
                         for (index, cmd) in filtered.into_iter().enumerate() {
                             li {
-                                key: "{cmd.label}",
+                                key: "{index}",
                                 class: if index == selected { "command-item active" } else { "command-item" },
                                 "aria-selected": "{index == selected}",
                                 onclick: {
@@ -218,4 +244,55 @@ pub(super) fn register_shortcuts(mut is_open: Signal<bool>) {
     }
     // The listener must outlive this call; the app shell never unmounts.
     on_key.forget();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn factory(id: &str, name: &str) -> Project {
+        Project {
+            id: id.to_string(),
+            name: name.to_string(),
+        }
+    }
+
+    #[test]
+    fn switch_commands_target_every_factory_but_the_current_one() {
+        let factories = [
+            factory("a", "Alpha"),
+            factory("b", "Beta"),
+            factory("c", "Gamma"),
+        ];
+        let commands = switch_commands(Some("b"), &factories);
+        let labels: Vec<&str> = commands.iter().map(|cmd| cmd.label.as_str()).collect();
+        assert_eq!(labels, ["Switch to Alpha", "Switch to Gamma"]);
+        let routes: Vec<Route> = commands.into_iter().map(|cmd| cmd.route).collect();
+        assert_eq!(
+            routes,
+            [
+                Route::FactoryHome {
+                    project_id: "a".into()
+                },
+                Route::FactoryHome {
+                    project_id: "c".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn switch_commands_list_every_factory_outside_a_factory() {
+        let factories = [factory("a", "Alpha"), factory("b", "Beta")];
+        let commands = switch_commands(None, &factories);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[1].label, "Switch to Beta");
+    }
+
+    #[test]
+    fn no_command_points_at_the_home_redirect() {
+        let factories = [factory("a", "Alpha"), factory("b", "Beta")];
+        let all = commands(Some("b"), &factories);
+        assert!(all.iter().all(|cmd| cmd.route != Route::Home {}));
+    }
 }
