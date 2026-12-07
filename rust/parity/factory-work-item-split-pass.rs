@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use sqlx::PgPool;
+use tokio::sync::watch;
 
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::registry;
@@ -104,10 +105,20 @@ pub(crate) async fn backfill_legacy_cards(
 
 /// split-backfill.js `backfillUntilDone`: runs the full backfill until a pass completes, waiting
 /// after each failure (5s, doubling, capped at 300s). Runs after the server listens, like factory.js:760-764.
-pub(crate) async fn run_split_backfill(pool: &PgPool, window: &SplitWindow) {
+/// Returns as soon as `stop` is set, dropping any pass in flight, like the original's abort signal.
+pub(crate) async fn run_split_backfill(
+    pool: &PgPool,
+    window: &SplitWindow,
+    mut stop: watch::Receiver<bool>,
+) {
     let mut delay = std::time::Duration::from_secs(5);
     loop {
-        match backfill_legacy_cards(pool, window).await {
+        let attempt = tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopped| *stopped) => return,
+            result = backfill_legacy_cards(pool, window) => result,
+        };
+        match attempt {
             Ok(copied) => {
                 eprintln!("work item split backfill copied {copied} legacy card(s)");
                 return;
@@ -117,7 +128,11 @@ pub(crate) async fn run_split_backfill(pool: &PgPool, window: &SplitWindow) {
                     "[factory] work item split backfill failed: {error}; retrying in {}s",
                     delay.as_secs()
                 );
-                tokio::time::sleep(delay).await;
+                tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|stopped| *stopped) => return,
+                    () = tokio::time::sleep(delay) => {}
+                }
                 delay = (delay * 2).min(std::time::Duration::from_secs(300));
             }
         }
@@ -212,7 +227,9 @@ async fn load_project_boards(
 
 #[cfg(test)]
 mod tests {
+    use super::super::factory_metrics_storage::SplitWindow;
     use super::super::factory_work_item_split_migration::plan_card;
+    use super::{run_split_backfill, watch};
 
     #[test]
     fn already_split_card_is_not_copied_again() {
@@ -232,5 +249,21 @@ mod tests {
     #[test]
     fn pending_card_is_planned_for_insert() {
         assert_eq!(plan_card(false, Some(7), false), Some(7));
+    }
+
+    #[tokio::test]
+    async fn stopped_backfill_returns_while_a_pass_is_in_flight() -> Result<(), sqlx::Error> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://scarlett@127.0.0.1:1/none")?;
+        let window = SplitWindow::default();
+        window.set(true);
+        let (stop, stop_rx) = watch::channel(false);
+        let backfill =
+            tokio::spawn(async move { run_split_backfill(&pool, &window, stop_rx).await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        stop.send_replace(true);
+        let finished = tokio::time::timeout(std::time::Duration::from_secs(2), backfill).await;
+        assert!(finished.is_ok_and(|joined| joined.is_ok()));
+        Ok(())
     }
 }

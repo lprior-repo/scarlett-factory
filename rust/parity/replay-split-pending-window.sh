@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare the original and native Factory routes on one seed: legacy cards 201 and 202 with no split
 # marker, so boot defers 201 and the post-listen backfill writes it. Evidence (no hold is armed): the
-# backfill is fire-and-forget (factory.js:764, awaited only at shutdown, :1884); boot's ALTER TABLE on
+# backfill is fire-and-forget (factory.js:764, aborted and awaited only at shutdown, :1885-1891), and
 # factory_work_item_split_locks waits behind the backfill's open transaction (a relation lock, not the
 # pool), and the 201 write lands before listen, so a pause on it stalls boot and no post-listen window
 # exists. The in-flight window is therefore covered by Rust tests, not this replay: see
@@ -109,18 +109,36 @@ COMMIT;
 SQL
 }
 
-# Generated uuids and timestamps are masked inside each row, and rows are ordered by that masked text,
-# so the order depends only on content: the backfill's random card ids would otherwise reorder rows.
+# Rows are read unsorted, timestamps are masked, and each uuid is then numbered by first appearance
+# (uuid#1, uuid#2, ...) after the rows are sorted by their text with uuids masked. A row that points at
+# the wrong card therefore shows as a diff. Rows tied on masked text differ only in ids, so their
+# numbering is symmetric and their order does not change the result.
+canonical_rows() {
+    perl -e '
+        my $uuid = qr/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+        my %rows;
+        while (my $line = <STDIN>) {
+            chomp $line;
+            my ($table, $row) = split /\t/, $line, 2;
+            push @{$rows{$table}}, $row;
+        }
+        my %ids;
+        for my $table (qw(boards work sources marker)) {
+            my @sorted = sort { ($a =~ s/$uuid/<uuid>/gr) cmp ($b =~ s/$uuid/<uuid>/gr) } @{$rows{$table} // []};
+            for my $row (@sorted) {
+                $row =~ s{($uuid)}{$ids{$1} //= "uuid#" . keys %ids}ge;
+                print "$table\t$row\n";
+            }
+        }
+    '
+}
 dump_state() {
-    local uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     local stamp='\d{4}-\d{2}-\d{2}T[0-9:.]+[+-][0-9]{2}:[0-9]{2}'
-    sql <<SQL
-SELECT jsonb_build_object(
- 'boards',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(b)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_board_items b WHERE b.org_id='local' AND b.factory_project_id='$project') r),
- 'work',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(w)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_items w WHERE w.org_id='local' AND w.factory_project_id='$project') r),
- 'sources',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(s)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_item_sources s WHERE s.org_id='local' AND s.factory_project_id='$project') r),
- 'marker',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(m)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_item_split_state m WHERE m.id='work_item_split') r)
-)::text;
+    sql <<SQL | canonical_rows
+SELECT 'boards' || chr(9) || regexp_replace(to_jsonb(b)::text, '$stamp', '<ts>', 'g') FROM factory_board_items b WHERE b.org_id='local' AND b.factory_project_id='$project'
+UNION ALL SELECT 'work' || chr(9) || regexp_replace(to_jsonb(w)::text, '$stamp', '<ts>', 'g') FROM factory_work_items w WHERE w.org_id='local' AND w.factory_project_id='$project'
+UNION ALL SELECT 'sources' || chr(9) || regexp_replace(to_jsonb(s)::text, '$stamp', '<ts>', 'g') FROM factory_work_item_sources s WHERE s.org_id='local' AND s.factory_project_id='$project'
+UNION ALL SELECT 'marker' || chr(9) || regexp_replace(to_jsonb(m)::text, '$stamp', '<ts>', 'g') FROM factory_work_item_split_state m WHERE m.id='work_item_split';
 SQL
 }
 
@@ -204,10 +222,11 @@ run_window() {
 run_window original npm run dev
 run_window native "$wrapper"
 labels='boards board-work intake-routes decisions attention-read working-pr-boardless working-pr-split board-delete'
-# Route and board ids and timestamps are generated per boot on both sides, so bodies compare after
-# those values become placeholders; status codes compare exactly.
+# Route and board ids and timestamps are generated per boot on both sides. Ids are numbered by first
+# appearance within each body, so a body that names another card's id shows as a diff; status codes
+# compare exactly.
 normalize() {
-    sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<uuid>/g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/<ts>/g' "$1"
+    perl -0777 -pe 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/<ts>/g; s{([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})}{$ids{$1} //= "uuid#" . keys %ids}ge' "$1"
 }
 for label in $labels; do
     cmp "$root/original.$label.status" "$root/native.$label.status" || {
