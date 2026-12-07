@@ -30,6 +30,7 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+use skills::track_camera;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -75,6 +76,7 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+    TrackCamera(TrackCameraArgs),
 }
 
 #[derive(clap::Args)]
@@ -552,6 +554,42 @@ struct SimSetupArgs {
     blend: Option<PathBuf>,
 }
 
+/// Automatic camera solve from footage in a live Blender session (blender-mcp or the UI): features
+/// tracked from both ends, low-quality tracks dropped, solved, then the 3D scene is set up.
+#[derive(clap::Args)]
+struct TrackCameraArgs {
+    /// Footage path; `//` is relative to the open .blend.
+    #[arg(long)]
+    clip: String,
+    /// Focal length in mm; default: refined by the solver.
+    #[arg(long)]
+    focal: Option<f64>,
+    /// Sensor width in mm.
+    #[arg(long)]
+    sensor: Option<f64>,
+    /// Feature detection threshold.
+    #[arg(long, default_value_t = 0.3)]
+    threshold: f64,
+    /// Minimum feature distance in px.
+    #[arg(long, default_value_t = 60)]
+    min_distance: i64,
+    /// Drop tracks shorter than this many frames.
+    #[arg(long, default_value_t = 10)]
+    min_frames: i64,
+    /// Second-pass track error limit in px.
+    #[arg(long, default_value_t = 2.0)]
+    max_error: f64,
+    /// Rotation-only solve for nodal pans.
+    #[arg(long)]
+    tripod: bool,
+    /// Skip the 3D scene setup.
+    #[arg(long)]
+    no_scene: bool,
+    /// Print the Blender-side program for a live session (blender-mcp) instead of running it.
+    #[arg(long)]
+    print_program: bool,
+}
+
 /// Batch over files: `report` inventories, `convert` re-exports (one Blender process), `run`
 /// runs a subcommand once per `.blend` after `--`.
 #[derive(clap::Args)]
@@ -831,6 +869,30 @@ fn main() -> ExitCode {
                 a.blend.as_deref(),
             )
         })),
+        Cmd::TrackCamera(a) => {
+            let opts = track_camera::Options {
+                clip: a.clip,
+                focal: a.focal,
+                sensor: a.sensor,
+                threshold: a.threshold,
+                min_distance: a.min_distance,
+                min_frames: a.min_frames,
+                max_error: a.max_error,
+                tripod: a.tripod,
+                setup_scene: !a.no_scene,
+            };
+            if a.print_program {
+                match track_camera::live_source(&opts) {
+                    Ok(src) => {
+                        println!("{src}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => print_result(Err(e)),
+                }
+            } else {
+                print_result(track_camera::run(&opts))
+            }
+        }
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
