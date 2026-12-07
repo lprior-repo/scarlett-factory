@@ -1,234 +1,293 @@
-//! Environment variable reading matching the TypeScript Factory semantics.
+//! Source-control configuration mirroring `src/mastra/index.ts` `sourceControlIntegrations()`.
 //!
-//! Replicates `src/mastra/index.ts` environment access: `requiredEnv` throws a
-//! template-literal error, `GITHUB_ACCESS_TOKEN` is trimmed with a CLI fallback,
-//! and `GITLAB_ACCESS_TOKEN_TYPE` is validated against the allowed values.
+//! Environment access goes through an injected lookup so the production path
+//! and the tests run the same function. `requiredEnv` errors carry the same
+//! message as the TypeScript helper, and the GitHub CLI fallback is injected too.
 
-use std::env;
-
-fn log_warning(message: &str) {
-    eprintln!("[GitHub] {message}");
+/// GitHub authentication, mirroring `index.ts` lines 41-58.
+#[derive(Clone)]
+pub enum GithubAuth {
+    /// App mode: all five `GITHUB_APP_*` keys are required.
+    App {
+        app_id: String,
+        private_key: String,
+        client_id: String,
+        client_secret: String,
+        slug: String,
+        webhook_secret: Option<String>,
+    },
+    /// Token mode: `GITHUB_ACCESS_TOKEN`, else the `gh auth token` CLI login.
+    Token(String),
 }
 
-/// Reads an environment variable and returns it trimmed.
+/// GitLab token type, mirroring `index.ts` line 78.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GitlabTokenType {
+    Personal,
+    Group,
+}
+
+/// GitLab authentication, mirroring `index.ts` lines 75-83.
+#[derive(Clone)]
+pub struct GitlabAuth {
+    pub access_token: String,
+    pub token_type: GitlabTokenType,
+    pub base_url: Option<String>,
+    pub webhook_secret: Option<String>,
+}
+
+/// Source-control configuration built once at startup.
+#[derive(Clone)]
+pub struct SourceControlConfig {
+    pub github: Option<GithubAuth>,
+    pub gitlab: Option<GitlabAuth>,
+}
+
+const GITHUB_APP_KEYS: [&str; 5] = [
+    "GITHUB_APP_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+    "GITHUB_APP_CLIENT_ID",
+    "GITHUB_APP_CLIENT_SECRET",
+    "GITHUB_APP_SLUG",
+];
+
+/// The `requiredEnv` error text from `index.ts` line 17.
+pub fn required_message(name: &str) -> String {
+    format!("{name} is required. See .env.example.")
+}
+
+/// `process.env[name]?.trim()`, with blank values treated as unset.
+fn trimmed(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+    lookup(name)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// `requiredEnv(name)`: a trimmed, non-blank value or the TypeScript error.
+fn required(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Result<String, String> {
+    trimmed(lookup, name).ok_or_else(|| required_message(name))
+}
+
+/// Builds the source-control configuration from `lookup` (environment access)
+/// and `gh_auth_token` (the `gh auth token` fallback, run only in token mode
+/// without `GITHUB_ACCESS_TOKEN`).
 ///
-/// If the variable is unset or empty after trimming, returns an error with the
-/// same message shape as the TypeScript `requiredEnv` helper:
-/// `${name} is required. See .env.example.`
-pub fn required_env(name: &str) -> Result<String, String> {
-    let value = env::var(name).ok().and_then(|v| {
-        let t = v.trim().to_string();
-        if t.is_empty() { None } else { Some(t) }
+/// - Any non-blank `GITHUB_APP_*` key selects App mode, where every key is required.
+/// - Otherwise token mode uses `GITHUB_ACCESS_TOKEN`, then the CLI. A CLI failure
+///   logs a warning without its output, since the output may contain the token.
+/// - `GITLAB_ACCESS_TOKEN` enables GitLab; only the exact value `group` selects group tokens.
+pub fn build_source_control_config(
+    lookup: impl Fn(&str) -> Option<String>,
+    gh_auth_token: impl FnOnce() -> Result<String, ()>,
+) -> Result<SourceControlConfig, String> {
+    let github = if GITHUB_APP_KEYS
+        .iter()
+        .any(|key| trimmed(&lookup, key).is_some())
+    {
+        let app_id = required(&lookup, "GITHUB_APP_ID")?;
+        let private_key = required(&lookup, "GITHUB_APP_PRIVATE_KEY")?;
+        let client_id = required(&lookup, "GITHUB_APP_CLIENT_ID")?;
+        let client_secret = required(&lookup, "GITHUB_APP_CLIENT_SECRET")?;
+        let slug = required(&lookup, "GITHUB_APP_SLUG")?;
+        Some(GithubAuth::App {
+            app_id,
+            private_key,
+            client_id,
+            client_secret,
+            slug,
+            webhook_secret: lookup("GITHUB_APP_WEBHOOK_SECRET")
+                .map(|value| value.trim().to_string()),
+        })
+    } else if let Some(token) = trimmed(&lookup, "GITHUB_ACCESS_TOKEN") {
+        Some(GithubAuth::Token(token))
+    } else {
+        match gh_auth_token() {
+            Ok(output) => {
+                let token = output.trim();
+                (!token.is_empty()).then(|| GithubAuth::Token(token.to_string()))
+            }
+            Err(()) => {
+                eprintln!(
+                    "[GitHub] Disabled: GITHUB_ACCESS_TOKEN is unset and `gh auth token` failed. Run `gh auth login` or set GITHUB_ACCESS_TOKEN, then restart."
+                );
+                None
+            }
+        }
+    };
+
+    let gitlab = trimmed(&lookup, "GITLAB_ACCESS_TOKEN").map(|access_token| GitlabAuth {
+        access_token,
+        token_type: if lookup("GITLAB_ACCESS_TOKEN_TYPE").as_deref() == Some("group") {
+            GitlabTokenType::Group
+        } else {
+            GitlabTokenType::Personal
+        },
+        base_url: lookup("GITLAB_BASE_URL"),
+        webhook_secret: lookup("GITLAB_WEBHOOK_SECRET"),
     });
-    match value {
-        Some(v) => Ok(v),
-        None => Err(format!("{name} is required. See .env.example.")),
-    }
+
+    Ok(SourceControlConfig { github, gitlab })
 }
 
-/// Reads `GITHUB_ACCESS_TOKEN`, trimmed. Falls back to `gh auth token` if unset,
-/// returning `None` if both are unavailable.
-pub fn github_access_token() -> Option<String> {
-    let configured = env::var("GITHUB_ACCESS_TOKEN")
-        .ok()
-        .and_then(|v| {
-            let t = v.trim().to_string();
-            if t.is_empty() { None } else { Some(t) }
-        });
-    if let Some(c) = configured {
-        return Some(c);
-    }
-    // Fallback: gh auth token
+/// Runs `gh auth token` for the token-mode fallback. `Err` means the CLI could not
+/// run or exited unsuccessfully; its stderr is discarded because it could hold a token.
+pub fn gh_cli_auth_token() -> Result<String, ()> {
     let output = std::process::Command::new("gh")
         .args(["auth", "token"])
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output();
-    match output {
-        Ok(o) if o.status.success() => {
-            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            if t.is_empty() { None } else { Some(t) }
-        }
-        _ => {
-            log_warning("Disabled: GITHUB_ACCESS_TOKEN is unset and `gh auth token` failed. Run `gh auth login` or set GITHUB_ACCESS_TOKEN, then restart.");
-            None
-        }
+        .output()
+        .map_err(drop)?;
+    if !output.status.success() {
+        return Err(());
     }
-}
-
-/// Reads `GITLAB_ACCESS_TOKEN`, trimmed. Returns `None` if unset or blank.
-pub fn gitlab_access_token() -> Option<String> {
-    env::var("GITLAB_ACCESS_TOKEN")
-        .ok()
-        .and_then(|v| {
-            let t = v.trim().to_string();
-            if t.is_empty() { None } else { Some(t) }
-        })
-}
-
-/// Reads `GITLAB_ACCESS_TOKEN_TYPE`. Returns `"group"` only when set exactly to
-/// `"group"`; otherwise `"personal"`, matching the TypeScript ternary.
-pub fn gitlab_access_token_type() -> &'static str {
-    match env::var("GITLAB_ACCESS_TOKEN_TYPE")
-        .ok()
-        .as_deref()
-    {
-        Some("group") => "group",
-        _ => "personal",
-    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    static GITHUB_TOKEN_MUTEX: Mutex<()> = Mutex::new(());
-    static GITLAB_TOKEN_MUTEX: Mutex<()> = Mutex::new(());
-
-    fn save_env(name: &str) -> Option<String> {
-        env::var(name).ok()
-    }
-
-    fn restore_env(name: &str, value: Option<&str>) {
-        unsafe {
-            match value {
-                Some(v) => env::set_var(name, v),
-                None => env::remove_var(name),
-            }
+    fn env_from<'a>(
+        pairs: &'a [(&'static str, &'static str)],
+    ) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
         }
     }
 
+    fn no_gh() -> Result<String, ()> {
+        panic!("gh auth token must not run when the environment supplies a token")
+    }
+
+    const APP_KEYS: [(&str, &str); 6] = [
+        ("GITHUB_APP_ID", "12345"),
+        ("GITHUB_APP_PRIVATE_KEY", "key-content"),
+        ("GITHUB_APP_CLIENT_ID", "client-123"),
+        ("GITHUB_APP_CLIENT_SECRET", "client-secret"),
+        ("GITHUB_APP_SLUG", "my-app"),
+        ("GITHUB_APP_WEBHOOK_SECRET", "  wh-secret  "),
+    ];
+
     #[test]
-    fn required_env_returns_trimmed_value_when_set() {
-        let saved = save_env("TEST_REQUIRED_ENV");
-        unsafe { env::set_var("TEST_REQUIRED_ENV", "  hello world  "); }
-        let result = required_env("TEST_REQUIRED_ENV");
-        restore_env("TEST_REQUIRED_ENV", saved.as_deref());
-        assert_eq!(result, Ok("hello world".to_string()));
+    fn app_mode_reads_all_keys_and_trims_webhook_secret() {
+        let config = build_source_control_config(env_from(&APP_KEYS), no_gh).unwrap();
+        let Some(GithubAuth::App {
+            app_id,
+            private_key,
+            client_id,
+            client_secret,
+            slug,
+            webhook_secret,
+        }) = config.github
+        else {
+            panic!("expected GitHub App mode");
+        };
+        assert_eq!(app_id, "12345");
+        assert_eq!(private_key, "key-content");
+        assert_eq!(client_id, "client-123");
+        assert_eq!(client_secret, "client-secret");
+        assert_eq!(slug, "my-app");
+        assert_eq!(webhook_secret.as_deref(), Some("wh-secret"));
     }
 
     #[test]
-    fn required_env_errors_when_unset() {
-        let saved = save_env("TEST_REQUIRED_UNSET");
-        unsafe { env::remove_var("TEST_REQUIRED_UNSET"); }
-        let result = required_env("TEST_REQUIRED_UNSET");
-        restore_env("TEST_REQUIRED_UNSET", saved.as_deref());
+    fn partial_app_keys_fail_with_the_first_missing_required_env() {
+        let pairs = [
+            ("GITHUB_APP_ID", "12345"),
+            ("GITHUB_APP_CLIENT_ID", "client-123"),
+        ];
+        let error = build_source_control_config(env_from(&pairs), no_gh).err();
         assert_eq!(
-            result,
-            Err("TEST_REQUIRED_UNSET is required. See .env.example.".to_string())
+            error.as_deref(),
+            Some("GITHUB_APP_PRIVATE_KEY is required. See .env.example.")
         );
     }
 
     #[test]
-    fn required_env_errors_when_only_whitespace() {
-        let saved = save_env("TEST_REQUIRED_BLANK");
-        unsafe { env::set_var("TEST_REQUIRED_BLANK", "   "); }
-        let result = required_env("TEST_REQUIRED_BLANK");
-        restore_env("TEST_REQUIRED_BLANK", saved.as_deref());
+    fn blank_app_key_does_not_select_app_mode() {
+        let pairs = [
+            ("GITHUB_APP_ID", "   "),
+            ("GITHUB_ACCESS_TOKEN", "ghp_token"),
+        ];
+        let config = build_source_control_config(env_from(&pairs), no_gh).unwrap();
+        assert!(matches!(config.github, Some(GithubAuth::Token(token)) if token == "ghp_token"));
+    }
+
+    #[test]
+    fn token_mode_trims_configured_token_and_skips_cli() {
+        let pairs = [("GITHUB_ACCESS_TOKEN", "  ghp_token123  ")];
+        let config = build_source_control_config(env_from(&pairs), no_gh).unwrap();
+        assert!(matches!(config.github, Some(GithubAuth::Token(token)) if token == "ghp_token123"));
+    }
+
+    #[test]
+    fn token_mode_falls_back_to_gh_cli_token() {
+        let config =
+            build_source_control_config(env_from(&[]), || Ok(" gho_cli\n".to_string())).unwrap();
+        assert!(matches!(config.github, Some(GithubAuth::Token(token)) if token == "gho_cli"));
+    }
+
+    #[test]
+    fn token_mode_without_any_token_disables_github() {
+        let config = build_source_control_config(env_from(&[]), || Err(())).unwrap();
+        assert!(config.github.is_none());
+    }
+
+    #[test]
+    fn gitlab_defaults_to_personal_token_with_raw_base_url() {
+        let pairs = [
+            ("GITLAB_ACCESS_TOKEN", " glpat_token "),
+            ("GITLAB_BASE_URL", "https://gitlab.example.com"),
+        ];
+        let config =
+            build_source_control_config(env_from(&pairs), || Ok("gho_cli".to_string())).unwrap();
+        let gitlab = config.gitlab.expect("GitLab enabled");
+        assert_eq!(gitlab.access_token, "glpat_token");
+        assert!(gitlab.token_type == GitlabTokenType::Personal);
         assert_eq!(
-            result,
-            Err("TEST_REQUIRED_BLANK is required. See .env.example.".to_string())
+            gitlab.base_url.as_deref(),
+            Some("https://gitlab.example.com")
         );
+        assert!(gitlab.webhook_secret.is_none());
     }
 
     #[test]
-    fn github_access_token_returns_trimmed_value_when_set() {
-        let _lock = GITHUB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITHUB_ACCESS_TOKEN");
-        unsafe { env::set_var("GITHUB_ACCESS_TOKEN", "  ghp_token123  "); }
-        let result = github_access_token();
-        restore_env("GITHUB_ACCESS_TOKEN", saved.as_deref());
-        assert_eq!(result, Some("ghp_token123".to_string()));
+    fn gitlab_group_type_requires_exact_group_value() {
+        let group = [
+            ("GITLAB_ACCESS_TOKEN", "glpat_token"),
+            ("GITLAB_ACCESS_TOKEN_TYPE", "group"),
+            ("GITLAB_WEBHOOK_SECRET", "wh-secret"),
+        ];
+        let gitlab = build_source_control_config(env_from(&group), || Ok("gho_cli".to_string()))
+            .unwrap()
+            .gitlab
+            .expect("GitLab enabled");
+        assert!(gitlab.token_type == GitlabTokenType::Group);
+        assert_eq!(gitlab.webhook_secret.as_deref(), Some("wh-secret"));
+
+        let mixed_case = [
+            ("GITLAB_ACCESS_TOKEN", "glpat_token"),
+            ("GITLAB_ACCESS_TOKEN_TYPE", "Group"),
+        ];
+        let gitlab =
+            build_source_control_config(env_from(&mixed_case), || Ok("gho_cli".to_string()))
+                .unwrap()
+                .gitlab
+                .expect("GitLab enabled");
+        assert!(gitlab.token_type == GitlabTokenType::Personal);
     }
 
     #[test]
-    fn github_access_token_returns_none_when_unset_and_no_gh() {
-        let _lock = GITHUB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITHUB_ACCESS_TOKEN");
-        unsafe { env::remove_var("GITHUB_ACCESS_TOKEN"); }
-        let result = github_access_token();
-        restore_env("GITHUB_ACCESS_TOKEN", saved.as_deref());
-        if let Some(t) = result {
-            assert!(!t.is_empty());
-        }
-    }
-
-    #[test]
-    fn github_access_token_treats_blank_as_unset() {
-        let _lock = GITHUB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITHUB_ACCESS_TOKEN");
-        unsafe { env::set_var("GITHUB_ACCESS_TOKEN", "   "); }
-        // When env is blank, github_access_token falls through to gh CLI fallback.
-        // We verify the env path treats blank as unset by checking that the
-        // returned token (if any) came from gh, not from the blank env var.
-        let result = github_access_token();
-        restore_env("GITHUB_ACCESS_TOKEN", saved.as_deref());
-        // If gh is available and logged in, we get a token; otherwise None.
-        // Either way, the blank env var was correctly treated as unset.
-        if let Some(t) = result {
-            assert_ne!(t, "   "); // Not the blank env var
-        }
-    }
-
-    #[test]
-    fn gitlab_access_token_type_returns_personal_by_default() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN_TYPE");
-        unsafe { env::remove_var("GITLAB_ACCESS_TOKEN_TYPE"); }
-        let result = gitlab_access_token_type();
-        restore_env("GITLAB_ACCESS_TOKEN_TYPE", saved.as_deref());
-        assert_eq!(result, "personal");
-    }
-
-    #[test]
-    fn gitlab_access_token_type_returns_group_when_set() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN_TYPE");
-        unsafe { env::set_var("GITLAB_ACCESS_TOKEN_TYPE", "group"); }
-        let result = gitlab_access_token_type();
-        restore_env("GITLAB_ACCESS_TOKEN_TYPE", saved.as_deref());
-        assert_eq!(result, "group");
-    }
-
-    #[test]
-    fn gitlab_access_token_type_returns_personal_for_other_values() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN_TYPE");
-        unsafe { env::set_var("GITLAB_ACCESS_TOKEN_TYPE", "project"); }
-        let result = gitlab_access_token_type();
-        restore_env("GITLAB_ACCESS_TOKEN_TYPE", saved.as_deref());
-        assert_eq!(result, "personal");
-    }
-
-    #[test]
-    fn gitlab_access_token_returns_trimmed_value_when_set() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN");
-        unsafe { env::set_var("GITLAB_ACCESS_TOKEN", "  glpat_token123  "); }
-        let result = gitlab_access_token();
-        restore_env("GITLAB_ACCESS_TOKEN", saved.as_deref());
-        assert_eq!(result, Some("glpat_token123".to_string()));
-    }
-
-    #[test]
-    fn gitlab_access_token_returns_none_when_unset() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN");
-        unsafe { env::remove_var("GITLAB_ACCESS_TOKEN"); }
-        let result = gitlab_access_token();
-        restore_env("GITLAB_ACCESS_TOKEN", saved.as_deref());
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn gitlab_access_token_returns_none_when_blank() {
-        let _lock = GITLAB_TOKEN_MUTEX.lock().unwrap();
-        let saved = save_env("GITLAB_ACCESS_TOKEN");
-        unsafe { env::set_var("GITLAB_ACCESS_TOKEN", "   "); }
-        let result = gitlab_access_token();
-        restore_env("GITLAB_ACCESS_TOKEN", saved.as_deref());
-        assert_eq!(result, None);
+    fn blank_gitlab_token_disables_gitlab() {
+        let pairs = [
+            ("GITLAB_ACCESS_TOKEN", "   "),
+            ("GITHUB_ACCESS_TOKEN", "ghp_token"),
+        ];
+        let config = build_source_control_config(env_from(&pairs), no_gh).unwrap();
+        assert!(config.gitlab.is_none());
     }
 }
