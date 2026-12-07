@@ -229,7 +229,7 @@ Also ported: `blender-simulation` (`sim-setup`; its `sim_setup.py` and `_bpyx.py
 
 Crate: `rust/mastra-memory`. Originals under `factory/dist/session/{org-seed,memory-settings-hydration}.js`, `factory/dist/memory-embedder.js`, `code-sdk/dist/knowledge-scope.js`, and `factory/dist/routes/knowledge.js` (`boundedId`, `boundedLimit`, `visibleChange`, `withDisplayLabel`, and view resolution).
 
-Ported with replay tests against `parity/session_memory_capture.jsonl` (80 cases) and `parity/knowledge_route_capture.jsonl` (58 cases), captured from the pinned original JS by `parity/capture_*.mjs`:
+Ported with replay tests against `parity/session_memory_capture.jsonl` (80 cases) and `parity/knowledge_route_capture.jsonl` (66 cases), captured by running the pinned original JS under Node (one-off, script not kept; no JS is committed to this repo):
 - org seeding, org-id reading, and best-effort warning on state-write failure;
 - memory-settings hydration with the same lookup count and warnings;
 - knowledge scope resolution and scope-id encoding;
