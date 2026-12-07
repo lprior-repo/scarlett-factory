@@ -105,13 +105,7 @@ pub(super) async fn save(
         );
     }
     let verified = if draft.check {
-        let Some(client) = storage.provider_check_client.as_ref() else {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
-        };
+        let client = &storage.provider_check_client;
         match check_route::verify_save(client, &storage.pool, key, &draft).await {
             Ok(verified) => Some(verified),
             Err(error) => return error.response(&parts.headers),

@@ -437,7 +437,7 @@ pub struct ProjectReads {
     pub local_factory_settings: bool,
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
-    pub provider_check_client: Option<reqwest::Client>,
+    pub provider_check_client: reqwest::Client,
     pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
 }
 
