@@ -1,7 +1,6 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
-mod environment;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
@@ -28,6 +27,7 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
+use dev::environment;
 use factory_spa::UiDist;
 use original::shutdown_signal;
 use sqlx::postgres::PgPoolOptions;
@@ -350,8 +350,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         original.clone(),
     )
     .layer(axum::Extension(route_again_wake))
-    .layer(axum::Extension(Arc::clone(&custom_providers)))
-    .layer(axum::Extension(Arc::new(source_control_config)));
+    .layer(axum::Extension(Arc::clone(&custom_providers)));
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),

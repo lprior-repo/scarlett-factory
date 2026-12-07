@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "Loopback-only Factory HTTP candidate for isolated Scarlett parity"
 
+[lib]
+name = "dev"
+path = "src/lib.rs"
+
 [[bin]]
 name = "dev"
 path = "src/main.rs"
