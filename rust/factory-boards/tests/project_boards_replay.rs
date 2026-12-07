@@ -41,7 +41,6 @@ fn untouched_review_seed_cases_match_original() -> TestResult {
             .and_then(Value::as_bool)
             .ok_or("missing result")?;
 
-        // Build the board from the row values
         let board = StoredBoard {
             key: "review".to_owned(),
             name: row_value
@@ -71,17 +70,15 @@ fn untouched_review_seed_cases_match_original() -> TestResult {
                         .enumerate()
                         .map(|(i, k)| {
                             let key = k.as_str().map(str::to_owned).unwrap_or_default();
-                            // Position is determined by the seed order, not the array index.
-                            // The original sorts by position before comparing.
                             let position = match key.as_str() {
                                 "intake" => 0,
                                 "review" => 1,
                                 "done" => 2,
                                 "canceled" => 3,
+                                "archived" => 4,
                                 _ => i as i32,
                             };
-                            // Use the fixture's phaseNames if present, otherwise seed defaults.
-                            let name: String = row_value
+                            let name = row_value
                                 .get("phaseNames")
                                 .and_then(Value::as_array)
                                 .and_then(|names| names.get(i))
@@ -94,19 +91,20 @@ fn untouched_review_seed_cases_match_original() -> TestResult {
                                     "canceled" => "Canceled".to_owned(),
                                     _ => String::new(),
                                 });
-                            let kind: String = match key.as_str() {
-                                "intake" => "resting".to_owned(),
-                                "review" => "working".to_owned(),
-                                "done" => "terminal".to_owned(),
-                                "canceled" => "terminal".to_owned(),
-                                _ => row_value
-                                    .get("phaseKinds")
-                                    .and_then(Value::as_array)
-                                    .and_then(|kinds| kinds.get(i))
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned)
-                                    .unwrap_or_default(),
-                            };
+                            let kind = row_value
+                                .get("phaseKinds")
+                                .and_then(Value::as_array)
+                                .and_then(|kinds| kinds.get(i))
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| match key.as_str() {
+                                    "intake" => "resting".to_owned(),
+                                    "review" => "working".to_owned(),
+                                    "done" => "terminal".to_owned(),
+                                    "canceled" => "terminal".to_owned(),
+                                    "archived" => "terminal".to_owned(),
+                                    _ => String::new(),
+                                });
                             StoredPhase {
                                 key,
                                 position,
@@ -154,9 +152,9 @@ fn occupied_phases_cases_match_original() -> TestResult {
                 None => json!(null),
             };
             assert_eq!(actual_json, expected, "occupiedPhases({label})");
-        } else if label == "multiple-boards" {
-            // In the original, boardForWorkItem(item) returns item.board ?? "work".
-            // The capture used items with boardKey (not board), so all defaulted to "work".
+        } else if label == "multiple-boards-phases" {
+            // All items map to "work" because boardForWorkItem returns item.board ?? "work"
+            // and the capture used items without board field.
             let items = vec![
                 WorkItemLocation {
                     board: "work".to_owned(),
@@ -169,6 +167,14 @@ fn occupied_phases_cases_match_original() -> TestResult {
                 WorkItemLocation {
                     board: "work".to_owned(),
                     stages: vec!["todo".to_owned()],
+                },
+                WorkItemLocation {
+                    board: "work".to_owned(),
+                    stages: vec!["doing".to_owned()],
+                },
+                WorkItemLocation {
+                    board: "work".to_owned(),
+                    stages: vec!["execute".to_owned()],
                 },
             ];
             let actual = occupied_phases_of(false, &items);
@@ -217,14 +223,13 @@ fn own_review_board_cases_match_original() -> TestResult {
 
         let _stored = case.get("stored").and_then(Value::as_bool).unwrap_or(true);
 
-        if label == "not-stored" {
+        if label == "not-stored-no-review" {
             let actual = own_review_board(false, false, None);
             assert_eq!(actual, expected, "ownReviewBoard({label})");
         } else if label == "no-row" {
             let actual = own_review_board(false, true, None);
             assert_eq!(actual, expected, "ownReviewBoard({label})");
         } else if label == "untouched-seed" {
-            // Untouched seed row
             let board = StoredBoard {
                 key: "review".to_owned(),
                 name: "Review".to_owned(),
@@ -264,14 +269,53 @@ fn own_review_board_cases_match_original() -> TestResult {
             };
             let actual = own_review_board(false, true, Some(&board));
             assert_eq!(actual, expected, "ownReviewBoard({label})");
-        } else if label == "owned-board" {
-            // Owned review board (revision 2, updated by user)
+        } else if label == "revised-board" {
             let board = StoredBoard {
                 key: "review".to_owned(),
                 name: "Review".to_owned(),
                 revision: 2,
                 created_by: "factory".to_owned(),
-                updated_by: "user".to_owned(),
+                updated_by: "user@example.com".to_owned(),
+                phases: vec![
+                    StoredPhase {
+                        key: "intake".to_owned(),
+                        position: 0,
+                        name: "Intake".to_owned(),
+                        kind: "resting".to_owned(),
+                        ..StoredPhase::default()
+                    },
+                    StoredPhase {
+                        key: "review".to_owned(),
+                        position: 1,
+                        name: "Reviewing".to_owned(),
+                        kind: "working".to_owned(),
+                        ..StoredPhase::default()
+                    },
+                    StoredPhase {
+                        key: "done".to_owned(),
+                        position: 2,
+                        name: "Done".to_owned(),
+                        kind: "terminal".to_owned(),
+                        ..StoredPhase::default()
+                    },
+                    StoredPhase {
+                        key: "canceled".to_owned(),
+                        position: 3,
+                        name: "Canceled".to_owned(),
+                        kind: "terminal".to_owned(),
+                        ..StoredPhase::default()
+                    },
+                ],
+            };
+            let actual = own_review_board(false, true, Some(&board));
+            assert_eq!(actual, expected, "ownReviewBoard({label})");
+        } else if label == "different-name" {
+            let board = StoredBoard {
+                key: "review".to_owned(),
+                name: "My Review".to_owned(),
+                revision: 1,
+                created_by: "factory".to_owned(),
+                updated_by: "factory".to_owned(),
                 phases: vec![
                     StoredPhase {
                         key: "intake".to_owned(),
@@ -326,13 +370,7 @@ fn to_board_source_cases_match_original() -> TestResult {
             let src = to_board_source(None);
             let loaded = src.load();
             assert!(!loaded.has("foo"), "toBoardSource({label}) loaded registry");
-        } else if label == "board-source" {
-            // In Rust, to_board_source always wraps, so we can't test "is same object"
-            // We just test that it returns a valid BoardSource
-            let src = to_board_source(None);
-            let loaded = src.load();
-            assert!(!loaded.has("foo"), "toBoardSource({label})");
-        } else if label == "null" {
+        } else {
             let src = to_board_source(None);
             let loaded = src.load();
             assert!(!loaded.has("foo"), "toBoardSource({label})");

@@ -336,11 +336,12 @@ Project board cache (`src/project_board_cache.rs`, `ProjectBoardCache` class):
 Fixtures:
 - `tests/fixtures/board_original.json`: 5 boards and 8 refusals.
 - `tests/fixtures/board_gaps.json`: 24 cases (9 accepted with flow, phases and warnings; 15 refusals).
-- `tests/fixtures/project_boards_original.json`: 18 cases (8 untouched-seed, 3 occupied-phases, 4 own-review-board, 3 to-board-source, 1 constant).
+- `tests/fixtures/project_boards_original.json`: 23 cases (10 untouched-seed, 3 occupied-phases, 5 own-review-board, 3 to-board-source, 1 constant).
+- `tests/fixtures/project_board_cache_original.json`: 6 captured `ProjectBoardCache` scenarios (load empty, load with stored boards, cache hit, cache miss, invalidation, seed) with call journals.
 
-Capture method: a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, `isUntouchedReviewSeed`, `occupiedPhasesOf`, `ownReviewBoard`, and `toBoardSource`. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations.
+Capture method: a throwaway Node 20 script (mise `node@20`) in `/tmp`, not committed, imports `@mastra/factory/dist/boards/` and calls `defineBoard`, `boardFlow`, `isUntouchedReviewSeed`, `occupiedPhasesOf`, `ownReviewBoard`, and `toBoardSource`. Functions in inputs are encoded as `{ "__function": true }`; `undefined` fields are omitted. No null flows in the committed expectations. The `ProjectBoardCache` scenarios are captured with recording fakes that log every call and its args.
 
-Replay: `tests/board_replay.rs` (3 tests), `tests/project_boards_replay.rs` (5 tests), `tests/project_board_cache.rs` (4 tests with recording fakes). Clippy `--all-targets -D warnings` clean.
+Replay: `tests/board_replay.rs` (3 tests), `tests/project_boards_replay.rs` (5 tests, 23 cases), `tests/project_board_cache.rs` (4 tests with recording fakes), `tests/project_board_cache_replay.rs` (1 test replaying 6 captured scenarios). Clippy `--all-targets -D warnings` clean.
 
 Not ported (refused, or silently not modelled, as stated):
 - `autoStartWhen` and `exitTool.autoApproveWhen` rule groups. The original accepts `start_when_ok` and `exit_obj_auto_ok` and rejects `start_when_bad_field` with a zod message. The port refuses all three with `... is not ported`; the replay checks only that refusal for them, not the accepted flow or the zod text. `Board::starts_automatically` returns the boolean `autoStart` flag only; the original's `startsAutomatically(stage, facts)` (`dist/boards/phase-automation.js`, which evaluates the `autoStartWhen` rule against card facts) is not ported, and neither is `autoApprovedExitTool` evaluation.

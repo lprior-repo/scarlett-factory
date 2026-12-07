@@ -2,7 +2,7 @@
   "constant": "factory:new-project",
   "isUntouchedReviewSeed": [
     {
-      "label": "untouched-review-seed",
+      "label": "untouched-seed",
       "row": {
         "revision": 1,
         "createdBy": "factory",
@@ -30,7 +30,23 @@
       "result": true
     },
     {
-      "label": "revision-2",
+      "label": "scrambled-order",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "done",
+          "intake",
+          "canceled",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "label": "revised",
       "row": {
         "revision": 2,
         "createdBy": "factory",
@@ -40,21 +56,21 @@
       "result": false
     },
     {
-      "label": "createdBy-user",
+      "label": "user-created",
       "row": {
         "revision": 1,
-        "createdBy": "user",
+        "createdBy": "user@example.com",
         "updatedBy": "factory",
         "name": "Review"
       },
       "result": false
     },
     {
-      "label": "updatedBy-user",
+      "label": "user-updated",
       "row": {
         "revision": 1,
         "createdBy": "factory",
-        "updatedBy": "user",
+        "updatedBy": "user@example.com",
         "name": "Review"
       },
       "result": false
@@ -65,7 +81,7 @@
         "revision": 1,
         "createdBy": "factory",
         "updatedBy": "factory",
-        "name": "My Review"
+        "name": "My Review Board"
       },
       "result": false
     },
@@ -85,20 +101,21 @@
       "result": false
     },
     {
-      "label": "different-order",
+      "label": "extra-phase",
       "row": {
         "revision": 1,
         "createdBy": "factory",
         "updatedBy": "factory",
         "name": "Review",
         "phaseKeys": [
-          "done",
           "intake",
+          "review",
+          "done",
           "canceled",
-          "review"
+          "archived"
         ]
       },
-      "result": true
+      "result": false
     },
     {
       "label": "different-phase-name",
@@ -118,6 +135,40 @@
           "Reviewing",
           "Done",
           "Canceled"
+        ],
+        "phaseKinds": [
+          "resting",
+          "working",
+          "terminal",
+          "terminal"
+        ]
+      },
+      "result": false
+    },
+    {
+      "label": "different-phase-kind",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Intake",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ],
+        "phaseKinds": [
+          "working",
+          "working",
+          "terminal",
+          "terminal"
         ]
       },
       "result": false
@@ -129,14 +180,16 @@
       "result": []
     },
     {
-      "label": "multiple-boards",
+      "label": "multiple-boards-phases",
       "result": [
         [
           "work",
           [
             "intake",
             "planning",
-            "todo"
+            "todo",
+            "doing",
+            "execute"
           ]
         ]
       ]
@@ -148,7 +201,7 @@
   ],
   "ownReviewBoard": [
     {
-      "label": "not-stored",
+      "label": "not-stored-no-review",
       "stored": false,
       "hasReview": false,
       "result": false
@@ -166,9 +219,15 @@
       "result": false
     },
     {
-      "label": "owned-board",
+      "label": "revised-board",
       "stored": true,
-      "row": "owned",
+      "row": "revised",
+      "result": true
+    },
+    {
+      "label": "different-name",
+      "stored": true,
+      "row": "different-name",
       "result": true
     }
   ],
