@@ -113,6 +113,9 @@ run_inner() {
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
       [[ $1 == cold ]] && return
+      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
+      start_app "bootstrap-$1"
+      stop_app
       psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
