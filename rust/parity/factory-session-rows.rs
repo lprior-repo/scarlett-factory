@@ -49,6 +49,12 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
         AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
     LIMIT $4";
 
+// Uppercase project ids match the project row but no scoped rows, so only stored raw-text rows need the original.
+const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
+    WHERE org_id = $1 AND factory_project_id = $2) \
+    OR EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2) \
+    OR EXISTS (SELECT 1 FROM factory_work_items WHERE org_id = $1 AND factory_project_id = $2)";
+
 pub(super) enum Read {
     Native(String),
     ProjectNotFound,
@@ -219,9 +225,6 @@ pub(super) async fn get(
     if !is_uuid(project_id) {
         return Ok(Read::ProjectNotFound);
     }
-    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return Ok(Read::Delegate);
-    }
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -244,6 +247,24 @@ pub(super) async fn get(
         .await?;
     if needs_original {
         return Ok(Read::Delegate);
+    }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        // The project lookup is UUID-typed, but every read below is scoped by the raw text.
+        // Nothing stored under an uppercase scope means the original renders the empty view.
+        let stored: bool = sqlx::query_scalar(RAW_SCOPE_STORED)
+            .bind(LOCAL)
+            .bind(project_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        if stored {
+            return Ok(Read::Delegate);
+        }
+        tx.commit().await?;
+        return Ok(Read::Native(serde_json::to_string(&project_view(
+            &[],
+            &view,
+            Utc::now().timestamp_millis(),
+        ))?));
     }
     match require_seeded_work(&mut *tx, LOCAL, project_id).await {
         Ok(()) => {}

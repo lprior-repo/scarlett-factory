@@ -137,7 +137,7 @@ report=$recording/replay.json
 }
 jq -e '.passed == 40 and .total == 40 and (.fallback.names | sort) == ([
     "rows-children-true-attached-project", "rows-attached-project-default",
-    "rows-attached-project-status-idle-children", "rows-uppercase-project-delegated"] | sort)' "$report" || {
+    "rows-attached-project-status-idle-children"] | sort)' "$report" || {
     cat -- "$report"
     cat -- "$recording"/replay*.log 2>/dev/null || true
     exit 1
