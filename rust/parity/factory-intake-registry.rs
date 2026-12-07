@@ -495,13 +495,24 @@ pub(super) async fn registry(
 }
 
 /// Startup preload: stores and migrates every project's boards before the first request, as
-/// Mastra Factory's `projectBoards.preload()` does. A failed project loads on first use.
-pub(crate) async fn preload(pool: &PgPool) -> Result<(), sqlx::Error> {
+/// Mastra Factory's `projectBoards.preload()` does. Failures are logged and the boards load on
+/// first use, so startup never aborts here.
+pub(crate) async fn preload(pool: &PgPool) {
     const PRELOAD_CONCURRENCY: usize = 8;
-    let projects: Vec<(String, String)> =
-        sqlx::query_as("SELECT org_id, id::text FROM factory_projects ORDER BY id::text")
-            .fetch_all(pool)
-            .await?;
+    let projects: Vec<(String, String)> = match sqlx::query_as(
+        "SELECT org_id, id::text FROM factory_projects ORDER BY updated_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    {
+        Ok(projects) => projects,
+        Err(error) => {
+            eprintln!(
+                "loading project boards at startup failed; each project loads on first use: {error}"
+            );
+            return;
+        }
+    };
     futures_util::stream::iter(projects)
         .for_each_concurrent(PRELOAD_CONCURRENCY, |(org, project)| async move {
             if let Err(error) = registry_snapshot(pool, &org, &project).await {
@@ -509,7 +520,6 @@ pub(crate) async fn preload(pool: &PgPool) -> Result<(), sqlx::Error> {
             }
         })
         .await;
-    Ok(())
 }
 
 fn phase_kind(kind: &str) -> Option<PhaseKind> {

@@ -412,9 +412,9 @@ pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
 }
 
+pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
 pub(crate) use factory_stage_message::run as run_stage_messages;
-pub(crate) use factory_intake_registry::preload as preload_boards;
 
 #[path = "factory-mcp-metadata.rs"]
 pub(crate) mod mcp_metadata;

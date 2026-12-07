@@ -236,7 +236,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             );
         }
     }
-    units::preload_boards(&pool).await?;
+    units::preload_boards(&pool).await;
     drop(connection);
     let split_window = units::SplitWindow::default();
     if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
