@@ -2,7 +2,7 @@
 //! whether a move to a phase is valid for a card's PR shape.
 
 use super::board::{PhaseKind, TransitionBoard};
-use super::flow::{BoardFlow, board_flow};
+use super::flow::board_flow;
 
 /// A card's pull request shape as the rules read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub fn pull_request_card_rejection(
     if !card.standalone_pull_request || to_stage == review || !board.is_working(to_stage) {
         return None;
     }
-    let exits = build_exit_names(board, &flow, review);
+    let exits = build_exit_names(board, review);
     Some(format!(
         "A pull request card is only reviewed on the {} board; it cannot enter {to_stage}. Move it to {}.",
         board.name,
@@ -43,7 +43,7 @@ pub fn pull_request_card_rejection(
     ))
 }
 
-fn build_exit_names(board: &TransitionBoard, flow: &BoardFlow, review: &str) -> Vec<String> {
+fn build_exit_names(board: &TransitionBoard, review: &str) -> Vec<String> {
     let mut names = Vec::new();
     names.push(
         board
@@ -59,7 +59,7 @@ fn build_exit_names(board: &TransitionBoard, flow: &BoardFlow, review: &str) -> 
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::if_same_then_else)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::collapsible_if)]
 mod tests {
     use super::*;
     // Value unused

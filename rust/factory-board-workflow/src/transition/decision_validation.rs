@@ -52,7 +52,7 @@ pub fn validate_factory_rule_decisions(values: &[Value]) -> Result<Vec<Value>, V
     let mut keys = HashSet::new();
     let mut results = Vec::new();
 
-    for (i, value) in values.iter().enumerate() {
+    for value in values.iter() {
         let object = value
             .as_object()
             .ok_or(ValidationFailure("Decision must be an object.".to_owned()))?;
@@ -75,6 +75,7 @@ pub fn validate_factory_rule_decisions(values: &[Value]) -> Result<Vec<Value>, V
     Ok(results)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_reject(object: &Map<String, Value>) -> Result<Map<String, Value>, ValidationFailure> {
     let code = bounded_string(object.get("code"), "Factory rejection code", 512)?;
     let reason = bounded_string(object.get("reason"), "Factory rejection reason", 512)?;
@@ -85,6 +86,7 @@ fn validate_reject(object: &Map<String, Value>) -> Result<Map<String, Value>, Va
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_transition(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -104,15 +106,11 @@ fn validate_transition(
         let msg_obj = msg.as_object().ok_or(ValidationFailure(
             "Factory transition message must be an object.".to_owned(),
         ))?;
-        if let Some(text) =
-            bounded_string_opt(msg_obj.get("text"), "Factory transition message text", 8192)
-        {
+        if let Some(text) = bounded_string_opt(msg_obj.get("text"), 8192) {
             let mut msg_result = Map::new();
             msg_result.insert("text".to_owned(), json!(text));
             if let Some(role) = msg_obj.get("role") {
-                if let Some(role_str) =
-                    bounded_string_opt(Some(role), "Factory transition message role", 32)
-                {
+                if let Some(role_str) = bounded_string_opt(Some(role), 32) {
                     msg_result.insert("role".to_owned(), json!(role_str));
                 }
             }
@@ -127,6 +125,7 @@ fn validate_transition(
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_route_event(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -151,6 +150,7 @@ fn validate_route_event(
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_signal_activity(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -181,15 +181,14 @@ fn validate_signal_activity(
     result.insert("url".to_owned(), json!(url));
     result.insert("authorTrusted".to_owned(), json!(author_trusted));
     if let Some(author) = object.get("author") {
-        if let Some(author_str) =
-            bounded_string_opt(Some(author), "Factory signalActivity author", 100)
-        {
+        if let Some(author_str) = bounded_string_opt(Some(author), 100) {
             result.insert("author".to_owned(), json!(author_str));
         }
     }
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_upsert_linked(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -216,9 +215,7 @@ fn validate_upsert_linked(
     result.insert("title".to_owned(), json!(title));
     result.insert("stage".to_owned(), json!(stage));
     if let Some(desc) = object.get("description") {
-        if let Some(desc_str) =
-            bounded_string_opt(Some(desc), "Factory linked work item description", 8000)
-        {
+        if let Some(desc_str) = bounded_string_opt(Some(desc), 8000) {
             result.insert("description".to_owned(), json!(desc_str));
         }
     }
@@ -232,6 +229,7 @@ fn validate_upsert_linked(
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_invoke_skill(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -259,14 +257,12 @@ fn validate_invoke_skill(
     }
 
     if let Some(args) = object.get("arguments") {
-        if let Some(args_str) = bounded_string_opt(Some(args), "Factory skill arguments", 4096) {
+        if let Some(args_str) = bounded_string_opt(Some(args), 4096) {
             result.insert("arguments".to_owned(), json!(args_str));
         }
     }
     if let Some(preceding) = object.get("precedingMessage") {
-        if let Some(prec_str) =
-            bounded_string_opt(Some(preceding), "Factory skill preceding message", 8192)
-        {
+        if let Some(prec_str) = bounded_string_opt(Some(preceding), 8192) {
             result.insert("precedingMessage".to_owned(), json!(prec_str));
         }
     }
@@ -283,6 +279,7 @@ fn validate_invoke_skill(
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_send_message(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -298,17 +295,17 @@ fn validate_send_message(
     result.insert("message".to_owned(), json!(message));
 
     if let Some(role) = object.get("role") {
-        if let Some(role_str) = bounded_string_opt(Some(role), "Factory message role", 32) {
+        if let Some(role_str) = bounded_string_opt(Some(role), 32) {
             result.insert("role".to_owned(), json!(role_str));
         }
     }
     if let Some(priority) = object.get("priority") {
-        if let Some(p) = bounded_string_opt(Some(priority), "Factory message priority", 16) {
+        if let Some(p) = bounded_string_opt(Some(priority), 16) {
             result.insert("priority".to_owned(), json!(p));
         }
     }
     if let Some(idle) = object.get("idleBehavior") {
-        if let Some(i) = bounded_string_opt(Some(idle), "Factory message idle behavior", 16) {
+        if let Some(i) = bounded_string_opt(Some(idle), 16) {
             result.insert("idleBehavior".to_owned(), json!(i));
         }
     }
@@ -320,6 +317,7 @@ fn validate_send_message(
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_notify(object: &Map<String, Value>) -> Result<Map<String, Value>, ValidationFailure> {
     let title = bounded_string(object.get("title"), "Factory notification title", 512)?;
     let idempotency = bounded_string(
@@ -333,18 +331,19 @@ fn validate_notify(object: &Map<String, Value>) -> Result<Map<String, Value>, Va
     result.insert("title".to_owned(), json!(title));
 
     if let Some(body) = object.get("body") {
-        if let Some(body_str) = bounded_string_opt(Some(body), "Factory notification body", 8192) {
+        if let Some(body_str) = bounded_string_opt(Some(body), 8192) {
             result.insert("body".to_owned(), json!(body_str));
         }
     }
     if let Some(level) = object.get("level") {
-        if let Some(l) = bounded_string_opt(Some(level), "Factory notification level", 16) {
+        if let Some(l) = bounded_string_opt(Some(level), 16) {
             result.insert("level".to_owned(), json!(l));
         }
     }
     Ok(result)
 }
 
+#[allow(clippy::collapsible_if)]
 fn validate_dismiss_stale(
     object: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ValidationFailure> {
@@ -420,7 +419,7 @@ fn bounded_string(
     Ok(s.to_owned())
 }
 
-fn bounded_string_opt(value: Option<&Value>, label: &str, max: usize) -> Option<String> {
+fn bounded_string_opt(value: Option<&Value>, max: usize) -> Option<String> {
     value
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -438,7 +437,7 @@ fn board_identifier(value: Option<&Value>, label: &str) -> Result<String, Valida
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
