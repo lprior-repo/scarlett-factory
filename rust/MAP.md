@@ -167,6 +167,16 @@ Not ported: the PostgreSQL reads and writes that surround these rules (session c
 
 `rust/mastra-agent` ports the pure tool-boundary rules from `tools/session-tools.js`, `tools/side-sessions.js`, `session/source-control-tools.js`, `session/shell-commands.js`, `boards/phase-runner.js` and the environment-repository lookup. Each is checked against captured original output in `tests/fixtures/original_tools.json` (captured once by running the installed `@mastra/factory` dist under Node; no capture script is kept) by `tests/original_replay.rs`; refusal paths (missing review body, reviewed head mismatch, outside-environment message) are covered by `tests/refusals.rs`. Covered: shell `executable_command` and `runs_pull_request_create`; the 22 `FACTORY_TOOLS_WITHOUT_APPROVAL` names and plan grants; `phaseRunDecision` and work-item references; `lastReport` and `newestNotification` (strictly newer wins, so the first of equal timestamps is kept); review verdict line normalization, verdict/event mismatch and reviewed-head extraction (`Absent`, `Malformed` or `Sha`); environment repository lookup by trimmed, case-insensitive slug.
 
+**Session-tool decisions (`session_tools.rs`).** Ported: `titleFrom` (first non-blank line, JS-trimmed, cut to 120 UTF-16 units); the `unrunnableModelError` wording and the credential scope label; the preflight refusals of `factory_switch_session_model` (row ownership, no-person gate, messaging) and `factory_start_session` (parent row, source control, messaging); the inherited-model choice when `factory_start_session` gets no `model`; parent and kickoff resource ids; and the zod input checks (strict keys, trim, UTF-16 length bounds). Replay: `tests/session_tools_replay.rs` against `tests/fixtures/session_tools.json` (13 titles, 5 model errors, 23 schema cases, 10 refusals). Capture: a throwaway Node 20 script in `/tmp/tools-capture/capture-session-tools.mjs` (not committed) imports `createFactorySessionTools` from the installed dist, evaluates `titleFrom` and `unrunnableModelError` from their verbatim source (both module-private), runs the real zod `safeParse` and the real `execute` refusals with stubbed sessions and messaging, and writes the JSON.
+
+**residual: `titleFrom` surrogate split.** When the 120-unit cut falls inside a surrogate pair, the original keeps the lone high surrogate. A Rust `String` cannot hold it, so the port returns the 119 characters before it. The fixture records the dropped unit in `loneHighSurrogateTail`.
+
+**residual: session-tool I/O partly ported.** `session_switch.rs` ports the `factory_switch_session_model` decisions (`switch` model list and set, refusals) and `sessionModel` (`resolve_session_thread`, `session_model`) against `tests/fixtures/session_switch.json` (32 cases from the original JS, captured under Node 20 by a throwaway script in `/tmp`, not kept). Session authorization runs before the messaging call and a failed model write is returned as an error, as in the JS; the fixture records the messaging calls per case. Reads and writes sit behind the narrow `SwitchPorts` trait. `newest_factory_thread` is a port point: `rust/mastra-sessions` now ports `listFactorySessionThreads` and the `updatedAt` newest pick (`memory_resource::list_factory_session_threads`, `newest_thread`), replayed by `tests/list_factory_session_threads_replay.rs` against `tests/fixtures/list_factory_session_threads.json` (4 cases, captured by calling the installed `session/session-threads.js` under Node 20 with an in-memory controller; throwaway script in `/tmp`, not kept). Not ported: the controller queries that feed it (`queryThreadById`, `queryThreads`, `hasRunBindingForSession`) and the `newest_factory_thread` implementation of `SwitchPorts`, so the wiring that feeds it is still unported. Also not ported: the success paths of `factory_start_session` (`createSession`, kickoff). The model catalog is ported separately in `model_catalog.rs`, see below.
+
+**model catalog (`model_catalog.rs`).** Ports `buildProviderAccess`, `buildModelCatalog` and `withCodexFastModels` (`routes/config.js`; `CODEX_FAST_MODELS` and the `:fast` rule from `@mastra/code-sdk`). Controller models, the gateway model fetch, the local credential store, the gateway key, reasoning capabilities and custom provider records are read through the `CatalogPorts` trait. Replay: `tests/model_catalog_replay.rs` against `tests/fixtures/model_catalog.json` (23 cases: local and tenant access, deployment providers, custom providers and collisions, Codex fast models). Capture method: a throwaway `.mjs` script in `/tmp/r6cap/capture-catalog.mjs` run under Node 20 (`mise exec node@20`), which imported the installed `@mastra/factory/dist/routes/config.js` and stubbed `MastraCodeGateway.getMastraGatewayApiKey` and the controller models; only the JSON output is committed.
+
+**residual: model catalog is partly verified.** Every tenant case lists a `mastra` model, so the gateway fallback in `gateway_models` (used when the controller lists no `mastra` model) is ported but not exercised by a fixture. Sorting uses ICU collation, en-US (`icu_collator` 2.4.0 in `src/locale_order.rs`), for the original's `localeCompare` order over provider, then id. `tests/model_catalog_collation_replay.rs` replays 61 strings, their pairwise signs, entry cases and a mixed-case, digit and punctuation list against `tests/fixtures/model_catalog_collation.json`, captured from Node 20 `localeCompare`; the Rust collator's agreement with that capture has not been run yet (gates pending). `provider_ids.rs` is a copy of the subset of `factory-turn`'s provider ids that the catalog reads, not a dependency on that crate.
+
 **residual: tool registry is not ported.** Tool registration, zod input schemas, dispatch, and result/error serialization depend on Core's `createTool` and the Code SDK tool-call contract, which are not reimplemented here. No tool is invoked through a Rust registry yet.
 
 **residual: work-item-repository resolution is not ported.** It performs provider and database I/O; only its pure reference shaping is covered by the phase-runner tests.
@@ -342,7 +352,7 @@ Not ported (honest):
 - The GitHub author gate (`isAuthorizedGithubSender`) is ported in `factory-github`, not here.
 - Slack, Linear and Jira consumers of `announcePullRequest` and the subscription context. Their adapters are not in this crate.
 - The live `WorkItemStore`, `ChannelSink` and GitLab HTTP transport. Only the traits are defined; their implementations belong to the storage, Slack and GitLab adapters.
-- Slice 3 tool registry (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): not started in this commit.
+- Slice 3 tool decisions (`tools/session-tools.js`, `side-sessions.js`, `session/shell-commands.js`): ported in `mastra-agent`, not in this crate (see "mastra-agent tools (slice 3)").
 
 ## factory-metrics: Factory metrics pure logic (slice 17)
 
@@ -620,7 +630,7 @@ Not ported (slice 4 remainder):
 - Message persistence. `turn_messages` shapes messages in memory; no storage trait is defined and no persistence behavior was captured.
 - Prompt assembly beyond instructions and the prompt string passed to the request.
 - Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
-- Streaming (slice 5) and memory-embedder (slice 6).
+- Streaming (slice 5). The memory embedder (slice 6) is ported in `mastra-memory`; see that section.
 
 ### issue reconciler (`issue-reconciler.js`)
 
@@ -820,3 +830,40 @@ Not ported or not verified:
 - Session loading and unloading. Only live delivery is ported.
 - A cross-process broker. `SessionHub` is in-process and synchronous; the production pubsub across processes is not verified.
 - Auth and session ownership storage. `SessionOwners` is a trait; its real implementation is in another slice.
+
+## Scarlett entry `src/mastra/index.ts`: inventory against Rust (read-only source)
+
+Source: `/home/lewis/src/Scarlett/src/mastra/index.ts` (read only), against the installed `@mastra/factory` `dist/factory.js` `prepare()`. Each row says which Rust crate covers the setting and what is missing.
+
+Covered:
+
+- `LocalFactoryAuth` and loopback: `rust/app/src/main.rs` rejects non-loopback hosts and origins. Parity with `dist/auth.js` is evidenced by the `factory-mastra-api-auth` parity lane, not by a replay in this crate.
+- `server.host` `127.0.0.1`: `rust/app/src/main.rs` binds loopback.
+- `DATABASE_URL`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY` (32 base64 bytes): `rust/app/src/main.rs` reads both; the key feeds `units::SandboxEnvKey`.
+- `GITHUB_ACCESS_TOKEN`, then `gh auth token`, then disabled with the same warning text: `rust/app/src/environment.rs` (`gh_auth_token` closure, token mode only).
+- GitHub App keys, `GITHUB_APP_WEBHOOK_SECRET`, GitLab `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET`: `SourceControlConfig` in `rust/app/src/environment.rs`; token type in `rust/mastra-contracts/src/gitlab_token_type.rs`. The GitHub App and webhook-secret fields have no consumer in Rust yet.
+- Sandbox env allow-list (`SANDBOX_ENV_KEYS`) and per-session `TMPDIR`: `rust/mastra-sandbox/src/local_sandbox.rs` (`scarlett_session_env`). No caller in `rust/app` yet, so it is not wired.
+- `PgFactoryStorage`, `PgVector`: `rust/mastra-pg` (covered there, not re-derived here).
+- `contextModels.review` `openai/gpt-6-luna`: passed through by `dist/factory.js` L1513; the id is in `rust/mastra-agent/src/model_catalog.rs` (replay, round 6).
+- `dispatcher.maxInFlight` `8` (`src/mastra/index.ts` L146): ported as configuration. `mastra-contracts/src/factory_dispatch_policy.rs` `max_in_flight(Option<f64>)` gives the JS normalization (`dist/rules/dispatcher.js` L480-481: absent, non-finite or non-positive falls back to the default, otherwise floored), and `plan_claims(in_use, max_in_flight)` takes the cap. Default `DEFAULT_MAX_IN_FLIGHT` = 10 is pinned to `FACTORY_DISPATCH_CONSTANTS.maxInFlight` (`parity/dispatch_constants.json`, captured by importing `dist/rules/dispatcher.js` under Node 20; `tests/dispatch_constants_replay.rs`). The normalization itself is read from source, not replayed: the `#maxInFlight` field is private, so no observation of it from outside. Not wired: no Rust dispatcher loop in `rust/app` calls `plan_claims` yet, so the `8` from index.ts has no caller to pass it.
+
+Gaps (no Rust counterpart found by grep):
+
+- `coAuthor: false`: `dist/factory.js` L1135 (`this.#config.coAuthor ?? { name: "mastra-platform[bot]" }`) passes the value to `prepareAgentControllerMount`. `??` keeps `false`. Downstream (`@mastra/code-sdk/dist/agents/instructions.js` L39-41, `@mastra/core/dist/coding-agent/index.js` L9-11, L66) `false` sets `omitCoAuthor`, which drops the sentence "Include `Co-Authored-By: <name> <<email>>` in the message body." from the Commits section of the base prompt. Default name `mastra-platform[bot]`, email `284800079+mastra-platform[bot]@users.noreply.github.com`. The prompt text is built by the Mastra agent, not by any Rust crate; grep finds no Rust PR or commit trailer builder. The only Rust-side trailer text is the skill-markdown rule in `parity/factory-skill-originals-assets/factory-review*` and `factory-rereview`, which is not code. Not ported.
+- `stateSecret` (`FACTORY_STATE_SECRET`): `dist/factory.js` L618 builds a state signer. Rust reads it only in parity scripts.
+- `GithubIntegration` and `GitLabIntegration` objects: not ported here (other slices).
+- `SANDBOX_ROOT` = `~/src/isoloated/scarlett`: the Rust app does not build this path. Root comes from `MASTRACODE_LOCAL_SANDBOX_ROOT` or the local default (`rust/mastra-sandbox/src/local_sandbox.rs`), so an unset variable does not reproduce Scarlett's root.
+- `publicUrl` (`MASTRACODE_PUBLIC_URL`): read in slack and parity code; the default `http://localhost:4111` from `dist/factory.js` L455 has no app-level Rust unit.
+- `finalize()` (dispatcher start, session unloader, metrics): worker topology is outside this crate.
+
+Health and readiness (round 6):
+
+- The stock Mastra route is `GET /health` returning `{"success":true}` (`@mastra/deployer` `dist/server/index.js`, `healthHandler`). The original has no readiness route; a readiness probe would be an addition, not a port.
+- `rust/scarlett-health-rs/src/port.rs` ports the GET and OPTIONS responses. `tests/health_cors_replay.rs` replays `tests/fixtures/health_cors.json` (5 cases: GET and OPTIONS, with and without `Origin`, and OPTIONS with requested headers).
+- Capture: throwaway Node 20 script in `/tmp/health-capture/capture2.mjs` (not kept). It builds a `Mastra` with `logger: false` and `server: { auth: new LocalFactoryAuth(), host: "127.0.0.1", cors: mcpCors }` (the auth-enabled branch of factory `buildServerConfig`, `dist/factory.js` L1647-1652, with `mcpCors` from L1611-1623 and no `allowedOrigins`), mounts it with `createHonoServer` from the installed `@mastra/deployer/server`, and calls `/health` via `app.request`.
+- Observed: with auth enabled, `getCorsConfig` (`@mastra/deployer` `dist/server/index.js` L4995) sets `origin` to a reflect-request-origin function and `credentials` false, so ACAO is echoed only when the request has an `Origin`. Vary is `Origin` on GET and `Origin, Access-Control-Request-Headers` on OPTIONS. The Rust port matches all five cases.
+- An earlier capture without `auth` gave `Access-Control-Allow-Origin: *` on every response. That configuration is not what Scarlett runs, so it is not the oracle.
+- `rust/app-cases/http/factory-health.toml` and `native-health-*.toml` agree with this capture. No mismatch to report to agent 2819578.
+
+MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 18, `tests/fixtures/mcp_replay.json`); `factory-jira` covers Jira routes from `mcp/routes.js` (`tests/fixtures/routes.json`).
+

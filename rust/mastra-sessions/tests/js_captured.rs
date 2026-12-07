@@ -76,6 +76,7 @@ fn own(resource: Option<&str>) -> Thread {
     Thread {
         id: "s1".into(),
         resource_id: resource.map(str::to_owned),
+        updated_at_ms: 0,
     }
 }
 
