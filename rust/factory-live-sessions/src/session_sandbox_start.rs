@@ -1,7 +1,6 @@
 //! Port of the sandbox start route `POST /web/user-sessions/:sessionId/sandbox/start` in
-//! `routes/source-control-sessions.js`, with its `startUserSessionConversation`: the controller
-//! session is looked up first, and only when absent is it created (memory resource, org seed,
-//! project state), then the workspace sandbox is started.
+//! `routes/source-control-sessions.js`: the controller session is looked up first, and only when
+//! absent is it opened (`session_conversation`), then the workspace sandbox is started.
 //!
 //! The route's auth, permission and controller-availability checks run before this module and
 //! are not ported here. A host call's error is the thrown value's message, which the route
@@ -9,9 +8,11 @@
 
 use std::fmt;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::org_seed::{SessionOrgStore, seed_session_org};
+use crate::session_conversation::{
+    ConversationController, ConversationLive, open_user_session_conversation,
+};
 
 /// The warning the org seed logs when it cannot record the organization. The seed swallows its
 /// own failures, so this is the only trace of them.
@@ -42,32 +43,23 @@ pub struct StartSession {
     pub project_repository_id: Option<String>,
 }
 
-/// The controller session operations the start needs.
-pub trait StartController {
-    type Live: StartLive;
-
+/// The controller session operations the start needs beyond opening a conversation.
+pub trait StartController: ConversationController
+where
+    Self::Live: StartLive,
+{
     /// The live session for `session_id`, or `None` when the controller has none.
     fn get_session(&self, session_id: &str) -> Result<Option<Self::Live>, HostError>;
     /// The memory resource the session's thread lives under. Asked only when the session is
-    /// created, so the thread lookup happens on that path alone.
+    /// opened, so the thread lookup happens on that path alone.
     fn memory_resource_id(&self, session: &StartSession) -> Result<String, HostError>;
-    /// Create the session on its thread, with the tenant user in the request context.
-    fn create_session(
-        &self,
-        session: &StartSession,
-        resource_id: &str,
-    ) -> Result<Self::Live, HostError>;
-    /// Log a warning. The message and the error text are passed separately.
-    fn warn(&self, message: &str, error: &str);
 }
 
 /// One live session: its org state, its project state, and its workspace sandbox.
-pub trait StartLive: SessionOrgStore<Error = HostError> {
+pub trait StartLive: ConversationLive {
     /// Whether the workspace has a sandbox with a `start` method.
     fn has_sandbox_start(&self) -> bool;
     fn start_sandbox(&self) -> Result<(), HostError>;
-    /// Merge `updates` into the session state (`live.state.set`).
-    fn set_state(&mut self, updates: Map<String, Value>) -> Result<(), HostError>;
 }
 
 /// What the route returns for a start.
@@ -89,8 +81,11 @@ impl StartOutcome {
     }
 }
 
-/// Start the session's sandbox, creating the session first when the controller has none.
-pub fn start_sandbox<C: StartController>(controller: &C, session: &StartSession) -> StartOutcome {
+/// Start the session's sandbox, opening the session first when the controller has none.
+pub fn start_sandbox<C: StartController>(controller: &C, session: &StartSession) -> StartOutcome
+where
+    C::Live: StartLive,
+{
     match resolve_and_start(controller, session) {
         Ok(true) => StartOutcome::Started,
         Ok(false) => StartOutcome::NoSandbox,
@@ -101,12 +96,15 @@ pub fn start_sandbox<C: StartController>(controller: &C, session: &StartSession)
 fn resolve_and_start<C: StartController>(
     controller: &C,
     session: &StartSession,
-) -> Result<bool, HostError> {
+) -> Result<bool, HostError>
+where
+    C::Live: StartLive,
+{
     let live = match controller.get_session(&session.session_id)? {
         Some(live) => live,
         None => {
             let resource_id = controller.memory_resource_id(session)?;
-            create_user_session_conversation(controller, session, &resource_id)?
+            open_user_session_conversation(controller, session, &resource_id)?
         }
     };
     if !live.has_sandbox_start() {
@@ -114,41 +112,4 @@ fn resolve_and_start<C: StartController>(
     }
     live.start_sandbox()?;
     Ok(true)
-}
-
-/// `startUserSessionConversation`: create the session, seed its org (a failure only warns),
-/// then write the project keys when the session has a project.
-fn create_user_session_conversation<C: StartController>(
-    controller: &C,
-    session: &StartSession,
-    resource_id: &str,
-) -> Result<C::Live, HostError> {
-    let mut live = controller.create_session(session, resource_id)?;
-    if let Err(error) = seed_session_org(&mut live, Some(&session.org_id)) {
-        controller.warn(ORG_SEED_WARNING, &error.0);
-    }
-    if let Some(updates) = project_updates(session) {
-        live.set_state(updates)?;
-    }
-    Ok(live)
-}
-
-fn project_updates(session: &StartSession) -> Option<Map<String, Value>> {
-    let project = non_empty(session.factory_project_id.as_deref())?;
-    let mut updates = Map::new();
-    updates.insert(
-        "factoryProjectId".to_owned(),
-        Value::String(project.to_owned()),
-    );
-    if let Some(repository) = non_empty(session.project_repository_id.as_deref()) {
-        updates.insert(
-            "projectRepositoryId".to_owned(),
-            Value::String(repository.to_owned()),
-        );
-    }
-    Some(updates)
-}
-
-fn non_empty(value: Option<&str>) -> Option<&str> {
-    value.filter(|text| !text.is_empty())
 }

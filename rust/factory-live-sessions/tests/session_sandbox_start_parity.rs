@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
+use factory_live_sessions::session_conversation::{ConversationController, ConversationLive};
 use factory_live_sessions::session_sandbox_start::{
     HostError, StartController, StartLive, StartSession, start_sandbox,
 };
@@ -208,25 +209,8 @@ fn sandbox_start_replays_capture() -> TestResult {
     }
 }
 
-impl StartController for FakeController {
+impl ConversationController for FakeController {
     type Live = FakeLive;
-
-    fn get_session(&self, session_id: &str) -> Result<Option<FakeLive>, HostError> {
-        self.log
-            .borrow_mut()
-            .push(format!("getSession:{session_id}"));
-        if let Some(message) = &self.get_error {
-            return Err(HostError(message.clone()));
-        }
-        Ok(self.exists.then(|| self.live()))
-    }
-
-    fn memory_resource_id(&self, session: &StartSession) -> Result<String, HostError> {
-        self.log
-            .borrow_mut()
-            .push(format!("queryThreadById:{}", session.session_id));
-        Ok(session.user_id.clone())
-    }
 
     fn create_session(
         &self,
@@ -251,6 +235,25 @@ impl StartController for FakeController {
         self.warnings
             .borrow_mut()
             .push(format!("{message}|{error}"));
+    }
+}
+
+impl StartController for FakeController {
+    fn get_session(&self, session_id: &str) -> Result<Option<FakeLive>, HostError> {
+        self.log
+            .borrow_mut()
+            .push(format!("getSession:{session_id}"));
+        if let Some(message) = &self.get_error {
+            return Err(HostError(message.clone()));
+        }
+        Ok(self.exists.then(|| self.live()))
+    }
+
+    fn memory_resource_id(&self, session: &StartSession) -> Result<String, HostError> {
+        self.log
+            .borrow_mut()
+            .push(format!("queryThreadById:{}", session.session_id));
+        Ok(session.user_id.clone())
     }
 }
 
@@ -309,6 +312,12 @@ impl SessionOrgStore for FakeLive {
     }
 }
 
+impl ConversationLive for FakeLive {
+    fn set_state(&mut self, updates: Map<String, Value>) -> Result<(), HostError> {
+        self.apply(updates)
+    }
+}
+
 impl StartLive for FakeLive {
     fn has_sandbox_start(&self) -> bool {
         self.setup.workspace == Workspace::Sandbox
@@ -320,9 +329,5 @@ impl StartLive for FakeLive {
             Some(message) => Err(HostError(message.clone())),
             None => Ok(()),
         }
-    }
-
-    fn set_state(&mut self, updates: Map<String, Value>) -> Result<(), HostError> {
-        self.apply(updates)
     }
 }
