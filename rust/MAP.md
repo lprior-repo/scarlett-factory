@@ -448,7 +448,19 @@ Ported: `reconciliation-config.js` (`gitlabReconciliationInterval`) in `factory-
 
 Capture method for that fixture: throwaway `/tmp/gl-capture-rc/capture.mjs` (not committed) imports `dist/integrations/gitlab/reconciliation-config.js`, sets `process.env` per case, and prints `{name, env, result}`. The 9 unicode cases were appended to the fixture by the throwaway `/tmp/gl-recon/capture-recon.mjs` (not committed), which imports the same module, sets the env per case and writes `result` as the JS return value (`null` when undefined).
 
-Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `version-control.js` 664; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `issue-reconciler.js` 122; `discovery.js` 105; `intake-lookup.js` 83; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
+Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `version-control.js` 664; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `issue-reconciler.js` 122; `discovery.js` 105; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
+
+## factory-gitlab (slice 12): intake lookup (`intake-lookup.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/intake-lookup.js` (83 lines). Crate: `rust/factory-gitlab`, module `src/intake_lookup.rs` (`lookup_gitlab_intake`), replay `tests/intake_lookup_replay.rs`, fixture `tests/fixtures/intake_lookup.json` (39 cases, JSON only).
+
+Ported: the URL match (`GITLAB_ITEM_URL`, case-insensitive, trimmed with the JS trim set), the host and path link lookup through the linked connections, the `resolveConnection` → `readWorkItem` path, the author trust check through `getProjectMemberAccessLevel` (trusted at access level 30 or more; a failed read counts as 0), and the issue and merge-request facts built from `cardRuleFacts` and `externalSourceForWorkItem`. Returns `not_linked`, `not_found`, `found`, or no result for a non-item URL.
+
+Open dependency (narrow ports, not implemented here): `GitLabIntakePorts`. `cardRuleFacts` and `externalSourceForWorkItem` enter as `card_rule_facts` and `external_source`; the replay test echoes them as `{__cardFacts}` and `{__externalSource}`, so it checks the wiring, not the rule-facts or external-source logic. The connection list, resolver, work-item read and member-access read enter through the same trait; the replay fakes them from each case's recorded connections, item and flags.
+
+Divergence, documented rather than copied: a connection missing `installation`, `providerMetadata` or `repositories`, or with a non-string slug, is skipped. The JS throws a `TypeError` there. A `null` assignee or reviewer element fails with the JS message.
+
+Fixture method: throwaway `/tmp/gl-intake/capture.mjs` (not committed) imports `dist/integrations/gitlab/intake-lookup.js`, wires `deps` to each case's connections, item, member level and failure flags, echoes the two stubs as above, and writes `{name, url, scope, sourceControl, connections, item, memberLevel, result, calls, flags}`. `result` is `{kind: "value", value}` or `{kind: "error", message}`; `calls` records each port call in order.
 
 ## factory-gitlab (slice 12): session subscriptions (`session-subscriptions.js`)
 
