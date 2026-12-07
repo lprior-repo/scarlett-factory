@@ -87,12 +87,19 @@ fn observed(input: &Value) -> (Value, usize, Option<bool>) {
         other => panic!("unknown handler {other}"),
     };
 
+    let (observed, marked) = record_route(&route);
+    (observed, lookups.get(), marked)
+}
+
+/// Replays the side effects a route performs and records them as the JSON
+/// shape the fixtures capture, plus the `mark_new_channel` flag when dispatched.
+fn record_route(route: &Route) -> (Value, Option<bool>) {
     let recorder = Recorder::default();
     let mut default_handler = false;
     let mut typing = Vec::new();
     let mut posts = 0;
     let mut marked = None;
-    match &route {
+    match route {
         Route::Ignore => {}
         Route::SetMuted { internal, muted } => {
             set_thread_muted(&recorder, &recorder, internal, "msg", *muted).unwrap();
@@ -116,7 +123,7 @@ fn observed(input: &Value) -> (Value, usize, Option<bool>) {
         "typing": typing,
         "posts": posts,
     });
-    (observed, lookups.get(), marked)
+    (observed, marked)
 }
 
 #[test]
