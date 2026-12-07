@@ -996,7 +996,8 @@ fn memory_config_valid(map: &Map<String, Value>) -> bool {
 }
 
 /// `storedMemoryRefSchema` issues: a `type` discriminator selects the `id` or `inline` branch,
-/// and a legacy untagged config has no `type` key. Refinements report at `memory.options.*`.
+/// and a legacy untagged config has no `type` key. Refinements report at `memory.options.*`, or
+/// at `memory.config.options.*` for `inline`, whose config is nested under `config`.
 fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(value) = value else {
         return vec![aborted_issue(field, "Invalid input")];
@@ -1008,22 +1009,23 @@ fn memory_static_issues(field: &str, value: Option<&Value>) -> Vec<Issue> {
         return vec![aborted_issue(field, "Invalid input")];
     };
     match map.get("type") {
-        None => memory_config_issues(field, map),
+        None => memory_config_issues(field, field, map),
         Some(kind) if kind.as_str() == Some("id") => {
             min_one_string_issues(&format!("{field}.memoryId"), map.get("memoryId"))
         }
         Some(kind) if kind.as_str() == Some("inline") => {
             map.get("config").and_then(Value::as_object).map_or_else(
                 || vec![aborted_issue(field, "Invalid input")],
-                |config| memory_config_issues(field, config),
+                |config| memory_config_issues(field, &format!("{field}.config"), config),
             )
         }
         Some(_) => vec![aborted_issue(field, "Invalid input")],
     }
 }
 
-/// A memory config: aborts when the shape is invalid, otherwise reports its refinements.
-fn memory_config_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
+/// A memory config: aborts at `field` when the shape is invalid, otherwise reports its refinements
+/// under `path`.
+fn memory_config_issues(field: &str, path: &str, map: &Map<String, Value>) -> Vec<Issue> {
     if !memory_config_valid(map) {
         return vec![aborted_issue(field, "Invalid input")];
     }
@@ -1045,7 +1047,7 @@ fn memory_config_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
         });
     if history_over_max {
         issues.push(soft_issue(
-            &format!("{field}.options.messageHistory"),
+            &format!("{path}.options.messageHistory"),
             "atMaxRemoveTokens cannot exceed maxTokens",
         ));
     }
@@ -1059,7 +1061,7 @@ fn memory_config_issues(field: &str, map: &Map<String, Value>) -> Vec<Issue> {
     };
     if semantic_enabled && !(has_text("vector") && has_text("embedder")) {
         issues.push(soft_issue(
-            &format!("{field}.options.semanticRecall"),
+            &format!("{path}.options.semanticRecall"),
             "Semantic recall requires both vector and embedder to be configured",
         ));
     }
