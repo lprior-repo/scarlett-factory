@@ -240,10 +240,8 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &LoopArgs) 
         let second = go(args.pass(true, true, Some((f0, f1)), args.save.as_deref()))?;
         fixed_curves = second.get("fixed_curves").and_then(Value::as_u64);
         judged = judge_pass(&second, f0, f1, args)?;
-    } else if args.fix {
-        if let Some(path) = args.save.as_deref() {
-            go(args.pass(false, false, Some((f0, f1)), Some(path)))?;
-        }
+    } else if let (true, Some(path)) = (args.fix, args.save.as_deref()) {
+        go(args.pass(false, false, Some((f0, f1)), Some(path)))?;
     }
     let mut out = report(&object, &action, (f0, f1), &judged);
     if let Some(n) = fixed_curves {

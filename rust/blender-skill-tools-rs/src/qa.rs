@@ -670,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn enclosed_warning_lists_names_with_python_repr_quoting() {
+    fn enclosed_warning_lists_names_with_python_repr_quoting() -> Result<()> {
         let facts = json!({
             "objects": {"O'Brien": {"tris": 10, "scale_raw": [1.0, 1.0, 1.0], "scale": [1.0, 1.0, 1.0],
                                 "neg_scale": false, "material_issues": [], "uv_maps": 1, "uv_zero_area_faces": 0,
@@ -679,8 +679,14 @@ mod tests {
             "floating": [], "enclosed": [{"object": "O'Brien"}]
         });
         let out = assemble(&facts, &args("game"));
-        let warning = out["warnings"].as_array().unwrap().iter().find_map(|w| w.as_str().filter(|s| s.contains("enclosed"))).unwrap();
+        let warning = out["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|w| w.as_str().filter(|s| s.contains("enclosed")))
+            .ok_or_else(|| anyhow::anyhow!("no enclosed warning"))?;
         assert_eq!(warning, "1 parts fully enclosed, not touching (eyes/internals?): [\"O'Brien\"]");
+        Ok(())
     }
 
     #[test]
