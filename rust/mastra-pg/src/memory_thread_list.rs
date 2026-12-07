@@ -87,20 +87,35 @@ pub async fn list_threads(
     Ok(page_out(threads, has_more))
 }
 
+fn is_safe_integer(n: i64) -> bool {
+    n.unsigned_abs() <= MAX_SAFE_INTEGER.unsigned_abs()
+}
+
+/// Mirrors `validatePaginationInput` + `validatePagination`: perPage is checked
+/// first, then page, and only then the zero-size early return and offset overflow.
 fn validate_pagination(page: i64, per_page: PerPage) -> Result<(), MemoryThreadError> {
     let invalid = |msg: &str| MemoryThreadError::InvalidArgument(msg.to_owned());
-    match per_page {
-        PerPage::Count(n) if n < 0 => return Err(invalid("perPage must be >= 0")),
+    let n = match per_page {
         PerPage::All if page != 0 => return Err(invalid("page must be 0 when perPage is false")),
-        PerPage::Count(n) if page > 0 && n > 0 && page.saturating_mul(n) > MAX_SAFE_INTEGER => {
-            return Err(invalid("page value too large"));
-        }
-        _ => {}
+        PerPage::All => return Ok(()),
+        PerPage::Count(n) => n,
+    };
+    if !is_safe_integer(n) {
+        return Err(invalid("perPage must be false or a safe integer"));
     }
-    if page < 0 {
+    if n < 0 {
+        return Err(invalid("perPage must be >= 0"));
+    }
+    if !is_safe_integer(page) || page < 0 {
         return Err(invalid("page must be >= 0"));
     }
-    Ok(())
+    if n == 0 {
+        return Ok(());
+    }
+    match page.checked_mul(n) {
+        Some(offset) if offset <= MAX_SAFE_INTEGER => Ok(()),
+        _ => Err(invalid("page value too large")),
+    }
 }
 
 fn validate_metadata_keys(metadata: Option<&Map<String, Value>>) -> Result<(), MemoryThreadError> {
