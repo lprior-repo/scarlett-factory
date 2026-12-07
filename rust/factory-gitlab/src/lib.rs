@@ -6,3 +6,5 @@ pub mod api;
 pub mod subscriptions;
 pub mod webhook;
 pub mod webhook_classify;
+pub mod webhook_dispatch;
+pub mod webhook_signal;

@@ -88,12 +88,21 @@ fn js_number_opt<S: Serializer>(value: &Option<f64>, serializer: S) -> Result<S:
     }
 }
 
-/// JS `String(number)` for the summary text.
-fn js_text(value: f64) -> String {
+/// JS `String(number)` for the summary text and dispatch targets.
+pub(crate) fn js_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 9.0e15 {
         (value as i64).to_string()
     } else {
         value.to_string()
+    }
+}
+
+/// A JS number as a JSON value: integral numbers stay integers.
+pub(crate) fn js_number_value(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < 9.0e15 {
+        Value::from(value as i64)
+    } else {
+        Value::from(value)
     }
 }
 

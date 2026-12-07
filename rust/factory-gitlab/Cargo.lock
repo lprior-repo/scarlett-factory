@@ -97,10 +97,19 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "factory-gitlab"
 version = "0.1.0"
 dependencies = [
+ "factory-integration-core",
  "mastra-contracts",
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "factory-integration-core"
+version = "0.1.0"
+dependencies = [
+ "mastra-memory",
+ "serde_json",
 ]
 
 [[package]]
@@ -279,6 +288,13 @@ dependencies = [
  "sha2",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-memory"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
