@@ -20,6 +20,7 @@ fn thread(id: &str, resource: &str) -> Thread {
     Thread {
         id: id.into(),
         resource_id: Some(resource.into()),
+        updated_at_ms: 0,
     }
 }
 
