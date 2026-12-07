@@ -92,3 +92,7 @@
 {"name":"export-browser-inline-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"browser\":{\"type\":\"inline\",\"config\":{\"provider\":\"playwright\",\"headless\":true,\"screencast\":{\"format\":\"jpeg\",\"quality\":80}}}}"}
 {"name":"export-skills-bad-strategy","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"skills\":{\"k\":{\"strategy\":\"always\"}}}"}
 {"name":"export-skills-valid","method":"POST","path":"/api/stored/agents/oracle-agent/export","headers":{"Content-Type":"application/json"},"body":"{\"skills\":{\"k\":{\"strategy\":\"live\",\"pin\":\"v1\"}}}"}
+{"name":"enhance-instructions-get","method":"GET","path":"/api/agents/code-agent/instructions/enhance"}
+{"name":"enhance-instructions-put","method":"PUT","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"{\"instructions\":\"Be precise.\",\"comment\":\"Make it clearer.\"}"}
+{"name":"tool-execute-list-agents-get","method":"GET","path":"/api/tools/list-available-agents/execute"}
+{"name":"tool-execute-list-agents-delete","method":"DELETE","path":"/api/tools/list-available-agents/execute"}
