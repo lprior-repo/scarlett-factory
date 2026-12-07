@@ -66,8 +66,16 @@ pub fn pivot_target(lo: V3, hi: V3, pivot: &str) -> V3 {
     if pivot == "corner" {
         return lo;
     }
-    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
-    if pivot == "bottom-center" { [c[0], c[1], lo[2]] } else { c }
+    let c = [
+        (lo[0] + hi[0]) / 2.0,
+        (lo[1] + hi[1]) / 2.0,
+        (lo[2] + hi[2]) / 2.0,
+    ];
+    if pivot == "bottom-center" {
+        [c[0], c[1], lo[2]]
+    } else {
+        c
+    }
 }
 
 fn on_grid(v: f64, grid: f64, tol: f64) -> bool {
@@ -107,11 +115,16 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
         errors.push(format!("unapplied scale {:?}", scl.map(|s| round_to(s, 3))));
     }
     if rot_rad > 1e-4 {
-        errors.push(format!("unapplied rotation {} deg", round_to(rot_rad.to_degrees(), 2)));
+        errors.push(format!(
+            "unapplied rotation {} deg",
+            round_to(rot_rad.to_degrees(), 2)
+        ));
     }
 
     // Lengths must tile; anything thinner than one cell is a thickness (walls, trims) and may be off-grid.
-    let bad_footprint = dims[..2].iter().any(|&d| d >= grid - tol && !on_grid(d, grid, tol));
+    let bad_footprint = dims[..2]
+        .iter()
+        .any(|&d| d >= grid - tol && !on_grid(d, grid, tol));
     if bad_footprint {
         errors.push(format!(
             "footprint {:?} m is not a multiple of the {grid} m grid",
@@ -134,7 +147,10 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
         ));
     }
     if !(on_grid(loc[0], grid, tol) && on_grid(loc[1], grid, tol)) {
-        warnings.push(format!("placed off-grid at {:?}", loc.map(|t| round_to(t, 4))));
+        warnings.push(format!(
+            "placed off-grid at {:?}",
+            loc.map(|t| round_to(t, 4))
+        ));
     }
 
     // A flat tile's Z faces would contain every vertex, so only axes with extent count as outer.
@@ -143,7 +159,10 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
         Some(a) => a.iter().map(v3).collect::<Result<_>>()?,
         None => Vec::new(),
     };
-    let on_outer = |c: &V3| axes.iter().any(|&i| (c[i] - lo[i]).abs() <= tol || (c[i] - hi[i]).abs() <= tol);
+    let on_outer = |c: &V3| {
+        axes.iter()
+            .any(|&i| (c[i] - lo[i]).abs() <= tol || (c[i] - hi[i]).abs() <= tol)
+    };
     let inner = boundary.iter().filter(|c| !on_outer(c)).count();
     let seam: Vec<&V3> = boundary.iter().filter(|c| on_outer(c)).collect();
     if inner > 0 {
@@ -182,7 +201,10 @@ fn judge(facts: &Value, args: &KitArgs) -> Result<(Map<String, Value>, Option<f6
     let mut piece = Map::new();
     piece.insert("dims_m".into(), json!(dims.map(|d| round_to(d, 4))));
     piece.insert("tris".into(), facts["tris"].clone());
-    piece.insert("texel_px_per_m".into(), json!(td.filter(|t| *t != 0.0).map(|t| round_to(t, 1))));
+    piece.insert(
+        "texel_px_per_m".into(),
+        json!(td.filter(|t| *t != 0.0).map(|t| round_to(t, 1))),
+    );
     piece.insert("errors".into(), json!(errors));
     piece.insert("warnings".into(), json!(warnings));
     Ok((piece, td))
@@ -205,7 +227,11 @@ pub fn assemble(facts: &Value, args: &KitArgs) -> Result<Value> {
         let mut sorted: Vec<f64> = tds.iter().map(|(_, t)| *t).collect();
         sorted.sort_by(f64::total_cmp);
         let mid = sorted.len() / 2;
-        let med = if sorted.len().is_multiple_of(2) { (sorted[mid - 1] + sorted[mid]) / 2.0 } else { sorted[mid] };
+        let med = if sorted.len().is_multiple_of(2) {
+            (sorted[mid - 1] + sorted[mid]) / 2.0
+        } else {
+            sorted[mid]
+        };
         for (name, td) in &tds {
             if (td - med).abs() / med > 0.25
                 && let Some(Value::Object(p)) = pieces.get_mut(name)
@@ -219,7 +245,9 @@ pub fn assemble(facts: &Value, args: &KitArgs) -> Result<Value> {
             }
         }
     }
-    let pass = pieces.values().all(|p| p["errors"].as_array().is_none_or(|e| e.is_empty()));
+    let pass = pieces
+        .values()
+        .all(|p| p["errors"].as_array().is_none_or(|e| e.is_empty()));
     Ok(json!({
         "ok": true,
         "pass": pass,
@@ -354,7 +382,11 @@ mod tests {
         let p = piece("SM_Wall_4m", [0.0, 0.0, 0.0], [4.0, 0.2, 3.0], vec![]);
         let out = assemble(&json!({"pieces": [p]}), &args()).unwrap_or_default();
         assert_eq!(out["pass"], true);
-        assert!(out["pieces"]["SM_Wall_4m"]["errors"].as_array().is_some_and(|e| e.is_empty()));
+        assert!(
+            out["pieces"]["SM_Wall_4m"]["errors"]
+                .as_array()
+                .is_some_and(|e| e.is_empty())
+        );
     }
 
     #[test]
@@ -369,9 +401,18 @@ mod tests {
 
     #[test]
     fn interior_open_edge_is_a_hole_error() {
-        let p = piece("SM_Holey", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], vec![[0.5, 0.5, 0.5]]);
+        let p = piece(
+            "SM_Holey",
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            vec![[0.5, 0.5, 0.5]],
+        );
         let out = assemble(&json!({"pieces": [p]}), &args()).unwrap_or_default();
-        assert!(out["pieces"]["SM_Holey"]["errors"].to_string().contains("open-edge verts inside"));
+        assert!(
+            out["pieces"]["SM_Holey"]["errors"]
+                .to_string()
+                .contains("open-edge verts inside")
+        );
     }
 
     #[test]
@@ -382,8 +423,16 @@ mod tests {
         let mut c = piece("SM_Three", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], vec![]);
         c["area2"] = json!(1.0);
         let out = assemble(&json!({"pieces": [a, b, c]}), &args()).unwrap_or_default();
-        assert!(out["pieces"]["Wall"]["warnings"].to_string().contains("name lacks"));
-        assert!(out["pieces"]["SM_Two"]["warnings"].to_string().contains("kit median"));
+        assert!(
+            out["pieces"]["Wall"]["warnings"]
+                .to_string()
+                .contains("name lacks")
+        );
+        assert!(
+            out["pieces"]["SM_Two"]["warnings"]
+                .to_string()
+                .contains("kit median")
+        );
     }
 
     #[test]

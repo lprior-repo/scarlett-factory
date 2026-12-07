@@ -97,13 +97,21 @@ fn strip_side(n: &str, word: &str, letter: char) -> String {
     if let Some(r) = s.strip_suffix(word) {
         s = r.to_string();
     }
-    if let Some(r) = s.strip_prefix(letter).and_then(|r| r.strip_prefix(['_', '.'])) {
+    if let Some(r) = s
+        .strip_prefix(letter)
+        .and_then(|r| r.strip_prefix(['_', '.']))
+    {
         s = r.to_string();
     }
-    if let Some(r) = s.strip_suffix(letter).and_then(|r| r.strip_suffix(['_', '.'])) {
+    if let Some(r) = s
+        .strip_suffix(letter)
+        .and_then(|r| r.strip_suffix(['_', '.']))
+    {
         s = r.to_string();
     }
-    s = s.replace(&format!(".{letter}."), "").replace(&format!("_{letter}_"), "");
+    s = s
+        .replace(&format!(".{letter}."), "")
+        .replace(&format!("_{letter}_"), "");
     s.replace("left", "").replace("right", "")
 }
 
@@ -161,7 +169,8 @@ fn parts(rig: &Rig) -> Parts {
             spine.push(b);
             continue;
         }
-        let part = canon(&core).or_else(|| canon(core.trim_end_matches(|c: char| c.is_ascii_digit())));
+        let part =
+            canon(&core).or_else(|| canon(core.trim_end_matches(|c: char| c.is_ascii_digit())));
         if let Some(part) = part {
             out.entry((part, side)).or_insert_with(|| b.name.clone());
         }
@@ -189,8 +198,11 @@ pub fn auto_map(src: &Rig, tgt: &Rig) -> (BTreeMap<String, String>, Option<Strin
             m.insert(tb.clone(), sb.clone());
         }
     }
-    let sn: BTreeMap<(String, &'static str), String> =
-        src.bones.iter().map(|b| (split(&b.name), b.name.clone())).collect();
+    let sn: BTreeMap<(String, &'static str), String> = src
+        .bones
+        .iter()
+        .map(|b| (split(&b.name), b.name.clone()))
+        .collect();
     for b in &tgt.bones {
         if m.contains_key(&b.name) {
             continue;
@@ -212,7 +224,13 @@ pub fn unmapped_key_parts(tgt: &Rig, bmap: &BTreeMap<String, String>) -> Vec<Str
     let mut out: Vec<String> = tp
         .iter()
         .filter(|((p, _), b)| KEY_PARTS.contains(p) && !bmap.contains_key(b.as_str()))
-        .map(|((p, sd), _)| if sd.is_empty() { p.to_string() } else { format!("{p}.{sd}") })
+        .map(|((p, sd), _)| {
+            if sd.is_empty() {
+                p.to_string()
+            } else {
+                format!("{p}.{sd}")
+            }
+        })
         .collect();
     out.sort();
     out
@@ -251,13 +269,21 @@ pub fn plan(
     let hips = hips.filter(|h| bmap.contains_key(h));
     let unmapped = unmapped_key_parts(tgt, &bmap);
     let frames = frames.or_else(|| {
-        src.action.as_ref().map(|(_, r)| [r[0].round_ties_even() as i64, r[1].round_ties_even() as i64])
+        src.action
+            .as_ref()
+            .map(|(_, r)| [r[0].round_ties_even() as i64, r[1].round_ties_even() as i64])
     });
     let action_name = name
         .map(str::to_string)
         .or_else(|| src.action.as_ref().map(|(n, _)| n.clone()))
         .unwrap_or_else(|| "Retarget".to_string());
-    Plan { map: bmap, hips, unmapped_key_parts: unmapped, frames, action_name }
+    Plan {
+        map: bmap,
+        hips,
+        unmapped_key_parts: unmapped,
+        frames,
+        action_name,
+    }
 }
 
 /// Reads a user map file: a JSON object of `{target_bone: source_bone}` strings.
@@ -285,16 +311,27 @@ pub fn parse_rig(v: &Value) -> Result<Rig> {
         .ok_or_else(|| anyhow::anyhow!("rig dump has no bones"))?
         .iter()
         .map(|b| {
-            let name = b.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let name = b
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let depth = b.get("depth").and_then(Value::as_u64).unwrap_or_default() as usize;
             Bone { name, depth }
         })
         .collect();
     let action = match v.get("action") {
         Some(a) if !a.is_null() => {
-            let name = a.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
+            let name = a
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let r = a.get("range").and_then(Value::as_array).map(|r| {
-                [r.first().and_then(Value::as_f64).unwrap_or(0.0), r.get(1).and_then(Value::as_f64).unwrap_or(0.0)]
+                [
+                    r.first().and_then(Value::as_f64).unwrap_or(0.0),
+                    r.get(1).and_then(Value::as_f64).unwrap_or(0.0),
+                ]
             });
             r.map(|r| (name, r))
         }
@@ -316,7 +353,10 @@ mod tests {
         let blend = root.join("shots/a.blend");
         let rel = read_map(&bpy::abspath("//maps/rig.json", Some(&blend))?);
         let nested = read_map(&bpy::abspath("//../rig.json", Some(&blend))?);
-        let abs = read_map(&bpy::abspath(&root.join("shots/maps/rig.json").display().to_string(), Some(&blend))?);
+        let abs = read_map(&bpy::abspath(
+            &root.join("shots/maps/rig.json").display().to_string(),
+            Some(&blend),
+        )?);
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(rel?.get("Hips").map(String::as_str), Some("pelvis"));
         assert_eq!(nested?.get("Hips").map(String::as_str), Some("from_parent"));
@@ -326,7 +366,13 @@ mod tests {
 
     fn rig(names: &[(&str, usize)]) -> Rig {
         Rig {
-            bones: names.iter().map(|(n, d)| Bone { name: n.to_string(), depth: *d }).collect(),
+            bones: names
+                .iter()
+                .map(|(n, d)| Bone {
+                    name: n.to_string(),
+                    depth: *d,
+                })
+                .collect(),
             action: None,
         }
     }
@@ -340,11 +386,21 @@ mod tests {
 
     #[test]
     fn auto_map_pairs_mixamo_to_rigify_arm_and_leg() {
-        let src = rig(&[("mixamorig:Hips", 0), ("mixamorig:LeftArm", 1), ("mixamorig:LeftUpLeg", 1)]);
+        let src = rig(&[
+            ("mixamorig:Hips", 0),
+            ("mixamorig:LeftArm", 1),
+            ("mixamorig:LeftUpLeg", 1),
+        ]);
         let tgt = rig(&[("hips", 0), ("DEF-upper_arm.L", 1), ("DEF-thigh.L", 1)]);
         let (m, hips) = auto_map(&src, &tgt);
-        assert_eq!(m.get("DEF-upper_arm.L").map(String::as_str), Some("mixamorig:LeftArm"));
-        assert_eq!(m.get("DEF-thigh.L").map(String::as_str), Some("mixamorig:LeftUpLeg"));
+        assert_eq!(
+            m.get("DEF-upper_arm.L").map(String::as_str),
+            Some("mixamorig:LeftArm")
+        );
+        assert_eq!(
+            m.get("DEF-thigh.L").map(String::as_str),
+            Some("mixamorig:LeftUpLeg")
+        );
         assert_eq!(hips.as_deref(), Some("hips"));
     }
 
@@ -352,7 +408,10 @@ mod tests {
     fn unmapped_key_parts_reports_missing_side() {
         let tgt = rig(&[("hips", 0), ("upper_arm.L", 1), ("upper_arm.R", 1)]);
         let bmap = BTreeMap::from([("hips".to_string(), "hips".to_string())]);
-        assert_eq!(unmapped_key_parts(&tgt, &bmap), vec!["upperarm.L".to_string(), "upperarm.R".to_string()]);
+        assert_eq!(
+            unmapped_key_parts(&tgt, &bmap),
+            vec!["upperarm.L".to_string(), "upperarm.R".to_string()]
+        );
     }
 
     #[test]
@@ -425,20 +484,40 @@ emit({"source": rig(bpy.data.objects[A["source"]]), "target": rig(bpy.data.objec
 "##;
 
 /// Plans in Rust, dumps the rigs, bakes the planned map in Blender, and merges the results.
-pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RetargetArgs) -> Result<Value> {
+pub fn run(
+    exe: &Path,
+    blend: Option<&Path>,
+    user_prefs: bool,
+    args: &RetargetArgs,
+) -> Result<Value> {
     args.validate()?;
     let dump = run_program(
         exe,
         blend,
         user_prefs,
-        &bpy::program(&json!({"source": args.source, "target": args.target}), DUMP_PROGRAM),
+        &bpy::program(
+            &json!({"source": args.source, "target": args.target}),
+            DUMP_PROGRAM,
+        ),
     )?;
     let src = parse_rig(dump.get("source").unwrap_or(&Value::Null))?;
     let tgt = parse_rig(dump.get("target").unwrap_or(&Value::Null))?;
-    let explicit = if args.map == "auto" { None } else { Some(read_map(&bpy::abspath(&args.map, blend)?)?) };
-    let p = plan(&src, &tgt, explicit, args.frames_arg(), args.name.as_deref());
+    let explicit = if args.map == "auto" {
+        None
+    } else {
+        Some(read_map(&bpy::abspath(&args.map, blend)?)?)
+    };
+    let p = plan(
+        &src,
+        &tgt,
+        explicit,
+        args.frames_arg(),
+        args.name.as_deref(),
+    );
     if args.show_map {
-        return Ok(json!({"ok": true, "map": p.map, "hips": p.hips, "unmapped_key_parts": p.unmapped_key_parts}));
+        return Ok(
+            json!({"ok": true, "map": p.map, "hips": p.hips, "unmapped_key_parts": p.unmapped_key_parts}),
+        );
     }
     if p.map.is_empty() {
         bail!("no bones mapped: pass --map map.json {{target_bone: source_bone}}");
@@ -450,7 +529,12 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RetargetAr
         "source": args.source, "target": args.target, "map": p.map, "hips": p.hips,
         "frames": frames, "in_place": args.in_place, "name": p.action_name, "save": args.save,
     });
-    let baked = run_program(exe, blend, user_prefs, &bpy::program(&bake_args, BAKE_PROGRAM))?;
+    let baked = run_program(
+        exe,
+        blend,
+        user_prefs,
+        &bpy::program(&bake_args, BAKE_PROGRAM),
+    )?;
     Ok(json!({
         "ok": true,
         "action": baked.get("action"),
@@ -553,4 +637,3 @@ if A["save"]:
     result["saved"] = A["save"]
 emit(result)
 "##;
-

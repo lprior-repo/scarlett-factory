@@ -58,7 +58,12 @@ impl RigCheckArgs {
     }
 }
 
-pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RigCheckArgs) -> Result<Value> {
+pub fn run(
+    exe: &Path,
+    blend: Option<&Path>,
+    user_prefs: bool,
+    args: &RigCheckArgs,
+) -> Result<Value> {
     let program = bpy::program(&args.program_args(blend)?, &format!("{CLEANUP}\n{BODY}"));
     let facts = run_program(exe, blend, user_prefs, &program)?;
     Ok(assemble(&facts, args))
@@ -66,7 +71,14 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &RigCheckAr
 
 /// Mirror a bone or group name to its L/R partner (first matching affix pair), or None.
 pub fn mirror(name: &str) -> Option<String> {
-    const PAIRS: [(&str, &str); 6] = [(".L", ".R"), ("_L", "_R"), (".l", ".r"), ("_l", "_r"), ("Left", "Right"), ("left", "right")];
+    const PAIRS: [(&str, &str); 6] = [
+        (".L", ".R"),
+        ("_L", "_R"),
+        (".l", ".r"),
+        ("_l", "_r"),
+        ("Left", "Right"),
+        ("left", "right"),
+    ];
     for (a, b) in PAIRS {
         if name.contains(a) {
             return Some(name.replace(a, b));
@@ -83,12 +95,20 @@ fn num(v: &Value, key: &str) -> u64 {
 }
 
 fn strings(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect()
 }
 
 fn vec3(v: &Value) -> [f64; 3] {
     let a = v.as_array();
-    let g = |i: usize| a.and_then(|a| a.get(i)).and_then(Value::as_f64).unwrap_or(0.0);
+    let g = |i: usize| {
+        a.and_then(|a| a.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
     [g(0), g(1), g(2)]
 }
 
@@ -97,7 +117,10 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let bones = facts["bones"].as_array().cloned().unwrap_or_default();
-    let names: Vec<String> = bones.iter().filter_map(|b| b["name"].as_str().map(str::to_owned)).collect();
+    let names: Vec<String> = bones
+        .iter()
+        .filter_map(|b| b["name"].as_str().map(str::to_owned))
+        .collect();
 
     let arm_scale = vec3(&facts["arm_scale"]);
     let arm_rot = vec3(&facts["arm_rot"]);
@@ -108,22 +131,35 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
         ));
     }
 
-    let roots: Vec<&Value> = bones.iter().filter(|b| !b["parent"].as_bool().unwrap_or(false)).collect();
+    let roots: Vec<&Value> = bones
+        .iter()
+        .filter(|b| !b["parent"].as_bool().unwrap_or(false))
+        .collect();
     let rooted: Vec<&str> = roots
         .iter()
         .filter(|b| b["deform"].as_bool().unwrap_or(false) || num(b, "children") > 0)
         .filter_map(|b| b["name"].as_str())
         .collect();
     if rooted.len() > 1 {
-        let first: Vec<&str> = roots.iter().take(5).filter_map(|b| b["name"].as_str()).collect();
+        let first: Vec<&str> = roots
+            .iter()
+            .take(5)
+            .filter_map(|b| b["name"].as_str())
+            .collect();
         warnings.push(format!(
             "{} root bones {:?} - engines expect one hierarchy root",
             roots.len(),
             first
         ));
     }
-    if let Some(r) = roots.first().filter(|r| r["head_dist"].as_f64().unwrap_or(0.0) > 1e-3) {
-        warnings.push(format!("root bone '{}' not at world origin", r["name"].as_str().unwrap_or_default()));
+    if let Some(r) = roots
+        .first()
+        .filter(|r| r["head_dist"].as_f64().unwrap_or(0.0) > 1e-3)
+    {
+        warnings.push(format!(
+            "root bone '{}' not at world origin",
+            r["name"].as_str().unwrap_or_default()
+        ));
     }
 
     let zero: Vec<String> = bones
@@ -132,7 +168,10 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
         .filter_map(|b| b["name"].as_str().map(str::to_owned))
         .collect();
     if !zero.is_empty() {
-        errors.push(format!("zero-length bones: {:?}", &zero[..zero.len().min(10)]));
+        errors.push(format!(
+            "zero-length bones: {:?}",
+            &zero[..zero.len().min(10)]
+        ));
     }
 
     let unpaired: Vec<String> = names
@@ -141,10 +180,18 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
         .cloned()
         .collect();
     if !unpaired.is_empty() {
-        warnings.push(format!("L/R bones without mirror partner: {:?}", &unpaired[..unpaired.len().min(10)]));
+        warnings.push(format!(
+            "L/R bones without mirror partner: {:?}",
+            &unpaired[..unpaired.len().min(10)]
+        ));
     }
 
-    let zaxis = |n: &str| bones.iter().find(|b| b["name"].as_str() == Some(n)).map(|b| vec3(&b["z"]));
+    let zaxis = |n: &str| {
+        bones
+            .iter()
+            .find(|b| b["name"].as_str() == Some(n))
+            .map(|b| vec3(&b["z"]))
+    };
     let roll_bad: Vec<String> = names
         .iter()
         .filter_map(|n| {
@@ -153,7 +200,9 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
                 return None;
             }
             let (za, zb) = (zaxis(n)?, zaxis(&m)?);
-            let bad = (za[0] + zb[0]).abs() > 0.05 || (za[1] - zb[1]).abs() > 0.05 || (za[2] - zb[2]).abs() > 0.05;
+            let bad = (za[0] + zb[0]).abs() > 0.05
+                || (za[1] - zb[1]).abs() > 0.05
+                || (za[2] - zb[2]).abs() > 0.05;
             bad.then(|| n.clone())
         })
         .collect();
@@ -198,7 +247,9 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
         "unreal" => {
             let n = strings(&profile["mannequin_missing"]).len();
             if n > 0 {
-                warnings.push(format!("{n} UE mannequin names missing - IK Retargeter needs manual chains"));
+                warnings.push(format!(
+                    "{n} UE mannequin names missing - IK Retargeter needs manual chains"
+                ));
             }
         }
         _ => {}
@@ -210,8 +261,15 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
     let limit = args.limit as u64;
     let mut skin = Map::new();
     for (mesh, s) in facts["skin"].as_object().into_iter().flatten() {
-        let (unw, over, unnorm) = (num(s, "unweighted"), num(s, &format!("over_{limit}")), num(s, "not_normalized"));
-        let (on_root, asym) = (num(s, "weights_on_root"), num(s, "asymmetric_verts_sampled"));
+        let (unw, over, unnorm) = (
+            num(s, "unweighted"),
+            num(s, &format!("over_{limit}")),
+            num(s, "not_normalized"),
+        );
+        let (on_root, asym) = (
+            num(s, "weights_on_root"),
+            num(s, "asymmetric_verts_sampled"),
+        );
         let orphans = strings(&s["groups_without_bone"]);
         if unw > 0 {
             errors.push(format!("{mesh}: {unw} unweighted verts (they won't move)"));
@@ -220,10 +278,14 @@ pub fn assemble(facts: &Value, args: &RigCheckArgs) -> Value {
             errors.push(format!("{mesh}: {over} verts > {limit} influences"));
         }
         if unnorm > 0 {
-            warnings.push(format!("{mesh}: {unnorm} verts with weights not summing to 1"));
+            warnings.push(format!(
+                "{mesh}: {unnorm} verts with weights not summing to 1"
+            ));
         }
         if on_root > 0 && args.profile == "roblox" {
-            errors.push(format!("{mesh}: {on_root} verts weighted to root (Roblox forbids)"));
+            errors.push(format!(
+                "{mesh}: {on_root} verts weighted to root (Roblox forbids)"
+            ));
         }
         if !orphans.is_empty() {
             warnings.push(format!(
@@ -399,7 +461,12 @@ mod tests {
         });
         let v = assemble(&facts, &args());
         assert_eq!(v["pass"], false);
-        assert!(v["errors"][0].as_str().unwrap_or_default().contains("zero-length bones"));
+        assert!(
+            v["errors"][0]
+                .as_str()
+                .unwrap_or_default()
+                .contains("zero-length bones")
+        );
     }
 
     #[test]
@@ -414,9 +481,18 @@ mod tests {
                               "groups_without_bone": []}},
         });
         let v = assemble(&facts, &a);
-        let errors: Vec<&str> = v["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let errors: Vec<&str> = v["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         assert!(errors.iter().any(|e| e.contains("R15 bones missing")));
-        assert!(errors.iter().any(|e| e.contains("Body: 3 unweighted verts")));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("Body: 3 unweighted verts"))
+        );
     }
 
     #[test]
@@ -429,6 +505,11 @@ mod tests {
         });
         let v = assemble(&facts, &args());
         assert_eq!(v["pass"], true);
-        assert!(v["warnings"][0].as_str().unwrap_or_default().contains("without mirror partner"));
+        assert!(
+            v["warnings"][0]
+                .as_str()
+                .unwrap_or_default()
+                .contains("without mirror partner")
+        );
     }
 }

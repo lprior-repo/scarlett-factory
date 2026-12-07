@@ -249,19 +249,57 @@ mod tests {
 
     #[test]
     fn bake_needs_source_and_target_but_list_does_not() {
-        assert!(BakeArgs { target: None, ..args() }.validate().is_err());
-        assert!(BakeArgs { source: None, ..args() }.validate().is_err());
-        assert!(BakeArgs { list: true, target: None, source: None, ..args() }.validate().is_ok());
+        assert!(
+            BakeArgs {
+                target: None,
+                ..args()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            BakeArgs {
+                source: None,
+                ..args()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            BakeArgs {
+                list: true,
+                target: None,
+                source: None,
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
     fn follow_needs_only_target() {
-        assert!(BakeArgs { follow: true, source: None, ..args() }.validate().is_ok());
+        assert!(
+            BakeArgs {
+                follow: true,
+                source: None,
+                ..args()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
     fn no_clean_flag_inverts_to_clean_false() {
         assert_eq!(args().program_args()["clean"], true);
-        assert_eq!(BakeArgs { no_clean: true, ..args() }.program_args()["clean"], false);
+        assert_eq!(
+            BakeArgs {
+                no_clean: true,
+                ..args()
+            }
+            .program_args()["clean"],
+            false
+        );
     }
 }
