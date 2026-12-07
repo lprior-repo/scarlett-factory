@@ -69,7 +69,10 @@ pub(super) async fn models(
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
     }
-    if request.method() != Method::GET || !local_auth_host(&request) {
+    if request.method() != Method::GET {
+        return super::factory_route_registry::not_found(request.headers());
+    }
+    if !local_auth_host(&request) {
         return original::proxy(State(original), request).await;
     }
 
