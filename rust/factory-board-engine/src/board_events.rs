@@ -116,16 +116,28 @@ pub struct RuleGroup {
 }
 
 /// The kind of new card a route files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArrivalKind {
     Issue,
     PullRequest,
 }
 
+impl ArrivalKind {
+    /// The kind's name as a route's `source.kind` condition spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Issue => "issue",
+            Self::PullRequest => "pull_request",
+        }
+    }
+}
+
 /// Reads a JSON value that is present, `null` included. A field the JSON omits stays `None` through
 /// `#[serde(default)]`, so `null` and absence are distinct, as they are in the original's `!== void 0`.
-fn present_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+pub(crate) fn present_value<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
 
@@ -164,14 +176,22 @@ pub fn js_string(value: &Value) -> String {
     }
 }
 
-/// The provider and external id of a pull request source. The id is any JSON value the provider
-/// sent; `None` is a source that omitted it.
+/// A work item's source as the helpers read it. Every field is any JSON value the provider or
+/// store sent; `None` is a field the JSON omitted, and a `null` counts as absent where the original
+/// uses `??`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSource {
-    pub provider: String,
+    #[serde(default, deserialize_with = "present_value")]
+    pub source_type: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    pub provider: Option<Value>,
     #[serde(default, deserialize_with = "present_value")]
     pub external_id: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    pub state: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    pub metadata: Option<Value>,
 }
 
 /// Whether a card's author is trusted: a write-access author, or Factory's own pull request.
@@ -187,7 +207,11 @@ pub fn pull_request_trust_key(source: &PullRequestSource) -> String {
         .external_id
         .as_ref()
         .map_or_else(|| "undefined".to_owned(), js_string);
-    format!("{}:{external_id}", source.provider)
+    let provider = source
+        .provider
+        .as_ref()
+        .map_or_else(|| "undefined".to_owned(), js_string);
+    format!("{provider}:{external_id}")
 }
 
 /// Whether a pull request attached to the card was opened by a trusted author.

@@ -1,0 +1,1687 @@
+{
+ "placesArrivals": [
+  {
+   "name": "enabled issue route",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "disabled route",
+   "route": {
+    "enabled": false,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "no arrival events",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.closed"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "join-closed-issue target",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": true
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "created both kinds",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "pr opened moves-only",
+   "route": {
+    "enabled": true,
+    "on": [
+     "pull_request.opened"
+    ],
+    "pullRequestOpenedMovesOnly": true,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "pr opened",
+   "route": {
+    "enabled": true,
+    "on": [
+     "pull_request.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when null both kinds",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when kind=pull_request on created",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when kind=issue on opened",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "issue"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when kind=pr but OR operator",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "OR",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when two conditions",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      },
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "issue"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when wrong field",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "card.phase",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when wrong operator",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "contains",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when group leaf",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "operator": "AND",
+       "conditions": []
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when value not a kind",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "bogus"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "when empty conditions",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": []
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": true
+  }
+ ],
+ "kindsTakenWhole": [
+  {
+   "name": "enabled issue route",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "issue"
+   ]
+  },
+  {
+   "name": "disabled route",
+   "route": {
+    "enabled": false,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "issue"
+   ]
+  },
+  {
+   "name": "no arrival events",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.closed"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "join-closed-issue target",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": true
+    }
+   },
+   "expect": [
+    "issue"
+   ]
+  },
+  {
+   "name": "created both kinds",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "issue",
+    "pull_request"
+   ]
+  },
+  {
+   "name": "pr opened moves-only",
+   "route": {
+    "enabled": true,
+    "on": [
+     "pull_request.opened"
+    ],
+    "pullRequestOpenedMovesOnly": true,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "pr opened",
+   "route": {
+    "enabled": true,
+    "on": [
+     "pull_request.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "pull_request"
+   ]
+  },
+  {
+   "name": "when null both kinds",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": null,
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "issue",
+    "pull_request"
+   ]
+  },
+  {
+   "name": "when kind=pull_request on created",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "pull_request"
+   ]
+  },
+  {
+   "name": "when kind=issue on opened",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.opened"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "issue"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": [
+    "issue"
+   ]
+  },
+  {
+   "name": "when kind=pr but OR operator",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "OR",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when two conditions",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "pull_request"
+      },
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "issue"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when wrong field",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "card.phase",
+       "operator": "equals",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when wrong operator",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "contains",
+       "value": "pull_request"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when group leaf",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "operator": "AND",
+       "conditions": []
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when value not a kind",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": [
+      {
+       "field": "source.kind",
+       "operator": "equals",
+       "value": "bogus"
+      }
+     ]
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "when empty conditions",
+   "route": {
+    "enabled": true,
+    "on": [
+     "work_item.created"
+    ],
+    "pullRequestOpenedMovesOnly": false,
+    "when": {
+     "operator": "AND",
+     "conditions": []
+    },
+    "target": {
+     "boardKey": "intake",
+     "joinClosedIssue": false
+    }
+   },
+   "expect": []
+  }
+ ],
+ "endsInCatchAll": [
+  {
+   "name": "two rules both kinds",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "work_item.opened"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    },
+    {
+     "enabled": true,
+     "on": [
+      "pull_request.opened"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": true
+  },
+  {
+   "name": "one rule both kinds",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "work_item.created"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": true
+  },
+  {
+   "name": "issue-only rule",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "work_item.opened"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": false
+  },
+  {
+   "name": "pr rule filtered by when plus issue",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "pull_request.opened"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": {
+      "operator": "AND",
+      "conditions": [
+       {
+        "field": "source.kind",
+        "operator": "equals",
+        "value": "pull_request"
+       }
+      ]
+     },
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    },
+    {
+     "enabled": true,
+     "on": [
+      "work_item.opened"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": true
+  },
+  {
+   "name": "other board ignored",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "work_item.created"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "other",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": false
+  },
+  {
+   "name": "disabled counts nothing",
+   "routes": [
+    {
+     "enabled": false,
+     "on": [
+      "work_item.created"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": false
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": false
+  },
+  {
+   "name": "join closed excluded",
+   "routes": [
+    {
+     "enabled": true,
+     "on": [
+      "work_item.created"
+     ],
+     "pullRequestOpenedMovesOnly": false,
+     "when": null,
+     "target": {
+      "boardKey": "intake",
+      "joinClosedIssue": true
+     }
+    }
+   ],
+   "boardKey": "intake",
+   "expect": false
+  },
+  {
+   "name": "empty routes",
+   "routes": [],
+   "boardKey": "intake",
+   "expect": false
+  }
+ ],
+ "pullRequestSourceNumber": [
+  {
+   "name": "github number",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": 7
+    }
+   },
+   "expect": 7
+  },
+  {
+   "name": "gitlab iid",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "gitlabMergeRequestIid": 9
+    }
+   },
+   "expect": 9
+  },
+  {
+   "name": "plain number",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "number": 3
+    }
+   },
+   "expect": 3
+  },
+  {
+   "name": "github precedes gitlab",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": 7,
+     "gitlabMergeRequestIid": 9
+    }
+   },
+   "expect": 7
+  },
+  {
+   "name": "null github falls to gitlab",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": null,
+     "gitlabMergeRequestIid": 9
+    }
+   },
+   "expect": 9
+  },
+  {
+   "name": "string is taken, not number",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": "7",
+     "gitlabMergeRequestIid": 9
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "fraction",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": 2.5
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "zero",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": 0
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "negative",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": -4
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "no metadata",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open"
+   },
+   "expect": null
+  },
+  {
+   "name": "empty metadata",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {}
+   },
+   "expect": null
+  }
+ ],
+ "isOpenPullRequestSource": [
+  {
+   "name": "open",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "githubPullRequestNumber": 7
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "opened",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "opened",
+    "metadata": {
+     "githubPullRequestNumber": 7
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "locked",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "locked",
+    "metadata": {
+     "githubPullRequestNumber": 7
+    }
+   },
+   "expect": true
+  },
+  {
+   "name": "closed",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "closed",
+    "metadata": {}
+   },
+   "expect": false
+  },
+  {
+   "name": "merged state",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "merged",
+    "metadata": {}
+   },
+   "expect": false
+  },
+  {
+   "name": "merged flag while open state",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "open",
+    "metadata": {
+     "merged": true
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "closed unmerged via metadata state",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": null,
+    "metadata": {
+     "state": "closed"
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "state null meta merged state",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": null,
+    "metadata": {
+     "state": "merged"
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "closed with merged flag",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "closed",
+    "metadata": {
+     "merged": true
+    }
+   },
+   "expect": false
+  },
+  {
+   "name": "no state no metadata",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42
+   },
+   "expect": true
+  },
+  {
+   "name": "unknown state",
+   "source": {
+    "sourceType": "pull-request",
+    "provider": "github",
+    "externalId": 42,
+    "state": "weird",
+    "metadata": {}
+   },
+   "expect": true
+  }
+ ],
+ "pullRequestSources": [
+  {
+   "name": "pr and issue sources",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "issue",
+       "provider": "github",
+       "externalId": 1,
+       "state": "open",
+       "metadata": {}
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": [
+    1
+   ]
+  },
+  {
+   "name": "no work item",
+   "item": {
+    "metadata": {}
+   },
+   "expect": []
+  },
+  {
+   "name": "empty sources",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": []
+    }
+   },
+   "expect": []
+  },
+  {
+   "name": "closed unmerged excluded",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "closed",
+       "metadata": {
+        "githubPullRequestNumber": 4
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 5
+       }
+      }
+     ]
+    }
+   },
+   "expect": [
+    0,
+    1
+   ]
+  }
+ ],
+ "workingPullRequest": [
+  {
+   "name": "pointer open PR",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 8
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 8
+       }
+      }
+     ]
+    }
+   },
+   "expect": 1
+  },
+  {
+   "name": "pointer to closed unmerged falls through",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 7
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "closed",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 8
+       }
+      }
+     ]
+    }
+   },
+   "expect": 1
+  },
+  {
+   "name": "pointer to missing PR falls through",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 99
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 8
+       }
+      }
+     ]
+    }
+   },
+   "expect": 0
+  },
+  {
+   "name": "first trusted open wins",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 1,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 1
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 2,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 2
+       }
+      }
+     ]
+    }
+   },
+   "expect": 0
+  },
+  {
+   "name": "untrusted open skipped for trusted merged",
+   "item": {
+    "metadata": {
+     "untrustedPullRequests": [
+      "github:4"
+     ]
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 3,
+       "state": "merged",
+       "metadata": {
+        "githubPullRequestNumber": 3
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 4,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 4
+       }
+      }
+     ]
+    }
+   },
+   "expect": 0
+  },
+  {
+   "name": "only untrusted leaves nothing",
+   "item": {
+    "metadata": {
+     "untrustedPullRequests": [
+      "github:4"
+     ]
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 4,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 4
+       }
+      }
+     ]
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "merged trusted chosen when no open",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 5,
+       "state": "merged",
+       "metadata": {
+        "githubPullRequestNumber": 5
+       }
+      }
+     ]
+    }
+   },
+   "expect": 0
+  },
+  {
+   "name": "except leaves one out",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 6,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 6
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 7,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": 1,
+   "except": 6
+  },
+  {
+   "name": "except the only one",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 6,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 6
+       }
+      }
+     ]
+    }
+   },
+   "expect": null,
+   "except": 6
+  },
+  {
+   "name": "pointer honours except",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 6
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 6,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 6
+       }
+      },
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 7,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": 1,
+   "except": 6
+  },
+  {
+   "name": "no sources",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": []
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "no metadata pointer non-number",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": "1"
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 1,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 1
+       }
+      }
+     ]
+    }
+   },
+   "expect": 0
+  }
+ ],
+ "pointedPullRequest": [
+  {
+   "name": "open pointer",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 7
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": 7
+  },
+  {
+   "name": "closed unmerged pointer dropped",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 7
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "closed",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "merged pointer kept",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 7
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "merged",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": 7
+  },
+  {
+   "name": "pointer without source stands",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": 12
+    },
+    "workItem": {
+     "sources": []
+    }
+   },
+   "expect": 12
+  },
+  {
+   "name": "no pointer",
+   "item": {
+    "metadata": {},
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "non-number pointer",
+   "item": {
+    "metadata": {
+     "openPullRequestNumber": "7"
+    },
+    "workItem": {
+     "sources": [
+      {
+       "sourceType": "pull-request",
+       "provider": "github",
+       "externalId": 42,
+       "state": "open",
+       "metadata": {
+        "githubPullRequestNumber": 7
+       }
+      }
+     ]
+    }
+   },
+   "expect": null
+  }
+ ]
+}
