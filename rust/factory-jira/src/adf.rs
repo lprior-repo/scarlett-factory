@@ -122,9 +122,7 @@ fn render(node: &Value) -> String {
         Some("orderedList") => kids
             .iter()
             .enumerate()
-            .map(|(index, item)| {
-                format!("{}. {}", index + 1, render(item).replace('\n', "\n   "))
-            })
+            .map(|(index, item)| format!("{}. {}", index + 1, render(item).replace('\n', "\n   ")))
             .collect::<Vec<_>>()
             .join("\n"),
         Some("rule") => "---".to_owned(),

@@ -50,10 +50,19 @@ impl IntakeBindingRules for Oracle {
         }
     }
 
-    fn takes_issue(&self, binding: &SourceBinding, siblings: &[SourceBinding], labels: &[String]) -> bool {
+    fn takes_issue(
+        &self,
+        binding: &SourceBinding,
+        siblings: &[SourceBinding],
+        labels: &[String],
+    ) -> bool {
         let carried: Vec<String> = labels.iter().map(|l| normalize(l)).collect();
         let slice = self.label_slice(binding, siblings);
-        if slice.exclude.iter().any(|l| carried.contains(&normalize(l))) {
+        if slice
+            .exclude
+            .iter()
+            .any(|l| carried.contains(&normalize(l)))
+        {
             return false;
         }
         match &slice.include {
@@ -77,7 +86,9 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// Parses the fixed `YYYY-MM-DDTHH:MM:SS.sssZ` form into epoch milliseconds.
 fn epoch_ms(iso: &str) -> i64 {
     let num = |range: std::ops::Range<usize>| -> i64 {
-        iso.get(range).and_then(|s| s.parse().ok()).unwrap_or_default()
+        iso.get(range)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default()
     };
     let days = days_from_civil(num(0..4), num(5..7), num(8..10));
     let secs = days * 86_400 + num(11..13) * 3_600 + num(14..16) * 60 + num(17..19);
@@ -125,13 +136,33 @@ fn every_captured_case_matches_the_original() {
 
         let scope = scope_jira_sources_to_project(&Oracle, &bindings, &factory, &selected);
 
-        assert_eq!(scope.source_ids, strings(&case["sourceIds"]), "{name}: sourceIds");
+        assert_eq!(
+            scope.source_ids,
+            strings(&case["sourceIds"]),
+            "{name}: sourceIds"
+        );
         let expected_scopes = items(&case["scopes"]);
-        assert_eq!(scope.scopes.len(), expected_scopes.len(), "{name}: scope count");
+        assert_eq!(
+            scope.scopes.len(),
+            expected_scopes.len(),
+            "{name}: scope count"
+        );
         for (got, want) in scope.scopes.iter().zip(expected_scopes) {
-            assert_eq!(got.project_id, text(&want["projectId"]), "{name}: projectId");
-            assert_eq!(got.slice.include, opt_strings(&want["include"]), "{name}: include");
-            assert_eq!(got.slice.exclude, strings(&want["exclude"]), "{name}: exclude");
+            assert_eq!(
+                got.project_id,
+                text(&want["projectId"]),
+                "{name}: projectId"
+            );
+            assert_eq!(
+                got.slice.include,
+                opt_strings(&want["include"]),
+                "{name}: include"
+            );
+            assert_eq!(
+                got.slice.exclude,
+                strings(&want["exclude"]),
+                "{name}: exclude"
+            );
         }
         let queries = items(&case["takes"]);
         assert!(!queries.is_empty(), "{name}: takes queries present");
@@ -139,7 +170,11 @@ fn every_captured_case_matches_the_original() {
             let source = text(&query["sourceId"]);
             let labels = strings(&query["labels"]);
             let want = query["takes"].as_bool().unwrap_or_default();
-            assert_eq!(scope.takes(&source, &labels), want, "{name}: takes({source}, {labels:?})");
+            assert_eq!(
+                scope.takes(&source, &labels),
+                want,
+                "{name}: takes({source}, {labels:?})"
+            );
         }
     }
 }

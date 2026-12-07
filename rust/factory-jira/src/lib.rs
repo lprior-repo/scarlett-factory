@@ -7,5 +7,6 @@ pub mod adf;
 pub mod api;
 pub mod binding_scope;
 pub mod error;
+pub mod intake;
 pub mod jql;
 pub mod transport;

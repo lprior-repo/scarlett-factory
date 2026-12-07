@@ -11,7 +11,10 @@ fn cases(raw: &str) -> Vec<Value> {
 }
 
 fn field<'a>(case: &'a Value, key: &str) -> &'a Value {
-    assert!(case.get(key).is_some(), "fixture case missing `{key}`: {case}");
+    assert!(
+        case.get(key).is_some(),
+        "fixture case missing `{key}`: {case}"
+    );
     case.get(key).unwrap_or(&Value::Null)
 }
 
@@ -27,7 +30,12 @@ fn adf_to_text_matches_js_capture() {
     assert!(!fixture.is_empty());
     for case in &fixture {
         let got = adf_to_text(field(case, "node"));
-        assert_eq!(got, str_field(case, "text"), "case {}", str_field(case, "name"));
+        assert_eq!(
+            got,
+            str_field(case, "text"),
+            "case {}",
+            str_field(case, "name")
+        );
     }
 }
 
@@ -37,7 +45,12 @@ fn text_to_adf_matches_js_capture() {
     assert!(!fixture.is_empty());
     for case in &fixture {
         let got = text_to_adf(str_field(case, "text"));
-        assert_eq!(&got, field(case, "adf"), "text {:?}", str_field(case, "text"));
+        assert_eq!(
+            &got,
+            field(case, "adf"),
+            "text {:?}",
+            str_field(case, "text")
+        );
     }
 }
 
@@ -47,12 +60,15 @@ fn parse_scopes(value: &Value) -> Option<Vec<JqlScope>> {
             .iter()
             .map(|scope| JqlScope {
                 project_id: str_field(scope, "projectId").to_owned(),
-                include: scope.get("include").and_then(Value::as_array).map(|labels| {
-                    labels
-                        .iter()
-                        .map(|label| label.as_str().unwrap_or_default().to_owned())
-                        .collect()
-                }),
+                include: scope
+                    .get("include")
+                    .and_then(Value::as_array)
+                    .map(|labels| {
+                        labels
+                            .iter()
+                            .map(|label| label.as_str().unwrap_or_default().to_owned())
+                            .collect()
+                    }),
                 exclude: field(scope, "exclude")
                     .as_array()
                     .map(|labels| {

@@ -29,7 +29,12 @@ pub trait IntakeBindingRules {
     /// `bindingLabelSlice(binding, siblings)`.
     fn label_slice(&self, binding: &SourceBinding, siblings: &[SourceBinding]) -> LabelSlice;
     /// `bindingTakesIssue(binding, siblings, labels)`.
-    fn takes_issue(&self, binding: &SourceBinding, siblings: &[SourceBinding], labels: &[String]) -> bool;
+    fn takes_issue(
+        &self,
+        binding: &SourceBinding,
+        siblings: &[SourceBinding],
+        labels: &[String],
+    ) -> bool;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +64,10 @@ impl<R: IntakeBindingRules> SourceScope<'_, R> {
         self.owned
             .iter()
             .find(|entry| entry.source_id == source_id)
-            .is_some_and(|entry| self.rules.takes_issue(&entry.binding, &entry.siblings, labels))
+            .is_some_and(|entry| {
+                self.rules
+                    .takes_issue(&entry.binding, &entry.siblings, labels)
+            })
     }
 }
 
