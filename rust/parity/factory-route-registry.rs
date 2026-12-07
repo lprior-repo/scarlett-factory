@@ -37,21 +37,25 @@ fn registered_in(
                 && path_matches(route.path, path)
         })
 }
+
+fn mcp_path(path: &str) -> bool {
+    path == "/mcp" || path.starts_with("/mcp/")
+}
+
 pub(super) async fn fallback(State(original): State<Original>, request: Request) -> Response {
     if matches!(&original, Original::Disabled)
         && !is_registered(request.method(), request.uri().path())
     {
-        return if request.method() == Method::OPTIONS {
-            preflight(request.headers())
-        } else if should_serve_spa_fallback(
-            request.method(),
-            request.uri().path(),
-            request.headers(),
-        ) {
-            welcome_html(request.headers())
-        } else {
-            not_found(request.headers())
-        };
+        if request.method() == Method::OPTIONS {
+            return preflight(request.headers());
+        }
+        if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
+            return welcome_html(request.headers());
+        }
+        // `/mcp` belongs to the original's MCP handler, which the disabled original cannot answer.
+        if !mcp_path(request.uri().path()) {
+            return not_found(request.headers());
+        }
     }
     original::proxy(State(original), request).await
 }
@@ -75,7 +79,6 @@ pub(super) fn should_serve_spa_fallback(
     request_headers: &HeaderMap,
 ) -> bool {
     let web_path = path == "/web" || path.starts_with("/web/");
-    let mcp_path = path == "/mcp" || path.starts_with("/mcp/");
     let is_api = path == "/api" || path.starts_with("/api/");
     let is_docs = path.starts_with("/swagger-ui") || path.starts_with("/openapi.json");
     let is_registered = is_registered(method, path)
@@ -85,7 +88,7 @@ pub(super) fn should_serve_spa_fallback(
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
         && !(web_path && explicitly_accepts_json(request_headers))
-        && !mcp_path
+        && !mcp_path(path)
         && !is_registered
 }
 
