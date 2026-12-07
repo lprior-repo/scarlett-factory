@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use futures_util::StreamExt;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
 use serde::Serialize;
@@ -491,6 +492,24 @@ pub(super) async fn registry(
     project: &str,
 ) -> Result<Vec<RegisteredBoard>, RegistryError> {
     Ok(registry_snapshot(pool, org, project).await?.compile())
+}
+
+/// Startup preload: stores and migrates every project's boards before the first request, as
+/// Mastra Factory's `projectBoards.preload()` does. A failed project loads on first use.
+pub(crate) async fn preload(pool: &PgPool) -> Result<(), sqlx::Error> {
+    const PRELOAD_CONCURRENCY: usize = 8;
+    let projects: Vec<(String, String)> =
+        sqlx::query_as("SELECT org_id, id::text FROM factory_projects ORDER BY id::text")
+            .fetch_all(pool)
+            .await?;
+    futures_util::stream::iter(projects)
+        .for_each_concurrent(PRELOAD_CONCURRENCY, |(org, project)| async move {
+            if let Err(error) = registry_snapshot(pool, &org, &project).await {
+                eprintln!("Boards for project {project} did not load at startup; they load on first use: {error}");
+            }
+        })
+        .await;
+    Ok(())
 }
 
 fn phase_kind(kind: &str) -> Option<PhaseKind> {
