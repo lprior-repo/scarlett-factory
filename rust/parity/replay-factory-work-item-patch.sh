@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run only with a warmed, disposable Factory database and unshared loopback.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 4)); then
     printf 'usage: %s <lab-repo> <native-rust-anything-bin> <candidate-bin> <factory-feed-checks-bin>\n' "$0" >&2
     exit 2
@@ -63,7 +65,7 @@ SQL
 trap cleanup EXIT
 start() {
     if [[ $1 == original ]]; then
-        setsid env PORT=$port npm run dev > "$root/$1.log" 2>&1 &
+        setsid env PORT=$port HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev > "$root/$1.log" 2>&1 &
     else
         setsid env PORT=$port "$native" > "$root/$1.log" 2>&1 &
     fi
@@ -86,7 +88,7 @@ cd "$lab"
 sql -f "$fixtures"
 mkdir "$root/recording"
 "$recorder" app record "$root/recording" --name factory-work-item-patch-refusals --http --no-traps \
-    --inputs "$refusals" --ready 'GET /health' --ready-timeout 30 -- npm run dev
+    --inputs "$refusals" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/refusals.json" || {
     jq '{passed,total,fallback,groups}' "$root/refusals.json"
     exit 1

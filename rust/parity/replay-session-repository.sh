@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare Factory session-repository responses against the shipped original in the isolated parity lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -38,7 +40,7 @@ record_profile() {
     local profile=$1 source_control=$2
     local recording=$replay/$profile input=$replay/$profile.jsonl
     local expected=$replay/$profile.tsv name project_id card_id status body query cases=0
-    local original_env=(env -u GITHUB_ACCESS_TOKEN -u GITLAB_ACCESS_TOKEN HOST=127.0.0.1 MASTRA_TELEMETRY_DISABLED=1 npm_config_update_notifier=false)
+    local original_env=(env -u GITHUB_ACCESS_TOKEN -u GITLAB_ACCESS_TOKEN HOST=127.0.0.1 HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false MASTRA_TELEMETRY_DISABLED=1 npm_config_update_notifier=false)
     case $source_control in
         github) original_env+=(GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token) ;;
         gitlab) original_env+=(GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token GITLAB_BASE_URL="$gitlab_url") ;;

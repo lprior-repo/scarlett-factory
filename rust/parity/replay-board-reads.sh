@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside the network-isolated lab after PostgreSQL starts and project-storage-fixtures.sql loads.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 
 if (($# != 3)); then
     printf 'usage: %s LAB NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
@@ -47,7 +49,7 @@ VALUES ('7a000000-0000-4000-8000-000000000008', 'local', 'a1000000-0000-4000-800
         'parity-foreign-runner', 'This skill belongs to a different project.', 'fixture', 'created', 'local', '2026-02-03T10:00:00Z');
 COMMIT;
 SQL
-PORT=4127 setsid npm --prefix "$lab" run dev >"$recording/seed.log" 2>&1 &
+PORT=4127 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/seed.log" 2>&1 &
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
@@ -82,7 +84,7 @@ COMMIT;
 SQL
 "$recorder" app record "$recording" --name boards-read --http --no-traps \
     --inputs "$source_dir/board-reads-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || {

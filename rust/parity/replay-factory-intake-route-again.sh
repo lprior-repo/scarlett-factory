@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Differentially replay refusal-only Route again requests against the shipped and native handlers.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'usage: %s LAB RUST_ANYTHING NATIVE_CANDIDATE\n' "${0##*/}" >&2
     exit 2
@@ -110,7 +112,7 @@ SQL
 start() {
     local mode=$1
     if [[ $mode == original ]]; then
-        setsid env PORT="$port" npm --prefix "$lab" run dev > "$proof/$mode.log" 2>&1 &
+        setsid env PORT="$port" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev > "$proof/$mode.log" 2>&1 &
     else
         setsid env PORT="$port" "$native" > "$proof/$mode.log" 2>&1 &
     fi
@@ -140,7 +142,7 @@ request_all() {
 prepare
 mkdir "$proof/recording"
 "$recorder" app record "$proof/recording" --name factory-intake-route-again-refusals --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 cases=$proof/recording/rust/app-cases/http
 jq -e '. == {error:"Project not found"}' "$cases/project-precedence.body" >/dev/null
 for name in invalid-decision missing-decision wrong-outcome missing-arrival \

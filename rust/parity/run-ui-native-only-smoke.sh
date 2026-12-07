@@ -18,7 +18,7 @@ if [[ ${1:-} == --inner ]]; then
       SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
       FACTORY_STATE_SECRET=ui-native-only-local PORT=4127 HOST=127.0.0.1 \
-      npm --prefix "$APP" run dev >"$LAB/schema.log" 2>&1 &
+      MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$LAB/schema.log" 2>&1 &
     server=$!
     for _ in $(seq 1 300); do
       curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null 2>&1 && break

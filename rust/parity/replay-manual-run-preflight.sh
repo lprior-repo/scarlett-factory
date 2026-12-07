@@ -193,7 +193,7 @@ jq -cn '
 snapshot > "$root/before.json"
 cd "$lab"
 PORT=43905 "$recorder" app record "$root/recording" --name manual-run-preflight --http --no-traps \
-     --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm run dev
+     --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 for name in unlinked-slug linked-repository-mismatch external-id-wins-over-slug external-id-unlinked \
     other-provider-issue bound-repository-unavailable stored-repository-wins-over-body; do
     grep -qx 'status = 409' "$root/recording/rust/app-cases/http/$name.toml"

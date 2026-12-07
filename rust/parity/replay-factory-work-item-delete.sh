@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Compare the pinned Factory server with the native-only candidate in the disposable lab.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
       ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
     printf 'Usage in the disposable lab: %s <lab-repo> <candidate-bin>\n' "$0" >&2
@@ -47,7 +49,7 @@ cleanup() { stop; remove_trigger >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 start() {
     if [[ $1 == original ]]; then
-        setsid env PORT=43764 npm run dev >"$root/$1.log" 2>&1 &
+        setsid env PORT=43764 HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev >"$root/$1.log" 2>&1 &
     else
         setsid env PORT=43764 SCARLETT_PARITY_NATIVE_ONLY=yes PATH=/nonexistent "$candidate" >"$root/$1.log" 2>&1 &
     fi

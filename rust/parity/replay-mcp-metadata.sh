@@ -26,7 +26,7 @@ count=$(jq -s length "$inputs")
 port=4162; base=http://127.0.0.1:$port
 route=/.well-known/oauth-protected-resource/mcp
 [[ -z $(ss -Hln "sport = :$port") ]] || { echo "Port $port is occupied." >&2; exit 2; }
-clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC HOST=127.0.0.1
+clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC MASTRA_AUTO_REFRESH_PROVIDERS=false HOST=127.0.0.1
     "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-mcp-metadata)

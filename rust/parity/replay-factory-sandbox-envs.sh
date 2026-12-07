@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run inside an isolated Factory lab; only the original lifecycle starts npm.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 4)); then
     printf 'usage: %s ORIGINAL_LAB OUTPUT_DIRECTORY NATIVE_RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
     exit 2
@@ -60,7 +62,7 @@ trap stop EXIT
 start() {
     local mode=$1 ready=0
     if [[ $mode == original ]]; then
-        setsid env PORT="$port" npm --prefix "$lab" run dev >"$recording/$mode.log" 2>&1 &
+        setsid env PORT="$port" HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev >"$recording/$mode.log" 2>&1 &
     elif [[ $mode == native ]]; then
         setsid env PORT="$port" "$native" >"$recording/$mode.log" 2>&1 &
     else
@@ -87,7 +89,7 @@ sql -f "$source_dir/project-storage-fixtures.sql"
 sql -f <(. "$source_dir/sql/sandbox-env-read-fixtures.sh"; sandbox_env_read_fixtures_sql)
 cat "$source_dir/sandbox-env-read-inputs.jsonl" "$source_dir/sandbox-env-refusal-inputs.jsonl" > "$recording/inputs.jsonl"
 "$recorder" app record "$recording" --name factory-sandbox-envs --http --no-traps \
-    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$recording"
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$native" --json > "$report" || { cat "$report"; exit 1; }

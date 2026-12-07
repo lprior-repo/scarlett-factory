@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Record original Work reset behavior, then compare native-only HTTP and durable state.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     echo "usage: $0 <installed-original-lab> <rust-anything> <native-candidate>" >&2
     exit 2
@@ -202,7 +204,7 @@ SQL
     exit 1
 }
 project_owned=1
-original_command="npm --prefix $(printf '%q' "$lab") run dev"
+original_command="env HOME=$(printf '%q' "$ORIGINAL_HOME") MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix $(printf '%q' "$lab") run dev"
 native_command=$(printf '%q' "$wrapper")
 exercise_edges original-edges "$original_command"
 exercise_edges native-edges "$native_command"
@@ -218,7 +220,7 @@ done
 # now-identical original/native fixture; successful writes were compared above, without masking.
 "$recorder" app record "$root" --name board-reset --http --no-traps \
     --inputs "$source_dir/board-reset-inputs.jsonl" --ready 'GET /health' \
-    --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 dump_state "$root/after-record.tsv"
 cmp "$root/native-cold/state.tsv" "$root/after-record.tsv"
 report=$root/native-replay.json

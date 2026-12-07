@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Verify conditional rule deletion on a disposable loopback-only Factory instance.
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
+ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE\n' "$0" >&2
     exit 2
@@ -96,7 +98,7 @@ recording=$proof/http
 mkdir -- "$recording"
 prepare
 "$recorder" app record "$recording" --name factory-intake-route-delete --http --no-traps \
-    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- npm --prefix "$lab" run dev
+    --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 prepare
 "$recorder" app replay "$recording" --build "$native" --json > "$proof/native.json" || {
     jq '{total,passed,fallback,failures}' "$proof/native.json" >&2
@@ -209,7 +211,7 @@ exercise() {
     [[ $(psql_local -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project' AND action='factory.intake_route.deleted'") == 1 ]]
 }
 prepare
-serve "$proof/original.log" npm --prefix "$lab" run dev
+serve "$proof/original.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 exercise "$proof/original"
 stop_server
 prepare

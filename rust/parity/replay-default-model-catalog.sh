@@ -27,7 +27,7 @@ jq -c 'select((.path | startswith("/web/config/models")) and
 count=$(jq -s length "$inputs"); [[ $count -gt 0 ]]
 port=4152; base=http://127.0.0.1:$port
 [[ -z $(ss -Hln "sport = :$port") ]] || { echo "Port $port is occupied." >&2; exit 2; }
-clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC HOST=127.0.0.1
+clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC MASTRA_AUTO_REFRESH_PROVIDERS=false HOST=127.0.0.1
     "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
     OPENAI_API_KEY=synthetic-process-key
