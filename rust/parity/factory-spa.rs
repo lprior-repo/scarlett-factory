@@ -169,6 +169,7 @@ impl UiDist {
         headers: &HeaderMap,
         allow_vite_html_fallback: bool,
         mcp_discovery_mounted: bool,
+        mcp_routes: bool,
     ) -> Result<Option<Response>, AssetError> {
         if *method != Method::GET && *method != Method::HEAD {
             return Ok(None);
@@ -179,7 +180,7 @@ impl UiDist {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
         let html_navigation = allow_vite_html_fallback && accept.contains("text/html");
-        if is_server_owned(raw, mcp_discovery_mounted) {
+        if is_server_owned(raw, mcp_discovery_mounted) && (mcp_routes || !is_mcp_segment(raw)) {
             return Ok(None);
         }
         let Some(decoded) = percent_decode(raw) else {
@@ -192,7 +193,9 @@ impl UiDist {
             .skip_while(|part| *part == Component::CurDir);
         let first = components.next();
         if let Some(Component::Normal(name)) = first
-            && name.to_str().is_some_and(is_server_prefix)
+            && name
+                .to_str()
+                .is_some_and(|segment| server_owned_segment(segment, mcp_routes))
         {
             return Ok(None);
         }
@@ -276,6 +279,16 @@ fn open_file(root: &File, relative: &str) -> Result<Option<OpenedFile>, AssetErr
 
 fn is_server_prefix(segment: &str) -> bool {
     SERVER_OWNED_PREFIXES.contains(&segment)
+}
+
+fn server_owned_segment(segment: &str, mcp_routes: bool) -> bool {
+    is_server_prefix(segment) && (mcp_routes || segment != "mcp")
+}
+
+fn is_mcp_segment(path: &str) -> bool {
+    path.strip_prefix('/')
+        .and_then(|relative| relative.split('/').next())
+        == Some("mcp")
 }
 
 fn is_server_owned(path: &str, discovery_mounted: bool) -> bool {
@@ -420,7 +433,9 @@ mod tests {
         if let Some(accept) = accept {
             headers.insert(header::ACCEPT, accept.parse()?);
         }
-        Ok(dist.serve(&method, &uri, &headers, true, false).await?)
+        Ok(dist
+            .serve(&method, &uri, &headers, true, false, true)
+            .await?)
     }
 
     async fn body_text(response: Response) -> Result<String, Box<dyn Error>> {
@@ -531,7 +546,7 @@ mod tests {
             axum::http::HeaderValue::from_static("text/html"),
         )]);
         assert!(
-            dist.serve(&Method::GET, &uri, &headers, false, false)
+            dist.serve(&Method::GET, &uri, &headers, false, false, true)
                 .await?
                 .is_none()
         );
@@ -572,7 +587,7 @@ mod tests {
         for path in ["/api/x", "/web", "/auth/login", "/connect", "/health"] {
             let uri: Uri = path.parse()?;
             assert!(
-                dist.serve(&Method::GET, &uri, &headers, false, false)
+                dist.serve(&Method::GET, &uri, &headers, false, false, true)
                     .await?
                     .is_none(),
                 "{path} must pass through"

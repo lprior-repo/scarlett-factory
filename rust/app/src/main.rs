@@ -130,7 +130,7 @@ fn local_ui_request(request: &Request) -> bool {
 }
 
 async fn serve_ui(
-    State((dist, mcp_discovery_mounted)): State<(UiDist, bool)>,
+    State((dist, mcp_discovery_mounted, mcp_enabled)): State<(UiDist, bool, bool)>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -139,11 +139,19 @@ async fn serve_ui(
     }
     let allow_spa_fallback =
         units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
-    let allow_vite_html_fallback = units::should_serve_vite_html_fallback(
-        request.method(),
-        request.uri().path(),
-        request.headers(),
-    );
+    let allow_vite_html_fallback = if mcp_enabled {
+        units::should_serve_vite_html_fallback(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        )
+    } else {
+        units::should_serve_vite_html_fallback_mcp_disabled(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        )
+    };
     let served = dist
         .serve(
             request.method(),
@@ -151,6 +159,7 @@ async fn serve_ui(
             request.headers(),
             allow_vite_html_fallback,
             mcp_discovery_mounted,
+            mcp_enabled,
         )
         .await;
     let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
@@ -357,10 +366,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
+    let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
     let app = match ui_dist {
         Some(dist) => app.layer(middleware::from_fn_with_state(
-            (dist, mcp_discovery_mounted),
+            (dist, mcp_discovery_mounted, mcp_enabled),
             serve_ui,
         )),
         None => app,

@@ -388,6 +388,17 @@ pub(crate) fn should_serve_vite_html_fallback(
 ) -> bool {
     factory_route_registry::should_serve_vite_html_fallback(method, path, request_headers)
 }
+pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
+    method: &axum::http::Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    factory_route_registry::should_serve_vite_html_fallback_mcp_disabled(
+        method,
+        path,
+        request_headers,
+    )
+}
 
 pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;

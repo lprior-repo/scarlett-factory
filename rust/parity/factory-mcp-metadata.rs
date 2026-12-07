@@ -47,10 +47,7 @@ pub(crate) async fn discover(original_root: &Path) -> Option<Arc<Configuration>>
     let root = absolute_root(original_root)?;
     let dotenv = RuntimeFiles::load(dotenv_paths(&root)).await;
     let (metadata, challenge) = match (mcp_enabled, public_origin()) {
-        (true, Some(origin)) => (
-            metadata_body(issuer, &origin),
-            challenge_header(&origin),
-        ),
+        (true, Some(origin)) => (metadata_body(issuer, &origin), challenge_header(&origin)),
         _ => (None, None),
     };
     Some(Arc::new(Configuration {
@@ -90,6 +87,10 @@ pub(crate) fn discovery_mounted(configuration: Option<&Configuration>) -> bool {
     configuration.is_some_and(|config| config.metadata.is_some())
 }
 
+pub(crate) fn routes_enabled(configuration: Option<&Configuration>) -> bool {
+    configuration.is_some_and(|config| config.mcp_enabled)
+}
+
 pub(crate) fn mount(
     router: Router,
     configuration: Option<Arc<Configuration>>,
@@ -116,7 +117,12 @@ pub(crate) fn mount(
 }
 
 fn duplicate_origin(request: &Request) -> bool {
-    request.headers().get_all(header::ORIGIN).iter().nth(1).is_some()
+    request
+        .headers()
+        .get_all(header::ORIGIN)
+        .iter()
+        .nth(1)
+        .is_some()
 }
 
 async fn handle(
@@ -171,7 +177,9 @@ async fn mcp_challenge(
         r#"{"error":"unauthorized"}"#,
     )
         .into_response();
-    response.headers_mut().insert(header::WWW_AUTHENTICATE, challenge);
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, challenge);
     add_cors(request.headers(), response.headers_mut());
     response
 }

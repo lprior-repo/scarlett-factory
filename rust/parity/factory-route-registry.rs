@@ -52,10 +52,15 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
         if should_serve_spa_fallback(request.method(), request.uri().path(), request.headers()) {
             return welcome_html(request.headers());
         }
-        // `/mcp` belongs to the original's MCP handler, which the disabled original cannot answer.
-        if !mcp_path(request.uri().path()) {
-            return not_found(request.headers());
+        // `/mcp` is the original's MCP handler path. With MCP disabled, Hono has no route there:
+        // GET/HEAD fall through to the welcome page and every other method is a 404.
+        if mcp_path(request.uri().path()) {
+            return match *request.method() {
+                Method::GET | Method::HEAD => welcome_html(request.headers()),
+                _ => not_found(request.headers()),
+            };
         }
+        return not_found(request.headers());
     }
     original::proxy(State(original), request).await
 }
@@ -97,15 +102,31 @@ pub(super) fn should_serve_vite_html_fallback(
     path: &str,
     request_headers: &HeaderMap,
 ) -> bool {
+    vite_html_fallback(method, path, request_headers, true)
+}
+
+/// With MCP disabled the original registers no `/mcp` route, so its HTML navigations get the UI shell.
+pub(super) fn should_serve_vite_html_fallback_mcp_disabled(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    vite_html_fallback(method, path, request_headers, false)
+}
+
+fn vite_html_fallback(
+    method: &Method,
+    path: &str,
+    request_headers: &HeaderMap,
+    mcp_routes: bool,
+) -> bool {
     let is_get_or_head = *method == Method::GET || *method == Method::HEAD;
     let server_owned = path
         .strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
         .is_some_and(|prefix| {
-            matches!(
-                prefix,
-                "api" | "web" | "auth" | "connect" | "health" | "mcp"
-            )
+            matches!(prefix, "api" | "web" | "auth" | "connect" | "health")
+                || (mcp_routes && prefix == "mcp")
         });
     let is_registered = is_registered(method, path)
         || (*method == Method::HEAD && is_registered(&Method::GET, path));
