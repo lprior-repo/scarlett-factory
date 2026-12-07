@@ -8,6 +8,7 @@ use crate::{
     api::{self, ApiError},
 };
 
+mod connections;
 mod environment_build_history;
 mod factory_details;
 mod repository_inventory;
@@ -28,14 +29,16 @@ enum Section {
     Preferences,
     Repositories,
     Models,
+    Connections,
     FactoryDetails,
 }
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 6] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
     Section::Models,
+    Section::Connections,
     Section::FactoryDetails,
 ];
 
@@ -50,6 +53,7 @@ impl Section {
             Self::Preferences => "preferences",
             Self::Repositories => "repositories",
             Self::Models => "models",
+            Self::Connections => "connections",
             Self::FactoryDetails => "factory-details",
         }
     }
@@ -60,6 +64,7 @@ impl Section {
             Self::Preferences => "Preferences",
             Self::Repositories => "Repositories",
             Self::Models => "Models",
+            Self::Connections => "Connections",
             Self::FactoryDetails => "Factory details",
         }
     }
@@ -258,6 +263,36 @@ async fn save_environment(project_id: &str, patch: &EnvironmentPatch<'_>) -> Res
 pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
     let current = Section::parse(&section);
     rsx! {
+        SettingsShell { project_id: project_id.clone(), current,
+            match current {
+                Some(Section::Account) => rsx! { AccountSettings {} },
+                Some(Section::Preferences) => rsx! { PreferenceSettings {} },
+                Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
+                Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
+                Some(Section::Connections) => rsx! { connections::Connections {} },
+                Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
+                None => rsx! {
+                    h1 { "Settings section not found" }
+                    p { "No settings section named “{section}”." }
+                },
+            }
+        }
+    }
+}
+
+/// The Slack connection page, reached from the Connections section.
+#[component]
+pub(super) fn SlackSettingsPage(project_id: String) -> Element {
+    rsx! {
+        SettingsShell { project_id, current: Some(Section::Connections),
+            connections::SlackConnection {}
+        }
+    }
+}
+
+#[component]
+fn SettingsShell(project_id: String, current: Option<Section>, children: Element) -> Element {
+    rsx! {
         div { class: "settings",
             nav { class: "settings-nav", aria_label: "Settings sections",
                 Link {
@@ -274,19 +309,7 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                     }
                 }
             }
-            main { class: "settings-body",
-                match current {
-                    Some(Section::Account) => rsx! { AccountSettings {} },
-                    Some(Section::Preferences) => rsx! { PreferenceSettings {} },
-                    Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
-                    Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
-                    Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
-                    None => rsx! {
-                        h1 { "Settings section not found" }
-                        p { "No settings section named “{section}”." }
-                    },
-                }
-            }
+            main { class: "settings-body", {children} }
         }
     }
 }

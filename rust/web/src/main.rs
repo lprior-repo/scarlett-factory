@@ -126,6 +126,8 @@ enum Route {
         new: Option<String>,
         board: Option<String>,
     },
+    #[route("/factories/:project_id/settings/connections/slack")]
+    SettingsSlack { project_id: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
@@ -139,6 +141,8 @@ enum Route {
         project_id: String,
         thread_id: String,
     },
+    #[route("/settings/connections")]
+    FirstFactoryConnections {},
     #[route("/threads/:thread_id")]
     ChannelThread { thread_id: String },
     #[route("/:..segments")]
@@ -435,6 +439,11 @@ fn BoardConfigPhase(project_id: String, board_id: String, phase_key: String) -> 
 }
 
 #[component]
+fn SettingsSlack(project_id: String) -> Element {
+    rsx! { settings::SlackSettingsPage { project_id } }
+}
+
+#[component]
 fn SettingsIndex(project_id: String) -> Element {
     rsx! { Redirect { to: Route::Settings { project_id, section: "account".into() } } }
 }
@@ -448,6 +457,23 @@ fn SettingsBoard(project_id: String, new: Option<String>, board: Option<String>)
         board_route(&project_id, board.as_deref().unwrap_or("work"), None)
     };
     rsx! { Redirect { to } }
+}
+
+/// A bare `/settings/connections` opens the first factory's connections.
+#[component]
+fn FirstFactoryConnections() -> Element {
+    let projects = use_resource(api::projects);
+    match &*projects.read() {
+        Some(Ok(list)) => match list.first() {
+            Some(project) => rsx! { Redirect { to: Route::Settings {
+                project_id: project.id.clone(),
+                section: "connections".into(),
+            } } },
+            None => rsx! { Redirect { to: Route::Onboarding {} } },
+        },
+        Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+        None => rsx! { p { role: "status", "Loading factories…" } },
+    }
 }
 
 /// A bare `/threads/:id` link opens the thread in the first factory's channel workspace.
