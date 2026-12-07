@@ -13,7 +13,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use serde::Serialize;
 
-use super::{Original, add_cors, factory_js_text, original};
+use super::factory_mastra_api_builder::plain_not_found;
+use super::{Original, add_cors, factory_health, factory_js_text, original};
 use crate::catalog_environment::{RuntimeFiles, absolute_root, dotenv_paths};
 
 const METADATA_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
@@ -89,16 +90,20 @@ async fn handle(
     State((metadata, configuration, original)): State<(Bytes, Arc<Configuration>, Original)>,
     request: Request,
 ) -> Response {
-    if !matches!(*request.method(), Method::GET | Method::HEAD)
-        || request
-            .headers()
-            .get_all(header::ORIGIN)
-            .iter()
-            .nth(1)
-            .is_some()
+    if request
+        .headers()
+        .get_all(header::ORIGIN)
+        .iter()
+        .nth(1)
+        .is_some()
         || !configuration.dotenv.still_absent().await
     {
         return original::proxy(State(original), request).await;
+    }
+    match *request.method() {
+        Method::OPTIONS => return factory_health::options(request.headers()),
+        Method::GET | Method::HEAD => {}
+        _ => return plain_not_found(request.headers()),
     }
     let body = if request.method() == Method::HEAD {
         // The pinned Hono server sends neither a body nor Content-Length for HEAD.

@@ -32,7 +32,7 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-mcp-metadata)
 original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 issuer=https://issuer.example.invalid/realm/
-printf -v issuer_env 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=\u00a0%s\t ' "$issuer"
+printf -v issuer_env 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=\302\240%s\t ' "$issuer"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
     "$candidate" >"$root/run-native"
 chmod +x "$root/run-native"
@@ -103,8 +103,7 @@ stop
 start guarded "$issuer_env"
 [[ $(status "$base$route") == 200 ]]
 delegates -H 'Accept: text/html' "$base/mcp"
-delegates -X POST "$base$route"
-delegates -H 'Accept: text/html' "$base$route/"
+[[ $(status -X POST "$base$route") == 404 ]]; [[ $(cat "$response") == '404 Not Found' ]]
 # Runtime configuration may stay in the original process after a file is removed.
 ( set -o noclobber; printf 'MASTRACODE_PUBLIC_URL=http://changed.example.invalid\n' >"$lab/.env.local" )
 dotenv=$lab/.env.local

@@ -8,3 +8,8 @@
 {"name":"mcp-metadata-head","method":"HEAD","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid"}}
 {"name":"mcp-feature-enabled","method":"GET","path":"/web/config/features"}
 {"name":"mcp-feature-query","method":"GET","path":"/web/config/features?unused=1"}
+{"name":"mcp-metadata-post","method":"POST","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"mcp-metadata-put","method":"PUT","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"mcp-metadata-delete","method":"DELETE","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"mcp-metadata-options","method":"OPTIONS","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Origin":"https://client.example.invalid","Access-Control-Request-Method":"GET"}}
+{"name":"mcp-metadata-post-navigation","method":"POST","path":"/.well-known/oauth-protected-resource/mcp","headers":{"Accept":"text/html"}}
