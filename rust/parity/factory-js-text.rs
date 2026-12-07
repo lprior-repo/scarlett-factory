@@ -179,6 +179,163 @@ pub(super) fn json_parse_error(source: &[u8]) -> Option<String> {
         .map(|failure| failure.render(&units, &text))
 }
 
+/// Builds the value `Response.json()` produces for a body V8 accepts, without recursion.
+///
+/// Validation runs first, so the builder sees only well-formed JSON. A lone surrogate escape has no
+/// `String` form and becomes U+FFFD; V8 keeps it as a lone code unit.
+pub(super) fn json_value(source: &[u8]) -> Result<serde_json::Value, String> {
+    use serde_json::{Map, Value};
+
+    if let Some(message) = json_parse_error(source) {
+        return Err(message);
+    }
+    let text = String::from_utf8_lossy(source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source));
+    let bytes = text.as_bytes();
+    enum Frame {
+        Array(Vec<Value>),
+        Object(Map<String, Value>, String),
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut at = skip_json_space(bytes, 0);
+    'value: loop {
+        let mut value = match bytes[at] {
+            b'[' => {
+                at = skip_json_space(bytes, at + 1);
+                if bytes[at] == b']' {
+                    at += 1;
+                    Value::Array(Vec::new())
+                } else {
+                    stack.push(Frame::Array(Vec::new()));
+                    continue 'value;
+                }
+            }
+            b'{' => {
+                at = skip_json_space(bytes, at + 1);
+                if bytes[at] == b'}' {
+                    at += 1;
+                    Value::Object(Map::new())
+                } else {
+                    let key = json_string(&text, &mut at);
+                    at = skip_json_colon(bytes, at);
+                    stack.push(Frame::Object(Map::new(), key));
+                    continue 'value;
+                }
+            }
+            b'"' => Value::String(json_string(&text, &mut at)),
+            _ => {
+                let start = at;
+                while !matches!(
+                    bytes.get(at),
+                    None | Some(b',' | b']' | b'}' | b' ' | b'\t' | b'\n' | b'\r')
+                ) {
+                    at += 1;
+                }
+                json_number(&text[start..at])
+            }
+        };
+        loop {
+            match stack.last_mut() {
+                None => return Ok(value),
+                Some(Frame::Array(items)) => items.push(value),
+                Some(Frame::Object(map, key)) => {
+                    map.insert(std::mem::take(key), value);
+                }
+            }
+            at = skip_json_space(bytes, at);
+            if bytes[at] == b',' {
+                at = skip_json_space(bytes, at + 1);
+                if let Some(Frame::Object(_, key)) = stack.last_mut() {
+                    *key = json_string(&text, &mut at);
+                    at = skip_json_colon(bytes, at);
+                }
+                continue 'value;
+            }
+            at += 1;
+            value = match stack.pop() {
+                Some(Frame::Array(items)) => Value::Array(items),
+                Some(Frame::Object(map, _)) => Value::Object(map),
+                None => unreachable!("the frame that took this value is still open"),
+            };
+        }
+    }
+}
+
+/// A validated JSON number as V8 holds it. A literal beyond f64 range becomes Infinity, which
+/// `JSON.stringify` writes as `null`.
+fn json_number(literal: &str) -> serde_json::Value {
+    serde_json::from_str(literal).unwrap_or(serde_json::Value::Null)
+}
+
+fn skip_json_space(bytes: &[u8], mut at: usize) -> usize {
+    while matches!(bytes.get(at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        at += 1;
+    }
+    at
+}
+
+/// Past the `:` after an object key, and the space that follows it.
+fn skip_json_colon(bytes: &[u8], at: usize) -> usize {
+    skip_json_space(bytes, skip_json_space(bytes, at) + 1)
+}
+
+/// Decodes the string whose opening quote is at `*at`, leaving `*at` past its closing quote.
+fn json_string(text: &str, at: &mut usize) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut start = *at + 1;
+    let mut index = start;
+    loop {
+        match bytes[index] {
+            b'"' => {
+                out.push_str(&text[start..index]);
+                *at = index + 1;
+                return out;
+            }
+            b'\\' => {
+                out.push_str(&text[start..index]);
+                let escape = bytes[index + 1];
+                index += 2;
+                let decoded = match escape {
+                    b'u' => {
+                        let unit = json_hex4(&bytes[index..index + 4]);
+                        index += 4;
+                        let paired = (0xD800..0xDC00).contains(&unit)
+                            && bytes
+                                .get(index..)
+                                .is_some_and(|rest| rest.starts_with(b"\\u"));
+                        let low = if paired {
+                            json_hex4(&bytes[index + 2..index + 6])
+                        } else {
+                            0
+                        };
+                        if paired && (0xDC00..0xE000).contains(&low) {
+                            index += 6;
+                            0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+                        } else {
+                            unit
+                        }
+                    }
+                    b'b' => 0x08,
+                    b'f' => 0x0C,
+                    b'n' => 0x0A,
+                    b'r' => 0x0D,
+                    b't' => 0x09,
+                    other => u32::from(other),
+                };
+                out.push(char::from_u32(decoded).unwrap_or('\u{FFFD}'));
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+}
+
+fn json_hex4(digits: &[u8]) -> u32 {
+    digits.iter().fold(0, |code, &digit| {
+        (code << 4) | char::from(digit).to_digit(16).unwrap_or(0)
+    })
+}
+
 /// A rejection, as V8's `JsonParser` raises it.
 enum JsonFailure {
     /// A specific V8 message at a position, reported even at end of input.
@@ -664,5 +821,48 @@ mod tests {
                 "source {source:?}"
             );
         }
+    }
+
+    #[test]
+    fn json_value_builds_nested_documents_without_recursion() {
+        let depth = 300;
+        let source = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+        let mut value = json_value(source.as_bytes()).expect("V8 accepts depth 300");
+        for _ in 0..depth {
+            let items = value.as_array().expect("array level");
+            assert_eq!(items.len(), 1);
+            value = items[0].clone();
+        }
+        assert_eq!(value, serde_json::json!(1));
+    }
+
+    #[test]
+    fn json_value_decodes_escapes_and_surrogate_pairs() {
+        let value = json_value(b"{\"a\":\"\\ud83d\\ude00\\n\\u00e9\",\"b\":[1,{\"c\":null}]}")
+            .expect("valid document");
+        assert_eq!(
+            value,
+            serde_json::json!({"a": "\u{1F600}\né", "b": [1, {"c": null}]})
+        );
+    }
+
+    #[test]
+    fn json_value_reports_the_parse_error_v8_reports() {
+        assert_eq!(
+            json_value(b"[1,").err().as_deref(),
+            Some("Unexpected end of JSON input"),
+        );
+    }
+
+    #[test]
+    fn json_value_strips_a_leading_bom() {
+        let value = json_value(b"\xEF\xBB\xBF{\"skills\":[],\"total\":0}").expect("BOM is dropped");
+        assert_eq!(value, serde_json::json!({"skills": [], "total": 0}));
+    }
+
+    #[test]
+    fn json_value_maps_overflowing_numbers_to_null_as_json_stringify_does() {
+        let value = json_value(b"{\"skills\":[],\"total\":1e400}").expect("V8 accepts 1e400");
+        assert_eq!(value, serde_json::json!({"skills": [], "total": null}));
     }
 }
