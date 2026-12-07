@@ -129,7 +129,11 @@ fn local_ui_request(request: &Request) -> bool {
     })
 }
 
-async fn serve_ui(State(dist): State<UiDist>, request: Request, next: Next) -> Response {
+async fn serve_ui(
+    State((dist, mcp_discovery_mounted)): State<(UiDist, bool)>,
+    request: Request,
+    next: Next,
+) -> Response {
     let allow_spa_fallback =
         units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
     let allow_vite_html_fallback = units::should_serve_vite_html_fallback(
@@ -143,6 +147,7 @@ async fn serve_ui(State(dist): State<UiDist>, request: Request, next: Next) -> R
             request.uri(),
             request.headers(),
             allow_vite_html_fallback,
+            mcp_discovery_mounted,
         )
         .await;
     let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
@@ -347,9 +352,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .layer(axum::Extension(route_again_wake))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
+    let mcp_discovery_mounted =
+        units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
     let app = match ui_dist {
-        Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
+        Some(dist) => app.layer(middleware::from_fn_with_state(
+            (dist, mcp_discovery_mounted),
+            serve_ui,
+        )),
         None => app,
     };
     let serving = axum::serve(listener, app).with_graceful_shutdown(async move {

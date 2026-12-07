@@ -71,6 +71,10 @@ fn metadata_body(issuer: &str) -> Option<Bytes> {
     serde_json::to_vec(&metadata).ok().map(Bytes::from)
 }
 
+pub(crate) fn discovery_mounted(configuration: Option<&Configuration>) -> bool {
+    configuration.is_some_and(|config| config.metadata.is_some())
+}
+
 pub(crate) fn mount(
     router: Router,
     configuration: Option<Arc<Configuration>>,
