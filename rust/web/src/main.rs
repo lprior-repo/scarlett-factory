@@ -6,6 +6,7 @@ mod board_settings;
 mod card_metadata;
 mod card_page;
 mod card_timeline;
+mod command_palette;
 mod create_board;
 mod dates;
 mod factory_switcher;
@@ -16,6 +17,7 @@ mod intake_test;
 mod intake_test_result;
 mod knowledge;
 mod models;
+mod new_session;
 mod overview;
 mod rule_decisions;
 mod sessions;
@@ -25,6 +27,7 @@ use dioxus::prelude::*;
 
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
+use new_session::{CardNewSession, NewSession, UserNewSession};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
@@ -188,16 +191,27 @@ enum Route {
         project_id: String,
         work_item_id: String,
     },
-    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
-    CardDraft {
-        project_id: String,
-        work_item_id: String,
-        draft_session_id: String,
-    },
     #[route("/settings/connections")]
     FirstFactoryConnections {},
     #[route("/threads/:thread_id")]
     ChannelThread { thread_id: String },
+    // Draft session creation (UNPROVEN against the native server; see new_session.rs)
+    #[route("/factories/:project_id/new")]
+    NewSession { project_id: String },
+    #[route("/factories/:project_id/user/new/:draft_session_id")]
+    UserNewSession {
+        project_id: String,
+        draft_session_id: String,
+    },
+    #[route("/factories/:project_id/cards/:work_item_id/new/:draft_session_id")]
+    CardNewSession {
+        project_id: String,
+        work_item_id: String,
+        draft_session_id: String,
+    },
+    // Review routes to the review board when it exists, else Work
+    #[route("/factories/:project_id/review")]
+    Review { project_id: String },
     #[route("/:..segments")]
     NotFound { segments: Vec<String> },
 }
@@ -211,9 +225,16 @@ fn main() {
 fn App() -> Element {
     let features = use_resource(api::features);
     use_context_provider(|| features);
+    let is_open = use_signal(|| false);
+
+    use_effect(move || {
+        command_palette::register_shortcuts(is_open);
+    });
+
     rsx! {
         document::Stylesheet { href: asset!("/assets/factory.css") }
         Router::<Route> {}
+        command_palette::CommandPalette { is_open }
     }
 }
 
@@ -647,12 +668,6 @@ fn Card(project_id: String, work_item_id: String) -> Element {
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
-#[component]
-fn CardDraft(project_id: String, work_item_id: String, draft_session_id: String) -> Element {
-    let child = rsx! { card_page::CardDraftPage { project_id: project_id.clone(), work_item_id: work_item_id.clone(), draft_session_id } };
-    rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
-}
-
 fn intake_route(project_id: &str, board_id: &str) -> Route {
     intake_focus(project_id, board_id, None, None, String::new())
 }
@@ -742,6 +757,27 @@ fn NotFound(segments: Vec<String>) -> Element {
     rsx! { Redirect { to: Route::Home {} } }
 }
 
+/// Review opens the `review` board when the factory has one, else Work (as the original does).
+/// The original's `?search` query on the Work fallback is not carried over yet.
+#[component]
+fn Review(project_id: String) -> Element {
+    let catalog = use_resource({
+        let project_id = project_id.clone();
+        move || {
+            let project_id = project_id.clone();
+            async move { api::catalog(project_id).await }
+        }
+    });
+    match &*catalog.read_unchecked() {
+        None => rsx! { p { role: "status", "Opening Scarlett…" } },
+        Some(Ok(catalog)) if catalog.boards.iter().any(|board| board.id == "review") => rsx! {
+            Redirect { to: Route::CustomBoard { project_id, board_id: "review".to_string(), item: None } }
+        },
+        Some(Ok(_)) => rsx! { Redirect { to: Route::Work { project_id, item: None } } },
+        Some(Err(err)) => rsx! { ErrorNotice { message: err.to_string() } },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
@@ -760,7 +796,7 @@ mod tests {
         ));
         assert!(matches!(
             route("/factories/f1/cards/abc/new/def"),
-            Route::CardDraft { work_item_id, draft_session_id, .. } if work_item_id == "abc" && draft_session_id == "def"
+            Route::CardNewSession { work_item_id, draft_session_id, .. } if work_item_id == "abc" && draft_session_id == "def"
         ));
         assert!(matches!(
             route("/factories/f1/settings"),

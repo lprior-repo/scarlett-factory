@@ -394,3 +394,31 @@ pub(super) async fn move_card(
 pub(super) fn feed_path(id: &str) -> String {
     format!("{}/feed-events", project_path(id))
 }
+
+/// Creates an agent-controller session (`code` controller), as the original client's
+/// `create({resourceId, sessionId, tags, threadId})` does. UNPROVEN: the native front door
+/// proxies this to the original server; the reply body is not inspected.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateSession<'a> {
+    resource_id: &'a str,
+    session_id: &'a str,
+    tags: [&'a str; 0],
+    thread_id: &'a str,
+}
+
+pub(super) async fn create_session(
+    session_id: &str,
+    resource_id: &str,
+) -> Result<serde_json::Value, ApiError> {
+    post(
+        "/api/agent-controller/code/sessions",
+        &CreateSession {
+            resource_id,
+            session_id,
+            tags: [],
+            thread_id: session_id,
+        },
+    )
+    .await
+}

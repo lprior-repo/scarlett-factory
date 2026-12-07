@@ -226,8 +226,6 @@ pub(super) fn CardMetadataEditor(
             Some(Ok(item)) => item.clone(),
             _ => return,
         };
-        latest.set(Some(item.clone()));
-        on_item.call(item.clone());
         let adopted = draft
             .base
             .peek()
@@ -238,6 +236,8 @@ pub(super) fn CardMetadataEditor(
         if same_card && adopted.is_some_and(|(_, revision)| revision >= item.revision) {
             return;
         }
+        latest.set(Some(item.clone()));
+        on_item.call(item.clone());
         if same_card && draft.is_dirty() {
             let mut stale = draft.stale;
             stale.set(true);
