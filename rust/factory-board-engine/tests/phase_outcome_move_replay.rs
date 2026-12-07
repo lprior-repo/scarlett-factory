@@ -3,6 +3,7 @@
 //! each row's scripted sequence; every returned value, thrown error and call must match exactly.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::error::Error;
 
 use factory_board_engine::board::{Board, Boards};
@@ -17,15 +18,29 @@ use serde_json::{Map, Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/phase_outcome_move.json");
+const LINKED_FIXTURE: &str = include_str!("fixtures/phase_outcome_move_linked.json");
 
-/// One row's scripted answers, consumed in order: cards by `get` (the last repeats), moves by
-/// `requestMove`. The captured review linkage is empty, so no linked card reviews the card.
+/// One row's scripted answers, consumed in order: cards by `get`, linked lists by `listLinked`,
+/// moves by `requestMove` and clear outcomes by the metadata update (each sequence's last answer
+/// repeats). `clears` holds `true` for a revision conflict.
 struct Script {
     items: Vec<Value>,
     moves: Vec<Value>,
+    linked: RefCell<VecDeque<Vec<Value>>>,
+    clears: RefCell<VecDeque<bool>>,
     gets: Cell<usize>,
     move_calls: Cell<usize>,
     calls: RefCell<Vec<Value>>,
+}
+
+/// Pops the next scripted answer; the last one repeats once it is the only one left.
+fn next_answer<T: Clone>(queue: &RefCell<VecDeque<T>>) -> Option<T> {
+    let mut queue = queue.borrow_mut();
+    if queue.len() > 1 {
+        queue.pop_front()
+    } else {
+        queue.front().cloned()
+    }
 }
 
 impl OutcomeStore for Script {
@@ -47,11 +62,21 @@ impl OutcomeStore for Script {
         self.calls
             .borrow_mut()
             .push(json!({"op": "listLinked", "limit": limit, "id": id}));
-        Ok(Vec::new())
+        Ok(next_answer(&self.linked).unwrap_or_default())
     }
 
-    fn clear_phase_outcome(&self, _: &ClearPhaseOutcome<'_>) -> Result<(), DependencyError> {
-        Err(DependencyError::Failed("no clear in captured rows".into()))
+    fn clear_phase_outcome(&self, args: &ClearPhaseOutcome<'_>) -> Result<(), DependencyError> {
+        self.calls
+            .borrow_mut()
+            .push(json!({"op": "update", "args": {
+                "expectedRevision": args.expected_revision,
+                "patch": {"metadata": {"phaseOutcome": null}},
+                "userId": args.user_id,
+            }}));
+        match next_answer(&self.clears) {
+            Some(true) => Err(DependencyError::Conflict),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -104,16 +129,25 @@ impl BoardSource for FixedBoards {
     }
 }
 
-/// The captured rows have no linked pull request cards, so no linkage is found.
-struct NoLinks;
+/// `reviewedOnLinkedCard` for rows without canceled cards: a linked pull-request card whose
+/// parent is the card. `hasPullRequest` is false for every captured card.
+struct PrLinks;
 
-impl ReviewLinks for NoLinks {
+impl ReviewLinks for PrLinks {
     fn has_pull_request(&self, _: &Value) -> bool {
         false
     }
 
-    fn reviewed_on_linked_card(&self, _: &Value, linked: &[Value]) -> bool {
-        !linked.is_empty()
+    fn reviewed_on_linked_card(&self, card: &Value, linked: &[Value]) -> bool {
+        linked.iter().any(|link| {
+            link.get("parentWorkItemId") == card.get("id")
+                && link
+                    .pointer("/externalSource/integrationId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id == "github" || id == "gitlab")
+                && link.pointer("/externalSource/type").and_then(Value::as_str)
+                    == Some("pull-request")
+        })
     }
 }
 
@@ -153,7 +187,16 @@ fn output_of(result: Result<bool, OutcomeError>) -> Result<Value, Box<dyn Error>
 
 #[test]
 fn phase_outcome_move_matches_original_outcomes_and_calls() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    replay(FIXTURE)
+}
+
+#[test]
+fn phase_outcome_move_linked_pull_request_rows_match_original() -> TestResult {
+    replay(LINKED_FIXTURE)
+}
+
+fn replay(fixture_text: &str) -> TestResult {
+    let fixture: Value = serde_json::from_str(fixture_text)?;
     let boards = FixedBoards(boards_of(
         fixture.get("phases").ok_or("fixture lacks phases")?,
     )?);
@@ -184,6 +227,20 @@ fn phase_outcome_move_matches_original_outcomes_and_calls() -> TestResult {
                 .and_then(Value::as_array)
                 .ok_or("row lacks moves")?
                 .clone(),
+            linked: RefCell::new(
+                input
+                    .get("linkedSeq")
+                    .and_then(Value::as_array)
+                    .map(|seq| seq.iter().filter_map(|l| l.as_array().cloned()).collect())
+                    .unwrap_or_else(|| VecDeque::from([Vec::new()])),
+            ),
+            clears: RefCell::new(
+                input
+                    .get("clears")
+                    .and_then(Value::as_array)
+                    .map(|c| c.iter().map(|v| v.as_str() == Some("conflict")).collect())
+                    .unwrap_or_default(),
+            ),
             gets: Cell::new(0),
             move_calls: Cell::new(0),
             calls: RefCell::new(Vec::new()),
@@ -196,7 +253,7 @@ fn phase_outcome_move_matches_original_outcomes_and_calls() -> TestResult {
             store: &script,
             boards: &boards,
             engine: &script,
-            links: &NoLinks,
+            links: &PrLinks,
             discover: discover.then_some(&script as &dyn PullRequestDiscovery),
         };
         let output = output_of(apply_phase_outcome(&deps, &binding))?;
