@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use axum::Extension;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use icu_collator::{Collator, CollatorBorrowed};
@@ -16,10 +16,7 @@ use sqlx::types::Json;
 
 use super::factory_sandbox_env_input::{DecryptError, SecretKey};
 use super::factory_session_model_policy::{self, Address};
-use super::{
-    Original, ProjectReads, QueryPairs, factory_projects, native_json, original,
-    plain_loopback_request,
-};
+use super::{ProjectReads, QueryPairs, factory_projects, native_json};
 
 const OWNER: &str = "local";
 
@@ -37,68 +34,54 @@ enum CatalogQuery<'a> {
 }
 
 pub(super) async fn handle(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     if request.method() != Method::GET {
         return super::factory_route_registry::not_found(request.headers());
     }
-    let loopback = plain_loopback_request(&request);
-    match native_session_catalog(
-        &storage,
-        matches!(original, Original::Disabled),
-        loopback,
-        request.uri().query(),
-        request.headers(),
-    )
-    .await
-    {
-        Some(response) => response,
-        None => original::proxy(State(original), request).await,
-    }
+    native_session_catalog(&storage, request.uri().query(), request.headers()).await
 }
 
 async fn native_session_catalog(
     storage: &ProjectReads,
-    original_disabled: bool,
-    loopback: bool,
     query: Option<&str>,
     headers: &HeaderMap,
-) -> Option<Response> {
+) -> Response {
     let pairs: QueryPairs<'_> =
         form_urlencoded::parse(query.unwrap_or_default().as_bytes()).collect();
     let query = match classify(&pairs) {
         Ok(query) => query,
         Err(error) => {
-            return Some(native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error": error}),
-                headers,
-            ));
+            return native_json(StatusCode::BAD_REQUEST, json!({"error": error}), headers);
         }
     };
-    if !loopback {
-        return None;
+    if !storage.cold_model_catalog && !default_catalog_available(storage).await {
+        return unavailable(headers);
     }
-    let key = storage.sandbox_env_key.as_ref()?;
-    let session = matches!(query, CatalogQuery::Session(_));
-    if !storage.cold_model_catalog && (session || !default_catalog_available(storage).await) {
-        return None;
-    }
-    let cold_session =
-        (storage.cold_model_catalog && original_disabled).then_some(storage.integrations);
-    match catalog(&storage.pool, key, query, cold_session).await {
-        Ok(Some((status, body))) => Some(native_json(status, body, headers)),
-        Ok(None) => None,
+    let Some(key) = storage.sandbox_env_key.as_ref() else {
+        return unavailable(headers);
+    };
+    match catalog(&storage.pool, key, query, storage.integrations).await {
+        Ok(Some((status, body))) => native_json(status, body, headers),
+        Ok(None) => unavailable(headers),
         Err(error) => {
             eprintln!("Native model catalog storage error: {error}");
-            None
+            unavailable(headers)
         }
     }
 }
 
-async fn default_catalog_available(storage: &ProjectReads) -> bool {
+/// Requests this native catalog cannot answer are reported as unavailable.
+pub(super) fn unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error": "native_route_unavailable"}),
+        headers,
+    )
+}
+
+pub(super) async fn default_catalog_available(storage: &ProjectReads) -> bool {
     match &storage.default_model_catalog {
         Some(environment) => environment.still_uncredentialed().await,
         None => false,
@@ -106,32 +89,33 @@ async fn default_catalog_available(storage: &ProjectReads) -> bool {
 }
 
 pub(super) async fn provider_inventory(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     if request.method() != Method::GET {
         return super::factory_route_registry::not_found(request.headers());
     }
-    if storage.cold_model_catalog
-        && plain_loopback_request(&request)
-        && let Some(key) = storage.sandbox_env_key.as_ref()
-        && let Some(collation) = collation()
-    {
-        match has_visible_credentials(&storage.pool, OWNER).await {
-            Ok(false) => {
-                let providers = inventory(&storage.pool, key, collation).await;
-                return native_json(
-                    StatusCode::OK,
-                    json!({"providers": providers, "orgKeyAdmin": true}),
-                    request.headers(),
-                );
-            }
-            Ok(true) => {}
-            Err(error) => eprintln!("Native provider credential lookup failed: {error}"),
+    if !storage.cold_model_catalog && !default_catalog_available(&storage).await {
+        return unavailable(request.headers());
+    }
+    let (Some(key), Some(collation)) = (storage.sandbox_env_key.as_ref(), collation()) else {
+        return unavailable(request.headers());
+    };
+    match has_visible_credentials(&storage.pool, OWNER).await {
+        Ok(false) => {
+            let providers = inventory(&storage.pool, key, collation).await;
+            native_json(
+                StatusCode::OK,
+                json!({"providers": providers, "orgKeyAdmin": true}),
+                request.headers(),
+            )
+        }
+        Ok(true) => unavailable(request.headers()),
+        Err(error) => {
+            eprintln!("Native provider credential lookup failed: {error}");
+            unavailable(request.headers())
         }
     }
-    original::proxy(State(original), request).await
 }
 
 async fn inventory(pool: &PgPool, key: &SecretKey, collation: &CollatorBorrowed<'_>) -> Vec<Value> {
@@ -265,7 +249,7 @@ async fn catalog(
     pool: &PgPool,
     key: &SecretKey,
     query: CatalogQuery<'_>,
-    cold_session: Option<&[&str]>,
+    integrations: &[&str],
 ) -> Result<Option<(StatusCode, Value)>, sqlx::Error> {
     if has_visible_credentials(pool, OWNER).await? {
         return Ok(None);
@@ -275,9 +259,6 @@ async fn catalog(
     };
     let scope = match query {
         CatalogQuery::Session(address) => {
-            let Some(integrations) = cold_session else {
-                return Ok(None);
-            };
             let Some(policy) =
                 factory_session_model_policy::resolve(pool, OWNER, address, integrations).await?
             else {
