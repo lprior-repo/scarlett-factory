@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod reconciliation_config;
+pub mod session_subscriptions;
 pub mod subscriptions;
 pub mod webhook;
 pub mod webhook_classify;

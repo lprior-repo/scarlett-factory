@@ -40,7 +40,9 @@ const GITLAB_REQUIRED: &str = "GitLab integration is required to load webhook su
 type Log = Arc<Mutex<Vec<Value>>>;
 
 fn push(log: &Log, event: Value) {
-    log.lock().unwrap_or_else(PoisonError::into_inner).push(event);
+    log.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(event);
 }
 
 struct Store {
@@ -58,7 +60,10 @@ impl SubscriptionStore for Store {
     type Error = Failure;
 
     fn list_by_target(&self, target_key: &str) -> Result<Vec<Subscription>, Failure> {
-        push(&self.log, json!({ "op": "listByTarget", "key": target_key }));
+        push(
+            &self.log,
+            json!({ "op": "listByTarget", "key": target_key }),
+        );
         if self.list_throws {
             return Err(Failure("db down".to_owned()));
         }
