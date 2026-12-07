@@ -25,6 +25,8 @@ mod factory_audit_write;
 mod factory_automation_ingress;
 #[path = "factory-automation-runs.rs"]
 mod factory_automation_runs;
+#[path = "factory-board-compile-errors.rs"]
+mod factory_board_compile_errors;
 #[path = "factory-board-create.rs"]
 mod factory_board_create;
 #[path = "factory-board-cursors.rs"]

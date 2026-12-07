@@ -3,9 +3,11 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use super::factory_board_compile_errors::{Problem, first_error};
 use super::factory_boards::{
     BoardDefinition, BoardGet, BoardProjection, BoardReadError, BoardSource, FACTORY_SKILL_NAMES,
     PhaseProjection, SkillEnv, WORK_BOARD_KEY, read_board, skill_problems, stored_next_phases,
@@ -173,9 +175,12 @@ async fn custom_detail(
         })));
     };
     let revision = stored.revision;
-    let board = match BoardDefinition::from_stored(stored) {
+    let board = match BoardDefinition::from_stored(&stored) {
         Ok(board) => board,
-        Err(reason) => return Ok(delegate(reason)),
+        Err(StoredRefusal::Problem(message)) => {
+            return Ok(BoardRead::Native(refused_detail(&stored, message)));
+        }
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
     let problems = stored_skill_problems(pool, org_id, project_id, &board).await?;
     Ok(BoardRead::Native(detail_response(
@@ -200,9 +205,9 @@ fn hidden_review_detail(
     review_in_use: bool,
 ) -> Result<BoardRead, BoardCatalogError> {
     let revision = stored.revision;
-    let board = match BoardDefinition::from_stored(stored) {
+    let board = match BoardDefinition::from_stored(&stored) {
         Ok(board) => board,
-        Err(reason) => return Ok(delegate(reason)),
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
     Ok(BoardRead::Native(detail_response(
         &BoardProjection {
@@ -306,6 +311,49 @@ fn unsupported(reason: impl Into<String>) -> DelegateReason {
     DelegateReason::UnsupportedRow(reason.into())
 }
 
+/// Why a stored row does not become a board here: the original's problem text, or a row this read
+/// does not model, which the reference server answers.
+enum StoredRefusal {
+    Problem(String),
+    Unsupported(DelegateReason),
+}
+
+impl StoredRefusal {
+    /// Problem texts are reported natively where they are rendered; any other caller hands the
+    /// read to the reference server.
+    fn into_delegate(self) -> DelegateReason {
+        match self {
+            Self::Problem(_) => DelegateReason::BoardProblems,
+            Self::Unsupported(reason) => reason,
+        }
+    }
+}
+
+fn compilation_unsupported(key: &str) -> StoredRefusal {
+    StoredRefusal::Unsupported(unsupported(format!(
+        "board `{key}` requires compilation diagnostics"
+    )))
+}
+
+/// The original's detail for a stored row that does not compile: the row as stored, with its
+/// problem text and no skill problems.
+fn refused_detail(stored: &StoredBoard, message: String) -> Value {
+    json!({
+        "board": {
+            "key": stored.key,
+            "name": stored.definition["name"],
+            "description": stored.definition["description"],
+            "phases": stored.definition["phases"],
+            "revision": stored.revision,
+            "source": "stored",
+            "editable": true,
+            "codeBehaviour": null,
+            "problems": [message],
+        },
+        "canEdit": true,
+    })
+}
+
 pub(super) async fn review_board_in_use<'c>(
     executor: impl sqlx::Executor<'c, Database = sqlx::Postgres>,
     org_id: &str,
@@ -330,19 +378,24 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
-    let work = match snapshot.work.map(BoardDefinition::from_stored).transpose() {
-        Ok(work) => work,
-        Err(reason) => return Ok(delegate(reason)),
-    };
-    let stored = match snapshot
-        .stored
-        .into_iter()
+    let work = match snapshot
+        .work
+        .as_ref()
         .map(BoardDefinition::from_stored)
-        .collect::<Result<Vec<_>, _>>()
+        .transpose()
     {
-        Ok(stored) => stored,
-        Err(reason) => return Ok(delegate(reason)),
+        Ok(work) => work,
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
+    let mut refused = Vec::new();
+    let mut stored = Vec::new();
+    for board in &snapshot.stored {
+        match BoardDefinition::from_stored(board) {
+            Ok(board) => stored.push(board),
+            Err(StoredRefusal::Problem(message)) => refused.push(message),
+            Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+        }
+    }
     let phases = work.iter().chain(&stored).flat_map(|board| &board.phases);
     let skills = BoardSkills::load(pool, org, project, phases).await?;
     let exists = |name: &str| skills.local_skill_exists(name);
@@ -368,6 +421,7 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         Err(reason) => return Ok(delegate(reason)),
     };
     body.insert("boards".to_owned(), Value::Array(boards));
+    problems.extend(refused);
     if !problems.is_empty() {
         body.insert("problems".to_owned(), json!(problems));
     }
@@ -375,15 +429,25 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
 }
 
 impl BoardDefinition {
-    fn from_stored(board: StoredBoard) -> Result<Self, DelegateReason> {
-        if compile(&board.definition).is_none() {
-            return Err(unsupported(format!(
-                "board `{}` requires compilation diagnostics",
-                board.key
-            )));
+    fn from_stored(board: &StoredBoard) -> Result<Self, StoredRefusal> {
+        if board.key != WORK_BOARD_KEY && board.key != REVIEW_BOARD_KEY {
+            match first_error(&board.definition) {
+                Problem::Valid => {}
+                Problem::Message(message) => {
+                    return Err(StoredRefusal::Problem(format!(
+                        "Board '{}' could not be loaded: {message}",
+                        board.key
+                    )));
+                }
+                Problem::Unported => return Err(compilation_unsupported(&board.key)),
+            }
         }
-        serde_json::from_value(board.definition)
-            .map_err(|error| unsupported(format!("board `{}`: {error}", board.key)))
+        if compile(&board.definition).is_none() {
+            return Err(compilation_unsupported(&board.key));
+        }
+        Self::deserialize(&board.definition).map_err(|error| {
+            StoredRefusal::Unsupported(unsupported(format!("board `{}`: {error}", board.key)))
+        })
     }
 
     fn retired_review() -> Self {
@@ -496,7 +560,7 @@ fn catalog_entry(
 }
 
 pub(super) fn work_starter_counts(
-    stored: StoredBoard,
+    stored: &StoredBoard,
     cards: &[Value],
     failed_cards: &HashSet<String>,
     now_ms: i64,
