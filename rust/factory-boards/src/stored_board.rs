@@ -15,6 +15,7 @@ use crate::decl::{BoardDecl, ExitToolDecl, Flag, OutcomeDecl, PhaseDecl, RunnerD
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoredPhase {
     pub key: String,
+    pub position: i32,
     pub name: String,
     pub kind: String,
     pub next_phases: Option<Vec<String>>,
@@ -31,6 +32,9 @@ pub struct StoredPhase {
 pub struct StoredBoard {
     pub key: String,
     pub name: String,
+    pub revision: i32,
+    pub created_by: String,
+    pub updated_by: String,
     pub phases: Vec<StoredPhase>,
 }
 

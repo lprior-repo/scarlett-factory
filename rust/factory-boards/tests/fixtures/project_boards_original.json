@@ -1,0 +1,194 @@
+{
+  "constant": "factory:new-project",
+  "isUntouchedReviewSeed": [
+    {
+      "label": "untouched-review-seed",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Intake",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ],
+        "phaseKinds": [
+          "resting",
+          "working",
+          "terminal",
+          "terminal"
+        ]
+      },
+      "result": true
+    },
+    {
+      "label": "revision-2",
+      "row": {
+        "revision": 2,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "createdBy-user",
+      "row": {
+        "revision": 1,
+        "createdBy": "user",
+        "updatedBy": "factory",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "updatedBy-user",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "user",
+        "name": "Review"
+      },
+      "result": false
+    },
+    {
+      "label": "different-name",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "My Review"
+      },
+      "result": false
+    },
+    {
+      "label": "missing-phase",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done"
+        ]
+      },
+      "result": false
+    },
+    {
+      "label": "different-order",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "done",
+          "intake",
+          "canceled",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "label": "different-phase-name",
+      "row": {
+        "revision": 1,
+        "createdBy": "factory",
+        "updatedBy": "factory",
+        "name": "Review",
+        "phaseKeys": [
+          "intake",
+          "review",
+          "done",
+          "canceled"
+        ],
+        "phaseNames": [
+          "Inbox",
+          "Reviewing",
+          "Done",
+          "Canceled"
+        ]
+      },
+      "result": false
+    }
+  ],
+  "occupiedPhases": [
+    {
+      "label": "empty",
+      "result": []
+    },
+    {
+      "label": "multiple-boards",
+      "result": [
+        [
+          "work",
+          [
+            "intake",
+            "planning",
+            "todo"
+          ]
+        ]
+      ]
+    },
+    {
+      "label": "backfill-pending",
+      "result": null
+    }
+  ],
+  "ownReviewBoard": [
+    {
+      "label": "not-stored",
+      "stored": false,
+      "hasReview": false,
+      "result": false
+    },
+    {
+      "label": "no-row",
+      "stored": true,
+      "row": null,
+      "result": false
+    },
+    {
+      "label": "untouched-seed",
+      "stored": true,
+      "row": "seed",
+      "result": false
+    },
+    {
+      "label": "owned-board",
+      "stored": true,
+      "row": "owned",
+      "result": true
+    }
+  ],
+  "toBoardSource": [
+    {
+      "label": "registry",
+      "input": "registry",
+      "hasLoad": true,
+      "hasForProject": true,
+      "codeRegistryIsSame": true
+    },
+    {
+      "label": "board-source",
+      "input": "board-source",
+      "isSame": false
+    },
+    {
+      "label": "null",
+      "input": "null",
+      "hasLoad": true
+    }
+  ]
+}
