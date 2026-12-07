@@ -236,13 +236,35 @@ fn mask_leaf(value: &mut Value, kind: Dynamic) {
     }
 }
 
+/// Whether `text` is a UTC ISO-8601 timestamp with milliseconds, as the capture
+/// writes it: every digit in place and each field within its range.
 fn is_iso_time(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() == 24
-        && bytes[4] == b'-'
-        && bytes[10] == b'T'
-        && bytes[23] == b'Z'
-        && bytes[..4].iter().all(u8::is_ascii_digit)
+    const SHAPE: &[u8] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+    let shaped = text.len() == SHAPE.len()
+        && text.bytes().zip(SHAPE).all(|(byte, shape)| match shape {
+            b'd' => byte.is_ascii_digit(),
+            other => byte == *other,
+        });
+    if !shaped {
+        return false;
+    }
+    let field = |start: usize, end: usize| text[start..end].parse::<u32>().ok();
+    matches!(
+        (
+            field(5, 7),
+            field(8, 10),
+            field(11, 13),
+            field(14, 16),
+            field(17, 19)
+        ),
+        (
+            Some(1..=12),
+            Some(1..=31),
+            Some(0..=23),
+            Some(0..=59),
+            Some(0..=60)
+        )
+    )
 }
 
 /// Masks the dynamic fields of every event or row in `items`.
@@ -303,13 +325,69 @@ fn turn_config(fixture: &Value) -> TurnConfig {
 /// The `@mastra/core` AgentController default when `maxSteps` is unset.
 const JS_DEFAULT_MAX_STEPS: usize = 1000;
 
-fn replay_case(fixture: &Value, case: &Value) -> TestResult {
+fn case_config(fixture: &Value, case: &Value) -> Result<TurnConfig, Box<dyn Error>> {
     let mut config = turn_config(fixture);
     config.max_steps = match case["maxSteps"].as_u64() {
         Some(max) => usize::try_from(max)?,
         None => JS_DEFAULT_MAX_STEPS,
     };
     config.yolo = case["yolo"].as_bool().ok_or("yolo is not a bool")?;
+    Ok(config)
+}
+
+fn check_tool_runs(case: &Value, runs: usize) -> TestResult {
+    let ran = case["events"]
+        .as_array()
+        .ok_or("events is not an array")?
+        .iter()
+        .filter(|event| event["type"] == "tool_end" && event["denied"] != json!(true))
+        .count();
+    if runs != ran {
+        return Err(format!("ran {runs} tools, capture ran {ran}").into());
+    }
+    Ok(())
+}
+
+/// Compares the wire bodies, events and stored rows with the capture, and
+/// checks that every captured id was drawn.
+fn check_outputs(
+    case: &Value,
+    bodies: &[Value],
+    events: Vec<Value>,
+    rows: Vec<Value>,
+    saved: &[Value],
+    ids: &QueueIds,
+) -> TestResult {
+    let expected_bodies: Vec<Value> = case["requests"]
+        .as_array()
+        .ok_or("requests is not an array")?
+        .iter()
+        .map(|request| request["body"].clone())
+        .collect();
+    assert_eq_json(
+        &Value::Array(bodies.to_vec()),
+        &Value::Array(expected_bodies),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(events), EVENT_MASKS),
+        &normalize(&case["events"], EVENT_MASKS),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(rows), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
+    )?;
+    assert_eq_json(
+        &normalize(&Value::Array(saved.to_vec()), ROW_MASKS),
+        &normalize(&case["messages"], ROW_MASKS),
+    )?;
+    if ids.next != ids.queue.len() {
+        return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
+    }
+    Ok(())
+}
+
+fn replay_case(fixture: &Value, case: &Value) -> TestResult {
+    let config = case_config(fixture, case)?;
     let input = case["input"].as_str().ok_or("input is not a string")?;
     let abort_flag = Rc::new(Cell::new(false));
     let provider = ScriptedProvider {
@@ -328,7 +406,6 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
     };
     let abort = FlagAbort(abort_flag);
     let mut sink = SavedRows::default();
-
     let record = send(
         &config,
         input,
@@ -342,43 +419,15 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
             sink: &mut sink,
         },
     )?;
-    let ran = case["events"]
-        .as_array()
-        .ok_or("events is not an array")?
-        .iter()
-        .filter(|event| event["type"] == "tool_end" && event["denied"] != json!(true))
-        .count();
-    if tools.runs != ran {
-        return Err(format!("ran {} tools, capture ran {ran}", tools.runs).into());
-    }
-
-    let expected_bodies: Vec<Value> = case["requests"]
-        .as_array()
-        .ok_or("requests is not an array")?
-        .iter()
-        .map(|request| request["body"].clone())
-        .collect();
-    let bodies = provider.bodies.borrow();
-    assert_eq_json(
-        &Value::Array(bodies.clone()),
-        &Value::Array(expected_bodies),
-    )?;
-    assert_eq_json(
-        &normalize(&Value::Array(record.events), EVENT_MASKS),
-        &normalize(&case["events"], EVENT_MASKS),
-    )?;
-    assert_eq_json(
-        &normalize(&Value::Array(record.rows), ROW_MASKS),
-        &normalize(&case["messages"], ROW_MASKS),
-    )?;
-    assert_eq_json(
-        &normalize(&Value::Array(sink.0), ROW_MASKS),
-        &normalize(&case["messages"], ROW_MASKS),
-    )?;
-    if ids.next != ids.queue.len() {
-        return Err(format!("drew {} ids, capture has {}", ids.next, ids.queue.len()).into());
-    }
-    Ok(())
+    check_tool_runs(case, tools.runs)?;
+    check_outputs(
+        case,
+        &provider.bodies.borrow(),
+        record.events,
+        record.rows,
+        &sink.0,
+        &ids,
+    )
 }
 
 fn assert_eq_json(actual: &Value, expected: &Value) -> TestResult {
