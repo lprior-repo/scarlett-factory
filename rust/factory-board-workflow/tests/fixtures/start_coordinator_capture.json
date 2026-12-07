@@ -1,0 +1,931 @@
+[
+  {
+    "name": "trusted_existing_shared",
+    "ok": true,
+    "threadResult": {
+      "resourceId": "project-123"
+    },
+    "input": {
+      "orgId": "org-1",
+      "userId": "user-1",
+      "factoryProjectId": "project-123",
+      "sessionId": "session-test",
+      "workItem": {
+        "input": {
+          "metadata": null
+        }
+      },
+      "role": "develop",
+      "modelScope": "project",
+      "defaultModelId": "claude-3-sonnet",
+      "threadTitle": "Test thread",
+      "kickoffKey": "kickoff-1",
+      "destinationStage": null,
+      "startedBy": null,
+      "requestContext": null
+    },
+    "result": {
+      "workItemId": "item-1",
+      "bindingId": "binding-1",
+      "threadId": "session-test",
+      "resourceId": "project-123",
+      "sessionId": "session-test",
+      "branch": "main",
+      "revision": 1,
+      "kickoffStatus": "sent",
+      "replayed": false
+    },
+    "controllerCalls": [
+      {
+        "prop": "queryThreadById",
+        "args": {
+          "threadId": "session-test"
+        }
+      },
+      {
+        "prop": "createSession",
+        "args": {
+          "id": "session-test",
+          "ownerId": "user-1",
+          "resourceId": "project-123",
+          "threadId": "session-test",
+          "requestContext": {
+            "user": {
+              "workosId": "user-1",
+              "organizationId": "org-1"
+            }
+          },
+          "tags": {
+            "factoryProjectId": "project-123",
+            "projectRepositoryId": "repo-1"
+          }
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryProjectId": "project-123",
+          "projectRepositoryId": "repo-1",
+          "factoryOrgId": "org-1",
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1",
+          "pluginInstructions": [
+            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+          ]
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryOrgId": "org-1"
+        }
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1"
+        }
+      },
+      {
+        "prop": "permissions_setForTool",
+        "args": {
+          "toolName": "factory_report_outcome",
+          "policy": "allow"
+        }
+      },
+      {
+        "prop": "thread_rename",
+        "args": {
+          "title": "Test thread",
+          "pin": false
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factorySessionId",
+          "value": "session-test"
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factoryWorkItemId",
+          "value": "item-1"
+        }
+      }
+    ],
+    "storageCalls": [
+      {
+        "prop": "get_session",
+        "args": {
+          "sessionId": "session-test"
+        }
+      },
+      {
+        "prop": "get_project_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "repo-1"
+        }
+      },
+      {
+        "prop": "get_connection",
+        "args": {
+          "orgId": "org-1",
+          "id": "conn-1"
+        }
+      },
+      {
+        "prop": "list_connections",
+        "args": {
+          "orgId": "org-1"
+        }
+      },
+      {
+        "prop": "list_project_repositories",
+        "args": {
+          "orgId": "org-1",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "prop": "get_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "gh-repo-1"
+        }
+      },
+      {
+        "prop": "prepare_run_start",
+        "args": {
+          "orgId": "org-1",
+          "userId": "user-1",
+          "factoryProjectId": "project-123",
+          "workItem": {
+            "input": {
+              "metadata": null
+            }
+          },
+          "session": {
+            "sessionId": "session-test",
+            "branch": "main",
+            "threadId": "session-test"
+          },
+          "resourceId": "project-123",
+          "kickoffKey": "kickoff-1",
+          "kickoffMessage": null
+        }
+      },
+      {
+        "prop": "mark_pending_start",
+        "args": {
+          "bindingId": "binding-1",
+          "status": "sent"
+        }
+      }
+    ],
+    "intakeCalls": [
+      {
+        "prop": "intake_getConfig",
+        "args": {
+          "orgId": "org-1",
+          "integrationIds": [
+            "linear"
+          ]
+        }
+      }
+    ],
+    "boardEngineCalls": []
+  },
+  {
+    "name": "untrusted_existing_shared",
+    "ok": true,
+    "threadResult": {
+      "resourceId": "project-123"
+    },
+    "input": {
+      "orgId": "org-1",
+      "userId": "user-1",
+      "factoryProjectId": "project-123",
+      "sessionId": "session-test",
+      "workItem": {
+        "input": {
+          "metadata": null,
+          "externalSource": {
+            "type": "pull-request"
+          }
+        }
+      },
+      "role": "develop",
+      "modelScope": "project",
+      "defaultModelId": "claude-3-sonnet",
+      "threadTitle": "Test thread",
+      "kickoffKey": "kickoff-1",
+      "destinationStage": null,
+      "startedBy": null,
+      "requestContext": null
+    },
+    "error": {
+      "name": "UntrustedSharedSessionError",
+      "message": "Session session-test already shares memory with this Factory, so it cannot run untrusted content. Start the run in a new session."
+    },
+    "controllerCalls": [
+      {
+        "prop": "queryThreadById",
+        "args": {
+          "threadId": "session-test"
+        }
+      }
+    ],
+    "storageCalls": [
+      {
+        "prop": "get_session",
+        "args": {
+          "sessionId": "session-test"
+        }
+      },
+      {
+        "prop": "get_project_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "repo-1"
+        }
+      },
+      {
+        "prop": "get_connection",
+        "args": {
+          "orgId": "org-1",
+          "id": "conn-1"
+        }
+      },
+      {
+        "prop": "list_connections",
+        "args": {
+          "orgId": "org-1"
+        }
+      },
+      {
+        "prop": "list_project_repositories",
+        "args": {
+          "orgId": "org-1",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "prop": "get_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "gh-repo-1"
+        }
+      }
+    ],
+    "intakeCalls": [
+      {
+        "prop": "intake_getConfig",
+        "args": {
+          "orgId": "org-1",
+          "integrationIds": [
+            "linear"
+          ]
+        }
+      }
+    ],
+    "boardEngineCalls": []
+  },
+  {
+    "name": "untrusted_new_session",
+    "ok": true,
+    "threadResult": null,
+    "input": {
+      "orgId": "org-1",
+      "userId": "user-1",
+      "factoryProjectId": "project-123",
+      "sessionId": "session-test",
+      "workItem": {
+        "input": {
+          "metadata": null,
+          "externalSource": {
+            "type": "pull-request"
+          }
+        }
+      },
+      "role": "develop",
+      "modelScope": "project",
+      "defaultModelId": "claude-3-sonnet",
+      "threadTitle": "Test thread",
+      "kickoffKey": "kickoff-1",
+      "destinationStage": null,
+      "startedBy": null,
+      "requestContext": null
+    },
+    "result": {
+      "workItemId": "item-1",
+      "bindingId": "binding-1",
+      "threadId": "session-test",
+      "resourceId": "session-test",
+      "sessionId": "session-test",
+      "branch": "main",
+      "revision": 1,
+      "kickoffStatus": "sent",
+      "replayed": false
+    },
+    "controllerCalls": [
+      {
+        "prop": "queryThreadById",
+        "args": {
+          "threadId": "session-test"
+        }
+      },
+      {
+        "prop": "createSession",
+        "args": {
+          "id": "session-test",
+          "ownerId": "user-1",
+          "resourceId": "session-test",
+          "threadId": "session-test",
+          "requestContext": {
+            "user": {
+              "workosId": "user-1",
+              "organizationId": "org-1"
+            }
+          },
+          "tags": {
+            "factoryProjectId": "project-123",
+            "projectRepositoryId": "repo-1"
+          }
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryProjectId": "project-123",
+          "projectRepositoryId": "repo-1",
+          "factoryOrgId": "org-1",
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1",
+          "pluginInstructions": [
+            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+          ],
+          "untrustedCheckout": true
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryOrgId": "org-1"
+        }
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1"
+        }
+      },
+      {
+        "prop": "permissions_setForTool",
+        "args": {
+          "toolName": "factory_report_outcome",
+          "policy": "allow"
+        }
+      },
+      {
+        "prop": "thread_rename",
+        "args": {
+          "title": "Test thread",
+          "pin": false
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factorySessionId",
+          "value": "session-test"
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factoryWorkItemId",
+          "value": "item-1"
+        }
+      }
+    ],
+    "storageCalls": [
+      {
+        "prop": "get_session",
+        "args": {
+          "sessionId": "session-test"
+        }
+      },
+      {
+        "prop": "get_project_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "repo-1"
+        }
+      },
+      {
+        "prop": "get_connection",
+        "args": {
+          "orgId": "org-1",
+          "id": "conn-1"
+        }
+      },
+      {
+        "prop": "list_connections",
+        "args": {
+          "orgId": "org-1"
+        }
+      },
+      {
+        "prop": "list_project_repositories",
+        "args": {
+          "orgId": "org-1",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "prop": "get_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "gh-repo-1"
+        }
+      },
+      {
+        "prop": "prepare_run_start",
+        "args": {
+          "orgId": "org-1",
+          "userId": "user-1",
+          "factoryProjectId": "project-123",
+          "workItem": {
+            "input": {
+              "metadata": null,
+              "externalSource": {
+                "type": "pull-request"
+              }
+            }
+          },
+          "session": {
+            "sessionId": "session-test",
+            "branch": "main",
+            "threadId": "session-test"
+          },
+          "resourceId": "session-test",
+          "kickoffKey": "kickoff-1",
+          "kickoffMessage": null
+        }
+      },
+      {
+        "prop": "mark_pending_start",
+        "args": {
+          "bindingId": "binding-1",
+          "status": "sent"
+        }
+      }
+    ],
+    "intakeCalls": [
+      {
+        "prop": "intake_getConfig",
+        "args": {
+          "orgId": "org-1",
+          "integrationIds": [
+            "linear"
+          ]
+        }
+      }
+    ],
+    "boardEngineCalls": []
+  },
+  {
+    "name": "trusted_new_session",
+    "ok": true,
+    "threadResult": null,
+    "input": {
+      "orgId": "org-1",
+      "userId": "user-1",
+      "factoryProjectId": "project-123",
+      "sessionId": "session-test",
+      "workItem": {
+        "input": {
+          "metadata": null
+        }
+      },
+      "role": "develop",
+      "modelScope": "project",
+      "defaultModelId": "claude-3-sonnet",
+      "threadTitle": "Test thread",
+      "kickoffKey": "kickoff-1",
+      "destinationStage": null,
+      "startedBy": null,
+      "requestContext": null
+    },
+    "result": {
+      "workItemId": "item-1",
+      "bindingId": "binding-1",
+      "threadId": "session-test",
+      "resourceId": "project-123",
+      "sessionId": "session-test",
+      "branch": "main",
+      "revision": 1,
+      "kickoffStatus": "sent",
+      "replayed": false
+    },
+    "controllerCalls": [
+      {
+        "prop": "queryThreadById",
+        "args": {
+          "threadId": "session-test"
+        }
+      },
+      {
+        "prop": "createSession",
+        "args": {
+          "id": "session-test",
+          "ownerId": "user-1",
+          "resourceId": "project-123",
+          "threadId": "session-test",
+          "requestContext": {
+            "user": {
+              "workosId": "user-1",
+              "organizationId": "org-1"
+            }
+          },
+          "tags": {
+            "factoryProjectId": "project-123",
+            "projectRepositoryId": "repo-1"
+          }
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryProjectId": "project-123",
+          "projectRepositoryId": "repo-1",
+          "factoryOrgId": "org-1",
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1",
+          "pluginInstructions": [
+            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+          ]
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryOrgId": "org-1"
+        }
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1"
+        }
+      },
+      {
+        "prop": "permissions_setForTool",
+        "args": {
+          "toolName": "factory_report_outcome",
+          "policy": "allow"
+        }
+      },
+      {
+        "prop": "thread_rename",
+        "args": {
+          "title": "Test thread",
+          "pin": false
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factorySessionId",
+          "value": "session-test"
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factoryWorkItemId",
+          "value": "item-1"
+        }
+      }
+    ],
+    "storageCalls": [
+      {
+        "prop": "get_session",
+        "args": {
+          "sessionId": "session-test"
+        }
+      },
+      {
+        "prop": "get_project_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "repo-1"
+        }
+      },
+      {
+        "prop": "get_connection",
+        "args": {
+          "orgId": "org-1",
+          "id": "conn-1"
+        }
+      },
+      {
+        "prop": "list_connections",
+        "args": {
+          "orgId": "org-1"
+        }
+      },
+      {
+        "prop": "list_project_repositories",
+        "args": {
+          "orgId": "org-1",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "prop": "get_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "gh-repo-1"
+        }
+      },
+      {
+        "prop": "prepare_run_start",
+        "args": {
+          "orgId": "org-1",
+          "userId": "user-1",
+          "factoryProjectId": "project-123",
+          "workItem": {
+            "input": {
+              "metadata": null
+            }
+          },
+          "session": {
+            "sessionId": "session-test",
+            "branch": "main",
+            "threadId": "session-test"
+          },
+          "resourceId": "project-123",
+          "kickoffKey": "kickoff-1",
+          "kickoffMessage": null
+        }
+      },
+      {
+        "prop": "mark_pending_start",
+        "args": {
+          "bindingId": "binding-1",
+          "status": "sent"
+        }
+      }
+    ],
+    "intakeCalls": [
+      {
+        "prop": "intake_getConfig",
+        "args": {
+          "orgId": "org-1",
+          "integrationIds": [
+            "linear"
+          ]
+        }
+      }
+    ],
+    "boardEngineCalls": []
+  },
+  {
+    "name": "untrusted_existing_isolated",
+    "ok": true,
+    "threadResult": {
+      "resourceId": "session-test"
+    },
+    "input": {
+      "orgId": "org-1",
+      "userId": "user-1",
+      "factoryProjectId": "project-123",
+      "sessionId": "session-test",
+      "workItem": {
+        "input": {
+          "metadata": null,
+          "externalSource": {
+            "type": "pull-request"
+          }
+        }
+      },
+      "role": "develop",
+      "modelScope": "project",
+      "defaultModelId": "claude-3-sonnet",
+      "threadTitle": "Test thread",
+      "kickoffKey": "kickoff-1",
+      "destinationStage": null,
+      "startedBy": null,
+      "requestContext": null
+    },
+    "result": {
+      "workItemId": "item-1",
+      "bindingId": "binding-1",
+      "threadId": "session-test",
+      "resourceId": "session-test",
+      "sessionId": "session-test",
+      "branch": "main",
+      "revision": 1,
+      "kickoffStatus": "sent",
+      "replayed": false
+    },
+    "controllerCalls": [
+      {
+        "prop": "queryThreadById",
+        "args": {
+          "threadId": "session-test"
+        }
+      },
+      {
+        "prop": "createSession",
+        "args": {
+          "id": "session-test",
+          "ownerId": "user-1",
+          "resourceId": "session-test",
+          "threadId": "session-test",
+          "requestContext": {
+            "user": {
+              "workosId": "user-1",
+              "organizationId": "org-1"
+            }
+          },
+          "tags": {
+            "factoryProjectId": "project-123",
+            "projectRepositoryId": "repo-1"
+          }
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryProjectId": "project-123",
+          "projectRepositoryId": "repo-1",
+          "factoryOrgId": "org-1",
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1",
+          "pluginInstructions": [
+            "Target repository: org/repo. Before editing files or creating a pull request, verify this session's checkout matches the target repository."
+          ],
+          "untrustedCheckout": true
+        }
+      },
+      {
+        "prop": "state_get"
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryOrgId": "org-1"
+        }
+      },
+      {
+        "prop": "state_set",
+        "args": {
+          "factoryModelScope": "project",
+          "factoryOwnerUserId": "user-1"
+        }
+      },
+      {
+        "prop": "permissions_setForTool",
+        "args": {
+          "toolName": "factory_report_outcome",
+          "policy": "allow"
+        }
+      },
+      {
+        "prop": "thread_rename",
+        "args": {
+          "title": "Test thread",
+          "pin": false
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factorySessionId",
+          "value": "session-test"
+        }
+      },
+      {
+        "prop": "thread_setSetting",
+        "args": {
+          "key": "factoryWorkItemId",
+          "value": "item-1"
+        }
+      }
+    ],
+    "storageCalls": [
+      {
+        "prop": "get_session",
+        "args": {
+          "sessionId": "session-test"
+        }
+      },
+      {
+        "prop": "get_project_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "repo-1"
+        }
+      },
+      {
+        "prop": "get_connection",
+        "args": {
+          "orgId": "org-1",
+          "id": "conn-1"
+        }
+      },
+      {
+        "prop": "list_connections",
+        "args": {
+          "orgId": "org-1"
+        }
+      },
+      {
+        "prop": "list_project_repositories",
+        "args": {
+          "orgId": "org-1",
+          "connectionId": "conn-1"
+        }
+      },
+      {
+        "prop": "get_repository",
+        "args": {
+          "orgId": "org-1",
+          "id": "gh-repo-1"
+        }
+      },
+      {
+        "prop": "prepare_run_start",
+        "args": {
+          "orgId": "org-1",
+          "userId": "user-1",
+          "factoryProjectId": "project-123",
+          "workItem": {
+            "input": {
+              "metadata": null,
+              "externalSource": {
+                "type": "pull-request"
+              }
+            }
+          },
+          "session": {
+            "sessionId": "session-test",
+            "branch": "main",
+            "threadId": "session-test"
+          },
+          "resourceId": "session-test",
+          "kickoffKey": "kickoff-1",
+          "kickoffMessage": null
+        }
+      },
+      {
+        "prop": "mark_pending_start",
+        "args": {
+          "bindingId": "binding-1",
+          "status": "sent"
+        }
+      }
+    ],
+    "intakeCalls": [
+      {
+        "prop": "intake_getConfig",
+        "args": {
+          "orgId": "org-1",
+          "integrationIds": [
+            "linear"
+          ]
+        }
+      }
+    ],
+    "boardEngineCalls": []
+  }
+]
