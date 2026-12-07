@@ -342,3 +342,11 @@ Open dependencies (not ported, no behavior stubbed):
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`) and the connector-session creation path (`ensureConnectorSession`, source session): owned by the sessions and events slices.
 - Tool annotations table (18 names): owned by the tool-definition slice.
+
+## factory-reconcile: integration reconciliation (slice 16)
+
+Ported so far from `@mastra/factory/dist/integrations/`: `reconciliation-config.js` (`optionalPositiveInteger`) and `startup-summary.js` (`describeIntegrations`).
+
+Oracle: `factory-reconcile/tests/fixtures/config_capture.jsonl`, captured from the installed JS under Node 20.20.2 (`mise exec node@20`) by a throwaway script outside the repo. The script imports the two dist modules, calls `optionalPositiveInteger` on each input string (JS `undefined`/`null` for absent), and calls `describeIntegrations` on fake integrations whose `hasActiveConnections` resolves true/false or rejects, or is absent. `null` output means `undefined`. Only the JSONL fixture is committed. `cargo test -p factory-reconcile` replays it.
+
+Not ported yet: issue reconciler, kept-card caches, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
