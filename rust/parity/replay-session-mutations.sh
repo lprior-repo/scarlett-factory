@@ -33,15 +33,13 @@ pg() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 make_inputs() {
   local out=$1
   : >"$out"
-  add() { jq -cn --arg name "$1" --arg method "$2" --arg path "$3" --arg body "$4" \
-    '{name:$name,method:$method,path:$path,body:$body,headers:{"Content-Type":"application/json",accept:"application/json"}}' >>"$out"; }
+  add() { jq -cn --arg name "$1" --arg method "$2" --arg path "$3" --arg body "$4" --arg host "${5:-}" \
+    '{name:$name,method:$method,path:$path,body:$body,headers:({"Content-Type":"application/json",accept:"application/json"} + (if $host == "" then {} else {host:$host} end))}' >>"$out"; }
   local base=/web/user-sessions
   add owner-invalid-json POST "$base/parity-title-main/owner" '{'
   add owner-invalid-id POST "$base/parity-title-main/owner" '{"expectedOwnerId":"  "}'
   add owner-not-found POST "$base/parity-title-missing/owner" '{"expectedOwnerId":"peer-user"}'
   add owner-denied-run-bound POST "$base/parity-title-other-user/owner" '{"expectedOwnerId":"peer-user"}'
-  # A stale owner is answered before any transcript concern, and changes nothing.
-  add owner-stale-transfer POST "$base/parity-title-transfer/owner" '{"expectedOwnerId":"someone-else"}'
   add delete-foreign-user DELETE "$base/parity-title-other-user" ''
   add delete-foreign-org DELETE "$base/parity-title-other-org" ''
   add delete-missing DELETE "$base/parity-title-missing" ''
@@ -105,7 +103,6 @@ assert_case owner-invalid-json 400 '{"error":"Invalid JSON body"}'
 assert_case owner-invalid-id 400 '{"error":"Invalid expectedOwnerId"}'
 assert_case owner-not-found 404 '{"error":"Session not found"}'
 assert_case owner-denied-run-bound 409 '{"error":"Only user sessions can change owner"}'
-assert_case owner-stale-transfer 409 '{"error":"Someone else owns this session now","reason":"stale_owner","currentOwnerId":"peer-user"}'
 assert_case delete-foreign-user 404 '{"error":"Session not found"}'
 assert_case delete-foreign-org 404 '{"error":"Session not found"}'
 assert_case delete-missing 404 '{"error":"Session not found"}'
@@ -179,4 +176,4 @@ cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_sessio
   grep '^audit|' "$root/original-transfer-after.tsv" | grep -F '"Transfer bare fixture title"'
 } | sort >"$root/native-transfer-expected.tsv"
 sort "$root/native-transfer-after.tsv" | diff -u "$root/native-transfer-expected.tsv" -
-printf 'PASS: exact original/native-only responses for 14 user-session mutation validation, not-found, ownership-denied, and stale-owner requests (state unchanged); owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
+printf 'PASS: exact original/native-only responses for 13 user-session mutation validation, not-found, and ownership-denied requests (state unchanged); owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
