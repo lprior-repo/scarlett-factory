@@ -1,4 +1,4 @@
-//! Replays the original Mastra Factory behavior captured by `fixtures/capture_original_tools.mjs`
+//! Replays the original Mastra Factory behavior captured once from the installed original under Node (script not kept)
 //! against the Rust port. Each section compares the port's output with the JS output.
 
 #![expect(
