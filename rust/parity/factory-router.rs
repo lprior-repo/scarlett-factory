@@ -147,18 +147,6 @@ async fn user_session_or_original(
     }
 }
 
-async fn sandbox_recreate_or_original(
-    State(original): State<Original>,
-    Extension(storage): Extension<ProjectReads>,
-    path: Result<Path<String>, PathRejection>,
-    request: Request,
-) -> Response {
-    match factory_session_mutations::sandbox_recreate(&storage, path, request).await {
-        Ok(response) => response,
-        Err(request) => original::proxy(State(original), request).await,
-    }
-}
-
 async fn source_control_connections_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -1396,7 +1384,7 @@ pub fn router(
         )
         .route(
             "/web/user-sessions/{session_id}/sandbox/recreate",
-            any(sandbox_recreate_or_original),
+            any(factory_session_mutations::sandbox_recreate),
         )
         .route(
             "/web/user-sessions/{session_id}/visibility",

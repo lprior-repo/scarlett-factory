@@ -39,6 +39,7 @@ make_inputs() {
   add() { jq -cn --arg name "$1" --arg method "$2" --arg path "$3" --arg body "$4" --arg host "${5:-127.0.0.1}" \
     '{name:$name,method:$method,path:$path,body:$body,headers:{"Content-Type":"application/json",accept:"application/json",host:$host}}' >>"$out"; }
   add recreate-local-owner POST "$base/parity-title-main/sandbox/recreate" ''
+  add recreate-org-other-owner POST "$base/parity-title-org-other/sandbox/recreate" ''
   add recreate-private-foreign POST "$base/parity-title-other-user/sandbox/recreate" ''
   add recreate-foreign-org POST "$base/parity-title-other-org/sandbox/recreate" ''
   add recreate-missing POST "$base/parity-title-missing/sandbox/recreate" ''
@@ -52,6 +53,10 @@ load_fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-mutation-fixtures.sql"
   # A private session owned by another user is answered 404 before any admin check.
   pg <<'SQL' >/dev/null
+INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at)
+SELECT gen_random_uuid(), 'parity-title-org-other', project_repository_id, factory_project_id, org_id, user_id, 'fixture/org-other', base_branch, title, 'org', created_at, updated_at
+FROM source_control_sessions WHERE session_id = 'parity-title-other-user'
+AND NOT EXISTS (SELECT 1 FROM source_control_sessions WHERE session_id = 'parity-title-org-other');
 UPDATE source_control_sessions SET visibility = 'private' WHERE session_id = 'parity-title-other-user';
 SQL
 }
@@ -80,6 +85,7 @@ assert_case() {
   [[ $(<"$http/$name.body") == "$body" ]]
 }
 assert_case recreate-local-owner 503 '{"error":"Recreating sandboxes is not available on this server."}'
+assert_case recreate-org-other-owner 503 '{"error":"Recreating sandboxes is not available on this server."}'
 assert_case recreate-private-foreign 404 '{"error":"Session not found"}'
 assert_case recreate-foreign-org 404 '{"error":"Session not found"}'
 assert_case recreate-missing 404 '{"error":"Session not found"}'
