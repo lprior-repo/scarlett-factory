@@ -175,5 +175,4 @@ Additional resources for progressive disclosure:
 - [examples.md](examples.md)
 - [references/gepa-adapter-guide.md](references/gepa-adapter-guide.md)
 - [references/gepa-skill-optimization.md](references/gepa-skill-optimization.md)
-- [references/gepa-site/README.md](references/gepa-site/README.md)
 - [scripts/](scripts/)

@@ -197,21 +197,20 @@ skill-name-workspace/
 
 Exclude these workspaces from skill packages unless the user explicitly asks for eval artifacts to ship.
 
-## How To Use The Local GEPA Site Mirror
+## GEPA Documentation
 
-The local mirror is stored at:
+The upstream GEPA documentation site is the source for docs and examples:
 
 ```text
-skill-writer/references/gepa-site/gepa-ai.github.io/gepa/
+https://gepa-ai.github.io/gepa/
 ```
 
-Use it for local reading of GEPA docs and examples. Prefer compact local reference files for prompt context:
+Fetch specific pages on demand. Prefer compact local reference files for prompt context:
 
 - `references/gepa-adapter-guide.md` for adapter protocol details.
 - `references/gepa-skill-optimization.md` for skill workflow mapping.
-- `references/gepa-site/README.md` for scrape scope and key pages.
 
-Do not load the entire mirrored HTML site into a model prompt. Read specific pages relevant to the current task.
+Do not load whole site pages into a model prompt. Read specific pages relevant to the current task.
 
 ## Acceptance Checklist
 
