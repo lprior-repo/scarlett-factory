@@ -508,7 +508,7 @@ struct DecalArgs {
     #[arg(long)]
     target: String,
     /// World point near the surface.
-    #[arg(long, num_args = 3, value_names = ["X", "Y", "Z"], allow_hyphen_values = true)]
+    #[arg(long, required = true, num_args = 3, value_names = ["X", "Y", "Z"], allow_hyphen_values = true)]
     at: Vec<f64>,
     /// Image file (`//` is blend-relative).
     #[arg(long)]
@@ -1037,5 +1037,24 @@ fn main() -> ExitCode {
             shard: a.shard,
             child: a.child,
         })),
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn decal_without_at_is_a_parse_error_not_a_panic() {
+        let err = Cli::try_parse_from(["bst", "decal", "--target", "Wall"])
+            .err()
+            .expect("missing --at must be rejected by the parser");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn decal_at_needs_exactly_three_values() {
+        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2"]).is_err());
+        assert!(Cli::try_parse_from(["bst", "decal", "--target", "Wall", "--at", "1", "2", "3"]).is_ok());
     }
 }
