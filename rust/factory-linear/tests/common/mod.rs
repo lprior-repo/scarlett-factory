@@ -68,6 +68,12 @@ pub fn normalize(query: &str) -> String {
 }
 
 /// Loads a scenario's recorded requests and expected result.
+/// Every recorded fixture file; scenario names are unique across them.
+const FIXTURES: [&str; 2] = [
+    include_str!("../fixtures/linear-replay.json"),
+    include_str!("../fixtures/linear-intake-ops.json"),
+];
+
 pub fn load(name: &str) -> (VecDeque<Recorded>, Value) {
     let fixture: Value =
         serde_json::from_str(include_str!("../fixtures/linear-replay.json")).unwrap_or(Value::Null);
@@ -75,6 +81,17 @@ pub fn load(name: &str) -> (VecDeque<Recorded>, Value) {
         .as_array()
         .and_then(|list| list.iter().find(|s| s["name"] == name))
         .cloned()
+
+    let scenario = FIXTURES
+        .iter()
+        .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+        .find_map(|fixture| {
+            fixture["scenarios"]
+                .as_array()?
+                .iter()
+                .find(|s| s["name"] == name)
+                .cloned()
+        })
         .unwrap_or(Value::Null);
     assert!(!scenario.is_null(), "scenario {name} missing from fixture");
     let requests = scenario["requests"]

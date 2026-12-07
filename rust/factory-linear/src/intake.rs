@@ -84,7 +84,7 @@ fn optional_str(node: &Value, path: &[&str]) -> Option<String> {
 
 /// Maps one `list_issues` node (already in the GraphQL-flattened shape) to a
 /// `LinearIssue`, as `toLinearIssue` does.
-fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
+pub fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
     let labels = node
         .get("labels")
         .and_then(Value::as_array)
@@ -117,6 +117,9 @@ fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
 impl IntakeIssue {
     /// A project-stream issue is routed to its own project.
     fn from_project_issue(issue: LinearIssue) -> Self {
+
+    /// Routes an issue to its own project, as `linearIssueToIntakeIssue` does.
+    pub fn from_issue(issue: LinearIssue) -> Self {
         Self {
             source_id: issue.project_id.clone(),
             issue,
@@ -245,6 +248,8 @@ pub fn list_intake_issues(
                 .issues
                 .into_iter()
                 .map(IntakeIssue::from_project_issue)
+
+                .map(IntakeIssue::from_issue)
                 .collect(),
             next_cursor,
         });
@@ -307,6 +312,8 @@ pub fn list_intake_issues(
         .issues
         .into_iter()
         .map(IntakeIssue::from_project_issue);
+
+    let project_issues = project_page.issues.into_iter().map(IntakeIssue::from_issue);
     let combined: Vec<IntakeIssue> = project_issues.chain(team_issues).collect();
     let issues = dedupe_issues(
         combined,

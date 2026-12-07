@@ -450,17 +450,21 @@ Not ported (open): `integration.js` (OAuth/config/status), `routes.js`, webhook/
 Source: `@mastra/factory/dist/integrations/linear/graphql.js` (installed under `scarlett-VelvetIntegrate-lab/node_modules`).
 Fixtures: `rust/factory-linear/tests/fixtures/linear-replay.json`, captured by running the original JS in `/tmp` under Node 20 with a stubbed `fetch` that records each request (url, headers, query, variables) and returns scripted responses. The capture script is not committed (zero-JS repo).
 
-Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`):
+Ported and replay-tested (`tests/graphql_replay.rs`, `tests/linear_replay.rs`, `tests/intake_replay.rs`):
 - `viewer`, `resolve_issue_id`, `create_comment`, `update_issue_state`, `list_workflow_states`, `get_issue` (found, root not-found, nested not-found, HTTP 429 with retry-after, body rate-limit, HTTP 500 with message, no-data).
 - Source-set cursors, dedupe, and error model (`linear_replay.rs`).
 
-Ported, not yet replay-tested: `list_projects`, `list_teams`, `list_all_*`, `list_issues` (the `list_issues_*` fixtures), `list_issue_comments`, `collect_issue_comments`.
+Replay-tested in `tests/lists_replay.rs` (fixtures captured by `/tmp/linear-capture/capture_lists.mjs` against the installed JS with a scripted `fetch`): `list_projects` (first page, `after`, HTTP 500), `list_all_projects` and `list_all_teams` (paging, `maxPages` stop, repeated and missing cursors reject as invalid), `list_teams` (first page, `after`), and `collect_issue_comments` (paging, `maxPages` stop, issue gone, repeated and missing first cursor, single page).
+Ported, covered only indirectly: `list_issue_comments` (exercised through `collect_issue_comments`).
+
+Intake (`src/intake.rs`, `tests/intake_replay.rs`, fixtures `intake_list_sources` and `list_issues_*`): `list_sources`, `list_intake_issues` (cursor resume, dedupe, labels, project and team routing), and `list_items`. Ported from `integration.js` `listIntakeIssues`/`listActiveIssues` and `intake.listItems`/`intake.listSources`.
+- Caller-owned: the JS returns an empty result before any request when there is no Linear connection, and fetches a fresh access token first. The crate takes an already-authorized `Client`; the host must reproduce the no-connection short-circuit and token refresh.
 
 Deviations from the JS:
 - Results are `serde_json::Value` mirroring the JS shapes. Fields the JS read as `undefined` come back as `null`.
 - Replay compares query text with whitespace collapsed; indentation is not part of the contract.
 - A missing `commentCreate`/`issueUpdate` payload maps to `DidNotAcceptComment`/`DidNotAcceptIssueUpdate`. The JS threw a `TypeError` there.
-- Fixture anomaly: `list_issues_garbage_cursor` records one request but the JS makes zero. Not yet resolved.
+- Fixture `list_issues_garbage_cursor`: the recording has zero requests, matching the JS, which rejects the malformed cursor before any request (re-captured via `/tmp/linear-capture/garbage_iso.out`).
 - Recordings for `get_issue_*` omit request headers, so the replay does not check the bearer header for them.
 
 OAuth (`src/oauth.rs`, replay `tests/oauth_replay.rs`, fixture `tests/fixtures/linear-oauth.json`):
@@ -521,3 +525,14 @@ Divergences from the JS (behavior-equivalent, representation-only):
 - JS wraps the storage read result in a `storageCards` object; Rust returns the card list directly.
 
 Not ported yet: issue reconciler, intake discovery, the reconcile worker, and linked-repository fanout (in progress, slice 16).
+
+Intake single-issue operations (`src/issue_ops.rs`, replay `tests/intake_ops_replay.rs`, fixture `tests/fixtures/linear-intake-ops.json`, 17 scenarios captured from the installed `integration.js` by `/tmp/linear-capture/capture_intake_ops.mjs` with a scripted `fetch`): `get_intake_issue` (`getIssue`), `create_intake_comment` (`createComment`), and `update_intake_issue` (`updateIssue`, matching the target state by `StateMatch::Type` or case-insensitive `StateMatch::Name`, skipping the write when the issue is already in that state).
+- Ported refusals: each of the three ops takes the connection type and refuses a non-OAuth connection (`NotOAuthConnection`, the JS `getLinearAccessToken` error) before any request, as the JS ops do internally. Missing issues, unmatched states, and a missing team resolve to `null`.
+- Ordering: comments sort by `createdAt` using a stable sort over the ISO strings, which matches JS `Date` order for the ISO timestamps Linear returns.
+- Caller-owned: the JS fetches a fresh access token first; the host supplies the authorized `Client` (see the OAuth section).
+
+Integration notes (checked against the installed JS, not guessed):
+- Webhooks: `integrations/linear` has no Linear webhook handler. `issue-reconciler.js` only polls, so there is no webhook normalization to port for slice 5. Provider webhooks stay out of this crate.
+- Subscription sessions: `subscription-session.js` is consumed by the GitHub, GitLab and Slack integrations, not by Linear. Linear has no subscription-session dependency; the pure session logic (`hasResolvedOrg`, `seedSessionOrg`, `prepareSessionRunContext` outcomes `session-not-found`, `organization-unresolved`, `organization-mismatch`, `prepared`, and the `subscriptionRunContext` fallback) belongs to the slice that owns those integrations and is not ported here.
+
+Not ported: `intake` routes that depend on the host's persistence (connection row load and update), and the single-flight refresh noted above.

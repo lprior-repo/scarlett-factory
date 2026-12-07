@@ -3193,6 +3193,1221 @@
           "nextCursor": null
         }
       }
+    },
+    {
+      "name": "list_projects_first_page",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p1",
+                    "name": "Alpha",
+                    "state": "started",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p2",
+                    "name": "Beta",
+                    "state": "planned",
+                    "teams": {
+                      "nodes": []
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "pc1"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "nodes": [
+            {
+              "id": "p1",
+              "name": "Alpha",
+              "state": "started",
+              "teams": [
+                {
+                  "id": "t1",
+                  "key": "ENG",
+                  "name": "Eng"
+                }
+              ]
+            },
+            {
+              "id": "p2",
+              "name": "Beta",
+              "state": "planned",
+              "teams": []
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "pc1"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_projects_with_after",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "pc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p3",
+                    "name": "Gamma",
+                    "state": "backlog",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "nodes": [
+            {
+              "id": "p3",
+              "name": "Gamma",
+              "state": "backlog",
+              "teams": [
+                {
+                  "id": "t1",
+                  "key": "ENG",
+                  "name": "Eng"
+                }
+              ]
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        }
+      }
+    },
+    {
+      "name": "list_projects_http_500",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 500,
+          "responseHeaders": {},
+          "responseBody": {
+            "errors": [
+              {
+                "message": "boom"
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "LinearGraphqlError",
+          "message": "Linear API request failed (500): boom",
+          "code": null,
+          "status": 500,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "list_all_projects_two_pages",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p1",
+                    "name": "Alpha",
+                    "state": "started",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p2",
+                    "name": "Beta",
+                    "state": "planned",
+                    "teams": {
+                      "nodes": []
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "pc1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "pc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p3",
+                    "name": "Gamma",
+                    "state": "backlog",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "p1",
+            "name": "Alpha",
+            "state": "started",
+            "teams": [
+              {
+                "id": "t1",
+                "key": "ENG",
+                "name": "Eng"
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "name": "Beta",
+            "state": "planned",
+            "teams": []
+          },
+          {
+            "id": "p3",
+            "name": "Gamma",
+            "state": "backlog",
+            "teams": [
+              {
+                "id": "t1",
+                "key": "ENG",
+                "name": "Eng"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "list_all_projects_max_pages_stops",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p1",
+                    "name": "Alpha",
+                    "state": "started",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p2",
+                    "name": "Beta",
+                    "state": "planned",
+                    "teams": {
+                      "nodes": []
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "pc1"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "p1",
+            "name": "Alpha",
+            "state": "started",
+            "teams": [
+              {
+                "id": "t1",
+                "key": "ENG",
+                "name": "Eng"
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "name": "Beta",
+            "state": "planned",
+            "teams": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "list_all_projects_repeated_cursor",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p1",
+                    "name": "Alpha",
+                    "state": "started",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p2",
+                    "name": "Beta",
+                    "state": "planned",
+                    "teams": {
+                      "nodes": []
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "pc1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "pc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p3",
+                    "name": "Gamma",
+                    "state": "backlog",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "pc1"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear cursor is invalid or stale.",
+          "code": "invalid_cursor",
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "list_all_projects_missing_end_cursor",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Projects($first: Int!, $after: String) {\n      projects(first: $first, after: $after) {\n        nodes { id name state teams(first: 25) { nodes { id key name } } }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "projects": {
+                "nodes": [
+                  {
+                    "id": "p1",
+                    "name": "Alpha",
+                    "state": "started",
+                    "teams": {
+                      "nodes": [
+                        {
+                          "id": "t1",
+                          "key": "ENG",
+                          "name": "Eng"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear cursor is invalid or stale.",
+          "code": "invalid_cursor",
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "list_teams_first_page",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t1",
+                    "key": "ENG",
+                    "name": "Eng"
+                  },
+                  {
+                    "id": "t2",
+                    "key": "OPS",
+                    "name": "Ops"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "tc1"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "nodes": [
+            {
+              "id": "t1",
+              "key": "ENG",
+              "name": "Eng"
+            },
+            {
+              "id": "t2",
+              "key": "OPS",
+              "name": "Ops"
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "tc1"
+          }
+        }
+      }
+    },
+    {
+      "name": "list_teams_with_after",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "tc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t3",
+                    "key": "DES",
+                    "name": "Design"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": {
+          "nodes": [
+            {
+              "id": "t3",
+              "key": "DES",
+              "name": "Design"
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        }
+      }
+    },
+    {
+      "name": "list_all_teams_two_pages",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t1",
+                    "key": "ENG",
+                    "name": "Eng"
+                  },
+                  {
+                    "id": "t2",
+                    "key": "OPS",
+                    "name": "Ops"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "tc1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "tc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t3",
+                    "key": "DES",
+                    "name": "Design"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "t1",
+            "key": "ENG",
+            "name": "Eng"
+          },
+          {
+            "id": "t2",
+            "key": "OPS",
+            "name": "Ops"
+          },
+          {
+            "id": "t3",
+            "key": "DES",
+            "name": "Design"
+          }
+        ]
+      }
+    },
+    {
+      "name": "list_all_teams_repeated_cursor",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t1",
+                    "key": "ENG",
+                    "name": "Eng"
+                  },
+                  {
+                    "id": "t2",
+                    "key": "OPS",
+                    "name": "Ops"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "tc1"
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query Teams($first: Int!, $after: String) {\n      teams(first: $first, after: $after) {\n        nodes { id key name }\n        pageInfo { hasNextPage endCursor }\n      }\n    }",
+          "variables": {
+            "first": 2,
+            "after": "tc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "t3",
+                    "key": "DES",
+                    "name": "Design"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "tc1"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear cursor is invalid or stale.",
+          "code": "invalid_cursor",
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "collect_issue_comments_follows_pages",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query IssueComments($id: String!, $first: Int!, $after: String!) {\n        issue(id: $id) {\n          comments(first: $first, after: $after) { nodes { \n  id\n  body\n  url\n  issue { id identifier }\n  user { id name displayName email avatarUrl }\n  parent { id }\n  createdAt\n  updatedAt } pageInfo { hasNextPage endCursor } }\n        }\n      }",
+          "variables": {
+            "id": "ENG-1",
+            "first": 2,
+            "after": "cc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "issue": {
+                "comments": {
+                  "nodes": [
+                    {
+                      "id": "c2",
+                      "body": "comment c2",
+                      "url": "https://linear.app/x/i/c2",
+                      "issue": {
+                        "id": "i1",
+                        "identifier": "ENG-1"
+                      },
+                      "user": null,
+                      "parent": null,
+                      "createdAt": "2026-01-01T00:00:00.000Z",
+                      "updatedAt": "2026-01-01T00:00:00.000Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "cc2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query IssueComments($id: String!, $first: Int!, $after: String!) {\n        issue(id: $id) {\n          comments(first: $first, after: $after) { nodes { \n  id\n  body\n  url\n  issue { id identifier }\n  user { id name displayName email avatarUrl }\n  parent { id }\n  createdAt\n  updatedAt } pageInfo { hasNextPage endCursor } }\n        }\n      }",
+          "variables": {
+            "id": "ENG-1",
+            "first": 2,
+            "after": "cc2"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "issue": {
+                "comments": {
+                  "nodes": [
+                    {
+                      "id": "c3",
+                      "body": "comment c3",
+                      "url": "https://linear.app/x/i/c3",
+                      "issue": {
+                        "id": "i1",
+                        "identifier": "ENG-1"
+                      },
+                      "user": null,
+                      "parent": null,
+                      "createdAt": "2026-01-01T00:00:00.000Z",
+                      "updatedAt": "2026-01-01T00:00:00.000Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "c1",
+            "body": "comment c1",
+            "url": "https://linear.app/x/i/c1",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": "c2",
+            "body": "comment c2",
+            "url": "https://linear.app/x/i/c2",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": "c3",
+            "body": "comment c3",
+            "url": "https://linear.app/x/i/c3",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "collect_issue_comments_max_pages_stops",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query IssueComments($id: String!, $first: Int!, $after: String!) {\n        issue(id: $id) {\n          comments(first: $first, after: $after) { nodes { \n  id\n  body\n  url\n  issue { id identifier }\n  user { id name displayName email avatarUrl }\n  parent { id }\n  createdAt\n  updatedAt } pageInfo { hasNextPage endCursor } }\n        }\n      }",
+          "variables": {
+            "id": "ENG-1",
+            "first": 2,
+            "after": "cc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "issue": {
+                "comments": {
+                  "nodes": [
+                    {
+                      "id": "c2",
+                      "body": "comment c2",
+                      "url": "https://linear.app/x/i/c2",
+                      "issue": {
+                        "id": "i1",
+                        "identifier": "ENG-1"
+                      },
+                      "user": null,
+                      "parent": null,
+                      "createdAt": "2026-01-01T00:00:00.000Z",
+                      "updatedAt": "2026-01-01T00:00:00.000Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "cc2"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "c1",
+            "body": "comment c1",
+            "url": "https://linear.app/x/i/c1",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": "c2",
+            "body": "comment c2",
+            "url": "https://linear.app/x/i/c2",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "collect_issue_comments_issue_gone_stops",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query IssueComments($id: String!, $first: Int!, $after: String!) {\n        issue(id: $id) {\n          comments(first: $first, after: $after) { nodes { \n  id\n  body\n  url\n  issue { id identifier }\n  user { id name displayName email avatarUrl }\n  parent { id }\n  createdAt\n  updatedAt } pageInfo { hasNextPage endCursor } }\n        }\n      }",
+          "variables": {
+            "id": "ENG-1",
+            "first": 2,
+            "after": "cc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": null,
+            "errors": [
+              {
+                "message": "Entity not found: Issue",
+                "path": [
+                  "issue"
+                ],
+                "extensions": {
+                  "code": "ENTITY_NOT_FOUND"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "c1",
+            "body": "comment c1",
+            "url": "https://linear.app/x/i/c1",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "collect_issue_comments_repeated_cursor",
+      "requests": [
+        {
+          "url": "https://api.linear.app/graphql",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok-a"
+          },
+          "query": "query IssueComments($id: String!, $first: Int!, $after: String!) {\n        issue(id: $id) {\n          comments(first: $first, after: $after) { nodes { \n  id\n  body\n  url\n  issue { id identifier }\n  user { id name displayName email avatarUrl }\n  parent { id }\n  createdAt\n  updatedAt } pageInfo { hasNextPage endCursor } }\n        }\n      }",
+          "variables": {
+            "id": "ENG-1",
+            "first": 2,
+            "after": "cc1"
+          },
+          "responseStatus": 200,
+          "responseHeaders": {},
+          "responseBody": {
+            "data": {
+              "issue": {
+                "comments": {
+                  "nodes": [
+                    {
+                      "id": "c2",
+                      "body": "comment c2",
+                      "url": "https://linear.app/x/i/c2",
+                      "issue": {
+                        "id": "i1",
+                        "identifier": "ENG-1"
+                      },
+                      "user": null,
+                      "parent": null,
+                      "createdAt": "2026-01-01T00:00:00.000Z",
+                      "updatedAt": "2026-01-01T00:00:00.000Z"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "cc1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear cursor is invalid or stale.",
+          "code": "invalid_cursor",
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "collect_issue_comments_missing_first_cursor",
+      "requests": [],
+      "result": {
+        "ok": false,
+        "error": {
+          "name": "Error",
+          "message": "Linear cursor is invalid or stale.",
+          "code": "invalid_cursor",
+          "status": null,
+          "retryAfterSeconds": null,
+          "path": null,
+          "isReauth": false
+        }
+      }
+    },
+    {
+      "name": "collect_issue_comments_single_page",
+      "requests": [],
+      "result": {
+        "ok": true,
+        "value": [
+          {
+            "id": "c1",
+            "body": "comment c1",
+            "url": "https://linear.app/x/i/c1",
+            "issue": {
+              "id": "i1",
+              "identifier": "ENG-1"
+            },
+            "user": null,
+            "parent": null,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      }
     }
   ]
 }
