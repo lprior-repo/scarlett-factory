@@ -417,9 +417,21 @@ Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`, `
 
 Ported: host resolution (`web_url` host with port, trailing dot stripped, declared `X-Gitlab-Instance` mismatch refuses) and classification of Merge Request Hook (approved, unapproved, merge, close, reopen, update with/without `oldrev`) and Note Hook on a MergeRequest (DiffNote vs plain comment) into a notification, or refusal. JS `getString`/`getNumber` semantics: empty strings and zero ids/iids count as absent. Numbers serialize as integers when integral.
 
-Not ported (open dependency): `dispatchGitLabWebhook` (lines 150-200+), `isTrustedGitLabSender` (134-149), `notificationTargetUrl` (123-127). They need `subscription-session.js` (`resolveSubscriptionSession`, `subscriptionRunContext`, out of this slice), the integration's `controller`, a `PlatformProxy`-style member-access lookup (`getProjectMemberAccessLevel`, `resolveActiveConnectionForHost`), and a 5-second race timeout. The narrow trait for those is not defined yet; dispatch stays unported.
+Dispatch is ported in the next section (`webhook_dispatch.rs`). `notificationTargetUrl` and the signal payload are in `webhook_signal.rs`.
 
 Fixtures: `rust/factory-gitlab/tests/fixtures/classify.json` (JSON only; `classify` 29 cases, `host` 5 cases), replayed by `tests/classify_replay.rs`. Capture method: `/tmp/gl-capture/capture-pure.mjs` (throwaway, not committed) imports `/tmp/gl-dist/integrations/gitlab/webhook-dispatch.js` under Node 26 and calls `gitlabWebhookHost` and `classifyGitLabWebhook` directly with each input, recording the output or `undefined` (serialized as `null`). Note: an earlier capture (`/tmp/gl-capture/capture-webhook.mjs`) wrapped each payload twice and yielded all-`null` classify results; those results were discarded and are not in the repo.
+
+## factory-gitlab (slice 12): webhook dispatch (`dispatchGitLabWebhook`, partial)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`, `dispatchGitLabWebhook` and its sender gate. Crate: `rust/factory-gitlab`, modules `src/webhook_dispatch.rs` (commit bfe0109) and `src/webhook_signal.rs` (`notificationTargetUrl`, the `sendNotificationSignal` payload, `kind_wire`).
+
+Ported: the subscription loop for one merge request. Order: classify (unclassified → `ignored`), GitLab integration required, list subscriptions by target (`reopen` includes terminal ones), per subscription: connection mismatch skip, sender gate (`isTrustedGitLabSender`), resolve session, skip when none, run context (memoised), send signal, retire on merged/closed/reopen. Refusals map to `skipped`, `failed` and the observer callbacks. The sender gate refuses a gated kind whose project id is not an integer without a provider call; the JS would pass it through unchecked. This is a deliberate deviation.
+
+Open dependencies (narrow traits in `webhook_dispatch.rs`): `NotificationSession` and `SubscriptionSessionResolver` (`resolveSubscriptionSession`, unported); `SessionLookup` and `TenantCredentialPrimer` (`subscription-session.js`, out of slice); `GitLabMemberAccess` (member-access lookup). Not ported here: the 5-second race timeout around member lookup, the controller branch's `persisted`/`accepted` awaiting (the implementer reports their rejection through `send_notification_signal`), and `DispatchError` mapping to HTTP.
+
+Fixture: `rust/factory-gitlab/tests/fixtures/dispatch.json` (21 cases, JSON only). Replayed so far: `tests/dispatch_replay.rs` covers 4 of 21 (`approved-trusted-delivers`, `approved-low-access-rejected`, `review-comment-trusted-member`, `review-comment-untrusted-member`). Not yet replayed: the remaining 17, which cover the terminal and reopen retirement, skip and target-error paths, listing failure, and retire failure. Their store and session inputs are the `rows`, `sessions`, `sessionRows` and `threads` fields.
+
+Capture method: throwaway script in `/tmp/gl-capture` (not committed; the repo carries no JS). It imports the `@mastra/factory` dist copy at `/tmp/gl-dist` (built for Node 26) and drives `dispatchGitLabWebhook` with a recording store, member-access, session and primer stub. Each case records `result` and an ordered `log` of store, member, resolver and callback operations, plus the `sendNotificationSignal` signal and user.
 
 ## Slice 13: factory-jira (Jira adapter), partial
 
