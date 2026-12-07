@@ -67,13 +67,36 @@ pub fn oidc_configured(config: &SlackIntegrationConfig) -> bool {
         && truthy(&config.oidc_redirect_base_url)
 }
 
-/// The tool settings: the defaults with the granted keys spread over them,
-/// then validated by the schema.
+/// `Object.entries(value)` as the JS spread sees it: an object's own entries,
+/// a string's or array's indexed elements, and nothing for other values.
+fn js_entries(value: &Value) -> Vec<(String, Value)> {
+    match value {
+        Value::Object(object) => object
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (index.to_string(), item.clone()))
+            .collect(),
+        Value::String(text) => text
+            .chars()
+            .enumerate()
+            .map(|(index, ch)| (index.to_string(), Value::String(ch.to_string())))
+            .collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => Vec::new(),
+    }
+}
+
+/// The tool settings: `Object.entries(tools ?? {})` spread over the defaults,
+/// then validated by the schema. The schema strips unknown keys, so indexed
+/// keys from a string or array are ignored, not rejected.
 pub fn resolve_tool_settings(granted: Option<&Value>) -> Result<SlackToolSettings, ConfigError> {
     let mut merged = default_slack_tool_settings().to_json();
-    if let (Some(Value::Object(granted)), Some(object)) = (granted, merged.as_object_mut()) {
-        for (key, value) in granted {
-            object.insert(key.clone(), value.clone());
+    if let (Some(granted), Some(object)) = (granted, merged.as_object_mut()) {
+        for (key, value) in js_entries(granted) {
+            object.insert(key, value);
         }
     }
     parse_slack_tool_settings(&merged).ok_or(ConfigError::InvalidTools)

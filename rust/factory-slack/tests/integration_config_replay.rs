@@ -76,5 +76,5 @@ fn integration_config_matches_captured_js() {
         assert_eq!(actual, case["expected"], "mismatch for {}", case["name"]);
         cases += 1;
     }
-    assert_eq!(cases, 15);
+    assert_eq!(cases, 27);
 }
