@@ -799,10 +799,11 @@ Gaps (no Rust counterpart found by grep):
 Health and readiness (round 6):
 
 - The stock Mastra route is `GET /health` returning `{"success":true}` (`@mastra/deployer` `dist/server/index.js`, `healthHandler`). The original has no readiness route; a readiness probe would be an addition, not a port.
-- `rust/scarlett-health-rs/src/port.rs` ports the GET and OPTIONS responses. It has no fixtures or tests.
-- Capture (not committed): throwaway Node 20 script `/tmp/health-capture/capture.mjs` builds a `Mastra` with `logger: false` and the index.ts CORS options (`allowHeaders` Mcp-*, `exposeHeaders` WWW-Authenticate), mounts it with `createHonoServer` from the installed `@mastra/deployer/server`, and calls `/health` via `app.request` for GET and OPTIONS, with and without `Origin`.
-- Observed with the index.ts CORS config (no `allowedOrigins`): `Access-Control-Allow-Origin: *` on every response, including GET without Origin; OPTIONS `Vary` is `Access-Control-Request-Headers` with no `Origin`. The Rust port omits ACAO without `Origin`, reflects the caller's Origin, and sends `Vary: Origin, Access-Control-Request-Headers`.
-- The Rust app-cases oracle (`rust/app-cases/http/native-health-*.toml`) expects reflected origin and `Vary: Origin`, which matches an `allowedOrigins` configuration, not the index.ts entry as written. Open decision for Main; no health replay is committed until settled.
+- `rust/scarlett-health-rs/src/port.rs` ports the GET and OPTIONS responses. `tests/health_cors_replay.rs` replays `tests/fixtures/health_cors.json` (5 cases: GET and OPTIONS, with and without `Origin`, and OPTIONS with requested headers).
+- Capture: throwaway Node 20 script in `/tmp/health-capture/capture2.mjs` (not kept). It builds a `Mastra` with `logger: false` and `server: { auth: new LocalFactoryAuth(), host: "127.0.0.1", cors: mcpCors }` (the auth-enabled branch of factory `buildServerConfig`, `dist/factory.js` L1647-1652, with `mcpCors` from L1611-1623 and no `allowedOrigins`), mounts it with `createHonoServer` from the installed `@mastra/deployer/server`, and calls `/health` via `app.request`.
+- Observed: with auth enabled, `getCorsConfig` (`@mastra/deployer` `dist/server/index.js` L4995) sets `origin` to a reflect-request-origin function and `credentials` false, so ACAO is echoed only when the request has an `Origin`. Vary is `Origin` on GET and `Origin, Access-Control-Request-Headers` on OPTIONS. The Rust port matches all five cases.
+- An earlier capture without `auth` gave `Access-Control-Allow-Origin: *` on every response. That configuration is not what Scarlett runs, so it is not the oracle.
+- `rust/app-cases/http/factory-health.toml` and `native-health-*.toml` agree with this capture. No mismatch to report to agent 2819578.
 
 MCP routes (round 6): nothing new. `factory-mcp` covers `/mcp` decisions (slice 18, `tests/fixtures/mcp_replay.json`); `factory-jira` covers Jira routes from `mcp/routes.js` (`tests/fixtures/routes.json`).
 
