@@ -14,6 +14,7 @@ use super::{Original, local_mutation_request, native_json, native_raw_json, orig
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
+const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
 
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
@@ -40,10 +41,6 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     };
-    // Code SDK processors derive prompts and memory from per-request session context.
-    if agent_id == "code-agent" {
-        return original::proxy(State(original), request).await;
-    }
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
         return original::proxy(State(original), request).await;
     }
@@ -146,6 +143,16 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     };
     if action == "stream" && (turns.len() > 1 || turns.iter().any(|turn| turn.role != "user")) {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
+    if agent_id == "code-agent" {
+        if action == "stream" || input.get("threadId").is_some() || input.get("memory").is_some() {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
+            &headers,
+        );
     }
     let mut provider_input = Vec::with_capacity(turns.len() + 1);
     if !instructions.is_empty() {
