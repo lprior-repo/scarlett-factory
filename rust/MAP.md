@@ -172,6 +172,21 @@ The loopback fixtures used by the parity scripts are in [`parity-harness-rs`](pa
 
 The planner no longer shells out to `cue`: the `#Task` contract from `task-schema.cue` is compiled into [`planner_task_schema`](skill-tools-rs/src/planner_task_schema.rs), and `task-schema.cue`, `bead-template.cue` and `enhanced-bead.cue` are removed (the last two were never read by the Nushell or Rust planner beyond an existence check). Against the real `cue vet ... -d '#Task'` (cue from mise), 3,191 mutants of a complete task (every path deleted, set to 36 values of other types and shapes, plus an unknown key in every object and non-object tasks) produced the same accept/reject verdict in every case. The comparison found one CUE quirk, now kept on purpose: entries of `ears.event_driven` and `ears.unwanted` (lists also bounded with `list.MinItems`) accept unknown fields, while every other level is closed. Error text is CUE-style (`path: message`) but not identical to CUE's wording or file positions. The per-bead `<bead>.cue` file that `generate-bead` writes is still emitted as a bead artifact; no authored `.cue` source remains.
 
+## blender-skill-tools-rs: residual Blender-side Python
+
+`blender-skill-tools-rs` (the `blender-tools` CLI) keeps native Rust for arguments, validation, planning, report formatting and every judgement (loop checks, kit checks, garment penetration bands, retarget map and plan). The Blender-side programs below are Python strings run inside Blender because `bpy` and `mathutils` exist only as Python APIs. **residual: bpy is Python-only, not natively ported.** Line counts are the string bodies.
+
+- `src/bpy.rs` `PRELUDE`: 24 lines (shared bootstrap for every program).
+- `src/env.rs` `BODY`: 40 lines (environment probe).
+- `src/garment.rs` `BODY`: 186 lines (garment fit, penetration probes).
+- `src/kit.rs` `BODY`: 81 lines (kit piece measurement).
+- `src/loop_check.rs` program: 67 lines (seam and pose sampling).
+- `src/bake_action.rs` programs: 55 + 73 lines (bake and list/follow/unmute).
+- `src/retarget.rs` `DUMP_PROGRAM`: 6 lines; `BAKE_PROGRAM`: 85 lines (rig dump and keyframe write).
+- `src/addon.rs`: four `r#` raw strings (28 + 24 + 32 + 29 lines) are Python text written into a generated add-on, not executed by Rust; they are output templates, not residual execution.
+
+Total executed residual: 24 + 40 + 186 + 81 + 67 + 55 + 73 + 6 + 85 = 617 lines. Do not describe these as ported to Rust in commit messages or SKILL.md.
+
 ## Blender skill tools (group B): residual embedded Blender-side Python
 
 Crate `blender-skill-tools-b-rs` (binary `blender-tools-b`). Argument parsing, budget math, glTF/JSON analysis, report shaping and the Blender subprocess launch are native Rust. The `bpy`/`bmesh` operations themselves are emitted at runtime from typed builders in `src/py.rs` and executed by a headless Blender. Those emitted programs are **residual: bpy is Python-only, not natively ported**. Line counts are the Rust source that builds the Blender-side program, not the output size.
