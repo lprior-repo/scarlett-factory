@@ -838,6 +838,301 @@
       },
       "success": false,
       "data": null
+    },
+    {
+      "name": "cursor std base64 padded",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ=="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor url base64 padded",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ=="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor padding more than needed",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ==="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor '=' mid ends input",
+      "input": {
+        "before": "WyIyMDI2=LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor invalid char skipped",
+      "input": {
+        "before": "WyIyMDI2*LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor date only",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor year-month",
+      "input": {
+        "before": "WyIyMDI2LTAxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor year only",
+      "input": {
+        "before": "WyIyMDI2IiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor no seconds Z",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0WiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor offset",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OC0wNTowMCIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T08:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor space separator",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyIDAzOjA0OjA1WiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor lower t and z",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAydDAzOjA0OjA1LjY3OHoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor 4-digit fraction",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3ODlaIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor hour 24 rolls over",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDI0OjAwOjAwWiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor hour 24 with minutes rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDI0OjAxOjAwWiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor day 31 rolls over",
+      "input": {
+        "before": "WyIyMDI2LTA0LTMxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-05-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor month 13 rejected",
+      "input": {
+        "before": "WyIyMDI2LTEzLTAxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor surrounding whitespace rejected",
+      "input": {
+        "before": "WyIgMjAyNi0wMS0wMlQwMzowNDowNS42NzhaICIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor bad uuid rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCJub3QtYS11dWlkIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor numeric id rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLDVd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor extra element rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiLCJ4Il0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "limit with BOM",
+      "input": {
+        "limit": "﻿7"
+      },
+      "success": true,
+      "data": {
+        "limit": 7
+      }
+    },
+    {
+      "name": "limit with NBSP",
+      "input": {
+        "limit": "  5"
+      },
+      "success": true,
+      "data": {
+        "limit": 5
+      }
+    },
+    {
+      "name": "limit with U+0085 not trimmed",
+      "input": {
+        "limit": "7"
+      },
+      "success": true,
+      "data": {
+        "limit": 25
+      }
+    },
+    {
+      "name": "statuses with BOM trimmed",
+      "input": {
+        "statuses": "﻿failed"
+      },
+      "success": true,
+      "data": {
+        "statuses": [
+          "failed"
+        ],
+        "limit": 25
+      }
     }
   ],
   "automationRunBody": [
@@ -931,6 +1226,205 @@
       },
       "success": false,
       "data": null
+    },
+    {
+      "name": "revision 2^53-1 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740991,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740991,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 2^53 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740992,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision 2^64 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 18446744073709552000,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision 1e3 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1000,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1000,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 2.0 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 2,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 2,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 1.5 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1.5,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments false rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": false
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments empty rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": ""
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments null rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": null
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments 2049 emoji accepted by code points",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    {
+      "name": "arguments 4097 ascii rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments BOM trimmed",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "﻿x﻿"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      }
+    },
+    {
+      "name": "arguments U+0085 kept",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      }
+    },
+    {
+      "name": "request id with BOM trimmed",
+      "body": {
+        "requestId": "﻿3f2a1b4c-0000-4000-8000-0000000000aa﻿",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s"
+      }
     }
   ]
 }

@@ -1,6 +1,8 @@
 //! Decision list query: status filter, page size and keyset cursor (`routes/contracts.js`
 //! `decisionQuerySchema`, `routes/decision-wire.js` `encodeDecisionCursor`).
 
+use crate::js_compat::{base64url_lenient, js_trim, js_trim_start};
+use crate::js_date::parse_js_date;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -60,7 +62,7 @@ fn parse_statuses(value: Option<&str>) -> Option<Vec<&'static str>> {
     let value = value.filter(|v| !v.is_empty())?;
     let mut statuses: Vec<&'static str> = Vec::new();
     for part in value.split(',') {
-        let trimmed = part.trim();
+        let trimmed = js_trim(part);
         if let Some(known) = STATUSES.iter().find(|s| **s == trimmed)
             && !statuses.contains(known)
         {
@@ -75,7 +77,7 @@ fn parse_limit(value: Option<&str>) -> u32 {
     let Some(value) = value.filter(|v| !v.is_empty()) else {
         return DEFAULT_LIMIT;
     };
-    let trimmed = value.trim_start();
+    let trimmed = js_trim_start(value);
     let (negative, digits) = match trimmed.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
@@ -94,8 +96,8 @@ fn parse_cursor(value: Option<&str>) -> Result<Option<Cursor>, InvalidCursor> {
     let Some(value) = value.filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
-    let bytes = URL_SAFE_NO_PAD.decode(value).map_err(|_| InvalidCursor)?;
-    let decoded: Value = serde_json::from_slice(&bytes).map_err(|_| InvalidCursor)?;
+    let decoded: Value =
+        serde_json::from_str(&base64url_lenient(value)).map_err(|_| InvalidCursor)?;
     let pair = decoded
         .as_array()
         .filter(|a| a.len() == 2)
@@ -103,9 +105,7 @@ fn parse_cursor(value: Option<&str>) -> Result<Option<Cursor>, InvalidCursor> {
     let (Some(iso), Some(id)) = (pair[0].as_str(), pair[1].as_str()) else {
         return Err(InvalidCursor);
     };
-    let created_at = DateTime::parse_from_rfc3339(iso)
-        .map_err(|_| InvalidCursor)?
-        .with_timezone(&Utc);
+    let created_at = parse_js_date(iso).ok_or(InvalidCursor)?;
     if !is_uuid(id) {
         return Err(InvalidCursor);
     }
