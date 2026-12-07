@@ -10,6 +10,7 @@ pub mod binding_scope;
 pub mod default_rules;
 pub mod error;
 pub mod intake;
+pub mod integration;
 pub mod issue_ingress;
 pub mod jql;
 pub mod reconciliation_config;

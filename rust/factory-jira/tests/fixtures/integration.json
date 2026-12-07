@@ -1,0 +1,1183 @@
+[
+  {
+    "name": "list_sources_two_pages",
+    "script": {
+      "GET /rest/api/3/project/search?startAt=0&maxResults=50": {
+        "body": {
+          "values": [
+            {
+              "id": "10001",
+              "key": "ENG",
+              "name": "Eng"
+            }
+          ],
+          "isLast": false
+        }
+      },
+      "GET /rest/api/3/project/search?startAt=1&maxResults=50": {
+        "body": {
+          "values": [
+            {
+              "id": "10002",
+              "key": "OPS",
+              "name": "Ops"
+            }
+          ],
+          "isLast": true
+        }
+      }
+    },
+    "out": [
+      {
+        "id": "10001",
+        "name": "Eng",
+        "type": "project",
+        "metadata": {
+          "key": "ENG"
+        }
+      },
+      {
+        "id": "10002",
+        "name": "Ops",
+        "type": "project",
+        "metadata": {
+          "key": "OPS"
+        }
+      }
+    ],
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/project/search",
+        "query": "startAt=0&maxResults=50",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/project/search",
+        "query": "startAt=1&maxResults=50",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "list_sources_empty_page_stops",
+    "script": {
+      "GET /rest/api/3/project/search?startAt=0&maxResults=50": {
+        "body": {
+          "values": [],
+          "isLast": false
+        }
+      }
+    },
+    "out": [],
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/project/search",
+        "query": "startAt=0&maxResults=50",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "list_items_no_sources",
+    "script": {},
+    "out": {
+      "items": [],
+      "nextCursor": null
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "list_items_scoped_with_cursor",
+    "script": {
+      "POST /rest/api/3/search/jql": {
+        "body": {
+          "issues": [
+            {
+              "id": "10100",
+              "key": "ENG-1",
+              "fields": {
+                "summary": "Fix login",
+                "status": {
+                  "name": "In Progress",
+                  "statusCategory": {
+                    "key": "indeterminate"
+                  }
+                },
+                "priority": {
+                  "name": "High"
+                },
+                "assignee": {
+                  "displayName": "Ada"
+                },
+                "reporter": {
+                  "displayName": "Bob"
+                },
+                "project": {
+                  "id": "10001",
+                  "key": "ENG"
+                },
+                "labels": [
+                  "bug"
+                ],
+                "created": "2026-01-01T00:00:00.000Z",
+                "updated": "2026-01-02T00:00:00.000Z",
+                "description": {
+                  "type": "doc",
+                  "version": 1,
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Repro steps"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "nextPageToken": "tok2"
+        }
+      }
+    },
+    "out": {
+      "items": [
+        {
+          "source": {
+            "type": "issue",
+            "externalId": "ENG-1",
+            "url": "https://acme.atlassian.net/browse/ENG-1"
+          },
+          "sourceId": "10001",
+          "title": "ENG-1: Fix login",
+          "status": "In Progress",
+          "labels": [
+            "bug"
+          ],
+          "assignee": "Ada",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z",
+          "metadata": {
+            "identifier": "ENG-1",
+            "issueRef": "ENG-1",
+            "state": "In Progress",
+            "stateType": "started",
+            "priority": "High",
+            "project": "ENG",
+            "assignee": "Ada",
+            "assignees": [],
+            "creator": "Bob",
+            "author": "Bob",
+            "labels": [
+              "bug"
+            ],
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-02T00:00:00.000Z"
+          }
+        }
+      ],
+      "nextCursor": "tok2"
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/rest/api/3/search/jql",
+        "query": "",
+        "body": {
+          "jql": "project IN (10001) AND statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30,
+          "nextPageToken": "tok1"
+        }
+      }
+    ]
+  },
+  {
+    "name": "list_issues_unfiltered",
+    "script": {
+      "POST /rest/api/3/search/jql": {
+        "body": {
+          "issues": [
+            {
+              "id": "10100",
+              "key": "ENG-1",
+              "fields": {
+                "summary": "Fix login",
+                "status": null,
+                "priority": {
+                  "name": "High"
+                },
+                "assignee": null,
+                "reporter": {
+                  "displayName": "Bob"
+                },
+                "project": null,
+                "labels": [
+                  "bug"
+                ],
+                "created": "2026-01-01T00:00:00.000Z",
+                "updated": "2026-01-02T00:00:00.000Z",
+                "description": {
+                  "type": "doc",
+                  "version": 1,
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "Repro steps"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "nextPageToken": null
+        }
+      }
+    },
+    "out": {
+      "issues": [
+        {
+          "id": "10100",
+          "identifier": "ENG-1",
+          "title": "Fix login",
+          "url": "https://acme.atlassian.net/browse/ENG-1",
+          "author": "Bob",
+          "state": null,
+          "stateType": null,
+          "priority": "High",
+          "assignee": null,
+          "source": null,
+          "sourceId": "",
+          "labels": [
+            "bug"
+          ],
+          "commentCount": null,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      "nextCursor": null
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/rest/api/3/search/jql",
+        "query": "",
+        "body": {
+          "jql": "statusCategory != Done ORDER BY updated DESC",
+          "fields": [
+            "summary",
+            "description",
+            "status",
+            "assignee",
+            "reporter",
+            "labels",
+            "priority",
+            "issuetype",
+            "project",
+            "created",
+            "updated"
+          ],
+          "maxResults": 30
+        }
+      }
+    ]
+  },
+  {
+    "name": "get_issue_with_comments",
+    "script": {
+      "GET /rest/api/3/issue/ENG-1?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "body": {
+          "id": "10100",
+          "key": "ENG-1",
+          "fields": {
+            "summary": "Fix login",
+            "status": {
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "priority": {
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Ada"
+            },
+            "reporter": {
+              "displayName": "Bob"
+            },
+            "project": {
+              "id": "10001",
+              "key": "ENG"
+            },
+            "labels": [
+              "bug"
+            ],
+            "created": "2026-01-01T00:00:00.000Z",
+            "updated": "2026-01-02T00:00:00.000Z",
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repro steps"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GET /rest/api/3/issue/ENG-1/comment?startAt=0&maxResults=50": {
+        "body": {
+          "comments": [
+            {
+              "author": {
+                "displayName": "Ada"
+              },
+              "body": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "one"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "created": "2026-01-03T00:00:00.000Z"
+            },
+            {
+              "author": null,
+              "body": {
+                "type": "doc",
+                "version": 1,
+                "content": []
+              },
+              "created": "2026-01-04T00:00:00.000Z"
+            }
+          ],
+          "total": 3
+        }
+      },
+      "GET /rest/api/3/issue/ENG-1/comment?startAt=2&maxResults=50": {
+        "body": {
+          "comments": [
+            {
+              "author": {
+                "displayName": "Bob"
+              },
+              "body": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "three"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "created": "2026-01-05T00:00:00.000Z"
+            }
+          ],
+          "total": 3
+        }
+      }
+    },
+    "out": {
+      "id": "10100",
+      "identifier": "ENG-1",
+      "title": "Fix login",
+      "url": "https://acme.atlassian.net/browse/ENG-1",
+      "author": "Bob",
+      "state": "In Progress",
+      "stateType": "started",
+      "priority": "High",
+      "assignee": "Ada",
+      "source": "ENG",
+      "sourceId": "10001",
+      "labels": [
+        "bug"
+      ],
+      "commentCount": 3,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "description": "Repro steps",
+      "comments": [
+        {
+          "author": "Ada",
+          "body": "one",
+          "createdAt": "2026-01-03T00:00:00.000Z"
+        },
+        {
+          "author": null,
+          "body": "",
+          "createdAt": "2026-01-04T00:00:00.000Z"
+        },
+        {
+          "author": "Bob",
+          "body": "three",
+          "createdAt": "2026-01-05T00:00:00.000Z"
+        }
+      ]
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "startAt=0&maxResults=50",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "startAt=2&maxResults=50",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "get_issue_not_found_is_null",
+    "script": {
+      "GET /rest/api/3/issue/ENG-404?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "status": 404
+      }
+    },
+    "out": null,
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-404",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "get_issue_server_error_propagates",
+    "script": {
+      "GET /rest/api/3/issue/ENG-5?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "status": 500
+      }
+    },
+    "out": null,
+    "error": {
+      "name": "JiraApiError",
+      "message": "Jira API request failed (500)",
+      "status": 500
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-5",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "create_comment_by_key",
+    "script": {
+      "POST /rest/api/3/issue/ENG-1/comment": {
+        "body": {
+          "id": "555"
+        }
+      }
+    },
+    "out": {
+      "id": "555",
+      "url": "https://acme.atlassian.net/browse/ENG-1?focusedCommentId=555"
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "",
+        "body": {
+          "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "hello"
+                  }
+                ]
+              },
+              {
+                "type": "paragraph",
+                "content": []
+              },
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "world"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "create_comment_by_id_resolves_key",
+    "script": {
+      "GET /rest/api/3/issue/10100?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "body": {
+          "id": "10100",
+          "key": "ENG-1",
+          "fields": {
+            "summary": "Fix login",
+            "status": {
+              "name": "In Progress",
+              "statusCategory": {
+                "key": "indeterminate"
+              }
+            },
+            "priority": {
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Ada"
+            },
+            "reporter": {
+              "displayName": "Bob"
+            },
+            "project": {
+              "id": "10001",
+              "key": "ENG"
+            },
+            "labels": [
+              "bug"
+            ],
+            "created": "2026-01-01T00:00:00.000Z",
+            "updated": "2026-01-02T00:00:00.000Z",
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repro steps"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "POST /rest/api/3/issue/ENG-1/comment": {
+        "body": {
+          "id": "556"
+        }
+      }
+    },
+    "out": {
+      "id": "556",
+      "url": "https://acme.atlassian.net/browse/ENG-1?focusedCommentId=556"
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/10100",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/rest/api/3/issue/ENG-1/comment",
+        "query": "",
+        "body": {
+          "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "create_comment_missing_issue_null",
+    "script": {
+      "GET /rest/api/3/issue/10999?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "status": 404
+      }
+    },
+    "out": null,
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/10999",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "update_issue_already_in_state",
+    "script": {
+      "GET /rest/api/3/issue/ENG-1?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "body": {
+          "id": "10100",
+          "key": "ENG-1",
+          "fields": {
+            "summary": "Fix login",
+            "status": {
+              "name": "Done",
+              "statusCategory": {
+                "key": "done"
+              }
+            },
+            "priority": {
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Ada"
+            },
+            "reporter": {
+              "displayName": "Bob"
+            },
+            "project": {
+              "id": "10001",
+              "key": "ENG"
+            },
+            "labels": [
+              "bug"
+            ],
+            "created": "2026-01-01T00:00:00.000Z",
+            "updated": "2026-01-02T00:00:00.000Z",
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repro steps"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "out": {
+      "id": "10100",
+      "identifier": "ENG-1",
+      "title": "Fix login",
+      "url": "https://acme.atlassian.net/browse/ENG-1",
+      "author": "Bob",
+      "state": "Done",
+      "stateType": "completed",
+      "priority": "High",
+      "assignee": "Ada",
+      "source": "ENG",
+      "sourceId": "10001",
+      "labels": [
+        "bug"
+      ],
+      "commentCount": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z"
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "update_issue_applies_transition",
+    "script": {
+      "GET /rest/api/3/issue/ENG-1?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": [
+        {
+          "body": {
+            "id": "10100",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "Fix login",
+              "status": {
+                "name": "To Do",
+                "statusCategory": {
+                  "key": "new"
+                }
+              },
+              "priority": {
+                "name": "High"
+              },
+              "assignee": {
+                "displayName": "Ada"
+              },
+              "reporter": {
+                "displayName": "Bob"
+              },
+              "project": {
+                "id": "10001",
+                "key": "ENG"
+              },
+              "labels": [
+                "bug"
+              ],
+              "created": "2026-01-01T00:00:00.000Z",
+              "updated": "2026-01-02T00:00:00.000Z",
+              "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Repro steps"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "body": {
+            "id": "10100",
+            "key": "ENG-1",
+            "fields": {
+              "summary": "Fix login",
+              "status": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              },
+              "priority": {
+                "name": "High"
+              },
+              "assignee": {
+                "displayName": "Ada"
+              },
+              "reporter": {
+                "displayName": "Bob"
+              },
+              "project": {
+                "id": "10001",
+                "key": "ENG"
+              },
+              "labels": [
+                "bug"
+              ],
+              "created": "2026-01-01T00:00:00.000Z",
+              "updated": "2026-01-02T00:00:00.000Z",
+              "description": {
+                "type": "doc",
+                "version": 1,
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Repro steps"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "GET /rest/api/3/issue/ENG-1/transitions": {
+        "body": {
+          "transitions": [
+            {
+              "id": "21",
+              "name": "Start",
+              "to": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              }
+            },
+            {
+              "id": "31",
+              "name": "Finish",
+              "to": {
+                "name": "Done",
+                "statusCategory": {
+                  "key": "done"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "POST /rest/api/3/issue/ENG-1/transitions": {
+        "status": 204
+      }
+    },
+    "out": {
+      "id": "10100",
+      "identifier": "ENG-1",
+      "title": "Fix login",
+      "url": "https://acme.atlassian.net/browse/ENG-1",
+      "author": "Bob",
+      "state": "In Progress",
+      "stateType": "started",
+      "priority": "High",
+      "assignee": "Ada",
+      "source": "ENG",
+      "sourceId": "10001",
+      "labels": [
+        "bug"
+      ],
+      "commentCount": null,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-02T00:00:00.000Z"
+    },
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/transitions",
+        "query": "",
+        "body": null
+      },
+      {
+        "method": "POST",
+        "path": "/rest/api/3/issue/ENG-1/transitions",
+        "query": "",
+        "body": {
+          "transition": {
+            "id": "21"
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "update_issue_by_name_no_transition_null",
+    "script": {
+      "GET /rest/api/3/issue/ENG-1?fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated": {
+        "body": {
+          "id": "10100",
+          "key": "ENG-1",
+          "fields": {
+            "summary": "Fix login",
+            "status": {
+              "name": "To Do",
+              "statusCategory": {
+                "key": "new"
+              }
+            },
+            "priority": {
+              "name": "High"
+            },
+            "assignee": {
+              "displayName": "Ada"
+            },
+            "reporter": {
+              "displayName": "Bob"
+            },
+            "project": {
+              "id": "10001",
+              "key": "ENG"
+            },
+            "labels": [
+              "bug"
+            ],
+            "created": "2026-01-01T00:00:00.000Z",
+            "updated": "2026-01-02T00:00:00.000Z",
+            "description": {
+              "type": "doc",
+              "version": 1,
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Repro steps"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "GET /rest/api/3/issue/ENG-1/transitions": {
+        "body": {
+          "transitions": [
+            {
+              "id": "21",
+              "name": "Start",
+              "to": {
+                "name": "In Progress",
+                "statusCategory": {
+                  "key": "indeterminate"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "out": null,
+    "error": null,
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1",
+        "query": "fields=summary,description,status,assignee,reporter,labels,priority,issuetype,project,created,updated",
+        "body": null
+      },
+      {
+        "method": "GET",
+        "path": "/rest/api/3/issue/ENG-1/transitions",
+        "query": "",
+        "body": null
+      }
+    ]
+  },
+  {
+    "name": "dispatch_issue",
+    "out": {
+      "connection": {
+        "type": "oauth",
+        "accessToken": "deployment-global"
+      },
+      "issueId": "ENG-9"
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "dispatch_non_issue_null",
+    "out": null,
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "deployment_connection",
+    "out": {
+      "type": "oauth",
+      "accessToken": "deployment-global"
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "mask_normal",
+    "out": {
+      "configured": true,
+      "site": "acme.atlassian.net",
+      "email": "o***@acme.test"
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "mask_no_local_part",
+    "out": {
+      "configured": true,
+      "site": "acme.atlassian.net",
+      "email": "***"
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "mask_no_at",
+    "out": {
+      "configured": true,
+      "site": "acme.atlassian.net",
+      "email": "***"
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "base_url_keeps_path_strips_slashes",
+    "out": {
+      "baseUrl": "http://localhost:8080/jira",
+      "diagnostics": {
+        "configured": true,
+        "site": "localhost:8080",
+        "email": "a***@b.test"
+      }
+    },
+    "error": null,
+    "requests": []
+  },
+  {
+    "name": "refuse_base_url_not_a_url",
+    "out": null,
+    "error": {
+      "name": "Error",
+      "message": "JiraIntegration baseUrl is not an absolute URL: \"not a url\"."
+    },
+    "requests": []
+  },
+  {
+    "name": "refuse_base_url_ftp_acme_atlassian_net",
+    "out": null,
+    "error": {
+      "name": "Error",
+      "message": "JiraIntegration baseUrl must be an http(s) URL: \"ftp://acme.atlassian.net\"."
+    },
+    "requests": []
+  },
+  {
+    "name": "resolve_org_id_cache",
+    "out": [
+      {
+        "id": "not-a-uuid",
+        "orgId": null,
+        "storeCalls": 0
+      },
+      {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "orgId": "org-1",
+        "storeCalls": 1
+      },
+      {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "orgId": "org-1",
+        "storeCalls": 1
+      },
+      {
+        "id": "66666666-7777-8888-9999-aaaaaaaaaaaa",
+        "orgId": null,
+        "storeCalls": 2
+      },
+      {
+        "id": "66666666-7777-8888-9999-aaaaaaaaaaaa",
+        "orgId": null,
+        "storeCalls": 3
+      },
+      {
+        "id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+        "orgId": null,
+        "storeCalls": 4
+      },
+      {
+        "id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+        "orgId": null,
+        "storeCalls": 4
+      }
+    ],
+    "error": null,
+    "requests": [],
+    "storeCalls": [
+      "11111111-2222-3333-4444-555555555555",
+      "66666666-7777-8888-9999-aaaaaaaaaaaa",
+      "66666666-7777-8888-9999-aaaaaaaaaaaa",
+      "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+    ]
+  },
+  {
+    "name": "auth_enabled_follows_host",
+    "out": true,
+    "error": null,
+    "requests": []
+  }
+]
