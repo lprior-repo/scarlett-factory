@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# Compare the original and native Factory routes while legacy cards are not yet copied: the
-# split marker is absent and the legacy rows arrive after boot, so the Node original's init-time
-# pending flag stays clear and the routes read the split tables only.
+# Compare the original and native Factory routes on one seed: legacy cards 201 and 202 with no split
+# marker, so boot defers 201 and the post-listen backfill writes it. Evidence (no hold is armed): the
+# backfill is fire-and-forget (factory.js:764, awaited only at shutdown, :1884); boot's ALTER TABLE on
+# factory_work_item_split_locks waits behind the backfill's open transaction (a relation lock, not the
+# pool), and the 201 write lands before listen, so a pause on it stalls boot and no post-listen window
+# exists. The in-flight window is therefore covered by Rust tests, not this replay: see
+# pending_card_is_planned_for_insert (factory-work-item-split-pass.rs) and
+# terminal_card_on_installed_board_is_left_for_full_backfill (factory-work-item-terminal.rs).
+# The replay waits (bounded 30s) for the split marker and a stable dump, then compares HTTP reads and
+# the normalized database state against the original.
 set -euo pipefail
 if (($# != 3)); then
     printf 'usage: %s LAB RECORDER CANDIDATE\n' "${0##*/}" >&2
     exit 2
 fi
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'The split pending window replay requires the disposable parity database.\n' >&2
@@ -29,13 +37,19 @@ root=$(mktemp -d "$lab/split-pending-window.XXXXXX")
 printf 'Split pending window replay artifacts: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC'
 project=a1000000-0000-4000-8000-000000000001
-card=72000000-0000-4000-8000-000000000201
 card_work=71000000-0000-4000-8000-000000000201
 boardless_work=71000000-0000-4000-8000-000000000203
+server_db=$expected_db
 wrapper=$root/native-only
 printf '#!/bin/bash\ncd %q\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' "$lab" "$candidate" >"$wrapper"
 chmod +x "$wrapper"
 sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
+# Each server starts from the same template database, so the second run never sees the first run's copies.
+reset_database() {
+    psql "${DATABASE_URL%/*}/postgres" -Xq -v ON_ERROR_STOP=1 \
+        -c "DROP DATABASE IF EXISTS scarlett_rust_parity WITH (FORCE)" \
+        -c "CREATE DATABASE scarlett_rust_parity TEMPLATE ${PARITY_TEMPLATE_DB:?set PARITY_TEMPLATE_DB to the schema template}"
+}
 
 # Before boot: split rows only, no marker. Card 201 has a work row. Card 203 is a board row with
 # no work row, the case the working-PR route must refuse or defer while the split is pending.
@@ -71,8 +85,8 @@ COMMIT;
 SQL
 }
 
-# After boot: legacy rows with no split marker. This is the pending window: the native boot
-# backfill has already run, and these rows only exist for the routes that read them.
+# After the split rows, before boot: legacy cards with no split marker. Both the boot pass and the
+# post-listen backfill read them, so the seed is in place before either server starts.
 seed_window() {
     sql <<'SQL'
 BEGIN;
@@ -89,20 +103,24 @@ CREATE TABLE IF NOT EXISTS work_items (
   updated_at timestamptz NOT NULL
 );
 INSERT INTO work_items (id,org_id,factory_project_id,board,external_source,source_key,parent_work_item_id,title,description,stages,stage_history,sessions,metadata,triage_type,revision,created_by,created_at,updated_at) VALUES
- ('d6000000-0000-4000-8000-000000000201','local','a1000000-0000-4000-8000-000000000001','work',NULL,NULL,NULL,'Window legacy card','before','["planning"]','[]','{}','{}',NULL,1,'local','2026-01-10T00:00:00Z','2026-01-10T00:00:00Z'),
+ ('d6000000-0000-4000-8000-000000000201','local','a1000000-0000-4000-8000-000000000001','work',NULL,NULL,NULL,'Window legacy card','before','["done"]','[]','{}','{}',NULL,1,'local','2026-01-10T00:00:00Z','2026-01-10T00:00:00Z'),
  ('d6000000-0000-4000-8000-000000000202','local','a1000000-0000-4000-8000-000000000001','work',NULL,NULL,NULL,'Window legacy card for the working PR','before','["planning"]','[]','{}','{}',NULL,1,'local','2026-01-11T00:00:00Z','2026-01-11T00:00:00Z');
 COMMIT;
 SQL
 }
 
+# Generated uuids and timestamps are masked inside each row, and rows are ordered by that masked text,
+# so the order depends only on content: the backfill's random card ids would otherwise reorder rows.
 dump_state() {
+    local uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    local stamp='\d{4}-\d{2}-\d{2}T[0-9:.]+[+-][0-9]{2}:[0-9]{2}'
     sql <<SQL
 SELECT jsonb_build_object(
- 'boards',(SELECT COALESCE(jsonb_agg(to_jsonb(b) ORDER BY b.id), '[]'::jsonb) FROM factory_board_items b WHERE b.org_id='local' AND b.factory_project_id='$project'),
- 'work',(SELECT COALESCE(jsonb_agg(to_jsonb(w) ORDER BY w.id), '[]'::jsonb) FROM factory_work_items w WHERE w.org_id='local' AND w.factory_project_id='$project'),
- 'sources',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.id), '[]'::jsonb) FROM factory_work_item_sources s WHERE s.org_id='local' AND s.factory_project_id='$project'),
- 'marker',(SELECT COALESCE(jsonb_agg(to_jsonb(m)), '[]'::jsonb) FROM factory_work_item_split_state m WHERE m.id='work_item_split')
-);
+ 'boards',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(b)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_board_items b WHERE b.org_id='local' AND b.factory_project_id='$project') r),
+ 'work',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(w)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_items w WHERE w.org_id='local' AND w.factory_project_id='$project') r),
+ 'sources',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(s)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_item_sources s WHERE s.org_id='local' AND s.factory_project_id='$project') r),
+ 'marker',(SELECT COALESCE(jsonb_agg(x::jsonb ORDER BY x), '[]'::jsonb) FROM (SELECT regexp_replace(regexp_replace(to_jsonb(m)::text, '$uuid', '<uuid>', 'g'), '$stamp', '<ts>', 'g') AS x FROM factory_work_item_split_state m WHERE m.id='work_item_split') r)
+)::text;
 SQL
 }
 
@@ -120,30 +138,54 @@ trap stop EXIT
 start() {
     local mode=$1
     shift
-    setsid env PORT=$port "$@" >"$root/$mode.log" 2>&1 &
+    setsid env PORT=$port DATABASE_URL=$server_db "$@" >"$root/$mode.log" 2>&1 &
     server=$!
-    for ((attempt=0; attempt<150; attempt++)); do
-        if curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1; then return; fi
+    for ((attempt=0; attempt<600; attempt++)); do
+        curl -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && return
         kill -0 "$server" 2>/dev/null || break
         sleep .2
     done
     cat "$root/$mode.log" >&2
     return 1
 }
-# One request in the window: status and body land under the mode and the label.
+# One request: status and body land under the mode and the label.
 call() {
     local mode=$1 label=$2 method=$3 path=$4 body=${5:-}
     local args=(-sS --max-time 8 -X "$method" -A "scarlett-split-window/$label" -o "$root/$mode.$label.body" -w '%{http_code}\n')
     [[ -z $body ]] || args+=(-H 'Content-Type: application/json' --data-binary "$body")
     curl "${args[@]}" "$base$path" >"$root/$mode.$label.status"
 }
+# Wait (bounded, 30s) until the split marker exists and the normalized dump holds still for several
+# polls. A dump that never settles fails the replay rather than comparing a moving target.
+wait_settled() {
+    local previous= current= marker= same=0
+    for ((attempt=0; attempt<150; attempt++)); do
+        marker=$(sql -c "SELECT count(*) FROM factory_work_item_split_state WHERE id = 'work_item_split'")
+        current=$(dump_state)
+        if [[ $marker == 1 && $current == "$previous" ]]; then
+            same=$((same + 1))
+        else
+            same=0
+        fi
+        if ((same >= 5)); then
+            printf '%s\n' "$current"
+            return 0
+        fi
+        previous=$current
+        sleep .2
+    done
+    printf 'The split backfill did not settle within 30 seconds.\n' >&2
+    return 1
+}
+
 run_window() {
     local mode=$1
     shift
+    reset_database
     seed_split
-    start "$mode" "$@"
     seed_window
-    dump_state >"$root/$mode.before.db"
+    start "$mode" "$@"
+    wait_settled >"$root/$mode.settled.db"
     call "$mode" boards GET "/web/factory/projects/$project/boards"
     call "$mode" board-work GET "/web/factory/projects/$project/boards/work"
     call "$mode" intake-routes GET "/web/factory/projects/$project/intake-routes"
@@ -162,18 +204,27 @@ run_window() {
 run_window original npm run dev
 run_window native "$wrapper"
 labels='boards board-work intake-routes decisions attention-read working-pr-boardless working-pr-split board-delete'
-for label in $labels; do
-    for field in status body; do
-        cmp "$root/original.$label.$field" "$root/native.$label.$field" || {
-            diff -u "$root/original.$label.$field" "$root/native.$label.$field" >&2 || true
-            printf 'FAIL: %s %s differs from the original\n' "$label" "$field" >&2
-            exit 1
-        }
-    done
-done
-cmp "$root/original.after.db" "$root/native.after.db" || {
-    diff -u "$root/original.after.db" "$root/native.after.db" >&2 || true
-    printf 'FAIL: the database after the window differs from the original\n' >&2
-    exit 1
+# Route and board ids and timestamps are generated per boot on both sides, so bodies compare after
+# those values become placeholders; status codes compare exactly.
+normalize() {
+    sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<uuid>/g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/<ts>/g' "$1"
 }
+for label in $labels; do
+    cmp "$root/original.$label.status" "$root/native.$label.status" || {
+        diff -u "$root/original.$label.status" "$root/native.$label.status" >&2 || true
+        printf 'FAIL: %s status differs from the original\n' "$label" >&2
+        exit 1
+    }
+    diff -u <(normalize "$root/original.$label.body") <(normalize "$root/native.$label.body") >&2 || {
+        printf 'FAIL: %s body differs from the original\n' "$label" >&2
+        exit 1
+    }
+done
+for state in settled after; do
+    cmp "$root/original.$state.db" "$root/native.$state.db" || {
+        diff -u "$root/original.$state.db" "$root/native.$state.db" >&2 || true
+        printf 'FAIL: the database %s differs from the original\n' "$state" >&2
+        exit 1
+    }
+done
 printf 'PASS: split pending window responses and database state matched the original without fallback.\n'
