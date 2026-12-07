@@ -593,3 +593,67 @@ Not ported (slice 4 remainder):
 - Prompt assembly beyond instructions and the prompt string passed to the request.
 - Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
 - Streaming (slice 5) and memory-embedder (slice 6).
+
+### issue reconciler (`issue-reconciler.js`)
+
+Ported: `createIssueReconciler`'s sweep (`IssueReconciler::run`), the per-card decision (missing-marker recheck window, resolve, fetch, closed/open metadata, the `{...stored, ...changes}` write patch with the marker cleared), and the card helpers (`card.rs`, `time.rs`). Storage, intake, policy and clock are traits; the JS `options.cards` (kept) and `options.projects` (storage) paths map to `CardSource::kept()`.
+
+Oracle: `factory-reconcile/tests/fixtures/issue_reconciler_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `createIssueReconciler` with fake storage, intake, policy and clock over 36 scenarios (kept and storage modes, listing and per-card errors, resolve null/absent/throw, issue null/throw, closed handlers, targets including `throw`). Each run records its summary, its error, and the ordered calls made to storage, intake and policy. `undefined` is encoded as `{"$undefined": true}`. `tests/issue_reconciler_replay.rs` replays every input and compares all three exactly.
+
+### intake discovery (`intake-discovery.js`)
+
+Ported: `withIntakeDiscovery` as `IntakeDiscovery::run` in `src/intake_discovery.rs`. It runs the base sweep, then for each project lists the intake selection, and for an enabled integration pages every source (up to `INTAKE_DISCOVERY_MAX_PAGES` = 5, or `with_max_pages`), ingesting each non-empty page as `factory-rule-dispatcher`. A repeated cursor, or a failure, is recorded per project or per source and the sweep moves on. A base sweep failure or project-list failure is returned. An empty `nextCursor` ends the source, as the JS falsy check does.
+
+Dependencies are traits: `Sweep` (the base reconcile, implemented by the worker later), `ProjectList`, `IntakeConfig` (`ensure_ready`, `get_config`), `IssueSources` (`open`) with `IssueListPage` per source, and `IntakeIngest`.
+
+Oracle: `factory-reconcile/tests/fixtures/intake_discovery_capture.json`, captured from the installed JS under Node 20 by a throwaway script outside the repo. It drives the real `withIntakeDiscovery` with fake sweep, projects, intake, sources and ingest over 20 scenarios (success, multi-page, page limits 0/2/default 5, repeated cursor, empty cursor, disabled, missing selection, missing `sourceIds`, per-project and per-source failures, thrown non-Error values, whole-sweep failures, multi-org order). Each run records summary, error and the call log. `tests/intake_discovery_replay.rs` replays every input and compares all three exactly.
+
+Divergences (representation-only): JS maps thrown values to messages at the boundary (`error instanceof Error ? message : String(error)`); Rust trait methods return `String` errors, and the fixture's `{raw}` marks a thrown non-Error value.
+
+### issue reconcile worker (`issue-reconcile-worker.js`)
+
+Ported in `src/issue_reconcile_worker.rs`: the interval and lease rules (`DEFAULT_ISSUE_RECONCILE_INTERVAL_MS` 300000, `MIN_LEASE_TTL_MS` 30000, TTL = max(30000, 3 × interval), the positive-finite interval check and its message), the lease key `<id>:issue-reconcile`, the worker name `<id>-issue-reconcile`, the timer state machine (`LoopState`: start schedules now, a finished sweep schedules one interval later or immediately when `request_run` arrived mid-sweep, stop cancels the pending timer and returns whether a sweep is in flight), and one lease-gated tick (`tick`: acquire, renew every max(1000, floor(TTL / 3)) while the sweep runs, release afterwards; acquire errors count as not acquired; sweep and renewal errors are reported in the outcome and do not stop the loop).
+
+Oracle: none captured. This unit is tested with a virtual clock and fake lease provider and reconcile in `tests/issue_reconcile_worker.rs` (17 tests). The JS is timer-based with real `setTimeout`/`setInterval`, so no byte-level replay was attempted; expected schedules were derived from reading `dist/integrations/issue-reconcile-worker.js`.
+
+Divergences and gaps:
+- The owner id is injected (`owner` argument). The JS generates `randomUUID()`.
+- The JS unwraps the lease provider from pubsub (`getLeaseProvider`, `isLeaseProvider`, `lease`); here the caller supplies a `LeaseProvider`. No pubsub wiring is ported.
+- The JS logs debug, warn and completion lines. None are emitted; `tick` returns a `TickOutcome` instead.
+- `stop()` is synchronous: it returns whether a sweep is in flight, and the caller awaits the `run` future. The JS `stop()` also clears the timer at once. Here a `stop()` called outside `run` takes effect at the next wake-up, because `run` only observes its stop future. Callers must pair `stop()` with resolving the stop future. Not fixed.
+- No `init()` step: the JS throws `IssueReconcileWorker: call init() before start()`; that check is not ported.
+
+### linked repositories changed (`linked-repositories-changed.js`)
+
+Ported in `src/linked_repositories_changed.rs`: `LinkedRepositoryChanges::{start, announce_local, stop}` over the `LinkPubsub` trait (`publish`, `subscribe_latest`, `unsubscribe`) and the `LinkedRepositorySet` trait (`linked_repositories_changed`, `set_linked_repository_changes_shared`). The topic `factory.linked-repositories` and event type `factory.linked-repositories.changed` are the JS constants. `remote_change` is the pure filter: events whose `runId` equals this replica's origin are dropped, and a payload without a string `integrationId` (absent, null, non-object, or non-string) is dropped.
+
+Tests: `tests/linked_repositories_changed.rs` (8 tests) use a fake broker and a fake set, with no clock involved.
+
+Divergences and gaps:
+- The origin is injected (`new(origin, ...)`). The JS generates `randomUUID()`.
+- The JS announces through an event listener and logs publish failures with `console.warn`. Here the caller wires the listener to `announce_local`, which returns the publish error to the caller. No logging.
+- `withAck` is not modelled. The handler returns nothing and cannot fail.
+- `announce_local` awaits the publish. The JS does not await it, so a slow broker is held by the caller here. The caller must spawn it if it must not block the write.
+- Subscribe failure logs a warning in the JS, and the message reads the database on each poll. Here it returns `Start::PublishOnly { error }`. The poll behavior belongs to the GitHub event poll and is not ported in this crate.
+- A second `stop` after the first does nothing. The JS would call unsubscribe again. Accepted because the subscription is consumed once.
+- No fixture capture: the behavior is pubsub-level, so it is tested with fakes and was checked by reading the JS.
+
+Not ported: none of the seven slice-16 files remains unported. The open gaps are listed under the issue reconcile worker and linked repositories changed subsections above.
+
+## factory-decisions: decision applicability, retry, consent, automation runs (slice 9)
+
+Ported: decision applicability (`decisionRetryable`, `decisionOvertaken`, `overtakenDecisionIds`, `skillDecisionRole`, `workStageCarries`) in `src/applicability.rs`; decision actions (`retryFactoryDecision`, `resolveFactoryProposal`) in `src/decision.rs`; consent resolution in `src/consent.rs`; automation-run body and handler (`replayMatchesRequest`, `boardSeatsRole`, the decision-query schema) in `src/automation_run.rs` and `src/query.rs`.
+
+Oracle fixtures in `factory-decisions/tests/fixtures/`, captured under Node 20 by throwaway scripts in `/tmp` (outside the repo; no JS committed):
+- `decisions_original.json`: `capture_frozen.mjs` imports the real `rules/decision-applicability.js`, `boards/legacy-plan-role.js`, and `work-items/decision-actions.js`, with `Date` frozen at 2026-12-07T12:00:00Z. Cases cover success and refusal paths (retry refused for non-retryable code, not failed, overtaken; resolve results).
+- `automation_handler.json`: `probe3.mjs` imports the real `routes/automation-runs.js` (`buildAutomationRunRoutes`) and drives its handler with fake deps. Rows include `committed` (202) and refusal outcomes with audit trails.
+- `automation_original.json`: `replayMatchesRequest` and `boardSeatsRole` are re-captured by `/tmp/decisions-capture/export_automation_capture.mjs` under Node 20.20.2. That script copies the shipped `dist` to `/tmp/decisions-capture/dist-export` and appends one export line to `routes/automation-runs.js` (the helpers are not exported upstream). Every `facts` value is derived from real boards: the shipped `workBoard`, plus two custom boards built with the shipped `defineBoard` (one with a working phase, one without). `replayMatchesRequest` inputs are the 24 cases in `/tmp/decisions-capture/replay_inputs.json`, including non-string stored `arguments` (number, zero, false, empty string, object, array) and stored null, against absent and string requests; the expected results are the JS's own `(prior.arguments ?? undefined) === (request.arguments ?? undefined)` outcome. `decisionQuery` comes from `cap_decision_query.mjs`, which runs the real `decisionQuerySchema.safeParse`. Every capture asserts non-null outputs before writing.
+- The handler test (`tests/automation_replay.rs`) resolves seats from the recorded `boardSeatsRole` cases, because `automation_handler.json` was captured against the real `work` board.
+
+Not ported:
+- Postgres-backed decision and automation-run stores.
+- Board definitions and `createBoardRegistry`; the board is a fixture input.
+- HTTP routing, auth scope resolution, and request parsing beyond the handler's body contract.
+- Pubsub and any event emission.
+
+Tests: `tests/decision_replay.rs`, `tests/consent_replay.rs`, `tests/automation_replay.rs` (11 tests). Shared board builder in `tests/common/`.
