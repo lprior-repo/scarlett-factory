@@ -11,7 +11,7 @@
 //!
 //! The failed-setup memo is not in the fixture's observable state, so the fake drops it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
@@ -123,6 +123,8 @@ struct FakeSandbox {
     destroy: Behave,
     reset_behavior: Behave,
     has_reset: bool,
+    null_on_reset: bool,
+    nulled: Rc<Cell<bool>>,
 }
 
 impl FakeSandbox {
@@ -212,6 +214,9 @@ impl HeldSandbox for FakeSandbox {
         let outcome = settle_fault(self.reset_behavior);
         if outcome.is_ok() {
             self.set_status("stopped");
+            if self.null_on_reset {
+                self.nulled.set(true);
+            }
         }
         Some(outcome)
     }
@@ -239,6 +244,9 @@ struct FakeHost {
     clear_refs_throws: bool,
     identity: Option<Identity>,
     held: BTreeMap<String, HeldEntry<FakeSandbox>>,
+    reattach_on_persist: bool,
+    /// Set by a reset whose sandbox nulls the stored workdir, as the capture does.
+    nulled: Rc<Cell<bool>>,
 }
 
 impl FakeHost {
@@ -272,7 +280,13 @@ impl RetirementHost for FakeHost {
             .rows
             .iter()
             .find(|row| row.session_id == session_id)
-            .cloned())
+            .cloned()
+            .map(|mut row| {
+                if self.nulled.get() {
+                    row.sandbox_workdir = None;
+                }
+                row
+            }))
     }
 
     fn sessions_by_project(&mut self, project_repository_id: &str) -> Result<Vec<Row>, String> {
@@ -341,7 +355,12 @@ impl RetirementHost for FakeHost {
         }));
         if let Some(row) = self.rows.iter_mut().find(|row| row.id == row_id) {
             row.sandbox_id = sandbox_id.map(str::to_owned);
-            row.sandbox_workdir = workdir.to_owned();
+            row.sandbox_workdir = Some(workdir.to_owned());
+            self.nulled.set(false);
+        }
+        if self.reattach_on_persist {
+            self.held
+                .insert(row_id.to_owned(), fresh_entry(&self.log, &self.nulled));
         }
         Ok(())
     }
@@ -377,6 +396,10 @@ impl RetirementHost for FakeHost {
         self.held.remove(row_id)
     }
 
+    fn evict_held(&mut self, row_id: &str) {
+        self.held.remove(row_id);
+    }
+
     fn has_provider(&self) -> bool {
         self.identity.is_some()
     }
@@ -405,7 +428,7 @@ fn row_from(value: &Value) -> Result<Row, Box<dyn Error>> {
         org_id: text(value, "orgId")?.to_owned(),
         project_repository_id: opt_text(value, "projectRepositoryId").map(str::to_owned),
         sandbox_id: opt_text(value, "sandboxId").map(str::to_owned),
-        sandbox_workdir: text(value, "sandboxWorkdir")?.to_owned(),
+        sandbox_workdir: opt_text(value, "sandboxWorkdir").map(str::to_owned),
     })
 }
 
@@ -420,7 +443,11 @@ fn row_json(row: &Row) -> Value {
     })
 }
 
-fn build_memo(setup: &Value, log: &Log) -> Result<(Memo, Handles), Box<dyn Error>> {
+fn build_memo(
+    setup: &Value,
+    log: &Log,
+    nulled: &Rc<Cell<bool>>,
+) -> Result<(Memo, Handles), Box<dyn Error>> {
     let mut held = BTreeMap::new();
     let mut handles = Vec::new();
     for memo in array(setup, "memo")? {
@@ -439,11 +466,33 @@ fn build_memo(setup: &Value, log: &Log) -> Result<(Memo, Handles), Box<dyn Error
             destroy: behave_named(opt_text(spec, "destroy").unwrap_or("ok"))?,
             reset_behavior: behave_named(opt_text(spec, "resetBehavior").unwrap_or("ok"))?,
             has_reset: spec.get("reset").and_then(Value::as_bool).unwrap_or(true),
+            null_on_reset: flag(memo, "nullWorkdirOnReset"),
+            nulled: Rc::clone(nulled),
         };
         let workdir = opt_text(memo, "workdir").map(str::to_owned);
         held.insert(text(memo, "id")?.to_owned(), HeldEntry { sandbox, workdir });
     }
     Ok((held, handles))
+}
+
+/// A fresh memo entry, left behind when the persist step re-attaches a sandbox.
+fn fresh_entry(log: &Log, nulled: &Rc<Cell<bool>>) -> HeldEntry<FakeSandbox> {
+    let sandbox = FakeSandbox {
+        name: "fresh".to_owned(),
+        status: Rc::new(RefCell::new("running".to_owned())),
+        log: Rc::clone(log),
+        exec: None,
+        stop: Behave::Ok,
+        destroy: Behave::Ok,
+        reset_behavior: Behave::Ok,
+        has_reset: true,
+        null_on_reset: false,
+        nulled: Rc::clone(nulled),
+    };
+    HeldEntry {
+        sandbox,
+        workdir: None,
+    }
 }
 
 fn build_maps(setup: &Value) -> Result<MapsTuple, Box<dyn Error>> {
@@ -490,7 +539,8 @@ fn object<'a>(value: &'a Value, key: &str) -> Result<&'a Map<String, Value>, Box
 fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
     let setup = s.get("setup").ok_or("missing setup")?;
     let log: Log = Rc::new(RefCell::new(Vec::new()));
-    let (held, handles) = build_memo(setup, &log)?;
+    let nulled = Rc::new(Cell::new(false));
+    let (held, handles) = build_memo(setup, &log, &nulled)?;
     let (env, project_commands, work_items) = build_maps(setup)?;
     let identity = match setup.get("provider") {
         None | Some(Value::Null) => None,
@@ -515,6 +565,8 @@ fn build(s: &Value) -> Result<(FakeHost, Handles), Box<dyn Error>> {
         clear_refs_throws: flag(setup, "clearRefsThrow"),
         identity,
         held,
+        reattach_on_persist: flag(setup, "reattachOnPersist"),
+        nulled,
     };
     Ok((host, handles))
 }

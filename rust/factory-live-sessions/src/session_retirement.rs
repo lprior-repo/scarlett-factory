@@ -33,7 +33,7 @@ pub struct Row {
     pub org_id: String,
     pub project_repository_id: Option<String>,
     pub sandbox_id: Option<String>,
-    pub sandbox_workdir: String,
+    pub sandbox_workdir: Option<String>,
 }
 
 /// An environment teardown registered for a session, one per repository.
@@ -131,6 +131,8 @@ pub trait RetirementHost {
     fn held_mut(&mut self, row_id: &str) -> Option<&mut HeldEntry<Self::Held>>;
     /// Removes the row's memo entry and returns it, evicting it from the process.
     fn take_held(&mut self, row_id: &str) -> Option<HeldEntry<Self::Held>>;
+    /// Removes the row's memo entry without returning it.
+    fn evict_held(&mut self, row_id: &str);
     fn has_provider(&self) -> bool;
     /// Stops the VM by identity: a provider `create` for the row, then `stop`.
     fn identity_stop(&mut self, row: &Row) -> Result<(), Fault>;
@@ -296,6 +298,7 @@ impl Retirement {
         let entry = host.take_held(&row.id);
         self.destroy_for_recreate(host, &row, entry)?;
         host.set_sandbox(&row.id, None, "")?;
+        host.evict_held(&row.id);
         self.invalidate(host, &row);
         host.count(RECREATED_METRIC, Some(json!({ "kind": "recreate" })));
         Ok("recreated")
@@ -321,9 +324,10 @@ impl Retirement {
         };
         outcome?;
         host.clear_failed_setup(&row.id);
-        let workdir = host
+        let latest = host
             .session_by_id(session_id)?
-            .map_or(row.sandbox_workdir, |latest| latest.sandbox_workdir);
+            .and_then(|latest| latest.sandbox_workdir);
+        let workdir = latest.or(row.sandbox_workdir).unwrap_or_default();
         host.set_sandbox(&row.id, None, &workdir)?;
         host.count(RECREATED_METRIC, Some(json!({ "kind": "reset" })));
         Ok("reset")
