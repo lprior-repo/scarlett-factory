@@ -6,6 +6,7 @@
 pub mod announce;
 pub mod association;
 pub mod channel_session;
+pub mod channel_start;
 pub mod channels_config;
 pub mod connect;
 pub mod event;
