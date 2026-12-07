@@ -90,7 +90,8 @@ pub fn is_trusted_gitlab_sender(
     let project_id = subscription.project_id.to_owned();
     let username = sender.to_owned();
     thread::spawn(move || {
-        let _ = sender_channel.send(worker.member_access_level(&connection, &project_id, &username));
+        let _ =
+            sender_channel.send(worker.member_access_level(&connection, &project_id, &username));
     });
     matches!(
         answer.recv_timeout(PERMISSION_CHECK_TIMEOUT),
