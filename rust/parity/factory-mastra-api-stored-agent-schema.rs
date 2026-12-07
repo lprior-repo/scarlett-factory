@@ -698,9 +698,9 @@ fn push_issues(issues: &mut Vec<Value>, found: Vec<Issue>) {
     );
 }
 
-/// `defaultOptionsSchema` (passthrough): the `runId`, `savePerStep`, `maxSteps`,
-/// `activeTools`, `maxProcessorRetries`, `toolChoice`, and `modelSettings` members, in schema
-/// key order. A bad `toolChoice` or `modelSettings` aborts the whole field, as zod does.
+/// `defaultOptionsSchema` (passthrough): every known member, in schema key order. A bad nested
+/// `toolChoice`, `modelSettings`, `tracingOptions`, or `toolCallConcurrency` aborts the whole field
+/// with one issue, while top-level primitive members report their own paths, as the original does.
 fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let Some(map) = value.and_then(Value::as_object) else {
         return vec![expected_issue(field, "object", value)];
@@ -765,10 +765,63 @@ fn default_options_static(field: &str, value: Option<&Value>) -> Vec<Issue> {
     let model_settings_invalid = map
         .get("modelSettings")
         .is_some_and(|settings| !model_settings_valid(settings));
-    if tool_choice_invalid || model_settings_invalid {
+    let mut aborted_pushed = tool_choice_invalid || model_settings_invalid;
+    if aborted_pushed {
         issues.push(aborted_issue(field, "Invalid input"));
     }
+    push_boolean_field(&mut issues, map, field, "returnScorerData");
+    let tracing_invalid = map
+        .get("tracingOptions")
+        .is_some_and(|options| !tracing_options_valid(options));
+    if tracing_invalid && !aborted_pushed {
+        issues.push(aborted_issue(field, "Invalid input"));
+        aborted_pushed = true;
+    }
+    push_boolean_field(&mut issues, map, field, "requireToolApproval");
+    push_boolean_field(&mut issues, map, field, "autoResumeSuspendedTools");
+    push_boolean_field(&mut issues, map, field, "eagerToolExecution");
+    let concurrency_invalid = map
+        .get("toolCallConcurrency")
+        .is_some_and(|concurrency| !tool_call_concurrency_valid(concurrency));
+    if concurrency_invalid && !aborted_pushed {
+        issues.push(aborted_issue(field, "Invalid input"));
+    }
+    push_boolean_field(&mut issues, map, field, "includeRawChunks");
     issues
+}
+
+/// A boolean member that is present but not a boolean, reported at `{field}.{key}`.
+fn push_boolean_field(issues: &mut Vec<Issue>, map: &Map<String, Value>, field: &str, key: &str) {
+    if let Some(value) = map.get(key).filter(|value| !value.is_boolean()) {
+        issues.push(expected_issue(
+            &format!("{field}.{key}"),
+            "boolean",
+            Some(value),
+        ));
+    }
+}
+
+/// `tracingOptions`: optional string `traceName`, `spanId`, and `traceId`, and an optional object
+/// `attributes`.
+fn tracing_options_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        optional(map, "traceName", Value::is_string)
+            && optional(map, "attributes", Value::is_object)
+            && optional(map, "spanId", Value::is_string)
+            && optional(map, "traceId", Value::is_string)
+    })
+}
+
+/// `toolCallConcurrency`: a number, or an object with an optional `limit` number and an optional
+/// `strategy` of `available` or `called`.
+fn tool_call_concurrency_valid(value: &Value) -> bool {
+    value.is_number()
+        || value.as_object().is_some_and(|map| {
+            optional(map, "limit", Value::is_number)
+                && optional(map, "strategy", |strategy| {
+                    matches!(strategy.as_str(), Some("available" | "called"))
+                })
+        })
 }
 
 /// `toolChoiceSchema`: `auto`, `none`, `required`, or `{ type: 'tool', toolName }`.
