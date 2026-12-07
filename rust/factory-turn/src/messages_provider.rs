@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::FactoryError;
 use crate::provider::{Provider, ProviderReply, WireRequest};
-use crate::retry::RetryPolicy;
+use crate::retry::{RetryPolicy, now_epoch_ms};
 
 /// Posts Messages requests to `origin` (scheme, host and optional port).
 pub struct HttpMessagesProvider {
@@ -25,6 +25,7 @@ struct Attempt {
     status: u16,
     headers: BTreeMap<String, String>,
     body: Value,
+    raw: String,
 }
 
 impl HttpMessagesProvider {
@@ -60,11 +61,12 @@ impl HttpMessagesProvider {
             .as_reader()
             .read_to_string(&mut text)
             .map_err(|e| FactoryError::new(format!("transport: {e}")))?;
-        let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        let body = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.clone()));
         Ok(Attempt {
             status,
             headers,
             body,
+            raw: text,
         })
     }
 }
@@ -76,13 +78,15 @@ impl Provider for HttpMessagesProvider {
         let mut policy = RetryPolicy::new();
         loop {
             let attempt = self.post(request, &payload)?;
-            if let Some(wait) = policy.wait_after(attempt.status, &attempt.headers) {
+            if let Some(wait) = policy.wait_after(attempt.status, &attempt.headers, now_epoch_ms())
+            {
                 thread::sleep(wait);
                 continue;
             }
             return Ok(ProviderReply {
                 status: attempt.status,
                 body: attempt.body,
+                raw: attempt.raw,
             });
         }
     }

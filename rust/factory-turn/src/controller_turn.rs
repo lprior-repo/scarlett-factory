@@ -17,6 +17,7 @@ use crate::controller_rows::{
     empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
     text_part, user_signal_row, user_signal_start,
 };
+use crate::retry::is_retryable;
 use crate::thread_history::{ThreadHistory, chat_history};
 
 /// Draws the next message id.
@@ -704,7 +705,7 @@ impl Turn<'_> {
                 codes.push(code.to_owned());
             }
         }
-        let retryable = matches!(status, 408 | 409 | 429) || status >= 500;
+        let retryable = is_retryable(status);
         let response_headers: serde_json::Map<String, Value> =
             headers.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         let name = "AI_APICallError";

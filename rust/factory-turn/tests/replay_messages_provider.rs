@@ -193,10 +193,6 @@ fn replay_case(case: &Value) -> TestResult {
     let actual = outcome_json(&result)?;
     let expected = case["outcome"].as_object().ok_or("outcome")?;
     for (key, value) in expected {
-        // The turn outcome does not carry `responseBody` or `isRetryable` (not ported; see MAP.md).
-        if key == "responseBody" || key == "isRetryable" {
-            continue;
-        }
         let got = actual.get(key).cloned().unwrap_or(Value::Null);
         check(&format!("{name} outcome.{key}"), &got, value)?;
     }

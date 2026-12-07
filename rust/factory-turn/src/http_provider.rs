@@ -8,8 +8,8 @@
 //! Retries follow the original's `retryWithExponentialBackoffRespectingRetryHeaders`
 //! (`@mastra/core`): a 408, 409, 429 or 5xx answer is posted again with the same
 //! body, at most twice, after a delay that starts at 2000 ms and doubles, unless
-//! the `retry-after-ms` or `retry-after` header gives a shorter wait. HTTP-date
-//! `retry-after` values are not parsed, so they fall back to the backoff delay.
+//! the `retry-after-ms` or `retry-after` header gives a shorter wait. An HTTP-date
+//! `retry-after` is read against the clock (see `retry.rs`).
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read};
@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::FactoryError;
 use crate::controller_chat::{CancelFlag, ChatProvider, ChatReply};
-use crate::retry::RetryPolicy;
+use crate::retry::{RetryPolicy, now_epoch_ms};
 
 /// How often a stream waiting on the network checks the cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
@@ -92,7 +92,7 @@ impl ChatProvider for HttpChatProvider {
             if let ChatReply::Status {
                 status, headers, ..
             } = &reply
-                && let Some(wait) = policy.wait_after(*status, headers)
+                && let Some(wait) = policy.wait_after(*status, headers, now_epoch_ms())
             {
                 thread::sleep(wait);
                 continue;
