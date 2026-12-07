@@ -9,6 +9,7 @@ use super::super::{Original, ProjectReads, original, plain_loopback_request};
 use super::result::{StatusResponse, fetch_failure};
 use super::{
     LoopbackGitLab, check_linked_host, error, local_project_id, mr_result, owns_project, respond,
+    store_failure,
 };
 
 const LOCAL: &str = "local";
@@ -74,9 +75,15 @@ pub(in crate::units) async fn handle(
     };
     match owns_project(&storage.pool, factory_project_id.as_ref()).await {
         Ok(true) => {}
-        Ok(false) | Err(_) => {
+        Ok(false) => {
             return respond(
                 error(StatusCode::NOT_FOUND, "factory_project_not_found"),
+                request.headers(),
+            );
+        }
+        Err(store_error) => {
+            return respond(
+                store_failure("GitLab merge request project lookup", &store_error),
                 request.headers(),
             );
         }
@@ -96,9 +103,8 @@ pub(in crate::units) async fn handle(
             );
         }
         Err(store_error) => {
-            eprintln!("GitLab merge request route store lookup failed: {store_error}");
             return respond(
-                error(StatusCode::BAD_GATEWAY, "gitlab_fetch_failed"),
+                store_failure("GitLab merge request route store lookup", &store_error),
                 request.headers(),
             );
         }

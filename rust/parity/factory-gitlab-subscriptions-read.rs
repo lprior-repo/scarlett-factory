@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgPool};
 use super::super::{Original, ProjectReads, original, plain_loopback_request};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
-use super::{error, respond};
+use super::{error, respond, store_failure};
 
 const LOCAL: &str = "local";
 const READY_SQL: &str = "SELECT COUNT(*) = 10 FROM information_schema.columns \
@@ -83,9 +83,8 @@ pub(in crate::units) async fn handle(
             );
         }
         Err(store_error) => {
-            eprintln!("GitLab subscription list failed: {store_error}");
             return respond(
-                error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+                store_failure("GitLab subscription list", &store_error),
                 request.headers(),
             );
         }
