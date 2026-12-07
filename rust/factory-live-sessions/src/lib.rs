@@ -7,10 +7,13 @@
 //! the teardown order of `deleteSession` (`session_teardown`) and the session state store (`session_state`).
 //!
 //! Not ported here (host-owned, see `rust/MAP.md`): the AgentController create/delete
-//! calls, the async retirement coordinator, feed touching, and sandbox providers.
+//! calls, the async retirement coordinator, and feed touching.
+//!
+//! Sandbox provider start/stop/destroy/reset ordering and hooks: `sandbox_lifecycle`.
 
 pub mod live_sessions;
 pub mod org_seed;
+pub mod sandbox_lifecycle;
 pub mod session_attach;
 pub mod session_sandbox;
 pub mod session_setup;

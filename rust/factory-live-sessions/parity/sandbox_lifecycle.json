@@ -1,0 +1,384 @@
+{
+  "scenarios": [
+    {
+      "name": "start_runs_onstart_after_provider",
+      "id": "sb-start_runs_onstart_after_provider",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "start_twice_connects",
+      "id": "sb-start_twice_connects",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "start"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "result": "connected",
+          "status": "running",
+          "hooks": [],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "onstart_failure_sets_error",
+      "id": "sb-onstart_failure_sets_error",
+      "options": {
+        "failOnStart": "boom"
+      },
+      "steps": [
+        {
+          "op": "start"
+        }
+      ],
+      "expected": [
+        {
+          "error": "Sandbox 'sb-onstart_failure_sets_error' onStart hook failed: boom",
+          "status": "error",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "destroy_pending_skips_hooks",
+      "id": "sb-destroy_pending_skips_hooks",
+      "options": {},
+      "steps": [
+        {
+          "op": "destroy"
+        }
+      ],
+      "expected": [
+        {
+          "status": "destroyed",
+          "hooks": [],
+          "dirExists": false
+        }
+      ]
+    },
+    {
+      "name": "destroy_running_runs_ondestroy",
+      "id": "sb-destroy_running_runs_ondestroy",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "destroy"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "destroyed",
+          "hooks": [
+            {
+              "hook": "onDestroy",
+              "statusSeen": "destroying"
+            }
+          ],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "destroy_twice_idempotent",
+      "id": "sb-destroy_twice_idempotent",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "destroy"
+        },
+        {
+          "op": "destroy"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "destroyed",
+          "hooks": [
+            {
+              "hook": "onDestroy",
+              "statusSeen": "destroying"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "destroyed",
+          "hooks": [],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "start_after_destroy_throws",
+      "id": "sb-start_after_destroy_throws",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "destroy"
+        },
+        {
+          "op": "start"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "destroyed",
+          "hooks": [
+            {
+              "hook": "onDestroy",
+              "statusSeen": "destroying"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "error": "Cannot start a destroyed sandbox",
+          "status": "destroyed",
+          "hooks": [],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "stop_then_start_reruns_onstart",
+      "id": "sb-stop_then_start_reruns_onstart",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "stop"
+        },
+        {
+          "op": "start"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "stopped",
+          "hooks": [
+            {
+              "hook": "onStop",
+              "statusSeen": "stopping"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "result": "connected",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "connected"
+            }
+          ],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "reset_running_to_stopped",
+      "id": "sb-reset_running_to_stopped",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "reset"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "stopped",
+          "hooks": [],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "reset_destroyed_throws",
+      "id": "sb-reset_destroyed_throws",
+      "options": {},
+      "steps": [
+        {
+          "op": "start"
+        },
+        {
+          "op": "destroy"
+        },
+        {
+          "op": "reset"
+        }
+      ],
+      "expected": [
+        {
+          "result": "created",
+          "status": "running",
+          "hooks": [
+            {
+              "hook": "onStart",
+              "statusSeen": "running",
+              "outcome": "created"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "status": "destroyed",
+          "hooks": [
+            {
+              "hook": "onDestroy",
+              "statusSeen": "destroying"
+            }
+          ],
+          "dirExists": true
+        },
+        {
+          "error": "Cannot reset a destroyed sandbox",
+          "status": "destroyed",
+          "hooks": [],
+          "dirExists": true
+        }
+      ]
+    },
+    {
+      "name": "stop_from_pending",
+      "id": "sb-stop_from_pending",
+      "options": {},
+      "steps": [
+        {
+          "op": "stop"
+        }
+      ],
+      "expected": [
+        {
+          "status": "stopped",
+          "hooks": [
+            {
+              "hook": "onStop",
+              "statusSeen": "stopping"
+            }
+          ],
+          "dirExists": false
+        }
+      ]
+    }
+  ]
+}
