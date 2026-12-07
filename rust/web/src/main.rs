@@ -128,6 +128,30 @@ enum Route {
     },
     #[route("/factories/:project_id/settings/connections/slack")]
     SettingsSlack { project_id: String },
+    #[route("/factories/:project_id/settings/skills/:name")]
+    SettingsSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/work/skills")]
+    WorkSkills { project_id: String },
+    #[route("/factories/:project_id/work/skills/:name")]
+    WorkSkill { project_id: String, name: String },
+    #[route("/factories/:project_id/boards/:board_id/skills")]
+    BoardSkills {
+        project_id: String,
+        board_id: String,
+    },
+    #[route("/factories/:project_id/boards/:board_id/skills/:name")]
+    BoardSkill {
+        project_id: String,
+        board_id: String,
+        name: String,
+    },
+    #[route("/factories/:project_id/work/new-skill")]
+    WorkNewSkill { project_id: String },
+    #[route("/factories/:project_id/boards/:board_id/new-skill")]
+    BoardNewSkill {
+        project_id: String,
+        board_id: String,
+    },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
     #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
@@ -436,6 +460,55 @@ fn BoardConfig(project_id: String, board_id: String) -> Element {
 #[component]
 fn BoardConfigPhase(project_id: String, board_id: String, phase_key: String) -> Element {
     rsx! { BoardSettings { project_id, board_id, phase_key: Some(phase_key) } }
+}
+
+#[component]
+fn SettingsSkill(project_id: String, name: String) -> Element {
+    rsx! { settings::SkillSettingsPage { project_id, name } }
+}
+
+/// Board-scoped skill addresses open the factory's skills settings.
+fn skills_route(project_id: String, name: Option<String>) -> Route {
+    match name {
+        Some(name) => Route::SettingsSkill { project_id, name },
+        None => Route::Settings {
+            project_id,
+            section: "skills".into(),
+        },
+    }
+}
+
+#[component]
+fn WorkSkills(project_id: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+fn WorkSkill(project_id: String, name: String) -> Element {
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+fn BoardSkills(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, None) } }
+}
+
+#[component]
+fn BoardSkill(project_id: String, board_id: String, name: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: skills_route(project_id, Some(name)) } }
+}
+
+#[component]
+fn WorkNewSkill(project_id: String) -> Element {
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
+}
+
+#[component]
+fn BoardNewSkill(project_id: String, board_id: String) -> Element {
+    let _ = board_id;
+    rsx! { Redirect { to: Route::Settings { project_id, section: "new-skill".into() } } }
 }
 
 #[component]

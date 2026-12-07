@@ -13,6 +13,7 @@ mod environment_build_history;
 mod factory_details;
 mod repository_inventory;
 mod sandbox_envs;
+mod skills;
 use environment_build_history::EnvironmentBuildHistory;
 use factory_details::FactoryDetails;
 use repository_inventory::{EnvironmentRepository, RepositoryInventory};
@@ -30,21 +31,27 @@ enum Section {
     Repositories,
     Models,
     Connections,
+    Skills,
+    NewSkill,
     FactoryDetails,
 }
 
-const SECTIONS: [Section; 6] = [
+const SECTIONS: [Section; 7] = [
     Section::Account,
     Section::Preferences,
     Section::Repositories,
     Section::Models,
     Section::Connections,
+    Section::Skills,
     Section::FactoryDetails,
 ];
 
 impl Section {
     fn parse(value: &str) -> Option<Self> {
-        SECTIONS.into_iter().find(|section| section.key() == value)
+        SECTIONS
+            .into_iter()
+            .chain([Self::NewSkill])
+            .find(|section| section.key() == value)
     }
 
     fn key(self) -> &'static str {
@@ -54,6 +61,8 @@ impl Section {
             Self::Repositories => "repositories",
             Self::Models => "models",
             Self::Connections => "connections",
+            Self::Skills => "skills",
+            Self::NewSkill => "new-skill",
             Self::FactoryDetails => "factory-details",
         }
     }
@@ -65,6 +74,8 @@ impl Section {
             Self::Repositories => "Repositories",
             Self::Models => "Models",
             Self::Connections => "Connections",
+            Self::Skills => "Skills",
+            Self::NewSkill => "New skill",
             Self::FactoryDetails => "Factory details",
         }
     }
@@ -270,12 +281,24 @@ pub(super) fn SettingsPage(project_id: String, section: String) -> Element {
                 Some(Section::Repositories) => rsx! { RepositorySettings { key: "{project_id}", project_id: project_id.clone() } },
                 Some(Section::Models) => rsx! { crate::models::ModelSettings { project_id: project_id.clone() } },
                 Some(Section::Connections) => rsx! { connections::Connections {} },
+                Some(Section::Skills) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: false } },
+                Some(Section::NewSkill) => rsx! { skills::Skills { project_id: project_id.clone(), name: None, create: true } },
                 Some(Section::FactoryDetails) => rsx! { FactoryDetails { project_id: project_id.clone() } },
                 None => rsx! {
                     h1 { "Settings section not found" }
                     p { "No settings section named “{section}”." }
                 },
             }
+        }
+    }
+}
+
+/// One skill's page, reached from the Skills section.
+#[component]
+pub(super) fn SkillSettingsPage(project_id: String, name: String) -> Element {
+    rsx! {
+        SettingsShell { project_id: project_id.clone(), current: Some(Section::Skills),
+            skills::Skills { project_id, name: Some(name), create: false }
         }
     }
 }
@@ -304,7 +327,7 @@ fn SettingsShell(project_id: String, current: Option<Section>, children: Element
                     Link {
                         key: "{entry.key()}",
                         to: Route::Settings { project_id: project_id.clone(), section: entry.key().into() },
-                        class: if Some(entry) == current { "active" } else { "" },
+                        class: if Some(entry) == current || (entry == Section::Skills && current == Some(Section::NewSkill)) { "active" } else { "" },
                         "{entry.label()}"
                     }
                 }

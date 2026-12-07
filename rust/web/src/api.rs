@@ -98,6 +98,30 @@ pub(super) async fn post<T: DeserializeOwned>(
     .await
 }
 
+pub(super) async fn put<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+) -> Result<T, ApiError> {
+    decode(
+        Request::put(url)
+            .header("accept", "application/json")
+            .json(data)?
+            .send()
+            .await?,
+    )
+    .await
+}
+
+pub(super) async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
+    decode(
+        Request::delete(url)
+            .header("accept", "application/json")
+            .send()
+            .await?,
+    )
+    .await
+}
+
 pub(super) fn encode(value: &str) -> impl Display + '_ {
     utf8_percent_encode(value, URI_COMPONENT)
 }
