@@ -519,3 +519,25 @@ Not ported (slice 4 remainder):
 - Prompt assembly beyond instructions and the prompt string passed to the request.
 - Factory model/provider routes (`routes/model-pack-routes.js`, `custom-provider-source.js`, `provider-credentials.js`, `tenant-credentials.js`) and `factory.js` provider setup.
 - Streaming (slice 5) and memory-embedder (slice 6).
+
+## factory-turn: streamed AgentController turn (`send`), partial
+
+Modules: `src/controller_chat.rs` (chat-completions request body, `ChatReply`, `ChatProvider` trait, chunk parser), `src/controller_rows.rs` (signal, assistant and error message payloads and stored rows), `src/controller_turn.rs` (`send`: step loop, tool rounds, provider error, abort, single `RowSink::save` at end). Traits for dependencies: `IdSource`, `Clock`, `ToolRunner`, `AbortSignal`, `RowSink`, `ChatProvider`.
+
+Replay: `tests/replay_controller_turn.rs` against `fixtures/controller_turn.json`, four cases: plain reply, tool-call round then reply, provider 401, abort mid-stream. Each case compares the request bodies sent, the emitted events and the stored rows exactly, after masking `createdAt`/`updatedAt`/`acceptedAt` (`<time>`), `stack` (`<stack>`), `url` (`<url>`) and `date` (`<date>`) on both sides. The id source is a queue of the capture's draws; the abort case's queue includes the streamed message id that its partial row does not reuse.
+
+Capture method: `/tmp/s4cap/ctrl/capture.mjs` (not committed) runs the installed `@mastra/core` AgentController dist on Node 20 against an in-process stub OpenAI-compatible SSE server. The InMemoryStore records saves; uuids and clock are fixed; `display_state_changed` events are dropped; timestamps and error stacks are masked in the fixture. Non-null outputs were checked for each case.
+
+Divergences and not ported:
+
+- Request path and `Authorization` header are not checked by the replay; only the JSON bodies are compared. There is no HTTP adapter.
+- No step limit; a turn loops until the provider stops calling tools.
+- No thread history: each turn sends only the system instructions and the user text. Prior messages are not loaded.
+- Tool approval is always granted (`tool_approval_required` is emitted and the tool runs). No approval gate, no `ask_user` handling.
+- Tool runner is a trait; the replay uses an `echo` tool returning `{echoed: text}`. Tool errors end the turn with that error (no `isError` result path).
+- A streamed step mixing text and tool calls is refused (`text and tool calls in one streamed step are not ported`). Abort during tool-call argument streaming is refused.
+- Abort persists the partial text as a row under a fresh id with no metadata, and ends with `agent_end reason: aborted`. The JS abort path is only captured for the text-only case.
+- Provider errors: the `error` event and error row mirror the captured non-2xx shape. Only `AI_APICallError` naming is captured; retry is not ported (`isRetryable` is reported only).
+- Ids and clock are injected; the production `crypto.randomUUID` and `new Date()` are not.
+- Events for `display_state_changed` and other UI-only events are not emitted.
+- The Postgres/storage adapter behind `RowSink` is not ported; `save` receives all rows once at turn end.

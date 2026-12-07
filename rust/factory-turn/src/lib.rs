@@ -8,6 +8,9 @@
 
 use std::fmt;
 
+pub mod controller_chat;
+pub mod controller_rows;
+pub mod controller_turn;
 pub mod credential_policy;
 pub mod default_model;
 pub mod memory_settings;

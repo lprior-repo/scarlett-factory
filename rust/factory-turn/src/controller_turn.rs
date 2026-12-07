@@ -1,0 +1,500 @@
+//! One controller turn: the user's signal, the streamed assistant steps, tool
+//! rounds, a provider error or an abort, and the rows saved at the end.
+//! Ids, time, tools, abort and persistence sit behind the traits below.
+
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
+use serde_json::{Value, json};
+
+use crate::FactoryError;
+use crate::controller_chat::{
+    ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk,
+};
+use crate::controller_rows::{
+    assistant_metadata, assistant_start, call_part, empty_text_part, error_part, result_part,
+    step_start_part, stored_assistant, stored_tool_part, text_part, user_signal_row,
+    user_signal_start,
+};
+
+const MIXED_STEP: &str = "text and tool calls in one streamed step are not ported";
+const ABORT_IN_TOOL_STREAM: &str = "abort while tool-call deltas stream is not ported";
+
+/// Draws the next message id.
+pub trait IdSource {
+    fn next_id(&mut self) -> String;
+}
+
+/// The turn's clock, as the timestamp string stored on rows and events.
+pub trait Clock {
+    fn now(&self) -> String;
+}
+
+/// Runs one tool call. An `Err` ends the turn with that error.
+pub trait ToolRunner {
+    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError>;
+}
+
+/// Whether the user asked the run to stop.
+pub trait AbortSignal {
+    fn requested(&self) -> bool;
+}
+
+/// Receives the rows a finished turn stores, in order, in one call.
+pub trait RowSink {
+    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError>;
+}
+
+/// The thread-scoped settings one turn runs under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnConfig {
+    pub model: String,
+    pub provider: String,
+    pub instructions: String,
+    pub thread_id: String,
+    pub resource_id: String,
+    pub tools: Vec<Value>,
+}
+
+/// The dependencies a turn draws on.
+pub struct TurnDeps<'a> {
+    pub provider: &'a dyn ChatProvider,
+    pub ids: &'a mut dyn IdSource,
+    pub clock: &'a dyn Clock,
+    pub tools: &'a mut dyn ToolRunner,
+    pub abort: &'a dyn AbortSignal,
+    pub sink: &'a mut dyn RowSink,
+}
+
+/// What a turn emitted and stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnRecord {
+    pub events: Vec<Value>,
+    pub rows: Vec<Value>,
+}
+
+/// Runs one turn for the user's `text`.
+pub fn send<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    deps: TurnDeps<'a>,
+) -> Result<TurnRecord, FactoryError> {
+    Turn {
+        config,
+        deps,
+        events: Vec::new(),
+        rows: Vec::new(),
+    }
+    .run(text)
+}
+
+/// A tool call being streamed, keyed by its index in the step.
+struct CallAcc {
+    id: String,
+    name: String,
+    args: String,
+}
+
+/// A call whose arguments have been read in full.
+struct ReadyCall {
+    id: String,
+    name: String,
+    raw_args: String,
+    args: Value,
+}
+
+/// Whether the loop continues after one streamed step.
+enum Next {
+    Tools,
+    Finish(&'static str),
+}
+
+struct Turn<'a> {
+    config: &'a TurnConfig,
+    deps: TurnDeps<'a>,
+    events: Vec<Value>,
+    rows: Vec<Value>,
+}
+
+fn message_id(slot: &mut Option<String>, ids: &mut dyn IdSource) -> String {
+    slot.get_or_insert_with(|| ids.next_id()).clone()
+}
+
+impl Turn<'_> {
+    fn run(mut self, text: &str) -> Result<TurnRecord, FactoryError> {
+        let user_id = self.deps.ids.next_id();
+        let now = self.now();
+        self.events.push(json!({"type": "agent_start"}));
+        self.events.push(json!({
+            "type": "message_start",
+            "message": user_signal_start(&user_id, text, &now),
+        }));
+        self.events
+            .push(json!({"type": "message_end", "id": user_id}));
+        self.rows.push(user_signal_row(
+            &user_id,
+            text,
+            &now,
+            &self.config.thread_id,
+            &self.config.resource_id,
+        ));
+        let mut chat = vec![
+            json!({"role": "system", "content": self.config.instructions}),
+            json!({"role": "user", "content": text}),
+        ];
+        let reason = loop {
+            let request = build_chat_request(&self.config.model, &chat, &self.config.tools);
+            match self.deps.provider.stream(&request)? {
+                ChatReply::Status {
+                    status,
+                    url,
+                    headers,
+                    body,
+                } => {
+                    self.provider_error(status, &url, &request, &headers, &body);
+                    break "error";
+                }
+                ChatReply::Stream(chunks) => match self.step(chunks, &mut chat)? {
+                    Next::Tools => {}
+                    Next::Finish(reason) => break reason,
+                },
+            }
+        };
+        self.events
+            .push(json!({"type": "agent_end", "reason": reason}));
+        self.deps.sink.save(&self.rows)?;
+        Ok(TurnRecord {
+            events: self.events,
+            rows: self.rows,
+        })
+    }
+
+    fn now(&self) -> String {
+        self.deps.clock.now()
+    }
+
+    fn assistant_meta(&self) -> Value {
+        assistant_metadata(&self.config.model, &self.config.provider)
+    }
+
+    /// Streams one step. Text ends the turn; tool calls run and the loop
+    /// continues; an abort ends the turn with whatever text arrived.
+    fn step(
+        &mut self,
+        chunks: Box<dyn Iterator<Item = Result<Value, FactoryError>>>,
+        chat: &mut Vec<Value>,
+    ) -> Result<Next, FactoryError> {
+        let mut message: Option<String> = None;
+        let mut text = String::new();
+        let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
+        let mut aborted = false;
+        for chunk in chunks {
+            let delta = parse_chunk(&chunk?)?;
+            self.apply_text(&delta, &mut message, &mut text, &calls)?;
+            self.apply_tool_calls(&delta, &mut message, &mut calls, &text)?;
+            if self.deps.abort.requested() {
+                aborted = true;
+                break;
+            }
+        }
+        if aborted {
+            return self.finish_aborted(message, &text, &calls);
+        }
+        if !calls.is_empty() {
+            let mid = message_id(&mut message, self.deps.ids);
+            self.finish_tools(&mid, calls, chat)?;
+            return Ok(Next::Tools);
+        }
+        if let Some(mid) = message {
+            let now = self.now();
+            self.events.push(json!({"type": "message_end", "id": mid}));
+            let row = stored_assistant(
+                &mid,
+                &self.config.thread_id,
+                &self.config.resource_id,
+                &now,
+                vec![text_part(&text, &now)],
+                Some(&text),
+                Some(self.assistant_meta()),
+            );
+            self.rows.push(row);
+        }
+        Ok(Next::Finish("complete"))
+    }
+
+    fn apply_text(
+        &mut self,
+        delta: &ChunkDelta,
+        message: &mut Option<String>,
+        text: &mut String,
+        calls: &BTreeMap<u64, CallAcc>,
+    ) -> Result<(), FactoryError> {
+        let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) else {
+            return Ok(());
+        };
+        if !calls.is_empty() {
+            return Err(FactoryError::new(MIXED_STEP));
+        }
+        if message.is_none() {
+            let id = self.deps.ids.next_id();
+            let now = self.now();
+            let start = assistant_start(
+                &id,
+                &self.config.thread_id,
+                &now,
+                vec![empty_text_part()],
+                self.assistant_meta(),
+            );
+            self.events
+                .push(json!({"type": "message_start", "message": start}));
+            *message = Some(id);
+        }
+        text.push_str(piece);
+        let id = message.as_deref().unwrap_or_default();
+        self.events.push(json!({
+            "type": "message_update",
+            "id": id,
+            "event": {"type": "text-delta", "delta": piece},
+        }));
+        Ok(())
+    }
+
+    fn apply_tool_calls(
+        &mut self,
+        delta: &ChunkDelta,
+        message: &mut Option<String>,
+        calls: &mut BTreeMap<u64, CallAcc>,
+        text: &str,
+    ) -> Result<(), FactoryError> {
+        for call in &delta.tool_calls {
+            if !text.is_empty() {
+                return Err(FactoryError::new(MIXED_STEP));
+            }
+            let mid = message_id(message, self.deps.ids);
+            let acc = match calls.entry(call.index) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let (Some(id), Some(name)) = (call.id.clone(), call.name.clone()) else {
+                        return Err(FactoryError::new("tool call delta has no id or name"));
+                    };
+                    self.events.push(json!({
+                        "type": "tool_input_start",
+                        "threadId": self.config.thread_id,
+                        "toolCallId": id,
+                        "toolName": name,
+                        "messageId": mid,
+                    }));
+                    entry.insert(CallAcc {
+                        id,
+                        name,
+                        args: String::new(),
+                    })
+                }
+            };
+            if let Some(fragment) = call.arguments.as_deref().filter(|f| !f.is_empty()) {
+                acc.args.push_str(fragment);
+                self.events.push(json!({
+                    "type": "tool_input_delta",
+                    "threadId": self.config.thread_id,
+                    "toolCallId": acc.id,
+                    "argsTextDelta": fragment,
+                    "toolName": acc.name,
+                    "messageId": mid,
+                }));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_aborted(
+        &mut self,
+        message: Option<String>,
+        text: &str,
+        calls: &BTreeMap<u64, CallAcc>,
+    ) -> Result<Next, FactoryError> {
+        if !calls.is_empty() {
+            return Err(FactoryError::new(ABORT_IN_TOOL_STREAM));
+        }
+        if let Some(mid) = message {
+            let now = self.now();
+            self.events.push(json!({"type": "message_end", "id": mid}));
+            let partial = self.deps.ids.next_id();
+            self.rows.push(stored_assistant(
+                &partial,
+                &self.config.thread_id,
+                &self.config.resource_id,
+                &now,
+                vec![text_part(text, &now)],
+                Some(text),
+                None,
+            ));
+        }
+        Ok(Next::Finish("aborted"))
+    }
+
+    /// Emits the call parts, runs each call in order, and stores the step.
+    fn finish_tools(
+        &mut self,
+        mid: &str,
+        calls: BTreeMap<u64, CallAcc>,
+        chat: &mut Vec<Value>,
+    ) -> Result<(), FactoryError> {
+        let now = self.now();
+        let thread = self.config.thread_id.clone();
+        let mut ready = Vec::with_capacity(calls.len());
+        for acc in calls.into_values() {
+            self.events.push(json!({
+                "type": "tool_input_end",
+                "threadId": thread,
+                "toolCallId": acc.id,
+                "messageId": mid,
+            }));
+            let args: Value = serde_json::from_str(&acc.args)
+                .map_err(|e| FactoryError::new(format!("tool call arguments are not JSON: {e}")))?;
+            ready.push(ReadyCall {
+                id: acc.id,
+                name: acc.name,
+                raw_args: acc.args,
+                args,
+            });
+        }
+        let parts: Vec<Value> = ready
+            .iter()
+            .map(|call| call_part(&call.id, &call.name, &call.args))
+            .collect();
+        let start = assistant_start(mid, &thread, &now, parts, self.assistant_meta());
+        self.events
+            .push(json!({"type": "message_start", "message": start}));
+
+        let mut stored_parts = Vec::with_capacity(ready.len() + 1);
+        let mut wire_calls = Vec::with_capacity(ready.len());
+        let mut tool_rows = Vec::with_capacity(ready.len());
+        for (index, call) in ready.iter().enumerate() {
+            self.events.push(json!({
+                "type": "tool_start",
+                "threadId": thread,
+                "toolCallId": call.id,
+                "toolName": call.name,
+                "args": call.args,
+            }));
+            self.events.push(json!({
+                "type": "tool_approval_required",
+                "threadId": thread,
+                "toolCallId": call.id,
+                "toolName": call.name,
+                "args": call.args,
+            }));
+            let result = self.deps.tools.run(&call.name, &call.args)?;
+            self.events.push(json!({
+                "type": "message_update",
+                "id": mid,
+                "event": {
+                    "type": "part",
+                    "index": index,
+                    "part": result_part(&call.id, &call.name, &call.args, &result),
+                },
+            }));
+            self.events.push(json!({
+                "type": "tool_end",
+                "threadId": thread,
+                "toolCallId": call.id,
+                "result": result,
+                "isError": false,
+            }));
+            stored_parts.push(stored_tool_part(
+                &call.id, &call.name, &call.args, &result, &now,
+            ));
+            wire_calls.push(json!({
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.raw_args},
+            }));
+            tool_rows.push(json!({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": result.to_string(),
+            }));
+        }
+        self.events.push(json!({"type": "message_end", "id": mid}));
+
+        chat.push(json!({"role": "assistant", "content": null, "tool_calls": wire_calls}));
+        chat.extend(tool_rows);
+        stored_parts.push(step_start_part(&now));
+        let metadata = json!({
+            "modelId": self.config.model,
+            "provider": self.config.provider,
+            "mastra": {"responseBoundary": true},
+        });
+        self.rows.push(stored_assistant(
+            mid,
+            &thread,
+            &self.config.resource_id,
+            &now,
+            stored_parts,
+            None,
+            Some(metadata),
+        ));
+        Ok(())
+    }
+
+    /// Emits the error event and stores the error row for a non-2xx answer.
+    fn provider_error(
+        &mut self,
+        status: u16,
+        url: &str,
+        request: &Value,
+        headers: &BTreeMap<String, String>,
+        raw: &str,
+    ) {
+        let id = self.deps.ids.next_id();
+        let now = self.now();
+        let data: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        let envelope = data.get("error");
+        let message = envelope
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or(raw)
+            .to_owned();
+        let mut codes: Vec<String> = Vec::new();
+        for key in ["code", "type"] {
+            if let Some(code) = envelope.and_then(|e| e.get(key)).and_then(Value::as_str)
+                && !codes.iter().any(|known| known == code)
+            {
+                codes.push(code.to_owned());
+            }
+        }
+        let retryable = matches!(status, 408 | 409 | 429) || status >= 500;
+        let response_headers: serde_json::Map<String, Value> =
+            headers.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let name = "AI_APICallError";
+        self.events.push(json!({"type": "error", "error": {
+            "message": message,
+            "name": name,
+            "stack": null,
+            "url": url,
+            "requestBodyValues": request,
+            "statusCode": status,
+            "responseHeaders": response_headers,
+            "responseBody": raw,
+            "isRetryable": retryable,
+            "data": data,
+        }}));
+        let stored = json!({
+            "name": name,
+            "message": message,
+            "statusCode": status,
+            "responseBody": raw,
+            "modelId": self.config.model,
+            "codes": codes,
+        });
+        self.rows.push(stored_assistant(
+            &id,
+            &self.config.thread_id,
+            &self.config.resource_id,
+            &now,
+            vec![error_part(stored, &now)],
+            None,
+            None,
+        ));
+    }
+}
