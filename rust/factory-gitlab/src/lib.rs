@@ -9,6 +9,7 @@ pub mod reconciliation_config;
 pub mod routed_sources;
 pub mod session_subscriptions;
 pub mod subscriptions;
+pub mod version_control;
 pub mod webhook;
 pub mod webhook_classify;
 pub mod webhook_dispatch;
