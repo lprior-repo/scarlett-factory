@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use axum::Extension;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use icu_collator::{Collator, CollatorBorrowed};
 use icu_locale::locale;
@@ -18,7 +18,7 @@ use super::factory_sandbox_env_input::{DecryptError, SecretKey};
 use super::factory_session_model_policy::{self, Address};
 use super::{
     Original, ProjectReads, QueryPairs, factory_projects, native_json, original,
-    plain_loopback_request, query_pairs,
+    plain_loopback_request,
 };
 
 const OWNER: &str = "local";
@@ -41,26 +41,61 @@ pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
-    if request.method() == Method::GET
-        && plain_loopback_request(&request)
-        && let Some(key) = storage.sandbox_env_key.as_ref()
-        && let Some(pairs) = query_pairs(&request)
+    if request.method() != Method::GET {
+        return super::factory_route_registry::not_found(request.headers());
+    }
+    let loopback = plain_loopback_request(&request);
+    match native_session_catalog(
+        &storage,
+        matches!(original, Original::Disabled),
+        loopback,
+        request.uri().query(),
+        request.headers(),
+    )
+    .await
     {
-        let query = classify(&pairs);
-        let cold_session = (storage.cold_model_catalog && matches!(original, Original::Disabled))
-            .then_some(storage.integrations);
-        if storage.cold_model_catalog
-            || (!matches!(query, Ok(CatalogQuery::Session(_)))
-                && default_catalog_available(&storage).await)
-        {
-            match catalog(&storage.pool, key, query, cold_session).await {
-                Ok(Some((status, body))) => return native_json(status, body, request.headers()),
-                Ok(None) => {}
-                Err(error) => eprintln!("Native model catalog storage error: {error}"),
-            }
+        Some(response) => response,
+        None => original::proxy(State(original), request).await,
+    }
+}
+
+async fn native_session_catalog(
+    storage: &ProjectReads,
+    original_disabled: bool,
+    loopback: bool,
+    query: Option<&str>,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let pairs: QueryPairs<'_> =
+        form_urlencoded::parse(query.unwrap_or_default().as_bytes()).collect();
+    let query = match classify(&pairs) {
+        Ok(query) => query,
+        Err(error) => {
+            return Some(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error": error}),
+                headers,
+            ));
+        }
+    };
+    if !loopback {
+        return None;
+    }
+    let key = storage.sandbox_env_key.as_ref()?;
+    let session = matches!(query, CatalogQuery::Session(_));
+    if !storage.cold_model_catalog && (session || !default_catalog_available(storage).await) {
+        return None;
+    }
+    let cold_session =
+        (storage.cold_model_catalog && original_disabled).then_some(storage.integrations);
+    match catalog(&storage.pool, key, query, cold_session).await {
+        Ok(Some((status, body))) => Some(native_json(status, body, headers)),
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!("Native model catalog storage error: {error}");
+            None
         }
     }
-    original::proxy(State(original), request).await
 }
 
 async fn default_catalog_available(storage: &ProjectReads) -> bool {
@@ -227,7 +262,7 @@ fn classify<'a>(pairs: &'a QueryPairs<'_>) -> Result<CatalogQuery<'a>, &'static 
 async fn catalog(
     pool: &PgPool,
     key: &SecretKey,
-    query: Result<CatalogQuery<'_>, &'static str>,
+    query: CatalogQuery<'_>,
     cold_session: Option<&[&str]>,
 ) -> Result<Option<(StatusCode, Value)>, sqlx::Error> {
     if has_visible_credentials(pool, OWNER).await? {
@@ -237,7 +272,7 @@ async fn catalog(
         return Ok(None);
     };
     let scope = match query {
-        Ok(CatalogQuery::Session(address)) => {
+        CatalogQuery::Session(address) => {
             let Some(integrations) = cold_session else {
                 return Ok(None);
             };
@@ -259,9 +294,9 @@ async fn catalog(
             let models = read_models(pool, Some(scope), user, key, collation).await;
             return Ok(Some((StatusCode::OK, policy.catalog(models))));
         }
-        Ok(CatalogQuery::Unscoped) => None,
-        Ok(CatalogQuery::Scoped(scope)) => Some(scope),
-        Ok(CatalogQuery::Project(id)) => {
+        CatalogQuery::Unscoped => None,
+        CatalogQuery::Scoped(scope) => Some(scope),
+        CatalogQuery::Project(id) => {
             if !factory_projects::is_uuid(id) {
                 return Ok(None);
             }
@@ -275,7 +310,6 @@ async fn catalog(
                 }
             }
         }
-        Err(error) => return Ok(Some((StatusCode::BAD_REQUEST, json!({"error": error})))),
     };
     let models = read_models(pool, scope, OWNER, key, collation).await;
     let body = if scope.is_some() {
