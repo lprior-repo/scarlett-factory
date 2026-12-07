@@ -109,6 +109,7 @@ name = "factory-gitlab"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "chrono",
  "factory-integration-core",
  "factory-reconcile",
  "mastra-contracts",
