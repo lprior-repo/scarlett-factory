@@ -55,6 +55,27 @@ pub(super) fn pattern_error(expression: &str) -> Option<String> {
     parse_pattern(expression).err()
 }
 
+/// Mirrors `validateCron(cron, timezone)` (schedules-Cc2ek_6p.js:12-23): the message the
+/// original throws for the first failing check, or `None` when it accepts the pair. The
+/// timezone check runs only after the pattern passes, as in the original.
+pub(super) fn validation_error(cron: &str, timezone: Option<&str>) -> Option<String> {
+    if cron.trim().is_empty() {
+        let received = serde_json::to_string(cron).ok()?;
+        return Some(format!(
+            "Invalid cron expression: expected a non-empty cron string (e.g. \"0 * * *\"), but received {received}."
+        ));
+    }
+    if let Some(reason) = pattern_error(cron) {
+        return Some(format!("Invalid cron expression \"{cron}\": {reason}"));
+    }
+    let zone = timezone?;
+    zone.parse::<chrono_tz::Tz>()
+        .is_err()
+        .then(|| format!(
+            "Invalid timezone \"{zone}\": CronDate: Failed to convert date to timezone '{zone}'. This may happen with invalid timezone names or dates. Original error: toTZ: Invalid timezone '{zone}' or date. Please provide a valid IANA timezone (e.g., 'America/New_York', 'Europe/Stockholm'). Original error: Invalid time zone specified: {zone}"
+        ))
+}
+
 fn parse_pattern(input: &str) -> Result<(), String> {
     let pattern = if input.contains('@') {
         handle_nicknames(input)?.trim().to_owned()

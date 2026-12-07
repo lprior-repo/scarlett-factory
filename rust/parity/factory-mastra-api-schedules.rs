@@ -735,6 +735,17 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
     let Some(body) = body.as_object() else {
         return invalid_create_body(&headers, "root", "Invalid input: expected object");
     };
+    if body
+        .get("cron")
+        .and_then(Value::as_str)
+        .is_some_and(str::is_empty)
+    {
+        return invalid_create_body(
+            &headers,
+            "cron",
+            "Too small: expected string to have >=1 characters",
+        );
+    }
     let Some(id) = schedule_id_from_path(path, "") else {
         return schedule_not_found(&headers);
     };
@@ -794,6 +805,16 @@ async fn update_schedule(pool: &PgPool, path: &str, request: axum::extract::Requ
         .and_then(Value::as_str)
         .map(str::to_owned)
         .or_else(|| row.timezone.clone());
+    if row.run_at.is_none()
+        && (body.contains_key("cron") || body.contains_key("timezone"))
+        && let Some(message) = schedule_cron_errors::validation_error(&cron, timezone.as_deref())
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": format!("schedules.update: {message}")}),
+            &headers,
+        );
+    }
     let status = body
         .get("status")
         .and_then(Value::as_str)

@@ -50,11 +50,18 @@ pub(super) async fn handle(pool: &PgPool, row: ScheduleRow, headers: HeaderMap) 
             // observed no-model failure without making a provider request
             // (worker-3v9MNKg9.js:448-495).
             Some("No model available: this run started without a controller session context, so no model selection could be resolved.".to_owned())
-        } else if has_resource_id {
-            // The sendSignal path calls agent.getMemory() first, which throws for this lab
-            // request (no authenticated user); the worker records no trigger
-            // (worker-3v9MNKg9.js:283).
+        } else if has_resource_id && agent_id == "code-agent" {
+            // code-agent's memory is tenant-gated by @mastra/code-sdk: getMemory() runs
+            // prepareCredentialTenant, which throws unresolvedTenantError when no tenant
+            // resolves from the schedule worker's request context
+            // (code-sdk dist/agents/credential-resolver.js:44-53, worker-3v9MNKg9.js:283).
+            // The worker therefore records no trigger.
             None
+        } else if has_resource_id {
+            // Registered agents without the tenant gate (workflow-builder) reach the memory
+            // thread lookup and sendSignal path, which is not ported yet
+            // (worker-3v9MNKg9.js:283-325); this branch must not claim a result for them.
+            return database_error(&headers);
         } else {
             // The worker rejects a thread without a resource before calling getMemory
             // (worker-3v9MNKg9.js:265-270).
