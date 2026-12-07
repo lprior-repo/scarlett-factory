@@ -32,7 +32,10 @@ impl Client<'_> {
     }
 
     pub fn viewer(&self) -> Result<Value, LinearError> {
-        let data = self.run("query Viewer { viewer { id organization { id name urlKey } } }", json!({}))?;
+        let data = self.run(
+            "query Viewer { viewer { id organization { id name urlKey } } }",
+            json!({}),
+        )?;
         let viewer = child(&data, "viewer")?;
         let organization = child(viewer, "organization")?;
         Ok(json!({
@@ -79,20 +82,36 @@ impl Client<'_> {
     }
 
     /// Every project, following pages up to `max_pages`. Mirrors `listAllProjects`.
-    pub fn list_all_projects(&self, max_pages: u32, page_size: u32) -> Result<Vec<Value>, LinearError> {
+    pub fn list_all_projects(
+        &self,
+        max_pages: u32,
+        page_size: u32,
+    ) -> Result<Vec<Value>, LinearError> {
         collect_pages(max_pages, |after| self.list_projects(page_size, after))
     }
 
     /// Every team, following pages up to `max_pages`. Mirrors `listAllTeams`.
-    pub fn list_all_teams(&self, max_pages: u32, page_size: u32) -> Result<Vec<Value>, LinearError> {
+    pub fn list_all_teams(
+        &self,
+        max_pages: u32,
+        page_size: u32,
+    ) -> Result<Vec<Value>, LinearError> {
         collect_pages(max_pages, |after| self.list_teams(page_size, after))
     }
 
     /// One page of issues, most recently updated first. Mirrors `listIssues`.
-    pub fn list_issues(&self, first: u32, after: Option<&str>, filter: &IssueFilter<'_>) -> Result<Value, LinearError> {
+    pub fn list_issues(
+        &self,
+        first: u32,
+        after: Option<&str>,
+        filter: &IssueFilter<'_>,
+    ) -> Result<Value, LinearError> {
         let state_types: Vec<String> = match filter.state_types {
             Some(types) => types.to_vec(),
-            None => ACTIVE_ISSUE_STATE_TYPES.iter().map(|t| (*t).to_owned()).collect(),
+            None => ACTIVE_ISSUE_STATE_TYPES
+                .iter()
+                .map(|t| (*t).to_owned())
+                .collect(),
         };
         let projects = non_empty(filter.project_ids);
         let teams = non_empty(filter.team_ids);
@@ -130,12 +149,19 @@ impl Client<'_> {
         if info.has_next && info.end.as_deref().is_none_or(|end| Some(end) == after) {
             return Err(LinearError::InvalidCursor);
         }
-        let nodes = nodes_of(issues)?.iter().map(to_issue).collect::<Result<Vec<_>, _>>()?;
+        let nodes = nodes_of(issues)?
+            .iter()
+            .map(to_issue)
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(json!({ "nodes": nodes, "pageInfo": page_info }))
     }
 
     /// One issue with its first page of comments; `None` when it doesn't exist.
-    pub fn get_issue(&self, id_or_identifier: &str, comments_first: u32) -> Result<Option<Value>, LinearError> {
+    pub fn get_issue(
+        &self,
+        id_or_identifier: &str,
+        comments_first: u32,
+    ) -> Result<Option<Value>, LinearError> {
         let query = format!(
             "query IssueDetail($id: String!, $commentsFirst: Int!) {{\n        issue(id: $id) {{\n          {ISSUE_FIELDS}\n          comments(first: $commentsFirst) {{ nodes {{ {COMMENT_FIELDS} }} {PAGE_INFO} }}\n        }}\n      }}"
         );
@@ -150,13 +176,21 @@ impl Client<'_> {
         };
         let mut mapped = to_issue(issue)?;
         if let Value::Object(map) = &mut mapped {
-            map.insert("comments".into(), to_comment_page(child(issue, "comments")?)?);
+            map.insert(
+                "comments".into(),
+                to_comment_page(child(issue, "comments")?)?,
+            );
         }
         Ok(Some(mapped))
     }
 
     /// One page of an issue's comments; `None` when the issue doesn't exist.
-    pub fn list_issue_comments(&self, id_or_identifier: &str, first: u32, after: &str) -> Result<Option<Value>, LinearError> {
+    pub fn list_issue_comments(
+        &self,
+        id_or_identifier: &str,
+        first: u32,
+        after: &str,
+    ) -> Result<Option<Value>, LinearError> {
         let query = format!(
             "query IssueComments($id: String!, $first: Int!, $after: String!) {{\n        issue(id: $id) {{\n          comments(first: $first, after: $after) {{ nodes {{ {COMMENT_FIELDS} }} {PAGE_INFO} }}\n        }}\n      }}"
         );
@@ -189,7 +223,8 @@ impl Client<'_> {
         let mut page = 1;
         while has_next && page < max_pages {
             let Some(cursor) = end.clone() else { break };
-            let Some(comments) = self.list_issue_comments(id_or_identifier, page_size, &cursor)? else {
+            let Some(comments) = self.list_issue_comments(id_or_identifier, page_size, &cursor)?
+            else {
                 break;
             };
             nodes.extend(nodes_of(&comments)?.iter().cloned());
@@ -207,7 +242,10 @@ impl Client<'_> {
     /// Resolve an identifier (`ENG-123`) or UUID to the issue UUID; `None` when it doesn't exist.
     pub fn resolve_issue_id(&self, id_or_identifier: &str) -> Result<Option<String>, LinearError> {
         let variables = json!({ "id": id_or_identifier });
-        let data = match self.run("query IssueId($id: String!) { issue(id: $id) { id } }", variables) {
+        let data = match self.run(
+            "query IssueId($id: String!) { issue(id: $id) { id } }",
+            variables,
+        ) {
             Ok(data) => data,
             Err(error) if error.is_root_not_found("issue") => return Ok(None),
             Err(error) => return Err(error),
@@ -224,7 +262,10 @@ impl Client<'_> {
         let query = format!(
             "mutation CommentCreate($input: CommentCreateInput!) {{\n      commentCreate(input: $input) {{ success comment {{ {COMMENT_FIELDS} }} }}\n    }}"
         );
-        let data = self.run(&query, json!({ "input": { "issueId": issue_id, "body": body } }))?;
+        let data = self.run(
+            &query,
+            json!({ "input": { "issueId": issue_id, "body": body } }),
+        )?;
         let result = child(&data, "commentCreate").map_err(|_| LinearError::DidNotAcceptComment)?;
         match result.get("comment").filter(|c| truthy(c)) {
             Some(comment) if truthy(&pick_one(result, "success")) => to_comment(comment),
@@ -239,7 +280,11 @@ impl Client<'_> {
         let accepted = data
             .get("issueUpdate")
             .is_some_and(|update| truthy(&pick_one(update, "success")));
-        if accepted { Ok(()) } else { Err(LinearError::DidNotAcceptIssueUpdate) }
+        if accepted {
+            Ok(())
+        } else {
+            Err(LinearError::DidNotAcceptIssueUpdate)
+        }
     }
 
     /// A team's workflow states; empty when the team doesn't exist. Mirrors `listWorkflowStates`.
@@ -249,7 +294,11 @@ impl Client<'_> {
         let Some(team) = data.get("team").filter(|t| truthy(t)) else {
             return Ok(Vec::new());
         };
-        let resolved = team.get("id").filter(|id| truthy(id)).cloned().unwrap_or_else(|| json!(team_id));
+        let resolved = team
+            .get("id")
+            .filter(|id| truthy(id))
+            .cloned()
+            .unwrap_or_else(|| json!(team_id));
         nodes_of(child(team, "states")?)?
             .iter()
             .map(|state| {
@@ -328,7 +377,10 @@ fn to_comment(node: &Value) -> Result<Value, LinearError> {
 
 /// Mirrors `toCommentPage`.
 fn to_comment_page(page: &Value) -> Result<Value, LinearError> {
-    let nodes = nodes_of(page)?.iter().map(to_comment).collect::<Result<Vec<_>, _>>()?;
+    let nodes = nodes_of(page)?
+        .iter()
+        .map(to_comment)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({ "nodes": nodes, "pageInfo": pick_one(page, "pageInfo") }))
 }
 

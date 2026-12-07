@@ -68,7 +68,10 @@ struct StreamPage {
 }
 
 fn required_str(node: &Value, key: &str) -> Result<String, LinearError> {
-    node.get(key).and_then(Value::as_str).map(str::to_owned).ok_or(LinearError::NoData)
+    node.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or(LinearError::NoData)
 }
 
 fn optional_str(node: &Value, path: &[&str]) -> Option<String> {
@@ -85,7 +88,12 @@ fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
     let labels = node
         .get("labels")
         .and_then(Value::as_array)
-        .map(|labels| labels.iter().filter_map(|label| optional_str(label, &["name"])).collect())
+        .map(|labels| {
+            labels
+                .iter()
+                .filter_map(|label| optional_str(label, &["name"]))
+                .collect()
+        })
         .unwrap_or_default();
     Ok(LinearIssue {
         id: required_str(node, "id")?,
@@ -109,7 +117,10 @@ fn to_linear_issue(node: &Value) -> Result<LinearIssue, LinearError> {
 impl IntakeIssue {
     /// A project-stream issue is routed to its own project.
     fn from_project_issue(issue: LinearIssue) -> Self {
-        Self { source_id: issue.project_id.clone(), issue }
+        Self {
+            source_id: issue.project_id.clone(),
+            issue,
+        }
     }
 
     /// The JS `linearIssueToIntakeIssue` shape, plus `sourceId`.
@@ -161,7 +172,12 @@ fn list_active_issues(
     let page = client.list_issues(
         LINEAR_ISSUES_PAGE_SIZE,
         after,
-        &IssueFilter { state_types: None, project_ids, team_ids, labels: &labels },
+        &IssueFilter {
+            state_types: None,
+            project_ids,
+            team_ids,
+            labels: &labels,
+        },
     )?;
     let issues = page["nodes"]
         .as_array()
@@ -175,7 +191,10 @@ fn list_active_issues(
     } else {
         None
     };
-    Ok(StreamPage { issues, next_cursor })
+    Ok(StreamPage {
+        issues,
+        next_cursor,
+    })
 }
 
 /// The `after` argument for a stream that is not `Done`.
@@ -196,7 +215,10 @@ pub fn list_intake_issues(
     labels: &[String],
 ) -> Result<IntakePage, LinearError> {
     if source_ids.is_empty() {
-        return Ok(IntakePage { issues: Vec::new(), next_cursor: None });
+        return Ok(IntakePage {
+            issues: Vec::new(),
+            next_cursor: None,
+        });
     }
     let attribution = attribution_source_ids.unwrap_or(source_ids);
     let split = split_source_ids(source_ids);
@@ -204,32 +226,70 @@ pub fn list_intake_issues(
 
     if split.team_ids.is_empty() {
         if cursors.projects == Resume::Done {
-            return Ok(IntakePage { issues: Vec::new(), next_cursor: None });
+            return Ok(IntakePage {
+                issues: Vec::new(),
+                next_cursor: None,
+            });
         }
-        let page = list_active_issues(client, resume_after(&cursors.projects), &split.project_ids, labels, &[])?;
-        let next_cursor = encode_list_cursor(page.next_cursor.as_deref(), None, source_ids, attribution);
+        let page = list_active_issues(
+            client,
+            resume_after(&cursors.projects),
+            &split.project_ids,
+            labels,
+            &[],
+        )?;
+        let next_cursor =
+            encode_list_cursor(page.next_cursor.as_deref(), None, source_ids, attribution);
         return Ok(IntakePage {
-            issues: page.issues.into_iter().map(IntakeIssue::from_project_issue).collect(),
+            issues: page
+                .issues
+                .into_iter()
+                .map(IntakeIssue::from_project_issue)
+                .collect(),
             next_cursor,
         });
     }
 
     let project_page = if !split.project_ids.is_empty() && cursors.projects != Resume::Done {
-        list_active_issues(client, resume_after(&cursors.projects), &split.project_ids, labels, &[])?
+        list_active_issues(
+            client,
+            resume_after(&cursors.projects),
+            &split.project_ids,
+            labels,
+            &[],
+        )?
     } else {
-        StreamPage { issues: Vec::new(), next_cursor: None }
+        StreamPage {
+            issues: Vec::new(),
+            next_cursor: None,
+        }
     };
     let team_page = if cursors.teams != Resume::Done {
-        list_active_issues(client, resume_after(&cursors.teams), &[], labels, &split.team_ids)?
+        list_active_issues(
+            client,
+            resume_after(&cursors.teams),
+            &[],
+            labels,
+            &split.team_ids,
+        )?
     } else {
-        StreamPage { issues: Vec::new(), next_cursor: None }
+        StreamPage {
+            issues: Vec::new(),
+            next_cursor: None,
+        }
     };
 
-    let attributed_projects: HashSet<String> =
-        split_source_ids(attribution).project_ids.into_iter().collect();
+    let attributed_projects: HashSet<String> = split_source_ids(attribution)
+        .project_ids
+        .into_iter()
+        .collect();
     let mut team_issues = Vec::with_capacity(team_page.issues.len());
     for issue in team_page.issues {
-        if issue.project_id.as_ref().is_some_and(|p| attributed_projects.contains(p)) {
+        if issue
+            .project_id
+            .as_ref()
+            .is_some_and(|p| attributed_projects.contains(p))
+        {
             continue;
         }
         let team_id = issue
@@ -237,19 +297,32 @@ pub fn list_intake_issues(
             .as_deref()
             .filter(|id| split.team_ids.iter().any(|selected| selected == id))
             .ok_or(LinearError::OutsideSelectedTeams)?;
-        team_issues.push(IntakeIssue { source_id: Some(encode_team_source_id(team_id)), issue });
+        team_issues.push(IntakeIssue {
+            source_id: Some(encode_team_source_id(team_id)),
+            issue,
+        });
     }
 
-    let project_issues = project_page.issues.into_iter().map(IntakeIssue::from_project_issue);
+    let project_issues = project_page
+        .issues
+        .into_iter()
+        .map(IntakeIssue::from_project_issue);
     let combined: Vec<IntakeIssue> = project_issues.chain(team_issues).collect();
-    let issues = dedupe_issues(combined, |i| i.issue.id.as_str(), |i| i.source_id.as_deref());
+    let issues = dedupe_issues(
+        combined,
+        |i| i.issue.id.as_str(),
+        |i| i.source_id.as_deref(),
+    );
     let next_cursor = encode_list_cursor(
         project_page.next_cursor.as_deref(),
         team_page.next_cursor.as_deref(),
         source_ids,
         attribution,
     );
-    Ok(IntakePage { issues, next_cursor })
+    Ok(IntakePage {
+        issues,
+        next_cursor,
+    })
 }
 
 /// Intake items for `source_ids`. Mirrors `intake.listItems`: an issue without
@@ -289,14 +362,18 @@ pub fn list_items(
             }))
         })
         .collect();
-    Ok(ItemsPage { items, next_cursor: page.next_cursor })
+    Ok(ItemsPage {
+        items,
+        next_cursor: page.next_cursor,
+    })
 }
 
 /// The Settings intake-source picker: every project, then every team as
 /// `linear-team:<id>`. Mirrors `intake.listSources` (the caller supplies the
 /// connection check; with no connection JS returns `[]` before any request).
 pub fn list_sources(client: &Client<'_>) -> Result<Vec<Value>, LinearError> {
-    let projects = client.list_all_projects(LINEAR_PROJECTS_MAX_PAGES, LINEAR_PROJECTS_PAGE_SIZE)?;
+    let projects =
+        client.list_all_projects(LINEAR_PROJECTS_MAX_PAGES, LINEAR_PROJECTS_PAGE_SIZE)?;
     let teams = client.list_all_teams(LINEAR_TEAMS_MAX_PAGES, LINEAR_TEAMS_PAGE_SIZE)?;
     let mut sources = Vec::with_capacity(projects.len() + teams.len());
     for project in &projects {

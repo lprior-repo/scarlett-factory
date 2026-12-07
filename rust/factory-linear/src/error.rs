@@ -110,9 +110,7 @@ impl fmt::Display for LinearError {
                 f.write_str("Linear returned an issue outside the selected teams.")
             }
             Self::DidNotAcceptComment => f.write_str("Linear did not accept the comment."),
-            Self::DidNotAcceptIssueUpdate => {
-                f.write_str("Linear did not accept the issue update.")
-            }
+            Self::DidNotAcceptIssueUpdate => f.write_str("Linear did not accept the issue update."),
             Self::Transport(detail) => f.write_str(detail),
         }
     }
