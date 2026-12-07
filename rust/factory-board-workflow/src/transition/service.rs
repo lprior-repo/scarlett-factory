@@ -1,6 +1,9 @@
 //! The transition service (`FactoryTransitionService` in `rules/transition-service.js`):
 //! replays a stored answer, reconciles a stale move, decides the move and commits it.
 
+use std::collections::HashMap;
+
+use super::audit::{AuditEntry, AuditRecorder, AuditTarget, audit_actor_of};
 use super::board::TransitionBoard;
 use super::consent::{ConsentEffect, consent_effect};
 use super::evaluation::Evaluation;
@@ -41,6 +44,7 @@ pub struct TransitionService<'s> {
     boards: Vec<InstalledBoard>,
     store: &'s dyn TransitionStore,
     mint_id: &'s dyn Fn() -> String,
+    audit: Option<&'s dyn AuditRecorder>,
 }
 
 impl<'s> TransitionService<'s> {
@@ -55,7 +59,14 @@ impl<'s> TransitionService<'s> {
             boards,
             store,
             mint_id,
+            audit: None,
         }
+    }
+
+    /// Sets an optional audit recorder.
+    pub fn with_audit(&mut self, audit: &'s dyn AuditRecorder) -> &mut Self {
+        self.audit = Some(audit);
+        self
     }
 
     /// Answers a transition request (`transition`).
@@ -135,7 +146,7 @@ impl<'s> TransitionService<'s> {
             return self.refused(call, transition_id, refusal);
         }
         let request = &call.request;
-        match pipeline::decide(call, transition_id, item, &route) {
+        let result = match pipeline::decide(call, transition_id, item, &route) {
             Err(refusal) => self.refused(call, transition_id, refusal),
             Ok(accepted) => {
                 let consent = if reached {
@@ -152,7 +163,9 @@ impl<'s> TransitionService<'s> {
                 };
                 self.commit(call, transition_id, evaluation, consent)
             }
-        }
+        };
+        self.record_transition(call, item, &result, transition_id);
+        result
     }
 
     /// Commits a refusal, which carries no consent.
@@ -210,6 +223,54 @@ impl<'s> TransitionService<'s> {
                 "Work item not found.",
             ))
         })
+    }
+
+    /// Records the transition in the audit log (`#recordTransition`).
+    fn record_transition(
+        &self,
+        call: &TransitionCall,
+        item: &WorkItem,
+        result: &TransitionResult,
+        transition_id: &str,
+    ) {
+        let Some(audit) = self.audit else { return };
+        let actor_info = audit_actor_of(&call.request.actor);
+        let action = match result {
+            TransitionResult::Accepted { stage, .. } => {
+                format!("factory.work_item.stage_moved:{}", stage)
+            }
+            TransitionResult::Rejected(rejection) => {
+                format!("factory.work_item.transition_rejected:{}", rejection.code)
+            }
+        };
+        let mut metadata = HashMap::new();
+        metadata.insert("transitionId".to_owned(), transition_id.to_owned());
+        metadata.insert(
+            "ingressType".to_owned(),
+            call.request.ingress.identity.clone(),
+        );
+        if let Some(cause) = call.request.cause.as_deref() {
+            metadata.insert("cause".to_owned(), cause.to_owned());
+        }
+        metadata.insert("configVersion".to_owned(), "1".to_owned());
+        let target = AuditTarget {
+            r#type: "work_item".to_owned(),
+            id: item.id.clone(),
+            name: Some(item.title.clone()),
+        };
+        let entry = AuditEntry {
+            org_id: call.org_id.to_owned(),
+            factory_project_id: call.factory_project_id.to_owned(),
+            actor_id: actor_info.actor_id,
+            actor_type: actor_info.actor_type,
+            actor_profile: None,
+            context: None,
+            action,
+            idempotency_key: transition_id.to_owned(),
+            targets: vec![target],
+            metadata,
+        };
+        audit.record(entry);
     }
 }
 
