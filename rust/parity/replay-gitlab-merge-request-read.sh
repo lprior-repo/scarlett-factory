@@ -44,7 +44,7 @@ for port in 4128 4132 43935; do
     fi
 done
 
-profiles=(success invalid-id wrong-org wrong-repository upstream-404)
+profiles=(success invalid-id wrong-org wrong-repository upstream-404 head-success)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gitlab-merge-request-replay.XXXXXX")
 mkdir -p -- "$work/home" "$work/tmp" "$work/bin"
 ln -s -- "$(command -v curl)" "$work/bin/curl"
@@ -131,7 +131,7 @@ for profile in "${profiles[@]}"; do
     }
     count=$((count + 1))
 done
-[[ $count == 5 ]] || { printf 'Expected 5 merge-request cases, got %s.\n' "$count" >&2; exit 1; }
+[[ $count == 6 ]] || { printf 'Expected 6 merge-request cases, got %s.\n' "$count" >&2; exit 1; }
 [[ -s $fixture_log ]] || { printf 'Native merge-request replay made no loopback GitLab requests.\n' >&2; exit 1; }
 
 # Store error: hide the connections table on the candidate, request, and restore it.
