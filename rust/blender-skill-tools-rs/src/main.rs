@@ -2,7 +2,7 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner};
+use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner, stress_poses, stress_poses::StressPosesArgs};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -55,6 +55,8 @@ enum Cmd {
     ReviewShots(ReviewArgs),
     /// Validate a skeleton and its skinned meshes for export; optional safe fixes.
     RigCheck(RigCheckArgs),
+    /// Key a QA_Stress action of extreme poses to review deformation (or clear it).
+    StressPoses(StressPosesArgs),
 }
 
 fn main() -> ExitCode {
@@ -102,6 +104,10 @@ fn dispatch(cli: &Cli) -> Result<bool> {
         Cmd::RigCheck(args) => {
             args.validate()?;
             emit(rig_check::run(&exe, blend, cli.user_prefs, args)?)
+        }
+        Cmd::StressPoses(args) => {
+            args.validate()?;
+            emit(stress_poses::run(&exe, blend, cli.user_prefs, args)?)
         }
         Cmd::Retarget(args) => emit(retarget::run(&exe, blend, cli.user_prefs, args)?),
         Cmd::ReviewShots(args) => {
