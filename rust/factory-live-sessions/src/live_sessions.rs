@@ -97,6 +97,12 @@ impl<S: LiveSession> LiveSessions<S> {
         }
     }
 
+    /// The tracked session by id, or `None` when no live session has that id.
+    pub fn session(&self, session_id: &str) -> Option<&S> {
+        let index = self.position(session_id)?;
+        Some(&self.entries[index].1.session)
+    }
+
     /// The tracked session, for the host to drive. Its reads go through the registry.
     pub fn session_mut(&mut self, session_id: &str) -> Option<&mut S> {
         let index = self.position(session_id)?;
