@@ -1,5 +1,6 @@
 pub mod board;
 pub mod board_events;
+pub mod card_facts;
 pub mod intake_routes;
 pub mod phase_automation;
 pub mod phase_outcome_move;
