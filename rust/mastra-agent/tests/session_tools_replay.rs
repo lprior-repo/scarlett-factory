@@ -46,7 +46,13 @@ fn row_of(value: &Value) -> Option<SessionRow> {
 #[test]
 fn session_tool_fixtures_replay_against_original_js() {
     let fixtures: Value = serde_json::from_str(FIXTURES).unwrap();
+    replay_titles(&fixtures);
+    replay_model_errors(&fixtures);
+    replay_schemas(&fixtures);
+    replay_refusals(&fixtures);
+}
 
+fn replay_titles(fixtures: &Value) {
     let titles = fixtures["titleFrom"].as_array().unwrap();
     assert_eq!(titles.len(), 13);
     for case in titles {
@@ -58,7 +64,9 @@ fn session_tool_fixtures_replay_against_original_js() {
             case["name"]
         );
     }
+}
 
+fn replay_model_errors(fixtures: &Value) {
     let errors = fixtures["unrunnableModelError"].as_array().unwrap();
     assert_eq!(errors.len(), 5);
     for case in errors {
@@ -92,7 +100,9 @@ fn session_tool_fixtures_replay_against_original_js() {
             case["name"]
         );
     }
+}
 
+fn replay_schemas(fixtures: &Value) {
     let schemas = fixtures["schemas"].as_array().unwrap();
     assert_eq!(schemas.len(), 23);
     for case in schemas {
@@ -114,7 +124,9 @@ fn session_tool_fixtures_replay_against_original_js() {
             assert!(got.is_none(), "schema should refuse: {}", case["name"]);
         }
     }
+}
 
+fn replay_refusals(fixtures: &Value) {
     let refusals = fixtures["refusals"].as_array().unwrap();
     assert_eq!(refusals.len(), 10);
     for case in refusals {
@@ -125,7 +137,7 @@ fn session_tool_fixtures_replay_against_original_js() {
         let session_id = input["args"]["sessionId"].as_str().unwrap_or("");
         let got = match input["tool"].as_str().unwrap() {
             "factory_switch_session_model" => {
-                switch_preflight_error(&scope, session_id, row.as_ref(), messaging)
+                switch_preflight_error(&scope, session_id, row.as_ref(), || messaging)
             }
             "factory_start_session" => start_preflight_error(
                 row.is_some(),
