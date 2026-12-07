@@ -193,8 +193,87 @@ fn model_list_issues(body: &Map<String, Value>, issues: &mut Vec<Value>) {
     }
 }
 
+/// `mcpClientToolsConfigSchema`: `{ tools?: record of tool config }`.
+fn mcp_tools_config_valid(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.get("tools").is_none_or(tool_record_valid))
+}
+
+/// Record of `mcpClientToolsConfigSchema`, used by `integrationTools` and `mcpClients`.
+fn mcp_tools_record_valid(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.values().all(mcp_tools_config_valid))
+}
+
+/// `skillConfigSchema`.
+fn skill_config_valid(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    ["description", "instructions", "pin"]
+        .iter()
+        .all(|key| map.get(*key).is_none_or(Value::is_string))
+        && map
+            .get("strategy")
+            .is_none_or(|strategy| matches!(strategy.as_str(), Some("latest" | "live")))
+}
+
+/// Record of `skillConfigSchema`.
+fn skill_record_valid(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.values().all(skill_config_valid))
+}
+
+/// `screencastOptionsSchema`.
+fn screencast_valid(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.get("format")
+        .is_none_or(|format| matches!(format.as_str(), Some("jpeg" | "png")))
+        && map.get("quality").is_none_or(|quality| {
+            quality
+                .as_f64()
+                .is_some_and(|quality| (0.0..=100.0).contains(&quality))
+        })
+        && ["maxWidth", "maxHeight", "everyNthFrame"]
+            .iter()
+            .all(|key| map.get(*key).is_none_or(Value::is_number))
+}
+
+/// `browserConfigSchema`.
+fn browser_config_valid(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    string_field(map, "provider")
+        && map.get("headless").is_none_or(Value::is_boolean)
+        && map.get("viewport").is_none_or(|viewport| {
+            viewport.as_object().is_some_and(|viewport| {
+                ["width", "height"]
+                    .iter()
+                    .all(|key| viewport.get(*key).is_some_and(Value::is_number))
+            })
+        })
+        && map.get("timeout").is_none_or(Value::is_number)
+        && map.get("screencast").is_none_or(screencast_valid)
+}
+
+/// `browserRefSchema`: only the inline form is accepted.
+fn browser_ref_valid(value: &Value) -> bool {
+    value.as_object().is_some_and(|map| {
+        map.get("type").and_then(Value::as_str) == Some("inline")
+            && map.get("config").is_some_and(browser_config_valid)
+    })
+}
+
 /// zod issues for the snapshot config fields of an export or change-request body, in
-/// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked.
+/// `snapshotConfigSchema` key order. Fields not yet ported here are accepted unchecked:
+/// `defaultOptions`, `toolProviders`, `inputProcessors`, `outputProcessors`, `memory`,
+/// `scorers`, `durable`, `workspace`.
 pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     let mut issues = Vec::new();
     typed_issue(&mut issues, body, "name", "string", Value::is_string);
@@ -212,6 +291,18 @@ pub(super) fn snapshot_config_issues(body: &Map<String, Value>) -> Vec<Value> {
     });
     union_issue(&mut issues, body, "agents", |value| {
         conditional_valid(value, tool_record_valid)
+    });
+    union_issue(&mut issues, body, "integrationTools", |value| {
+        conditional_valid(value, mcp_tools_record_valid)
+    });
+    union_issue(&mut issues, body, "mcpClients", |value| {
+        conditional_valid(value, mcp_tools_record_valid)
+    });
+    union_issue(&mut issues, body, "skills", |value| {
+        conditional_valid(value, skill_record_valid)
+    });
+    union_issue(&mut issues, body, "browser", |value| {
+        value.is_boolean() || value.is_null() || conditional_valid(value, browser_ref_valid)
     });
     typed_issue(
         &mut issues,
