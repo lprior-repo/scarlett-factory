@@ -81,3 +81,5 @@
 {"name":"agents-nonlocal-basic-auth-list","method":"GET","path":"/api/agents","headers":{"Host":"example.invalid","Authorization":"Basic b3JhY2xlOm9yYWNsZQ=="}}
 {"name":"agents-local-foreign-origin-configured-bearer","method":"GET","path":"/api/agents","headers":{"Origin":"https://untrusted.invalid","Authorization":"Bearer oracle-local-only"}}
 {"name":"agents-local-bearer-configured-secret-list","method":"GET","path":"/api/agents","headers":{"Authorization":"Bearer oracle-local-only"}}
+{"name":"enhance-instructions-array-body","method":"POST","path":"/api/agents/code-agent/instructions/enhance","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"tool-execute-list-agents-array-body","method":"POST","path":"/api/tools/list-available-agents/execute","headers":{"Content-Type":"application/json"},"body":"[]"}

@@ -886,6 +886,23 @@ fn provider_env_is_configured(env_vars: Option<&Value>) -> bool {
     })
 }
 
+/// Zod's root-object failure for a JSON body that parsed to a non-object value.
+fn root_not_object(payload: &Value, headers: &axum::http::HeaderMap) -> Response {
+    let received = match payload {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
+        headers,
+    )
+}
+
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.
 pub(super) async fn enhance_instructions(
     State(original): State<Original>,
@@ -916,19 +933,7 @@ pub(super) async fn enhance_instructions(
         }
     };
     let Some(object) = payload.as_object() else {
-        let received = match payload {
-            Value::Null => "null",
-            Value::Bool(_) => "boolean",
-            Value::Number(_) => "number",
-            Value::String(_) => "string",
-            Value::Array(_) => "array",
-            Value::Object(_) => "object",
-        };
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error": "Invalid request body", "issues": [{"field": "root", "message": format!("Invalid input: expected object, received {received}")}]}),
-            request.headers(),
-        );
+        return root_not_object(&payload, request.headers());
     };
     let issues = ["instructions", "comment"]
         .into_iter()
@@ -980,7 +985,7 @@ pub(super) async fn execute_tool(
         }
     };
     let Some(object) = payload.as_object() else {
-        return original::proxy(State(original), request).await;
+        return root_not_object(&payload, request.headers());
     };
     let Some(data) = object.get("data") else {
         return native_json(
