@@ -2,6 +2,7 @@
 
 pub mod hair_grooming;
 pub mod export_asset;
+pub mod lightning;
 pub mod geometry_nodes;
 pub mod make_lods;
 pub mod mesh_stats;

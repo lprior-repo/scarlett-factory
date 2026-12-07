@@ -30,6 +30,7 @@ use skills::pbr_materials;
 use skills::batch_process;
 use skills::scene_audit;
 use skills::sim_setup;
+use skills::lightning;
 use skills::render_batch::{self, Device, Format, Options as RenderOptions};
 
 #[derive(Parser)]
@@ -75,6 +76,8 @@ enum Cmd {
     /// orphans and far origins; optional fixes (purge|scale|paths).
     SceneAudit(SceneAuditArgs),
     SimSetup(SimSetupArgs),
+    /// Storm lightning: keyed multi-stroke flashes, a cloud-lit flash light, branching bolt, sky flash.
+    Lightning(LightningArgs),
 }
 
 #[derive(clap::Args)]
@@ -135,6 +138,46 @@ struct TurntableArgs {
     #[arg(long, default_value_t = 15.0)]
     elevation: f64,
     /// Save the .blend after the scene is built.
+    #[arg(long)]
+    save: Option<String>,
+    /// Open .blend to light (default: Blender's empty scene).
+    #[arg(long)]
+    blend: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct LightningArgs {
+    /// Flashes spread randomly over the scene (ignored with --frames).
+    #[arg(long, default_value_t = 2)]
+    flashes: i64,
+    /// Explicit flash start frames; replaces the random spread.
+    #[arg(long, num_args = 1..)]
+    frames: Vec<i64>,
+    /// Return strokes per flash.
+    #[arg(long, default_value_t = 3)]
+    strokes: i64,
+    /// Strike point on the ground plane (X Y); default: in view, far off the camera.
+    #[arg(long, num_args = 2, value_names = ["X", "Y"])]
+    at: Option<Vec<f64>>,
+    /// Distance from the camera to the strike.
+    #[arg(long, default_value_t = 300.0)]
+    distance: f64,
+    /// Height of the bolt's cloud base above the strike.
+    #[arg(long, default_value_t = 450.0)]
+    height: f64,
+    /// Flash intensity multiplier.
+    #[arg(long, default_value_t = 1.0)]
+    strength: f64,
+    /// Skip the branching emissive bolt.
+    #[arg(long)]
+    no_bolt: bool,
+    /// Skip the sky flash on the world.
+    #[arg(long)]
+    no_sky: bool,
+    /// Random seed for flash timing and bolt shape.
+    #[arg(long, default_value_t = 0)]
+    seed: i64,
+    /// Save the .blend after the flashes are keyed.
     #[arg(long)]
     save: Option<String>,
     /// Open .blend to light (default: Blender's empty scene).
@@ -831,6 +874,25 @@ fn main() -> ExitCode {
                 a.blend.as_deref(),
             )
         })),
+        Cmd::Lightning(a) => print_result(lightning::run(
+            &lightning::Options {
+                flashes: a.flashes,
+                frames: a.frames,
+                strokes: a.strokes,
+                at: a.at.and_then(|v| match v[..] {
+                    [x, y] => Some((x, y)),
+                    _ => None,
+                }),
+                distance: a.distance,
+                height: a.height,
+                strength: a.strength,
+                bolt: !a.no_bolt,
+                sky: !a.no_sky,
+                seed: a.seed,
+                save: a.save,
+            },
+            a.blend.as_deref(),
+        )),
         Cmd::Turntable(a) => print_result(turntable::run(
             &turntable::Options {
                 objects: a.objects,
