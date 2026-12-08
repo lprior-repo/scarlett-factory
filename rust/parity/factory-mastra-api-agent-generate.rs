@@ -22,8 +22,11 @@ mod anthropic;
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
 mod completion;
+#[path = "factory-mastra-api-agent-generate/deprecated.rs"]
+mod deprecated;
 #[path = "factory-mastra-api-agent-generate/memory.rs"]
 mod memory;
+pub(super) use deprecated::{gone_stream_vnext, refused_stream_ui};
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
 #[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
