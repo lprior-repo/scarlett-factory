@@ -19,6 +19,17 @@ const GOOGLE_DEFAULT_BASE: &str = "https://generativelanguage.googleapis.com/v1b
 const MASTRA_DEFAULT_GATEWAY: &str = "https://gateway-api.mastra.ai";
 const UNLISTED_ANTHROPIC_OUTPUT_CAP: u64 = 4_096;
 
+/// The `user-agent` Mastra's runtime sends, which leads the AI SDK package versions of each wire.
+const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
+const OPENAI_SDK: &str = "ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/26";
+const ANTHROPIC_SDK: &str = "ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const GOOGLE_SDK: &str = "ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const PERPLEXITY_SDK: &str = "ai-sdk/perplexity/3.1.9 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const GATEWAY_SDK: &str = "ai-sdk/gateway/3.0.228 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const OPENAI_COMPATIBLE_SDK: &str =
+    "ai-sdk/openai-compatible/2.0.88 ai-sdk/provider-utils/4.0.67 runtime/node.js/26";
+const GROQ_SDK: &str = "ai-sdk-groq/4.0.74 ai-sdk-provider-utils/5.0.81 node.js/26";
+
 /// One non-streamed completion from `provider` for `turns`, with `<think>…</think>` spans removed
 /// and the result trimmed. Each provider is called over its own wire; a provider with no
 /// registry entry is an error, not a fallback.
@@ -40,7 +51,7 @@ pub async fn complete_text(
 async fn openai(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
     let api_key = api_key("openai")?;
     let base = models_dev::base_url("openai").unwrap_or_else(|| OPENAI_DEFAULT_BASE.to_owned());
-    responses_text(&api_key, &base, model_id, turns).await
+    responses_text(&api_key, &base, model_id, turns, OPENAI_SDK).await
 }
 
 /// One non-streamed OpenAI Responses call against `base`; the output text parts are joined.
@@ -49,24 +60,16 @@ async fn responses_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    sdk: &str,
 ) -> Result<String, FactoryError> {
     let exchange = Exchange {
         model: model_id,
         max_tokens: None,
         turns,
     };
-    let wire = responses_body(api_key, &exchange, Mode::Unary)?;
+    let wire = with_node_headers(responses_body(api_key, &exchange, Mode::Unary)?, sdk);
     let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
-    let text: String = body["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| item["type"] == "message")
-        .flat_map(|item| item["content"].as_array().into_iter().flatten())
-        .filter(|block| block["type"] == "output_text")
-        .filter_map(|block| block["text"].as_str())
-        .collect();
-    Ok(text)
+    Ok(responses_output_text(&body))
 }
 
 async fn anthropic(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
@@ -89,16 +92,9 @@ async fn anthropic_text(
         max_tokens: Some(anthropic_output_cap(model_id)),
         turns,
     };
-    let wire = anthropic_unary(api_key, &exchange)?;
+    let wire = with_node_headers(anthropic_unary(api_key, &exchange)?, ANTHROPIC_SDK);
     let body = send_json(&RigHttp::new(origin(base))?, &wire).await?;
-    let text: String = body["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| block["text"].as_str())
-        .collect();
-    Ok(text)
+    Ok(text_blocks(&body["content"]))
 }
 
 /// The output cap `@ai-sdk/anthropic` sends for `model_id`: its table entry, else the 4096 the SDK
@@ -129,7 +125,10 @@ async fn google_text(
     let mut text = String::new();
     let mut continuation: Option<String> = None;
     loop {
-        let wire = google_wire(model_id, turns, api_key, continuation.as_deref());
+        let wire = with_node_headers(
+            google_wire(model_id, turns, api_key, continuation.as_deref()),
+            GOOGLE_SDK,
+        );
         let body = send_json(&http, &wire).await?;
         let candidate = &body["candidates"][0];
         push_text_parts(&mut text, &candidate["content"]["parts"]);
@@ -167,8 +166,10 @@ enum Wire {
     AnthropicMessages,
     GenerateContent,
     Chat,
-    /// Vercel's AI gateway, whose own protocol is not ported.
-    VercelGateway,
+    /// Vercel's AI gateway `language-model` protocol.
+    Gateway,
+    /// Perplexity's agent API, which takes its turns as `input` messages.
+    PerplexityAgent,
 }
 
 /// The wire for a models.dev provider: a `responses` model override first, then the provider id,
@@ -181,8 +182,9 @@ fn models_dev_wire(provider: &str, responses_shape: bool, npm: Option<&str>) -> 
         "openai" | "xai" => Wire::Responses,
         "anthropic" | "moonshotai" | "moonshotai-cn" => Wire::AnthropicMessages,
         "gemini" | "google" => Wire::GenerateContent,
-        "vercel" => Wire::VercelGateway,
-        "mistral" | "groq" | "openrouter" | "deepseek" | "perplexity" | "cerebras"
+        "vercel" => Wire::Gateway,
+        "perplexity" => Wire::PerplexityAgent,
+        "mistral" | "groq" | "openrouter" | "deepseek" | "cerebras"
         | "togetherai" | "deepinfra" => Wire::Chat,
         _ if provider.contains("alibaba") => Wire::Chat,
         _ => match npm {
@@ -213,13 +215,12 @@ async fn models_dev_text(
         models_dev::npm(provider, model_id),
     );
     match wire {
-        Wire::Responses => responses_text(&api_key, &base, model_id, turns).await,
+        Wire::Responses => responses_text(&api_key, &base, model_id, turns, OPENAI_SDK).await,
         Wire::AnthropicMessages => anthropic_text(&api_key, &base, model_id, turns).await,
         Wire::GenerateContent => google_text(&api_key, &base, model_id, turns).await,
-        Wire::Chat => chat_text(&api_key, &base, model_id, turns).await,
-        Wire::VercelGateway => Err(FactoryError::new(format!(
-            "complete_text does not yet speak the {provider} gateway wire"
-        ))),
+        Wire::Chat => chat_text(&api_key, &base, model_id, turns, chat_sdk(provider)).await,
+        Wire::PerplexityAgent => perplexity_text(&api_key, &base, model_id, turns).await,
+        Wire::Gateway => gateway_text(&api_key, &base, model_id, turns).await,
     }
 }
 
@@ -229,11 +230,107 @@ async fn chat_text(
     base: &str,
     model_id: &str,
     turns: &[Turn<'_>],
+    sdk: &str,
 ) -> Result<String, FactoryError> {
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
-    let wire = chat_request(api_key, model_id, turns, ChatShape::Plain);
+    let wire = with_node_headers(chat_request(api_key, model_id, turns, ChatShape::Plain), sdk);
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
+}
+
+/// One non-streamed Perplexity agent call: `/v1/agent` under the origin of `base`, the turns sent as
+/// `input` messages and the reply read as a Responses reply.
+async fn perplexity_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let input: Vec<Value> = turns
+        .iter()
+        .map(|turn| {
+            json!({"type": "message", "role": speaker_role(turn.speaker), "content": turn.parts.concat()})
+        })
+        .collect();
+    let wire = WireRequest {
+        path: "/v1/agent".to_owned(),
+        headers: json_headers(&[
+            ("authorization", &format!("Bearer {api_key}")),
+            ("x-pplx-integration", MASTRA_USER_AGENT),
+        ]),
+        body: json!({"model": model_id, "input": input}),
+    };
+    let http = RigHttp::new(origin(base))?;
+    let body = send_json(&http, &with_node_headers(wire, PERPLEXITY_SDK)).await?;
+    Ok(responses_output_text(&body))
+}
+
+/// One non-streamed call to Vercel's AI gateway `language-model` protocol under `base`. System text
+/// goes as a string, the other turns as text parts, and the reply's text blocks are joined.
+async fn gateway_text(
+    api_key: &str,
+    base: &str,
+    model_id: &str,
+    turns: &[Turn<'_>],
+) -> Result<String, FactoryError> {
+    let prompt: Vec<Value> = turns
+        .iter()
+        .map(|turn| match turn.speaker {
+            Speaker::System => json!({"role": "system", "content": turn.parts.concat()}),
+            speaker => json!({
+                "role": speaker_role(speaker),
+                "content": [{"type": "text", "text": turn.parts.concat()}],
+            }),
+        })
+        .collect();
+    let wire = WireRequest {
+        path: "/language-model".to_owned(),
+        headers: json_headers(&[
+            ("authorization", &format!("Bearer {api_key}")),
+            ("ai-gateway-auth-method", "api-key"),
+            ("ai-gateway-protocol-version", "0.0.1"),
+            ("ai-language-model-id", model_id),
+            ("ai-language-model-specification-version", "3"),
+            ("ai-language-model-streaming", "false"),
+        ]),
+        body: json!({"prompt": prompt}),
+    };
+    let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
+    let reply = http.send_raw(&with_node_headers(wire, GATEWAY_SDK)).await?;
+    if reply.status / 100 != 2 {
+        return Err(gateway_error(&reply.body));
+    }
+    let body: Value = serde_json::from_slice(&reply.body)
+        .map_err(|error| FactoryError::new(format!("invalid model provider JSON: {error}")))?;
+    Ok(text_blocks(&body["content"]))
+}
+
+/// The auth-failure text the gateway SDK shows for an API-key request.
+const GATEWAY_AUTH_MESSAGE: &str = "AI Gateway authentication failed: Invalid API key.\n\nCreate a new API key: https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys\n\nProvide via 'apiKey' option or 'AI_GATEWAY_API_KEY' environment variable.";
+
+/// The message the gateway SDK raises for a failed reply: a body that does not match its error
+/// schema gets the generic response-format message, an auth failure gets the contextual text,
+/// and any other typed error shows the body's own message.
+fn gateway_error(body: &[u8]) -> FactoryError {
+    const INVALID: &str = "Invalid error response format: Gateway request failed";
+    let Some(error) = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| value.get("error").cloned())
+    else {
+        return FactoryError::new(INVALID);
+    };
+    let Some(message) = error["message"].as_str() else {
+        return FactoryError::new(INVALID);
+    };
+    let kind = match &error["type"] {
+        Value::Null => None,
+        Value::String(kind) => Some(kind.as_str()),
+        _ => return FactoryError::new(INVALID),
+    };
+    match kind {
+        Some("authentication_error") => FactoryError::new(GATEWAY_AUTH_MESSAGE),
+        _ => FactoryError::new(message),
+    }
 }
 
 fn api_key(provider: &str) -> Result<String, FactoryError> {
@@ -317,6 +414,56 @@ fn json_headers(extra: &[(&str, &str)]) -> BTreeMap<String, String> {
         .chain(extra.iter().copied())
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect()
+}
+
+/// Adds the headers Node's fetch sends with an AI SDK request: the `accept*`, `connection` and
+/// `sec-fetch-mode` set, and the `user-agent` of Mastra and the SDK package `sdk`.
+fn with_node_headers(mut wire: WireRequest, sdk: &str) -> WireRequest {
+    for (name, value) in [
+        ("accept", "*/*"),
+        ("accept-encoding", "gzip, deflate"),
+        ("accept-language", "*"),
+        ("connection", "keep-alive"),
+        ("sec-fetch-mode", "cors"),
+    ] {
+        wire.headers.insert(name.to_owned(), value.to_owned());
+    }
+    wire.headers
+        .insert("user-agent".to_owned(), format!("{MASTRA_USER_AGENT} {sdk}"));
+    wire
+}
+
+/// The text of the output message parts of a Responses reply, joined.
+fn responses_output_text(body: &Value) -> String {
+    body["output"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["type"] == "message")
+        .flat_map(|item| item["content"].as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "output_text")
+        .filter_map(|block| block["text"].as_str())
+        .collect()
+}
+
+/// The text of the `text` blocks of a content array, joined.
+fn text_blocks(content: &Value) -> String {
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect()
+}
+
+/// The AI SDK package a chat completions provider is served through.
+fn chat_sdk(provider: &str) -> &'static str {
+    if provider == "groq" {
+        GROQ_SDK
+    } else {
+        OPENAI_COMPATIBLE_SDK
+    }
 }
 
 /// Appends the non-thought text parts of one candidate, in order.
