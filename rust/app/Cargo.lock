@@ -1685,6 +1685,7 @@ dependencies = [
  "log",
  "mastra-contracts",
  "mastra-memory",
+ "mastra-sessions",
  "serde",
  "serde_json",
  "sqlx",
@@ -1696,6 +1697,9 @@ dependencies = [
 [[package]]
 name = "mastra-sessions"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "mastra-workspace"

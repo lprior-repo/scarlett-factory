@@ -57,12 +57,13 @@ async function waitForPort() {
 	throw new Error("fake provider did not start");
 }
 
-function settle(events, timeoutMs) {
+function settle(events, from, timeoutMs) {
 	const parked = (ev) => ev.type === "display_state_changed" && !ev.displayState.isRunning && Object.keys(ev.displayState.pendingSuspensions ?? {}).length > 0;
 	return new Promise((resolve) => {
 		const started = Date.now();
 		const tick = setInterval(() => {
-			const done = events.some((e) => e.type === "agent_end") || events.some(parked) || Date.now() - started > timeoutMs;
+			const fresh = events.slice(from);
+			const done = fresh.some((e) => e.type === "agent_end") || fresh.some(parked) || Date.now() - started > timeoutMs;
 			if (done) {
 				clearInterval(tick);
 				resolve();
@@ -71,18 +72,30 @@ function settle(events, timeoutMs) {
 	});
 }
 
+// Workflow snapshot rows as the storage holds them: the suspended agentic loop and its execution.
+async function workflowRows(storage) {
+	const store = await storage.getStore("workflows");
+	const { runs } = await store.listWorkflowRuns({});
+	return runs.map((run) => ({ workflowName: run.workflowName, runId: run.runId, status: run.status, snapshot: run.snapshot }));
+}
+
 async function runScenario(scenario) {
+	const model = scenario.model ?? "openai/gpt-4o-mini";
+	const anthropic = model.startsWith("anthropic/");
 	const dir = mkdtempSync(join(tmpdir(), "harness-rec-"));
 	const scriptPath = join(dir, "script.json");
 	const logPath = join(dir, "requests.jsonl");
 	writeFileSync(scriptPath, JSON.stringify(scenario.script));
 	const provider = startProvider(scriptPath, logPath);
 	await waitForPort();
+	// The dist reads each provider's base URL from `<PROVIDER>_BASE_URL`; the fake serves both wires under /v1.
 	process.env.OPENAI_BASE_URL = `http://127.0.0.1:${PORT}/v1`;
 	process.env.OPENAI_API_KEY = "test";
+	process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${PORT}/v1`;
+	process.env.ANTHROPIC_API_KEY = "test";
 	try {
 		const storage = new InMemoryStore();
-		const agent = new Agent({ id: "oracle-agent", name: "oracle", instructions: "Be helpful", model: "openai/gpt-4o-mini", memory: new Memory({ storage }) });
+		const agent = new Agent({ id: "oracle-agent", name: "oracle", instructions: "Be helpful", model, memory: new Memory({ storage }) });
 		const controller = new AgentController({ id: "oracle", storage, modes: [{ id: "build", name: "Build", agent }], defaultModeId: "build" });
 		await controller.init();
 		const session = await controller.createSession({ resourceId: "r1", ownerId: "u1", createInitialThread: true });
@@ -93,12 +106,29 @@ async function runScenario(scenario) {
 			sendError = String(error?.message ?? error);
 		});
 		// A suspension (ask_user) never idles, so settle on agent_end or a parked suspension.
-		await settle(events, 15000);
+		await settle(events, 0, 15000);
+		// Rows as the first park left them, then after each resume step (approval, then answer).
+		const parkedRows = await workflowRows(storage);
+		const steps = [];
+		for (const step of scenario.resume ?? []) {
+			const from = events.length;
+			let stepError = null;
+			try {
+				if (step.action === "approve" || step.action === "decline") {
+					const toolCallId = events.filter((e) => e.type === "tool_approval_required").at(-1)?.toolCallId;
+					await session.respondToPersistedToolApproval({ toolCallId, approved: step.action === "approve" });
+				} else await session.respondToToolSuspension({ resumeData: step.resumeData });
+			} catch (error) {
+				stepError = String(error?.message ?? error);
+			}
+			await settle(events, from, 15000);
+			steps.push({ action: step.action, error: stepError, workflowRows: await workflowRows(storage) });
+		}
 		void send;
 		const threadId = session.thread.getId() ?? undefined;
 		const memory = await storage.getStore("memory");
 		const messages = threadId ? (await memory.listMessages({ threadId })).messages ?? [] : [];
-		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input);
+		const exchanges = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.body?.input || r.body?.messages);
 		await Promise.race([controller.destroy(), new Promise((r) => setTimeout(r, 2000))]);
 		// Stack traces name dist line numbers and the request body repeats every tool schema;
 		// both are checked elsewhere, so the replay compares the rest of the error verbatim.
@@ -107,9 +137,11 @@ async function runScenario(scenario) {
 			name: scenario.name,
 			prompt: scenario.prompt,
 			sendError,
+			parkedRows,
+			steps,
 			events: events.filter((e) => e.type !== "display_state_changed").map(scrub),
 			messages,
-			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, tools: (r.body?.tools ?? []).map((t) => t.name) })),
+			providerRequests: exchanges.map((r) => ({ method: r.method, path: r.path, model: r.body?.model, stream: r.body?.stream ?? false, input: r.body?.input, messages: r.body?.messages, tools: (r.body?.tools ?? []).map((t) => t.name) })),
 			exchanges,
 		});
 	} finally {

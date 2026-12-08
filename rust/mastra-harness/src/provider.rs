@@ -1,9 +1,10 @@
-//! Provider transport boundary and the retry policy for the Responses API.
+//! Provider transport boundary and the retry policy for model requests.
 
+use crate::request::Wire;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Outcome of one POST to `/v1/responses`.
+/// Outcome of one model request POST.
 pub enum ProviderResponse {
     /// 2xx: the SSE body to parse.
     Ok { body: String },
@@ -19,7 +20,8 @@ pub enum ProviderResponse {
 }
 
 pub trait Provider {
-    fn post_responses(&self, body: &Value) -> ProviderResponse;
+    /// POSTs one model request of `wire` with `body`.
+    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse;
 }
 
 /// Total attempts per model request, including the first.

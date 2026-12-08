@@ -1,50 +1,48 @@
-//! The Responses wire over factory-turn's Rig transport: one blocking POST per model request.
+//! The model wires over factory-turn's Rig transport: one blocking POST per model request.
+//! The model is `factory_turn::turn_model::build_turn_model`; this module only maps a wire's
+//! path and key headers onto it.
 
 use std::collections::BTreeMap;
 
-use factory_turn::FactoryError;
 use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::RigProvider;
+use factory_turn::turn_wire::{ANTHROPIC_VERSION, ModelConfig, TOOLS_BETA};
 use serde_json::Value;
 
 use crate::provider::{Provider, ProviderResponse};
-use crate::run::RESPONSES_PATH;
+use crate::request::Wire;
 
-/// Posts each model request to `<base_url>/v1/responses` with a bearer key.
-pub struct RigResponses {
-    base_url: String,
-    api_key: String,
-    http: RigProvider,
-}
-
-impl RigResponses {
-    pub fn new(
-        base_url: impl Into<String>,
-        api_key: impl Into<String>,
-    ) -> Result<Self, FactoryError> {
-        let base_url = base_url.into();
-        Ok(Self {
-            http: RigProvider::new(base_url.clone())?,
-            base_url,
-            api_key: api_key.into(),
-        })
+/// The headers a wire's provider expects for `api_key`. Every harness turn carries tools, so the
+/// tools beta is always sent on Messages.
+fn headers(wire: Wire, api_key: &str) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::from([("content-type".to_owned(), "application/json".to_owned())]);
+    match wire {
+        Wire::Responses => {
+            headers.insert("authorization".to_owned(), format!("Bearer {api_key}"));
+        }
+        Wire::Anthropic => {
+            headers.insert("x-api-key".to_owned(), api_key.to_owned());
+            headers.insert("anthropic-version".to_owned(), ANTHROPIC_VERSION.to_owned());
+            headers.insert("anthropic-beta".to_owned(), TOOLS_BETA.to_owned());
+        }
     }
+    headers
 }
 
-impl Provider for RigResponses {
-    fn post_responses(&self, body: &Value) -> ProviderResponse {
+impl Provider for (RigProvider, ModelConfig) {
+    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
+        let (http, config) = self;
+        let Some(api_key) = config.api_key.as_deref() else {
+            return ProviderResponse::Transport {
+                message: "model config has no api key".to_owned(),
+            };
+        };
         let request = WireRequest {
-            path: RESPONSES_PATH.to_owned(),
-            headers: BTreeMap::from([
-                (
-                    "authorization".to_owned(),
-                    format!("Bearer {}", self.api_key),
-                ),
-                ("content-type".to_owned(), "application/json".to_owned()),
-            ]),
+            path: wire.path().to_owned(),
+            headers: headers(wire, api_key),
             body: body.clone(),
         };
-        match self.http.send_raw_blocking(&request) {
+        match http.send_raw_blocking(&request) {
             Ok(reply) => {
                 let body = String::from_utf8_lossy(&reply.body).into_owned();
                 if (200..300).contains(&reply.status) {
@@ -58,7 +56,7 @@ impl Provider for RigResponses {
                     })
                     .collect();
                 ProviderResponse::Http {
-                    url: format!("{}{RESPONSES_PATH}", self.base_url),
+                    url: format!("{}{}", http.base_url(), wire.path()),
                     status: reply.status,
                     headers,
                     body,
