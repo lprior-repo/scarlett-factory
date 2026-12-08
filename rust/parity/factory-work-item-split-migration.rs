@@ -494,7 +494,11 @@ fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, O
             }
         }
         Value::String(text) => {
-            for (index, character) in text.chars().enumerate() {
+            // Object.entries(string) yields UTF-16 code units. A lone surrogate reaches the database
+            // as U+FFFD, the replacement the original's UTF-8 write produces (replay-split-metadata-astral.sh).
+            for (index, unit) in text.encode_utf16().enumerate() {
+                let character =
+                    char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
                 place(index.to_string(), Value::String(character.to_string()));
             }
         }
@@ -881,6 +885,12 @@ mod tests {
             (json!(-1.5), github, None, Some(json!({}))),
             (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
             (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (
+                json!("\u{1F600}\u{e9}"),
+                github,
+                None,
+                Some(json!({"0": "\u{FFFD}", "1": "\u{FFFD}", "2": "\u{e9}"})),
+            ),
             (json!([]), github, None, Some(json!({}))),
             (
                 json!(["x", null, {"a": 1}]),
