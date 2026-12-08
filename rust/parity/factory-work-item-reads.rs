@@ -783,9 +783,9 @@ pub(super) async fn project_cards(
         return Ok(None);
     }
     if super::factory_board_reads::split_requires_original() {
-        return Ok(
-            super::factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?,
-        );
+        let cards =
+            super::factory_legacy_work_items::list(&mut *connection, org_id, project_id).await?;
+        return Ok(Some(cards));
     }
     let rows = board_query((org_id, project_id), false)
         .push(" ORDER BY ")

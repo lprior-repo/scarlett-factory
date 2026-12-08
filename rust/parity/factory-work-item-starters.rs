@@ -39,9 +39,7 @@ pub(super) async fn read(pool: &PgPool, org: &str, project: &str) -> Result<Read
         return Ok(Read::ProjectNotFound);
     }
     // Project IDs are UUIDs; the child tables use the literal text scope.
-    if project.bytes().any(|byte| byte.is_ascii_uppercase())
-        || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
-    {
+    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
         return Ok(Read::Delegate);
     }
     match require_seeded_work(&mut *tx, org, project).await {
