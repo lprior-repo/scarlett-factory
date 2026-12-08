@@ -215,6 +215,15 @@ assert_snapshot() {
         [[ $id == "${hash:0:8}-${hash:8:4}-8${hash:13:3}-a${hash:17:3}-${hash:20:12}" ]]
     done < <(jq -r '.audit[]|[.id,([.org_id,.factory_project_id,.action,.metadata.transitionId]|tojson)]|@tsv' "$1")
 }
+wait_decisions_settled() {
+    for ((i=0; i<200; i++)); do
+        [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE factory_project_id='$project' AND status IN ('pending','leased','retry')") == 0 ]] && return 0
+        sleep .05
+    done
+    printf 'deferred decisions did not settle before legacy snapshot\n' >&2
+    return 1
+}
+
 assert_legacy_snapshot() {
     jq -e --arg id "${ids}6" '
       (.cards|length)==6 and (.receipts|length)==5 and
@@ -279,6 +288,7 @@ SQL
     legacy_move="$(body held 5 6 'legacy-move')"
     post legacy-move 6 200 "$legacy_move"
     post legacy-replay 6 200 "$legacy_move"
+    wait_decisions_settled
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
     sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
