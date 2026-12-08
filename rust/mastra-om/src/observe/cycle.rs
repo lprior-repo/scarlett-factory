@@ -13,7 +13,7 @@ use super::compose::ProcessedObservations;
 use super::index::{
     GroupToIndex, IndexSummary, ObservationIndexer, RetryPolicy, index_new_observation_groups,
 };
-use super::persist::{PersistError, PersistInput, PersistedThread, persist_thread};
+use super::persist::{AbortCheck, PersistError, PersistInput, PersistedThread, persist_thread};
 use super::temporal::TemporalMessage;
 use super::thread_metadata::ExtractorSlot;
 
@@ -29,6 +29,8 @@ pub struct CycleInput<'a> {
     pub messages: &'a [TemporalMessage],
     /// `observationConfig.extractors`, used when `processed.extractors` is unset.
     pub config_extractors: &'a [ExtractorSlot<'a>],
+    /// The dist's `opts.abortSignal`. Checked before the thread patch; `None` never aborts.
+    pub abort: Option<&'a dyn AbortCheck>,
 }
 
 /// Why the cycle did not commit (`{status: "not-committed"}` in the dist).
@@ -145,6 +147,7 @@ where
             extractors: processed.extractors.unwrap_or(input.config_extractors),
             messages: input.messages,
         },
+        input.abort,
     )
     .await?;
     Ok(CycleOutcome::Committed {
