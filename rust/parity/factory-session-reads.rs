@@ -68,7 +68,16 @@ enum PerPage {
 struct Query {
     page: u64,
     per_page: PerPage,
+    order: Order,
+    /// The legacy `limit` reads the newest page and returns it oldest first.
+    reverse: bool,
     unmodeled: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Order {
+    Asc,
+    Desc,
 }
 
 // `source_control_sessions` joined through its project repository to a connection on one of the
@@ -87,11 +96,17 @@ const PROJECT_SQL: &str =
 
 // `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
 // Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
-const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
+const PAGE_SQL_DESC: &str = "SELECT id, content::text AS content, role, type AS kind, \
     \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
+
+const PAGE_SQL_ASC: &str = "SELECT id, content::text AS content, role, type AS kind, \
+    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
+    FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
+    ORDER BY \"createdAt\" ASC, \"id\" ASC LIMIT $3 OFFSET $4";
 
 const COUNT_SQL: &str =
     "SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2";
@@ -152,7 +167,11 @@ pub(super) async fn get<'a>(
         },
         PerPage::All => (None, 0),
     };
-    let mut rows = sqlx::query_as::<_, MessageRow>(PAGE_SQL)
+    let page_sql = match query.order {
+        Order::Desc => PAGE_SQL_DESC,
+        Order::Asc => PAGE_SQL_ASC,
+    };
+    let mut rows = sqlx::query_as::<_, MessageRow>(page_sql)
         .bind(thread_id)
         .bind(&resource)
         .bind(limit)
@@ -173,7 +192,11 @@ pub(super) async fn get<'a>(
 
     // SQL selects the page by createdAt; Mastra sorts the selected page by the
     // effective wire timestamp, which can differ from the SQL sort column.
-    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.map(|at| at.timestamp_millis())));
+    let created_millis = |row: &MessageRow| row.created_at_z.map(|at| at.timestamp_millis());
+    match query.order {
+        Order::Desc => rows.sort_unstable_by_key(|row| Reverse(created_millis(row))),
+        Order::Asc => rows.sort_unstable_by_key(created_millis),
+    }
     let mut messages = Vec::with_capacity(rows.len());
     let mut previous = None;
     for row in &rows {
@@ -190,6 +213,9 @@ pub(super) async fn get<'a>(
             return Ok(Read::UseOriginal);
         };
         messages.push(message_json(row, created, content));
+    }
+    if query.reverse {
+        messages.reverse();
     }
 
     let has_more = match query.per_page {
@@ -247,53 +273,52 @@ pub(super) async fn create_ownership_unavailable(
         && thread_row(pool, session_id).await?.is_none())
 }
 
-/// Query keys the route reads, parsed as zod parses them. `limit`, `orderBy`, `include` and
-/// `filter` are validated here and flag the query `unmodeled`: an existing thread is then read
-/// by the original, since this read does not model their effect on the page. Bracketed or
-/// duplicated keys this read does not model, and `orderBy` directions other than ASC or DESC,
-/// are `UseOriginal`. Unknown keys are ignored, as zod strips them.
+/// Query keys the route reads, parsed as zod parses them. `limit` is the deprecated page read
+/// newest first and returned oldest first; `orderBy[field]` and `orderBy[direction]` choose the
+/// page's sort. A plain `orderBy`, `include` or `filter` (JSON in the query string) is read by the
+/// original after the guards, and so is any query that combines `limit` with another key: the
+/// original's issues for those are not modeled here. Unknown keys and nested `filter` keys with two
+/// or more brackets are stripped, as zod strips them; nested `include` keys are the original's.
 fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
     let mut session_scope = false;
     let mut page = None;
-    let mut per_page = None;
-    let mut limit = None;
+    let mut per_page_raw = None;
+    let mut limit_raw = None;
     let mut order_field = None;
     let mut order_direction = None;
+    let mut filter_raw = None;
     let mut unmodeled = false;
     for (key, value) in query {
         let base = key.split_once('[').map_or(key, |(base, _)| base);
         match key {
             "sessionScope" if !session_scope => session_scope = true,
             "page" if page.is_none() => page = Some(value),
-            "perPage" if per_page.is_none() => per_page = Some(value),
-            "limit" if limit.is_none() => {
-                limit = Some(value);
-                unmodeled = true;
-            }
-            "orderBy[field]" if order_field.is_none() => {
-                order_field = Some(value);
-                unmodeled = true;
-            }
-            "orderBy[direction]" if order_direction.is_none() => {
-                order_direction = Some(value);
-                unmodeled = true;
-            }
+            "perPage" if per_page_raw.is_none() => per_page_raw = Some(value),
+            "limit" if limit_raw.is_none() => limit_raw = Some(value),
+            "orderBy[field]" if order_field.is_none() => order_field = Some(value),
+            "orderBy[direction]" if order_direction.is_none() => order_direction = Some(value),
+            "filter" if filter_raw.is_none() => filter_raw = Some(value),
             "orderBy" | "include" | "filter" => unmodeled = true,
+            _ if base == "filter" && key.matches('[').count() >= 2 => {}
             _ if matches!(base, "include" | "filter") => unmodeled = true,
-            _ if matches!(
-                base,
-                "sessionScope" | "limit" | "orderBy" | "page" | "perPage"
-            ) =>
-            {
+            _ if matches!(base, "sessionScope" | "limit" | "orderBy" | "page" | "perPage") => {
                 return Parsed::UseOriginal;
             }
             _ => {}
         }
     }
-    if order_direction.is_some_and(|direction| !matches!(direction, "ASC" | "DESC")) {
-        return Parsed::UseOriginal;
+    // A plain filter that parses as JSON is the original's; text that does not parse reaches
+    // zod's object check as a string.
+    let filter_invalid = filter_raw.is_some_and(|raw| serde_json::from_str::<Value>(raw).is_err());
+    if filter_raw.is_some() && !filter_invalid {
+        unmodeled = true;
     }
-    let combined = limit.is_some() && per_page.is_some();
+    let combined = limit_raw.is_some()
+        && (per_page_raw.is_some()
+            || order_field.is_some()
+            || order_direction.is_some()
+            || filter_raw.is_some()
+            || unmodeled);
     let mut issues = Vec::new();
     if session_scope {
         issues.push(issue(
@@ -309,7 +334,7 @@ fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
             0
         }
     };
-    let per_page = match per_page {
+    let per_page = match per_page_raw {
         None => PerPage::Count(40),
         Some("false") => PerPage::All,
         Some(raw) => match int_query("perPage", raw, true) {
@@ -320,32 +345,68 @@ fn parse_query<'a>(query: impl Iterator<Item = (&'a str, &'a str)>) -> Parsed {
             }
         },
     };
-    if let Some(raw) = limit
-        && let Err(found) = int_query("limit", raw, false)
-    {
-        issues.extend(found);
-    }
+    let limit = match limit_raw.map(|raw| int_query("limit", raw, false)) {
+        None => None,
+        Some(Ok(count)) => Some(count),
+        Some(Err(found)) => {
+            issues.extend(found);
+            None
+        }
+    };
     if order_field.is_some_and(|field| field != "createdAt") {
         issues.push(issue(
             "orderBy.field",
             "Invalid input: expected \"createdAt\"",
         ));
     }
-    if combined && issues.is_empty() {
+    if order_direction.is_some_and(|direction| !matches!(direction, "ASC" | "DESC")) {
         issues.push(issue(
-            "limit",
-            "limit cannot be combined with perPage; use perPage instead",
+            "orderBy.direction",
+            "Invalid option: expected one of \"ASC\"|\"DESC\"",
         ));
     }
-    if issues.is_empty() {
-        Parsed::Query(Query {
-            page,
-            per_page,
-            unmodeled,
-        })
-    } else {
-        Parsed::Invalid(issues)
+    if filter_invalid {
+        issues.push(issue("filter", "Invalid input: expected object, received string"));
     }
+    if unmodeled && (combined || !issues.is_empty()) {
+        return Parsed::UseOriginal;
+    }
+    if combined && issues.is_empty() {
+        if per_page_raw.is_some() {
+            issues.push(issue(
+                "limit",
+                "limit cannot be combined with perPage; use perPage instead",
+            ));
+        }
+        if order_field.is_some() || order_direction.is_some() {
+            issues.push(issue(
+                "limit",
+                "limit cannot be combined with orderBy; use perPage instead",
+            ));
+        }
+    }
+    if !issues.is_empty() {
+        return Parsed::Invalid(issues);
+    }
+    let (per_page, order, reverse) = match limit {
+        Some(count) => (PerPage::Count(count), Order::Desc, true),
+        None => (
+            per_page,
+            if order_direction == Some("ASC") {
+                Order::Asc
+            } else {
+                Order::Desc
+            },
+            false,
+        ),
+    };
+    Parsed::Query(Query {
+        page,
+        per_page,
+        order,
+        reverse,
+        unmodeled,
+    })
 }
 
 /// zod's `coerce.number().int().min(0)` over one query value. `union` is perPage's
