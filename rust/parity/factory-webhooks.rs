@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, StatusCode, request::Parts};
 use axum::response::Response;
 use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 use super::factory_metrics_storage::split_migration_pending_on;
 use super::github_collaborator::GithubAppAuth;
@@ -28,6 +29,9 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
+/// The whole collaborator lookup (App token, then permission) gets this long; a slow lookup
+/// counts as unauthorized, as the original's race against its timer does.
+const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 /// Triage-marked comments are the factory's own routing output; the original ignores them.
 const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
@@ -159,6 +163,17 @@ async fn github_ingress(
     let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
         return Ok(GithubIngress::Proxy);
     };
+    // The original's linked-project ingest resolves the sender's collaborator permission
+    // (untimed) before the author gate runs, and the gate then reads that cached answer.
+    if let (Some(app), Some(installation_id), Some(repository), Some(sender)) = (
+        app,
+        metadata.installation_id,
+        metadata.repository.as_deref(),
+        metadata.sender.as_deref(),
+    ) {
+        app.collaborator_permission(installation_id, repository, sender)
+            .await;
+    }
     let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
         return Ok(GithubIngress::Proxy);
     };
@@ -371,9 +386,13 @@ async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notificat
     ) else {
         return false;
     };
-    let looked_up = app
-        .collaborator_permission(notification.target.installation_id, repository, sender)
-        .await;
+    let looked_up = tokio::time::timeout(
+        PERMISSION_CHECK_TIMEOUT,
+        app.collaborator_permission(notification.target.installation_id, repository, sender),
+    )
+    .await
+    .ok()
+    .flatten();
     is_authorized_sender(
         notification,
         Some(&GithubContext {

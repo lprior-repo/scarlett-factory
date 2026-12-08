@@ -4,10 +4,13 @@ import http.server
 import json
 import re
 import ssl
+import time
 import sys
 
 CERT, KEY, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
-MEMBERS = {"octocat": "write"}
+MEMBERS = {"octocat": "write", "slowmember": "write"}
+# Permission lookups slower than the sender gate's 5s budget.
+DELAY = {"slowmember": 6}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -32,12 +35,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         match = re.fullmatch(r"/repos/[^/]+/[^/]+/collaborators/([^/]+)/permission", self.path)
         if match:
             login = match.group(1)
+            sys.stderr.write(f"{time.time():.3f} fixture delay start {login}\n")
+            time.sleep(DELAY.get(login, 0))
             if login in MEMBERS:
                 return self.send_json(200, {"permission": MEMBERS[login], "user": {"login": login}})
         self.send_json(404, {"message": "Not Found"})
 
     def log_message(self, fmt, *args):
-        sys.stderr.write(f"fixture {self.command} {self.path}\n")
+        sys.stderr.write(f"{time.time():.3f} fixture {self.command} {self.path}\n")
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
