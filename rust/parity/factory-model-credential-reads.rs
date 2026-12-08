@@ -252,11 +252,13 @@ async fn matches_installed_factory_credential_reads() {
         expected: Value,
     }
 
-    const DB: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_credential_reads";
+    let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+        .expect("SCARLETT_PARITY_PG_PORT names the runner's private PostgreSQL port");
+    let db = format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_credential_reads");
     const FIXTURE_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
     assert_eq!(
         std::env::var("SCARLETT_CREDENTIAL_READ_DB").as_deref(),
-        Ok(DB)
+        Ok(db.as_str())
     );
     let receipt = std::env::var_os("SCARLETT_CREDENTIAL_READ_RECEIPTS").expect("receipt path");
     let bytes = std::fs::read(receipt).expect("read synthetic receipts");
@@ -264,7 +266,7 @@ async fn matches_installed_factory_credential_reads() {
     assert!(!cases.is_empty());
     let pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(DB)
+        .connect(&db)
         .await
         .expect("connect to disposable database");
     let key = SecretKey::from_config(FIXTURE_KEY).expect("fixture key is exactly 32 bytes");

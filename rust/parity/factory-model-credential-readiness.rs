@@ -195,18 +195,23 @@ mod tests {
     use serde_json::Value;
     use sqlx::{postgres::PgPoolOptions, types::Json};
 
-    const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_credential_reads";
+    fn credential_database_url() -> String {
+        let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+            .expect("SCARLETT_PARITY_PG_PORT names the runner's private PostgreSQL port");
+        format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_credential_reads")
+    }
 
     #[tokio::test]
     #[ignore = "requires the isolated credential PostgreSQL oracle"]
     async fn initializes_cold_and_evolved_schemas_and_retries() {
+        let database = credential_database_url();
         assert_eq!(
             std::env::var("SCARLETT_CREDENTIAL_READ_DB").as_deref(),
-            Ok(DATABASE)
+            Ok(database.as_str())
         );
         let pool = PgPoolOptions::new()
             .max_connections(4)
-            .connect(DATABASE)
+            .connect(&database)
             .await
             .expect("connect to isolated PostgreSQL");
         let key = SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")

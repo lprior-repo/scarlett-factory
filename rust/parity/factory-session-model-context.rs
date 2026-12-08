@@ -321,21 +321,23 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires run-factory-session-model-context-oracle.sh"]
     async fn replay_installed_postgres_policy() {
-        const URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_session_policy";
+        let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+            .expect("SCARLETT_PARITY_PG_PORT names the runner's private PostgreSQL port");
+        let url = format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_session_policy");
         assert_eq!(
             std::env::var("SCARLETT_SESSION_POLICY_DISPOSABLE_DB").as_deref(),
             Ok("yes")
         );
         assert_eq!(
             std::env::var("SCARLETT_SESSION_POLICY_TEST_URL").as_deref(),
-            Ok(URL)
+            Ok(url.as_str())
         );
         let receipts = std::fs::read_to_string(
             std::env::var("SCARLETT_SESSION_POLICY_RECEIPTS").expect("original receipts path"),
         )
         .expect("original receipts");
         assert!(!receipts.is_empty(), "oracle produced no receipts");
-        let pool = PgPool::connect(URL).await.expect("disposable PostgreSQL");
+        let pool = PgPool::connect(&url).await.expect("disposable PostgreSQL");
         for line in receipts.lines() {
             let Receipt {
                 name,

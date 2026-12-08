@@ -480,15 +480,16 @@ mod tests {
     async fn pg_schemas_commit_and_org_rows_survive_corrupt_user_retry() {
         use sqlx::postgres::PgPoolOptions;
 
-        const DATABASE: &str =
-            "postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness";
+        let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+            .expect("SCARLETT_PARITY_PG_PORT names the runner's private PostgreSQL port");
+        let database = format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_custom_provider_readiness");
         assert_eq!(
             std::env::var("SCARLETT_CUSTOM_PROVIDER_READINESS_DB").as_deref(),
-            Ok(DATABASE)
+            Ok(database.as_str())
         );
         let pool = PgPoolOptions::new()
             .max_connections(6)
-            .connect(DATABASE)
+            .connect(&database)
             .await
             .expect("connect dedicated test database");
         sqlx::query("DROP TABLE IF EXISTS user_custom_providers")
@@ -638,7 +639,7 @@ mod tests {
             .expect("hold sibling update gate");
         let migration_pool = PgPoolOptions::new()
             .max_connections(2)
-            .connect(DATABASE)
+            .connect(&database)
             .await
             .expect("connect two-slot migration pool");
         let owner = std::sync::Arc::new(ReadinessOwner::default());
