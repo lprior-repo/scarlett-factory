@@ -3,9 +3,9 @@
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -27,6 +27,9 @@ struct Served {
     status: StatusCode,
     body: Arc<Vec<u8>>,
     hits: Arc<AtomicUsize>,
+    label: &'static str,
+    /// Every request in arrival order across all servers that share this log.
+    log: Arc<Mutex<Vec<(&'static str, Instant)>>>,
 }
 
 impl Served {
@@ -35,11 +38,17 @@ impl Served {
             status: StatusCode::OK,
             body: Arc::new(body),
             hits: Arc::new(AtomicUsize::new(0)),
+            label: "",
+            log: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     fn respond(&self) -> (StatusCode, Vec<u8>) {
         self.hits.fetch_add(1, Ordering::SeqCst);
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((self.label, Instant::now()));
         (self.status, self.body.to_vec())
     }
 
@@ -184,6 +193,50 @@ async fn failed_gateway_retries_three_times_and_writes_nothing() -> TestResult {
         read_refresh_time(&targets.refresh_time).await,
         StoredRefresh::Missing
     );
+    Ok(())
+}
+
+/// The shipped `fetchProvidersFromGateways` runs gateways one after another and retries a failing gateway three times
+/// (1 s, then 2 s apart) before moving on. The recording from record-gateway-timing.mjs pins that order and spacing;
+/// native must issue the same requests in the same order, at the same offsets.
+#[tokio::test]
+async fn failing_gateway_is_retried_then_the_next_gateway_is_requested() -> TestResult {
+    const TOLERANCE_MS: i64 = 250;
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&expected("gateway-request-timing.json")?)?;
+    let recorded = recorded["requests"].as_array().ok_or("requests array")?;
+    let (_, netlify_body) = fixture_upstreams_body()?;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let models = Served {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        label: "models.dev",
+        log: Arc::clone(&log),
+        ..Served::ok(Vec::new())
+    };
+    let netlify = Served {
+        label: "netlify",
+        log: Arc::clone(&log),
+        ..Served::ok(netlify_body)
+    };
+    let upstreams = serve(models, netlify).await?;
+    let dir = tempfile::tempdir()?;
+    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets(dir.path())).await?;
+    assert_eq!(outcome, Outcome::SkippedGatewayFailed);
+
+    let seen = log.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(seen.len(), recorded.len(), "request count");
+    let Some(&(_, start)) = seen.first() else {
+        return Err("no upstream requests".into());
+    };
+    for ((label, at), want) in seen.iter().zip(recorded) {
+        assert_eq!(Some(*label), want["gateway"].as_str(), "gateway order");
+        let offset = i64::try_from(at.duration_since(start).as_millis()).unwrap_or(i64::MAX);
+        let recorded_ms = want["offset_ms"].as_i64().ok_or("offset_ms")?;
+        assert!(
+            (offset - recorded_ms).abs() <= TOLERANCE_MS,
+            "{label} at {offset} ms, recorded {recorded_ms} ms"
+        );
+    }
     Ok(())
 }
 
@@ -345,8 +398,8 @@ fn auto_refresh_gate_matches_the_original_environment_rules() {
         "AUTO=false wins over dev"
     );
     assert!(
-        auto_refresh_enabled(None, Some("true"), None),
-        "AUTO=true enables outside dev"
+        !auto_refresh_enabled(None, Some("true"), None),
+        "AUTO=true alone does nothing outside dev"
     );
     assert!(
         !auto_refresh_enabled(Some("1"), Some("true"), Some("true")),

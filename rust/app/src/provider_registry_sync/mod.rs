@@ -79,14 +79,14 @@ pub async fn sync_once(
     upstreams: &Upstreams,
     targets: &Targets,
 ) -> Result<Outcome, SyncError> {
-    let (models_dev, netlify) = tokio::join!(
-        fetch_gateway(
-            client,
-            &upstreams.models_dev_url,
-            models_dev::fetch_providers
-        ),
-        fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers),
-    );
+    // Sequential, as `fetchProvidersFromGateways`' `for..of` loop: a failed gateway does not stop the next one's attempts.
+    let models_dev = fetch_gateway(
+        client,
+        &upstreams.models_dev_url,
+        models_dev::fetch_providers,
+    )
+    .await;
+    let netlify = fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers).await;
     let (Some(models_dev), Some(netlify)) = (models_dev, netlify) else {
         return Ok(Outcome::SkippedGatewayFailed);
     };
@@ -162,7 +162,9 @@ fn now_millis() -> i64 {
         })
 }
 
-/// `startAutoRefresh`'s gate (provider-registry-B9YvVrng.js:25331). Each argument is the raw environment value.
+/// `startAutoRefresh`'s gate (provider-registry-B9YvVrng.js:25282, :25331). Each argument is the raw environment value.
+/// `startAutoRefresh` returns unless dynamic loading is on, which is `MASTRA_DEV`, so `MASTRA_AUTO_REFRESH_PROVIDERS=true`
+/// alone does nothing outside dev.
 pub fn auto_refresh_enabled(
     offline: Option<&str>,
     auto_refresh: Option<&str>,
@@ -170,7 +172,7 @@ pub fn auto_refresh_enabled(
 ) -> bool {
     let offline = matches!(offline, Some("true" | "1"));
     let dev = matches!(dev, Some("true" | "1"));
-    !offline && (auto_refresh == Some("true") || (auto_refresh != Some("false") && dev))
+    !offline && dev && auto_refresh != Some("false")
 }
 
 /// `startAutoRefresh`: one immediate sync when the stored time is missing or more than `interval` old, then a sync every
@@ -183,6 +185,9 @@ pub async fn run_auto_refresh(
     interval: Duration,
     mut on_written: impl FnMut(),
 ) {
+    // The ticker starts before the initial sync, as the original's `setInterval` does, so the cadence is not shifted by sync time.
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stored = read_refresh_time(&targets.refresh_time).await;
     let mut cache_failed = stored == StoredRefresh::ReadFailed;
     let due = match stored {
@@ -196,8 +201,6 @@ pub async fn run_auto_refresh(
     if !cache_failed && due {
         cache_failed = sync_and_report(client, upstreams, targets, &mut on_written).await;
     }
-    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         ticker.tick().await;
         if cache_failed {
