@@ -131,7 +131,7 @@ fn insert_truthy(
 }
 
 /// JavaScript truthiness for a JSON value.
-fn is_truthy(value: &Value) -> bool {
+pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,

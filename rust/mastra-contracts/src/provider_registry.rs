@@ -59,8 +59,18 @@ pub fn capability_file_name(provider: &str) -> String {
     let mut name = String::with_capacity(provider.len() + 5);
     for byte in provider.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*'
-            | b'\'' | b'(' | b')' => name.push(char::from(byte)),
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => name.push(char::from(byte)),
             _ => {
                 name.push('%');
                 name.push(hex_digit(byte >> 4));
@@ -185,9 +195,15 @@ mod tests {
     #[test]
     fn types_content_matches_original_generator_bytes() {
         let models = vec![
-            ("openai".to_owned(), vec!["gpt-4o".to_owned(), "gpt-4o-mini".to_owned()]),
+            (
+                "openai".to_owned(),
+                vec!["gpt-4o".to_owned(), "gpt-4o-mini".to_owned()],
+            ),
             ("my-provider".to_owned(), vec!["a".to_owned()]),
-            ("moonshotai/x".to_owned(), vec!["m1".to_owned(), "m2".to_owned()]),
+            (
+                "moonshotai/x".to_owned(),
+                vec!["m1".to_owned(), "m2".to_owned()],
+            ),
             (
                 "long-provider".to_owned(),
                 (0..12).map(|i| format!("model-number-{i}")).collect(),
@@ -228,24 +244,48 @@ mod tests {
         let rendered = registry_json(&oracle_providers(), Some(&oracle_models()));
         assert_eq!(
             rendered.ok().as_deref(),
-            Some(include_str!("provider_registry_golden/provider-registry.json"))
+            Some(include_str!(
+                "provider_registry_golden/provider-registry.json"
+            ))
         );
     }
 
     #[test]
     fn capability_files_match_original_writer_bytes() {
-        let att = json!({"openai": ["gpt-4o"]}).as_object().cloned().unwrap_or_default();
-        let temp = json!({"moonshotai/x": ["m1"]}).as_object().cloned().unwrap_or_default();
+        let att = json!({"openai": ["gpt-4o"]})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let temp = json!({"moonshotai/x": ["m1"]})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         let so = Map::new();
         let rsn = json!({"openai": {"gpt-4o": [{"id": "low"}, {"id": "high"}]}})
             .as_object()
             .cloned()
             .unwrap_or_default();
         let files = capability_files(&att, &temp, &so, &rsn).unwrap_or_default();
-        let openai = files.iter().find(|(name, _)| name == "openai.json").map(|(_, c)| c.as_str());
-        let moon = files.iter().find(|(name, _)| name == "moonshotai%2Fx.json").map(|(_, c)| c.as_str());
-        assert_eq!(openai, Some(include_str!("provider_registry_golden/capability-openai.json")));
-        assert_eq!(moon, Some(include_str!("provider_registry_golden/capability-temperature.json")));
+        let openai = files
+            .iter()
+            .find(|(name, _)| name == "openai.json")
+            .map(|(_, c)| c.as_str());
+        let moon = files
+            .iter()
+            .find(|(name, _)| name == "moonshotai%2Fx.json")
+            .map(|(_, c)| c.as_str());
+        assert_eq!(
+            openai,
+            Some(include_str!(
+                "provider_registry_golden/capability-openai.json"
+            ))
+        );
+        assert_eq!(
+            moon,
+            Some(include_str!(
+                "provider_registry_golden/capability-temperature.json"
+            ))
+        );
         assert_eq!(files.len(), 2);
     }
 }
