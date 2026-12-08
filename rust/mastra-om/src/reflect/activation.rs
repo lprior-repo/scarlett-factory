@@ -4,13 +4,13 @@
 
 use super::Trigger;
 
-const MINUTE_MS: u64 = 60_000;
-const HOUR_MS: u64 = 60 * MINUTE_MS;
-const SHORT_TTL_MS: u64 = 5 * MINUTE_MS;
-const OPENAI_EXTENDED_TTL_MS: u64 = HOUR_MS;
-const GEMINI_TTL_MS: u64 = 24 * HOUR_MS;
-const DEEPSEEK_TTL_MS: u64 = HOUR_MS;
-const GROQ_TTL_MS: u64 = 2 * HOUR_MS;
+const MINUTE_MS: f64 = 60_000.0;
+const HOUR_MS: f64 = 60.0 * MINUTE_MS;
+const SHORT_TTL_MS: f64 = 5.0 * MINUTE_MS;
+const OPENAI_EXTENDED_TTL_MS: f64 = HOUR_MS;
+const GEMINI_TTL_MS: f64 = 24.0 * HOUR_MS;
+const DEEPSEEK_TTL_MS: f64 = HOUR_MS;
+const GROQ_TTL_MS: f64 = 2.0 * HOUR_MS;
 
 /// The model context `resolveAutoActivationTTL` reads.
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,17 +21,18 @@ pub struct ModelContext<'a> {
     pub openai_prompt_cache_retention: Option<&'a str>,
 }
 
-/// One TTL value: `false`, `"auto"`, or a fixed duration in milliseconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One TTL value: `false`, `"auto"`, or a fixed duration in milliseconds. The duration keeps its
+/// fraction and is compared as a JS number (`0.5` is a real TTL, not zero).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ActivationTtl {
     Disabled,
     Auto,
-    Millis(u64),
+    Millis(f64),
 }
 
 /// `activateAfterIdle`: a scalar TTL, or a per-provider map such as
 /// `{ default: "auto", anthropic: "1h" }`. In the map form a missing `default` resolves to no TTL.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ActivateAfterIdle {
     Scalar(ActivationTtl),
     Map {
@@ -67,7 +68,7 @@ fn is_openai_short_ttl_model(model_id: &str) -> bool {
 }
 
 /// `resolveAutoActivationTTL`, in milliseconds.
-fn resolve_auto_activation_ttl(context: ModelContext<'_>) -> u64 {
+fn resolve_auto_activation_ttl(context: ModelContext<'_>) -> f64 {
     let provider = normalize(context.provider);
     let model_id = normalize(context.model_id);
     if provider.contains("openai") {
@@ -95,7 +96,7 @@ fn resolve_auto_activation_ttl(context: ModelContext<'_>) -> u64 {
 pub fn resolve_activation_ttl(
     activate_after_idle: &ActivateAfterIdle,
     context: ModelContext<'_>,
-) -> Option<u64> {
+) -> Option<f64> {
     let ttl = match activate_after_idle {
         ActivateAfterIdle::Scalar(ttl) => *ttl,
         ActivateAfterIdle::Map { default, providers } => {
