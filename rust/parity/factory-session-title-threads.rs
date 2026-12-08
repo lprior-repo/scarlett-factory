@@ -71,3 +71,45 @@ pub(super) async fn newest_namable_thread(
         .fetch_optional(connection)
         .await
 }
+
+/// The original's `TITLE_WINDOW_MESSAGES`: the newest messages the title is generated from.
+pub(super) const TITLE_WINDOW_MESSAGES: i64 = 20;
+
+// agent-controller.ts generateThreadTitle: `queryThreadMessages` by thread only, newest first.
+const RECENT_MESSAGES: &str = "SELECT role, content::text AS content FROM mastra_messages \
+    WHERE thread_id = $1 ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT 20";
+
+// agent-controller.ts persistThreadRow for a generated title: the title is unpinned, so automatic
+// naming resumes. Unlike the manual rename's pin, this writes `titlePinned: false`.
+const PERSIST_GENERATED_TITLE: &str = r#"UPDATE mastra_threads SET title = $2,
+    metadata = (CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' THEN metadata::jsonb
+                    ELSE '{}'::jsonb END) || '{"titlePinned":false}'::jsonb,
+    "updatedAt" = stamp.now, "updatedAtZ" = stamp.now
+    FROM (SELECT date_trunc('milliseconds', clock_timestamp()) AS now) stamp
+    WHERE id = $1"#;
+
+/// The window's `(role, raw content)` pairs in conversation order.
+pub(super) async fn recent_messages(
+    connection: &mut PgConnection,
+    thread_id: &str,
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let mut rows = sqlx::query_as::<_, (String, String)>(RECENT_MESSAGES)
+        .bind(thread_id)
+        .fetch_all(connection)
+        .await?;
+    rows.reverse();
+    Ok(rows)
+}
+
+pub(super) async fn persist_generated_title(
+    connection: &mut PgConnection,
+    thread_id: &str,
+    title: &str,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(PERSIST_GENERATED_TITLE)
+        .bind(thread_id)
+        .bind(title)
+        .execute(connection)
+        .await
+        .map(|outcome| outcome.rows_affected())
+}

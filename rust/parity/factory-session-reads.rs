@@ -341,7 +341,7 @@ fn collate(left: &str, right: &str) -> Ordering {
 
 /// The content shapes the original serves natively, with whether the message keeps its stored
 /// type. `None` for shapes the original decodes differently.
-fn canonical_content(raw: &str) -> Option<(Value, bool)> {
+pub(super) fn canonical_content(raw: &str) -> Option<(Value, bool)> {
     // Content that is not JSON is a plain string the original wraps as a text part.
     let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
         return Some((
