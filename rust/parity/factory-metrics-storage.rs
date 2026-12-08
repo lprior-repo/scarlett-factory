@@ -617,6 +617,18 @@ mod split_boot_tests {
     }
 
     #[test]
+    fn no_legacy_rows_and_no_marker_is_finished_without_since() {
+        let state = split_boot_state(true, None, None, false);
+        assert_eq!(
+            state,
+            SplitBootState {
+                pending: false,
+                since: None
+            }
+        );
+    }
+
+    #[test]
     fn missing_legacy_table_is_not_pending() {
         let newest = watermark("a", 1000);
         let state = split_boot_state(false, Some(&newest), None, false);
