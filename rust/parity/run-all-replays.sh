@@ -90,6 +90,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv REPO "$repo" --setenv PARITY_DIR "$repo/rust/parity" \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" \
+  --setenv FAKE_PROVIDER_SERVER "${FAKE_PROVIDER_SERVER:-}" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT $PG_PORT --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:$PG_PORT/scarlett_rust_parity \

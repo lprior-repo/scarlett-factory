@@ -130,7 +130,7 @@ else
   # the same names and paths instead of masking changes to that prompt.
   mkdir -p "$LAB/bin"
   for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
-    if path=$(type -P "$name"); then ln -s "$path" "$LAB/bin/$name"; fi
+    if path=$(type -P "$name"); then printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$path" >"$LAB/bin/$name" && chmod +x "$LAB/bin/$name"; fi
   done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
