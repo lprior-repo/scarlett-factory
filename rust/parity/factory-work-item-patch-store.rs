@@ -960,6 +960,31 @@ mod tests {
         finish(pool, admin, name).await
     }
 
+    /// The card, its work item, its board and the board version, as stored.
+    async fn durable_state(pool: &PgPool) -> Result<Value, Box<dyn Error>> {
+        let card: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(b) FROM factory_board_items b WHERE id = $1::uuid")
+                .bind(CARD)
+                .fetch_one(pool)
+                .await?;
+        let work: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(w) FROM factory_work_items w WHERE id = $1::uuid")
+                .bind(WORK)
+                .fetch_one(pool)
+                .await?;
+        let board: Json<Value> =
+            sqlx::query_scalar("SELECT to_jsonb(d) FROM factory_boards d WHERE id = $1::uuid")
+                .bind(BOARD)
+                .fetch_one(pool)
+                .await?;
+        let versions: Json<Value> = sqlx::query_scalar(
+            "SELECT coalesce(jsonb_agg(to_jsonb(v)), '[]') FROM factory_board_versions v",
+        )
+        .fetch_one(pool)
+        .await?;
+        Ok(json!({"card": card.0, "work": work.0, "board": board.0, "versions": versions.0}))
+    }
+
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
     async fn sessions_patch_with_non_object_is_invalid_and_writes_nothing()
@@ -969,8 +994,10 @@ mod tests {
             return Ok(());
         };
         seed(&pool, r#"{"dev":{"status":"old"}}"#).await?;
+        let before = durable_state(&pool).await?;
         let outcome = patch_sessions(&pool, json!("x")).await?;
         assert!(matches!(outcome, Outcome::InvalidPatch));
+        assert_eq!(durable_state(&pool).await?, before);
         assert_eq!(
             stored_sessions(&pool).await?,
             json!({"dev": {"status": "old"}})

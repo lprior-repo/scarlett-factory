@@ -407,10 +407,17 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(super::Error::Session(_))));
-        let cards: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_board_items")
-            .fetch_one(&pool)
-            .await?;
-        assert_eq!(cards, 0);
+        for table in [
+            "factory_work_items",
+            "factory_board_items",
+            "factory_rule_ingress",
+            "factory_rule_evaluations",
+        ] {
+            let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await?;
+            assert_eq!(rows, 0, "{table} kept a row from the rolled-back filing");
+        }
         finish(pool, admin, name).await
     }
 }
