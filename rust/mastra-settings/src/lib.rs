@@ -18,6 +18,8 @@ pub mod providers;
 pub mod save;
 pub mod sections;
 pub mod stt;
+/// Thread-create request normalization shared with the factory memory API (`create_thread`).
+pub mod thread_create;
 
 pub use load::load_settings;
 pub use model::{Settings, SettingsError};
