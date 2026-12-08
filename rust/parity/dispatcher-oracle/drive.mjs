@@ -24,6 +24,10 @@ globalThis.Date = class FakeDate extends RealDate {
 };
 
 const emit = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+// The dist logs through console; keep that off stdout so the trace stays one JSON object per line.
+for (const level of ["log", "info", "warn", "debug"]) {
+  console[level] = (...args) => process.stderr.write(`[${level}] ${args.map(String).join(" ")}\n`);
+}
 
 function plain(value) {
   if (value instanceof RealDate) return { $date: value.toISOString() };
@@ -70,7 +74,7 @@ const automatedFilter = (decision, provenance) =>
   RUN_BEARING.has(decision.type) && !interactiveFilter(decision, provenance);
 const bookkeepingFilter = (decision) => !RUN_BEARING.has(decision.type);
 
-function buildStore(calls, queue) {
+function buildStore(calls, queue, bindings) {
   const record = (op, args) => calls.push({ op, args: plain(args) });
   const unhandled = (op) => async () => {
     record(`storage.${op}`, []);
@@ -106,13 +110,35 @@ function buildStore(calls, queue) {
       record("storage.claimPendingStarts", args);
       return [];
     },
+    // Mirrors the dist's revokeStaleRunBindings (storage/domains/work-items/base.js): an old binding
+    // is stale when `keep` refuses it; any binding whose card no longer fits is stale too.
     revokeStaleRunBindings: async (args) => {
       record("storage.revokeStaleRunBindings", { olderThan: args.olderThan, now: args.now });
-      return 0;
+      let revoked = 0;
+      for (const binding of bindings.filter((b) => b.status === "active")) {
+        let stale = binding.createdAt.getTime() < args.olderThan.getTime() && !(await args.keep?.(binding));
+        if (!stale) {
+          const item = await storage.get({ orgId: binding.orgId, id: binding.workItemId });
+          stale = !item || item.stages.length !== 1 || item.factoryProjectId !== binding.factoryProjectId;
+        }
+        if (!stale) continue;
+        if (await storage.revokeRunBinding({ orgId: binding.orgId, factoryProjectId: binding.factoryProjectId, bindingId: binding.id, revokedAt: args.now })) {
+          revoked += 1;
+          args.onRevoked?.(binding);
+        }
+      }
+      return revoked;
+    },
+    revokeRunBinding: async (args) => {
+      record("storage.revokeRunBinding", args);
+      const binding = bindings.find((b) => b.id === args.bindingId && b.status === "active");
+      if (!binding) return false;
+      binding.status = "revoked";
+      return true;
     },
     listRunBindings: async (orgId, projectId, workItemId) => {
       record("storage.listRunBindings", { orgId, projectId, workItemId });
-      return [];
+      return bindings.filter((b) => b.status === "active" && b.orgId === orgId && b.factoryProjectId === projectId && b.workItemId === workItemId);
     },
     get: async (args) => {
       record("storage.get", args);
@@ -207,15 +233,33 @@ function nullProxy(name, calls) {
   );
 }
 
+const DAY_MS = 864e5;
+const SWEEP_MS = 6e5;
+
+// Each scenario: `queue` (decision rows), `bindings` (run-binding rows), `clock` (ms advanced before
+// each runOnce; the first cycle starts the stale-binding sweep clock, so later cycles reach it).
 const SCENARIOS = {
   // One automated run decision, one interactive wake, one bookkeeping transition, all claimable.
-  "lanes-one-each": () => [
-    makeRecord("d-auto", { type: "invokeSkill", idempotencyKey: "k-auto", role: "r", skillName: "s", arguments: "x" }),
-    makeRecord("d-inter", { type: "sendMessage", idempotencyKey: "k-inter", role: "r", message: "m", idleBehavior: "wake" }, {
-      actor: { type: "github", human: true, trusted: true, factoryAuthored: false },
-    }),
-    makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "work", stage: "planning" }),
-  ],
+  "lanes-one-each": () => ({
+    queue: [
+      makeRecord("d-auto", { type: "invokeSkill", idempotencyKey: "k-auto", role: "r", skillName: "s", arguments: "x" }),
+      makeRecord("d-inter", { type: "sendMessage", idempotencyKey: "k-inter", role: "r", message: "m", idleBehavior: "wake" }, {
+        actor: { type: "github", human: true, trusted: true, factoryAuthored: false },
+      }),
+      makeRecord("d-book", { type: "transition", idempotencyKey: "k-book", board: "work", stage: "planning" }),
+    ],
+    bindings: [],
+    clock: [0],
+  }),
+  // A binding older than the one-day TTL whose session is gone is revoked by the second sweep.
+  "stale-binding": () => ({
+    queue: [],
+    bindings: [{
+      id: "b-old", orgId: "org-1", factoryProjectId: "project-1", workItemId: "item-1",
+      role: "r", sessionId: "s-gone", threadId: "t-gone", createdAt: new RealDate(START_MS), status: "active",
+    }],
+    clock: [0, DAY_MS + SWEEP_MS],
+  }),
 };
 
 // Board rows the project cache reads, keyed by board id. Seeded from the shipped code boards via the
@@ -255,10 +299,10 @@ function buildBoardStorage(calls) {
   };
 }
 
-async function runScenario(name, makeQueue) {
+async function runScenario(name, makeScenario) {
   nowMs = START_MS;
   const calls = [];
-  const queue = makeQueue();
+  const { queue, bindings, clock } = makeScenario();
   const { createBoardRegistry } = await import(pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/boards/registry.js")).href);
   const { ProjectBoardCache } = await import(pathToFileURL(path.join(labDir, "node_modules/@mastra/factory/dist/boards/project-boards.js")).href);
   const boards = new ProjectBoardCache({
@@ -280,18 +324,23 @@ async function runScenario(name, makeQueue) {
     boardEngine: nullProxy("boardEngine", calls),
     boards,
     intakeRoutes: nullProxy("intakeRoutes", calls),
-    storage: buildStore(calls, queue),
+    storage: buildStore(calls, queue, bindings),
     ownerId: "owner-1",
   });
   emit({ scenario: name, event: "begin", now: new RealDate(nowMs).toISOString() });
-  await dispatcher.runOnce(new Date());
-  // Let fire-and-forget dispatches settle before the trace is closed.
-  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  for (const call of calls) emit({ scenario: name, ...call });
+  for (const [cycle, advanceMs] of clock.entries()) {
+    nowMs += advanceMs;
+    emit({ scenario: name, event: "cycle", cycle, now: new RealDate(nowMs).toISOString() });
+    await dispatcher.runOnce(new Date());
+    // Let fire-and-forget dispatches settle before the trace is closed.
+    for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    for (const call of calls.splice(0)) emit({ scenario: name, ...call });
+  }
   emit({
     scenario: name,
     event: "end",
     rows: queue.map((row) => ({ id: row.id, status: row.status, attempts: row.attempts })),
+    bindings: bindings.map((b) => ({ id: b.id, status: b.status })),
     slots: dispatcher.runSlots(),
   });
 }
