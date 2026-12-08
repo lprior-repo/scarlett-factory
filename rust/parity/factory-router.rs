@@ -181,6 +181,32 @@ async fn source_control_connections_or_original(
     }
 }
 
+async fn source_control_connections_create_or_original(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if !plain_loopback_request(&request) {
+        return original::proxy(State(original), request).await;
+    }
+    let Ok(Path(project_id)) = path else {
+        return original::proxy(State(original), request).await;
+    };
+    match factory_source_control_reads::project_exists(&storage.pool, "local", &project_id).await {
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Project not found" }),
+            request.headers(),
+        ),
+        Ok(true) => original::proxy(State(original), request).await,
+        Err(error) => {
+            eprintln!("Native source-control connection create gate failed: {error}");
+            original::proxy(State(original), request).await
+        }
+    }
+}
+
 async fn source_control_settings_or_original(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
@@ -1279,7 +1305,9 @@ pub fn router(
         )
         .route(
             "/web/factory/projects/{id}/source-control-connections",
-            any(original::proxy).get(source_control_connections_or_original),
+            any(original::proxy)
+                .get(source_control_connections_or_original)
+                .post(source_control_connections_create_or_original),
         )
         .route(
             "/web/factory/projects/{id}/feed-events",

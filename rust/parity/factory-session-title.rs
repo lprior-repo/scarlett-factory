@@ -3,7 +3,7 @@
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Path, Request, rejection::PathRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgPool};
@@ -137,6 +137,38 @@ fn read_title(bytes: &[u8]) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
+const RENAME_UNAVAILABLE: &str = "Renaming sessions is not available on this server.";
+const SESSIONS_UNAVAILABLE: &str = "Sessions are not available on this server.";
+const OWNED_SESSION_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
+    WHERE session_id = $1 AND org_id = $2 AND user_id = $2)";
+
+fn internal_error(error: &sqlx::Error, headers: &HeaderMap) -> Response {
+    eprintln!("Native session title failed: {error}");
+    let message = error
+        .as_database_error()
+        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "internal_error", "message": message}),
+        headers,
+    )
+}
+
+// source-control-sessions.js:695-701 checks ownership before the title service: a missing or
+// foreign session is 404 whichever way the service is configured.
+async fn unavailable(pool: &PgPool, session_id: &str, headers: &HeaderMap, message: &str) -> Response {
+    match sqlx::query_scalar::<_, bool>(OWNED_SESSION_EXISTS)
+        .bind(session_id)
+        .bind(LOCAL)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(true) => native_json(StatusCode::SERVICE_UNAVAILABLE, json!({"error": message}), headers),
+        Ok(false) => native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers),
+        Err(error) => internal_error(&error, headers),
+    }
+}
+
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
@@ -150,21 +182,21 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    let Some(integrations) = storage.cold_session_integrations else {
-        // source-control-sessions.js:701 reports the unavailable title service as 503.
-        return native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({"error":"Renaming sessions is not available on this server."}),
-            request.headers(),
-        );
-    };
     let (parts, body) = request.into_parts();
+    if parts.method == Method::POST {
+        // The original POST generates a title from the conversation with the model. That generator
+        // is not native, so it reports the same unavailable gate after the ownership check.
+        return unavailable(&storage.pool, &id, &parts.headers, SESSIONS_UNAVAILABLE).await;
+    }
     let reply = |status, error| native_json(status, json!({"error": error}), &parts.headers);
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {
         return reply(StatusCode::PAYLOAD_TOO_LARGE, "Request body too large");
     };
     let Some(title) = read_title(&bytes) else {
         return reply(StatusCode::BAD_REQUEST, "Enter a title for the session.");
+    };
+    let Some(integrations) = storage.cold_session_integrations else {
+        return unavailable(&storage.pool, &id, &parts.headers, RENAME_UNAVAILABLE).await;
     };
     match rename(&storage.pool, &id, &title, integrations).await {
         Ok(Rename::Done) => native_json(StatusCode::OK, json!({"title": title}), &parts.headers),
@@ -173,16 +205,6 @@ pub(super) async fn handle(
             StatusCode::CONFLICT,
             "This session has no conversation to name yet.",
         ),
-        Err(error) => {
-            eprintln!("Native session rename failed: {error}");
-            let message = error
-                .as_database_error()
-                .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "internal_error", "message": message}),
-                &parts.headers,
-            )
-        }
+        Err(error) => internal_error(&error, &parts.headers),
     }
 }

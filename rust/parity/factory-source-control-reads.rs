@@ -126,6 +126,23 @@ struct Connection {
     repositories: Vec<Value>,
 }
 
+pub(super) async fn project_exists(
+    pool: &PgPool,
+    org_id: &str,
+    project_id: &str,
+) -> Result<bool, sqlx::Error> {
+    if !is_uuid(project_id) {
+        return Ok(false);
+    }
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .fetch_one(pool)
+    .await
+}
+
 pub(super) async fn connections(
     pool: &PgPool,
     org_id: &str,
