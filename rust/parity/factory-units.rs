@@ -245,6 +245,14 @@ mod factory_model_selection;
 mod factory_models_route;
 #[path = "factory-oauth-complete.rs"]
 mod factory_oauth_complete;
+#[path = "factory-oauth-device.rs"]
+mod factory_oauth_device;
+#[path = "factory-oauth-device-copilot.rs"]
+mod factory_oauth_device_copilot;
+#[path = "factory-oauth-device-openai.rs"]
+mod factory_oauth_device_openai;
+#[path = "factory-oauth-device-xai.rs"]
+mod factory_oauth_device_xai;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
 #[path = "factory-oauth-routes.rs"]

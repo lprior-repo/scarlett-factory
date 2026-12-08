@@ -9,7 +9,8 @@ use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::types::Json;
 
-const COLUMNS: &str = "org_id, user_id, provider, kind, credential_scope, pending, expires_at";
+const COLUMNS: &str =
+    "org_id, user_id, provider, kind, credential_scope, pending, expires_at, next_poll_at";
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct LoginSession {
@@ -20,6 +21,7 @@ pub(super) struct LoginSession {
     pub credential_scope: Option<String>,
     pub pending: Json<Value>,
     pub expires_at: DateTime<Utc>,
+    pub next_poll_at: Option<DateTime<Utc>>,
 }
 
 /// The owner a flow is claimed for, mirroring `claimLoginSession`'s `owner` argument.
@@ -120,6 +122,26 @@ pub(super) async fn set_next_poll_at(
         .bind(next_poll_at)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// `touchLoginSession` for a device poll that stays pending: it may replace the stored pending
+/// state and always sets the next poll gate.
+pub(super) async fn touch_pending(
+    pool: &PgPool,
+    session_id: &str,
+    pending: Option<&Value>,
+    next_poll_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE oauth_login_sessions SET pending = COALESCE($2, pending), next_poll_at = $3
+         WHERE session_id = $1",
+    )
+    .bind(session_id)
+    .bind(pending.map(Json))
+    .bind(next_poll_at)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

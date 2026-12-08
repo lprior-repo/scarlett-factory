@@ -1051,6 +1051,10 @@ pub fn router(
             any(factory_web_not_found::handle).post(factory_oauth_routes::complete),
         )
         .route(
+            "/web/config/providers/{provider}/oauth/poll",
+            any(factory_web_not_found::handle).post(factory_oauth_routes::poll),
+        )
+        .route(
             "/web/config/providers/{provider}/oauth",
             any(factory_web_not_found::handle).delete(factory_oauth_routes::delete_oauth),
         )
