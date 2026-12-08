@@ -797,7 +797,7 @@ fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
             Some(reason) => ApprovalDecision::Denied { reason },
             None => ApprovalDecision::Approved,
         };
-        approval.registry_mut().decide(call_id, decision);
+        approval.registry_mut().set_decision(call_id, decision);
     }
 
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
