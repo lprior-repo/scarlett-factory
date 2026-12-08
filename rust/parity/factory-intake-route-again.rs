@@ -102,12 +102,8 @@ async fn check(
             json!({"error":"intake_decision_resolved","message":"This item has been filed since."}),
         )));
     }
-    let Some(resolution) = resolve(pool, project, &arrival).await? else {
-        return Ok(None);
-    };
-    let placement = match resolution {
-        Resolution::Placed(placement) if placement.cold => placement,
-        Resolution::Placed(_) => return Ok(None),
+    let placement = match placement(pool, project, &arrival).await? {
+        Resolution::Placed(placement) => placement,
         Resolution::NotRouted(reason) => {
             return Ok(Some((
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -184,6 +180,15 @@ pub(super) async fn resolve(
     if split_pending(pool, LOCAL, project).await? {
         return Ok(None);
     }
+    Ok(Some(placement(pool, project, arrival).await?))
+}
+
+/// Dry-run serves the same intake order and rules as the original; only filing differs.
+async fn placement(
+    pool: &PgPool,
+    project: &str,
+    arrival: &Value,
+) -> Result<Resolution, OrderError> {
     let snapshot = registry_snapshot(pool, LOCAL, project).await?;
     let keeps_review = snapshot.keeps_review_placements();
     let (names, boards): (Vec<_>, Vec<_>) = snapshot
@@ -221,14 +226,14 @@ pub(super) async fn resolve(
         } else {
             Vec::new()
         };
-        return Ok(Some(Resolution::Placed(Placement {
+        return Ok(Resolution::Placed(Placement {
             board: board.id.clone(),
             initial: board.initial_phase.clone(),
             destination: destination.into(),
             route: rule.id.clone(),
             cold,
             resting_phases,
-        })));
+        }));
     }
     let checked: Vec<_> = order
         .iter()
@@ -239,7 +244,7 @@ pub(super) async fn resolve(
                 .find_map(|(board, name)| (board.id == *key).then_some(name.as_str()))
         })
         .collect();
-    Ok(Some(Resolution::NotRouted(no_match_reason(&checked))))
+    Ok(Resolution::NotRouted(no_match_reason(&checked)))
 }
 
 #[derive(PartialEq, Eq)]
