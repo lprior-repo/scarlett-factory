@@ -1,8 +1,8 @@
 //! Local automation ingress: validate the request, enqueue a skill decision, and audit once.
 
 use axum::Extension;
-use axum::body::to_bytes;
-use axum::extract::{Path, Request, rejection::PathRejection};
+use axum::body::{Body, to_bytes};
+use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
 use super::factory_work_item_reads::scoped_project_exists;
-use super::{ProjectReads, native_json};
+use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 const ORCHESTRATOR: &str = "factory-external-orchestrator";
@@ -124,6 +124,7 @@ async fn prepare(
 }
 
 pub(super) async fn handle(
+    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
@@ -176,12 +177,13 @@ pub(super) async fn handle(
             return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
         }
         Ok(Prepared::Delegate) => {
-            // automation-runs.js:119-124 resolves the item and board role before committing.
-            // Missing native projection state is surfaced as an internal server error.
-            return internal(
-                "native automation ingress projection unavailable",
-                &parts.headers,
-            );
+            // The state the native projection does not own is answered by the original, before
+            // any decision is written here.
+            return original::proxy(
+                State(original),
+                Request::from_parts(parts, Body::from(bytes)),
+            )
+            .await;
         }
         Err(failure) => return internal(failure, &parts.headers),
     };
