@@ -7,6 +7,7 @@ pub mod board;
 pub mod decl;
 mod exit_tool;
 pub mod flow;
+pub mod landing;
 mod notices;
 pub mod phase;
 mod rules;
@@ -16,6 +17,7 @@ mod work_seed;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
 pub use flow::{BoardFlow, PhaseRef, board_flow};
+pub use landing::{landing_phase, placement_takes_card, resume_landing_phase};
 pub use phase::{Outcome, Phase, PhaseKind};
 pub use stored_board::{
     MergedBoard, StoredBoard, StoredPhase, code_behaviour_conflicts, compile_stored_board,
