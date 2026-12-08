@@ -376,3 +376,79 @@ fn anthropic_turn_matches_original_names_and_schema_bytes() -> Result<(), Box<dy
     }
     Ok(())
 }
+
+fn names_of(sources: DynToolSources) -> Result<Vec<String>, FactoryError> {
+    Ok(assemble(sources)?
+        .tools
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect())
+}
+
+#[test]
+fn extra_and_plugin_tools_named_as_object_prototype_members_are_omitted() -> Result<(), FactoryError>
+{
+    let names = names_of(DynToolSources {
+        base: vec![tool("read", "r")],
+        extra: vec![tool("constructor", "x"), tool("toString", "x")],
+        plugins: vec![plugin("hasOwnProperty", "x", false)],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["read"]);
+    Ok(())
+}
+
+#[test]
+fn base_tool_named_constructor_is_an_own_property_and_is_kept() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("constructor", "own")],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["constructor"]);
+    Ok(())
+}
+
+#[test]
+fn integer_like_names_enumerate_first_ascending_then_insertion_order() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![
+            tool("b", "b"),
+            tool("10", "t"),
+            tool("2", "t"),
+            tool("a", "a"),
+        ],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["2", "10", "b", "a"]);
+    Ok(())
+}
+
+#[test]
+fn non_canonical_numeric_names_are_not_array_indices() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("01", "x"), tool("1", "x"), tool("-1", "x")],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["1", "01", "-1"]);
+    Ok(())
+}
+
+#[test]
+fn tool_named_proto_in_base_fails_closed() {
+    let result = assemble(DynToolSources {
+        base: vec![tool("__proto__", "x")],
+        ..sources()
+    });
+    assert!(result.is_err());
+}
+
+#[test]
+fn disabled_prototype_name_removes_nothing_it_does_not_own() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("read", "r")],
+        disabled: vec!["constructor".to_owned()],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["read"]);
+    Ok(())
+}

@@ -22,10 +22,12 @@
 //! 8. `disabled` names removed, then `denied` names (permission policy
 //!    `deny`) removed. Removal reaches every earlier step.
 //!
-//! Not reproduced: JS object keys that look like integers enumerate first in
-//! ascending order, and `name in tools` is also true for inherited properties
-//! such as `constructor`. Tool names here are plain strings in registration
-//! order.
+//! Object keys follow the JS object model: `name in tools` is also true for the
+//! `Object.prototype` names (`constructor`, `toString`, ...), so extra and plugin
+//! tools under those names are omitted, and the returned list enumerates
+//! array-index names first in ascending order, as `Object.entries` would. A
+//! `__proto__` tool would set the prototype rather than a property, so assembly
+//! fails on it. Tool names here are plain strings.
 
 use std::collections::BTreeSet;
 
@@ -75,34 +77,88 @@ pub struct DynTools {
     pub background_disabled: BTreeSet<String>,
 }
 
+/// Names `in` finds on every plain object through `Object.prototype`.
+const OBJECT_PROTOTYPE_NAMES: &[&str] = &[
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "__proto__",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+];
+
 /// Insertion-ordered tools keyed by name. Linear lookup: a turn holds tens of
 /// tools, and each step writes a handful.
 #[derive(Default)]
 struct Tools(Vec<Tool>);
 
 impl Tools {
+    /// JS `name in tools`: an own tool, or an inherited `Object.prototype` property.
     fn contains(&self, name: &str) -> bool {
+        OBJECT_PROTOTYPE_NAMES.contains(&name) || self.own(name)
+    }
+
+    fn own(&self, name: &str) -> bool {
         self.0.iter().any(|tool| tool.name == name)
     }
 
-    /// Replaces the tool of the same name in place, or appends it.
-    fn set(&mut self, tool: Tool) {
+    /// `tools[name] = tool`: replaces the own tool of the same name in place, or appends it.
+    fn set(&mut self, tool: Tool) -> Result<(), FactoryError> {
+        if tool.name == "__proto__" {
+            return Err(FactoryError::new(
+                "a tool named __proto__ would set the object prototype, not a tool",
+            ));
+        }
         if let Some(slot) = self.0.iter_mut().find(|slot| slot.name == tool.name) {
             *slot = tool;
         } else {
             self.0.push(tool);
         }
+        Ok(())
     }
 
+    /// `if (!(name in tools)) tools[name] = tool`.
     fn set_if_absent(&mut self, tool: Tool) {
         if !self.contains(&tool.name) {
             self.0.push(tool);
         }
     }
 
+    /// `delete tools[name]`: removes the own tool only.
     fn delete(&mut self, name: &str) {
         self.0.retain(|tool| tool.name != name);
     }
+}
+
+/// The array index a JS object enumerates a canonical integer-like key under.
+fn array_index(name: &str) -> Option<u64> {
+    let digits = name.as_bytes();
+    if digits.is_empty()
+        || !digits.iter().all(u8::is_ascii_digit)
+        || (digits[0] == b'0' && digits.len() > 1)
+    {
+        return None;
+    }
+    name.parse::<u64>()
+        .ok()
+        .filter(|index| *index <= 4_294_967_294)
+}
+
+/// Orders tools the way `Object.entries` enumerates them: array indices ascending
+/// first, then the other names in insertion order.
+fn js_key_order(tools: Vec<Tool>) -> Vec<Tool> {
+    let (mut indexed, named): (Vec<Tool>, Vec<Tool>) = tools
+        .into_iter()
+        .partition(|tool| array_index(&tool.name).is_some());
+    indexed.sort_by_key(|tool| array_index(&tool.name));
+    indexed.extend(named);
+    indexed
 }
 
 /// Assembles the turn's dynamic tools in the single documented order.
@@ -122,15 +178,15 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
 
     let mut tools = Tools::default();
     for tool in base.into_iter().chain(builtin) {
-        tools.set(tool);
+        tools.set(tool)?;
     }
     if let Some(tool) = notification_inbox {
-        tools.set(tool);
+        tools.set(tool)?;
     }
     match web_search {
         WebSearch::Absent => {
             for tool in mcp {
-                tools.set(tool);
+                tools.set(tool)?;
             }
         }
         WebSearch::ProviderRoute(route) => {
@@ -140,19 +196,19 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
                     route.name
                 )));
             }
-            tools.set(route);
+            tools.set(route)?;
             for tool in mcp {
-                tools.set(tool);
+                tools.set(tool)?;
             }
         }
         WebSearch::Configured(web) => {
             let mcp_names: BTreeSet<String> = mcp.iter().map(|tool| tool.name.clone()).collect();
             for tool in mcp {
-                tools.set(tool);
+                tools.set(tool)?;
             }
             for tool in web {
                 if !mcp_names.contains(&tool.name) {
-                    tools.set(tool);
+                    tools.set(tool)?;
                 }
             }
         }
@@ -176,10 +232,10 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
     for name in disabled.iter().chain(&denied) {
         tools.delete(name);
     }
-    background_disabled.retain(|name| tools.contains(name));
+    background_disabled.retain(|name| tools.own(name));
 
     Ok(DynTools {
-        tools: tools.0,
+        tools: js_key_order(tools.0),
         background_disabled,
     })
 }
