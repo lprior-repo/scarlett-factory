@@ -93,6 +93,10 @@ fn validation_failure(contract: BodyContract, body: Option<&Value>) -> Option<Va
         ));
     };
     match contract {
+        BodyContract::SessionCreate if object.contains_key("sessionScope") => Some(issue(
+            "sessionScope",
+            "sessionScope was removed; address the session by sessionId".to_owned(),
+        )),
         BodyContract::SessionCreate
             if !object.contains_key("resourceId") && !object.contains_key("sessionId") =>
         {
@@ -160,19 +164,6 @@ fn create_session_response(random: &dyn SecureRandom) -> Result<Value, Unspecifi
     }))
 }
 
-/// Builds the response for a session created on a resource: its id is the resource id.
-fn resource_session_response(
-    resource_id: &str,
-    random: &dyn SecureRandom,
-) -> Result<Value, Unspecified> {
-    Ok(json!({
-        "controllerId":"code",
-        "sessionId":resource_id,
-        "resourceId":resource_id,
-        "threadId":random_uuid(random)?,
-    }))
-}
-
 /// The body-addressed create's native answer, or `None` when Mastra must answer. The session
 /// target is the session id, else the resource id; the resource target is the resource id.
 /// Mastra's create honors an addressed thread id, so that create stays with Mastra.
@@ -214,6 +205,9 @@ async fn addressed_create(
         .await
         {
             Ok(true) => {
+                if let Err(error) = resource_thread(&storage.pool, session_id, None).await {
+                    eprintln!("Native controller thread create failed: {error}");
+                }
                 return Some((
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":"Factory session ownership is unavailable."}),
@@ -229,7 +223,7 @@ async fn addressed_create(
     let target = session_id.or(resource_id)?;
     if let Some(thread_id) = thread_id {
         return Some(
-            match create_addressed_thread(&storage.pool, target, resource_id, thread_id).await {
+            match create_addressed_thread(&storage.pool, target, resource_id, thread_id, session_id.is_none()).await {
                 Ok(response) => response,
                 Err(error) => {
                     eprintln!("Native controller thread create failed: {error}");
@@ -241,13 +235,16 @@ async fn addressed_create(
             },
         );
     }
-    match resource_session_response(target, &SystemRandom::new()) {
-        Ok(response) => Some((StatusCode::OK, response)),
-        Err(_) => Some((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"error creating controller session"}),
-        )),
-    }
+    Some(match resource_thread(&storage.pool, target, resource_id).await {
+        Ok(response) => response,
+        Err(error) => {
+            eprintln!("Native controller thread create failed: {error}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"error creating controller session"}),
+            )
+        }
+    })
 }
 
 /// Mastra's `createSession` with a `threadId` (agent-controller-uT4kW9LT.js:7761-7773): a thread
@@ -258,6 +255,7 @@ async fn create_addressed_thread(
     target: &str,
     resource_id: Option<&str>,
     thread_id: &str,
+    stamp_session: bool,
 ) -> Result<(StatusCode, Value), sqlx::Error> {
     let resource = match resource_id {
         Some(resource) => resource.to_owned(),
@@ -268,21 +266,16 @@ async fn create_addressed_thread(
     let stored = match thread_resource(pool, thread_id).await? {
         Some(stored) => stored,
         None => {
-            let Some(metadata) = initial_thread_metadata() else {
+            let Some(mut metadata) = initial_thread_metadata() else {
                 return Ok((
                     StatusCode::INTERNAL_SERVER_ERROR,
                     json!({"error":"error creating controller session"}),
                 ));
             };
-            sqlx::query(
-                r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
-                   VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
-            )
-            .bind(thread_id)
-            .bind(&resource)
-            .bind(metadata)
-            .execute(pool)
-            .await?;
+            if stamp_session {
+                metadata["factorySessionId"] = json!(target);
+            }
+            insert_thread(pool, thread_id, &resource, metadata).await?;
             thread_resource(pool, thread_id).await?.unwrap_or_default()
         }
     };
@@ -301,6 +294,72 @@ async fn create_addressed_thread(
             "threadId":thread_id,
         }),
     ))
+}
+
+/// Mastra's `createSession` without a `threadId` (agent-controller-uT4kW9LT.js:7894-7917): the
+/// session resumes on the resource's most recently updated thread; a resource with none gets a new
+/// thread with the initial metadata of `#create`.
+async fn resource_thread(
+    pool: &PgPool,
+    target: &str,
+    resource_id: Option<&str>,
+) -> Result<(StatusCode, Value), sqlx::Error> {
+    let resource = match resource_id {
+        Some(resource) => resource.to_owned(),
+        None => thread_resource(pool, target)
+            .await?
+            .unwrap_or_else(|| target.to_owned()),
+    };
+    let recent: Option<String> = sqlx::query_scalar(
+        r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
+           ORDER BY "updatedAtZ" DESC LIMIT 1"#,
+    )
+    .bind(&resource)
+    .fetch_optional(pool)
+    .await?;
+    let thread_id = match recent {
+        Some(thread_id) => thread_id,
+        None => {
+            let (Some(metadata), Ok(thread_id)) =
+                (initial_thread_metadata(), random_uuid(&SystemRandom::new()))
+            else {
+                return Ok((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"error creating controller session"}),
+                ));
+            };
+            insert_thread(pool, &thread_id, &resource, metadata).await?;
+            thread_id
+        }
+    };
+    Ok((
+        StatusCode::OK,
+        json!({
+            "controllerId":"code",
+            "sessionId":target,
+            "resourceId":resource,
+            "threadId":thread_id,
+        }),
+    ))
+}
+
+/// Inserts a thread row with the `#create` metadata; an existing id is left untouched.
+async fn insert_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    resource: &str,
+    metadata: Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+           VALUES ($1,$2,'',$3,NOW(),NOW(),NOW(),NOW()) ON CONFLICT (id) DO NOTHING"#,
+    )
+    .bind(thread_id)
+    .bind(resource)
+    .bind(metadata)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String>, sqlx::Error> {
