@@ -134,9 +134,14 @@ static LANGUAGE_SETS: LazyLock<Vec<LanguageSet>> = LazyLock::new(|| {
 });
 
 /// `/^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$/u`, the sixth
-/// config. The literal is fixed, so the `Option` is only `None` if the pattern itself is invalid.
-static EMOJI_SEGMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$").ok()
+/// config. The pattern is a compile-time literal; an invalid one is a programming error and
+/// aborts loudly on first use (see `emoji_pattern_compiles`) instead of silently disabling the rule.
+static EMOJI_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
+    match Regex::new(r"^\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Component}]*$")
+    {
+        Ok(regex) => regex,
+        Err(err) => unreachable!("invalid constant emoji pattern: {err}"),
+    }
 });
 const EMOJI_CHARS_PER_TOKEN: f64 = 0.75;
 
@@ -149,8 +154,9 @@ fn language_chars_per_token(segment: &str) -> Option<f64> {
             return Some(set.chars_per_token);
         }
     }
-    let emoji = EMOJI_SEGMENT.as_ref()?;
-    emoji.is_match(segment).then_some(EMOJI_CHARS_PER_TOKEN)
+    EMOJI_SEGMENT
+        .is_match(segment)
+        .then_some(EMOJI_CHARS_PER_TOKEN)
 }
 
 fn estimate_cjk_tokens(segment: &str) -> u64 {
@@ -222,4 +228,15 @@ pub fn estimate_token_count(text: &str) -> u64 {
         total += estimate_segment_tokens(&text[start..]);
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EMOJI_SEGMENT;
+
+    #[test]
+    fn emoji_pattern_compiles() {
+        assert!(EMOJI_SEGMENT.is_match("🙂"));
+        assert!(!EMOJI_SEGMENT.is_match("a"));
+    }
 }
