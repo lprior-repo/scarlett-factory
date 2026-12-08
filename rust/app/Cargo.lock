@@ -509,6 +509,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-integration-core",
  "flate2",
  "form_urlencoded",
  "futures-util",
