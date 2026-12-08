@@ -577,22 +577,17 @@ impl GroupKey<'_> {
 }
 
 impl Query<'_> {
-    fn matches(&self, unit: &Unit<'_>, cutoff: Option<i64>) -> bool {
-        let session = unit.lead.session;
+    // Oracle `sessionRowsView`: a row matches on its own owner, source, status and update time.
+    fn matches(&self, session: &Session, status: &str, updated: i64, cutoff: Option<i64>) -> bool {
         let owner = match self.owner {
             OwnerFilter::All => true,
             OwnerFilter::Mine => session.user_id == LOCAL,
             OwnerFilter::User(id) => session.user_id == id,
         };
-        let status = if self.children {
-            unit.lead.status
-        } else {
-            unit.status
-        };
         owner
             && self.source.is_none_or(|source| session.source() == source)
             && self.status.is_none_or(|wanted| wanted == status)
-            && cutoff.is_none_or(|min| unit.updated >= min)
+            && cutoff.is_none_or(|min| updated >= min)
     }
 
     fn order(&self, a: &Unit<'_>, b: &Unit<'_>) -> std::cmp::Ordering {
@@ -806,13 +801,16 @@ fn session_entries<'a>(
 struct Unit<'a> {
     lead: &'a Entry<'a>,
     members: Vec<(&'a Entry<'a>, bool)>,
+    /// Non-lead sessions that pass the query, in card order; filled only with children revealed.
+    children: Vec<(&'a Entry<'a>, bool)>,
     status: &'static str,
     pinned: bool,
     updated: i64,
+    matches: bool,
 }
 
 impl<'a> Unit<'a> {
-    fn new(entries: Vec<&'a Entry<'a>>, query: &Query<'_>) -> Self {
+    fn new(entries: Vec<&'a Entry<'a>>, query: &Query<'_>, cutoff: Option<i64>) -> Self {
         let lead = entries
             .iter()
             .copied()
@@ -827,7 +825,6 @@ impl<'a> Unit<'a> {
                 )
             })
             .collect();
-        let pinned = members.iter().any(|(_, pinned)| *pinned);
         let status = if entries.iter().any(|entry| entry.status == "waiting") {
             "waiting"
         } else {
@@ -841,20 +838,53 @@ impl<'a> Unit<'a> {
             .map_or(lead.session.updated_at.timestamp_millis(), |time| {
                 time.timestamp_millis()
             });
+        // Oracle `cardRow` with children revealed: the row keeps the lead's own status and pin, and
+        // `filterSessionRows` keeps it when the row or any child matches, each on its own fields.
+        let (pinned, children, matches) = if query.children {
+            let mut children: Vec<(&'a Entry<'a>, bool)> = members
+                .iter()
+                .copied()
+                .filter(|(entry, _)| {
+                    !entry.lead() && query.matches(entry.session, entry.status, updated, cutoff)
+                })
+                .collect();
+            children.sort_by_key(|(entry, _)| entry.card.as_ref().map_or(0, |link| link.rank));
+            let matches =
+                query.matches(lead.session, lead.status, updated, cutoff) || !children.is_empty();
+            (
+                query.pinned.contains(lead.session.session_id.as_str()),
+                children,
+                matches,
+            )
+        } else {
+            let pinned = members.iter().any(|(_, pinned)| *pinned);
+            let matches = query.matches(lead.session, status, updated, cutoff);
+            (pinned, Vec::new(), matches)
+        };
         Self {
             lead,
             members,
+            children,
             status,
             pinned,
             updated,
+            matches,
         }
     }
 
-    fn holds(&self, session_id: Option<&str>) -> bool {
+    fn holds(&self, session_id: Option<&str>, children: bool) -> bool {
         session_id.is_some_and(|id| {
-            self.members
-                .iter()
-                .any(|(entry, _)| entry.session.session_id == id)
+            if children {
+                self.lead.session.session_id == id
+                    || self
+                        .children
+                        .iter()
+                        .any(|(entry, _)| entry.session.session_id == id)
+            } else {
+                self.members
+                    .iter()
+                    .any(|(entry, _)| entry.session.session_id == id)
+            }
         })
     }
 
@@ -868,17 +898,10 @@ impl<'a> Unit<'a> {
         if self.members.len() > 1 {
             if children {
                 row.card_status = Some(self.status);
-                let mut others: Vec<(&'a Entry<'a>, bool)> = self
-                    .members
-                    .iter()
-                    .filter(|(entry, _)| !entry.lead())
-                    .copied()
-                    .collect();
-                others.sort_by_key(|(entry, _)| entry.card.as_ref().map_or(0, |link| link.rank));
                 row.child_rows = Some(
-                    others
-                        .into_iter()
-                        .map(|(entry, pinned)| {
+                    self.children
+                        .iter()
+                        .map(|&(entry, pinned)| {
                             let mut child = entry.wire(pinned);
                             child.phase_label = entry
                                 .card
@@ -926,9 +949,10 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
             },
         }
     }
+    let cutoff = query.updated_hours.map(|hours| now - hours * HOUR_MS);
     let units: Vec<Unit<'a>> = cards
         .into_iter()
-        .map(|members| Unit::new(members, query))
+        .map(|members| Unit::new(members, query, cutoff))
         .collect();
 
     let mut any_factory = false;
@@ -939,11 +963,7 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
         owners.insert((session.user_id.as_str(), session.factory_owner()));
     }
 
-    let cutoff = query.updated_hours.map(|hours| now - hours * HOUR_MS);
-    let mut matching: Vec<&Unit<'a>> = units
-        .iter()
-        .filter(|unit| query.matches(unit, cutoff))
-        .collect();
+    let mut matching: Vec<&Unit<'a>> = units.iter().filter(|unit| unit.matches).collect();
     let matching_count = matching.len();
     matching.sort_unstable_by(|a, b| query.order(a, b));
 
@@ -966,7 +986,9 @@ fn project_view<'a>(entries: &'a [Entry<'a>], query: &Query<'_>, now: i64) -> Sn
             let members = by_group.remove(&key).unwrap_or_default();
             let name = key.wire();
             let limit = query.windows.get(name.as_ref()).copied().unwrap_or(WINDOW);
-            let open_index = members.iter().position(|unit| unit.holds(query.open));
+            let open_index = members
+                .iter()
+                .position(|unit| unit.holds(query.open, query.children));
             let rows: Vec<Row<'a>> = match open_index {
                 // Oracle `windowedGroup`: the first `limit` units, then the open unit appended.
                 Some(index) if index >= limit => members

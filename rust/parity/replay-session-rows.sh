@@ -135,7 +135,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 40 and .total == 40 and (.fallback.names | length) == 0' "$report" || {
+jq -e '.passed == 42 and .total == 42 and (.fallback.names | length) == 0' "$report" || {
     cat -- "$report"
     cat -- "$recording"/replay*.log 2>/dev/null || true
     exit 1
