@@ -155,13 +155,7 @@ fn stream_step(
         stream_output(ctx, response_id, text, success, provider_metadata.as_ref());
     let model_metadata =
         json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"openai"});
-    let mut all_messages = ctx.input_messages.clone();
-    all_messages.extend_from_slice(&non_user);
-    let messages = json!({
-        "all":all_messages,
-        "user":ctx.input_messages,
-        "nonUser":non_user
-    });
+    let messages = ctx.messages(&non_user);
     let mut metadata = json!({
         "id":response_id,
         "timestamp":ctx.timestamp_string,

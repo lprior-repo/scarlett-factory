@@ -212,15 +212,23 @@ pub async fn list_messages(
     order: Order,
 ) -> Result<Vec<Value>, MemoryError> {
     let direction = order.sql();
+    // Keep the original content's property order for serialized part fingerprints.
     let statement = format!(
-        r#"SELECT jsonb_build_object('id', id, 'content', content::jsonb, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId") || CASE WHEN type IS NOT NULL AND type <> 'v2' THEN jsonb_build_object('type', type) ELSE '{{}}'::jsonb END FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
+        r#"SELECT json_build_object('id', id, 'content', content::json, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId", 'type', type) FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
     );
-    sqlx::query_scalar::<_, Value>(&statement)
+    let mut messages = sqlx::query_scalar::<_, Value>(&statement)
         .bind(thread_id)
         .bind(resource_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(pool)
-        .await
-        .map_err(Into::into)
+        .await?;
+    for message in &mut messages {
+        if matches!(message["type"].as_str(), None | Some("v2"))
+            && let Some(message) = message.as_object_mut()
+        {
+            message.shift_remove("type");
+        }
+    }
+    Ok(messages)
 }
