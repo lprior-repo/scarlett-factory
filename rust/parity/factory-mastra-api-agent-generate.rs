@@ -4,7 +4,7 @@
 
 use axum::body::{HttpBody, to_bytes};
 
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 
 use axum::http::{Method, StatusCode};
 
@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use super::factory_mastra_api_builder::json_parse_message;
 
-use super::{Original, local_mutation_request, native_json, native_raw_json, original};
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
+};
 
 #[path = "factory-mastra-api-agent-generate/anthropic.rs"]
 mod anthropic;
@@ -22,12 +24,16 @@ mod anthropic;
 mod code_agent;
 #[path = "factory-mastra-api-agent-generate/completion.rs"]
 mod completion;
+#[path = "factory-mastra-api-agent-generate/memory.rs"]
+mod memory;
 #[path = "factory-mastra-api-agent-generate/openai.rs"]
 mod openai;
 #[path = "factory-mastra-api-agent-generate/provider.rs"]
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
+#[path = "factory-mastra-api-agent-generate/tokenx.rs"]
+mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
@@ -63,7 +69,11 @@ fn received_type(value: &Value) -> &'static str {
     }
 }
 
-pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -199,10 +209,21 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let Some(instructions) = instructions else {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
-    if input.get("memory").is_some() {
-        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-    }
-    if agent_id == "code-agent" {
+    let memory_run = if input.get("memory").is_some() {
+        if action != "generate" || matches!(provider, Provider::Anthropic) {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+        match memory::prepare(&storage.pool, &input, instructions, &turns, &headers).await {
+            Ok(Some(run)) => Some(run),
+            Ok(None) => {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    if agent_id == "code-agent" && memory_run.is_none() {
         if action == "stream" {
             if turns.len() != 1 || turns[0].role != "user" {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
@@ -215,8 +236,9 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         );
     }
-    let mut provider_body = match provider {
-        Provider::OpenAi => {
+    let mut provider_body = match (&memory_run, provider) {
+        (Some(run), _) => json!({"input":run.provider_input(),"model":model_id}),
+        (None, Provider::OpenAi) => {
             let mut provider_input = Vec::with_capacity(turns.len() + 1);
             if !instructions.is_empty() {
                 provider_input.push(json!({"role":"system","content":instructions}));
@@ -224,7 +246,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             provider_input.extend(turns.iter().map(provider_message));
             json!({"input":provider_input,"model":model_id})
         }
-        Provider::Anthropic => {
+        (None, Provider::Anthropic) => {
             if instructions.is_empty() {
                 return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
             }
@@ -317,6 +339,18 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         },
     };
     js_numbers(&mut provider_response);
+    if let Some(run) = memory_run {
+        return memory::complete(
+            &storage.pool,
+            run,
+            model_id,
+            &provider_body,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        )
+        .await;
+    }
     match (provider, is_stream) {
         (Provider::OpenAi, true) => stream_result(
             agent_id,
