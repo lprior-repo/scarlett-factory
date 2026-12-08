@@ -207,6 +207,43 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  // A pull request decision that names an existing card to attach to: the dispatcher attaches the
+  // pull request's source to that card (`attachSource`) when its board has a pull request review, and
+  // otherwise routes the pull request as a card of its own.
+  "attach-pull-request": async () => {
+    const { externalSourceForWorkItem } = await import(
+      new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
+    );
+    const issue = await storage.upsert({
+      orgId: ORG,
+      userId: USER,
+      factoryProjectId: project.id,
+      input: {
+        externalSource: externalSourceForWorkItem("github-issue", "acme/widgets#9", undefined),
+        title: "Issue to attach to",
+        board: "work",
+        stages: ["planning"],
+        sessions: {},
+        metadata: {},
+      },
+      reuseMode: "preserve",
+    });
+    await commitDecision(
+      {
+        type: "upsertLinkedWorkItem",
+        idempotencyKey: "k-attach",
+        board: "work",
+        stage: "planning",
+        source: "github-pr",
+        sourceKey: "acme/widgets#10",
+        title: "Pull request",
+        url: null,
+        attachTo: { workItemId: issue.item.id },
+      },
+      ACTOR_SYSTEM,
+    );
+    return { clock: [0] };
+  },
 };
 
 const seed = SEEDS[scenario];
