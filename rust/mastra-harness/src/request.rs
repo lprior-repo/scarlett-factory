@@ -86,7 +86,19 @@ pub fn turn_body(
                 "role": "user"
             })];
             for message in history {
-                messages.push(anthropic_message(message)?);
+                let next = anthropic_message(message)?;
+                // Consecutive same-role messages are one message on the wire: a tool result
+                // and the state signal after it share one user message.
+                match messages.last_mut() {
+                    Some(last) if last["role"] == next["role"] => {
+                        if let (Some(into), Some(parts)) =
+                            (last["content"].as_array_mut(), next["content"].as_array())
+                        {
+                            into.extend(parts.iter().cloned());
+                        }
+                    }
+                    _ => messages.push(next),
+                }
             }
             Ok(json!({
                 "max_tokens": ANTHROPIC_MAX_TOKENS,
@@ -105,10 +117,16 @@ pub fn turn_body(
 fn responses_items(message: &Message, input: &mut Vec<Value>) -> Result<(), FactoryError> {
     for part in &message.parts {
         match part {
-            Part::Text(text) => input.push(json!({
-                "content": [{ "text": text, "type": "output_text" }],
-                "role": "assistant"
-            })),
+            Part::Text(text) => input.push(match message.role {
+                Role::Assistant => json!({
+                    "content": [{ "text": text, "type": "output_text" }],
+                    "role": "assistant"
+                }),
+                Role::User | Role::Tool => json!({
+                    "content": [{ "text": text, "type": "input_text" }],
+                    "role": "user"
+                }),
+            }),
             Part::Signal { signal, .. } => input.push(json!({
                 "content": [{ "text": signal_to_xml(signal)?, "type": "input_text" }],
                 "role": "user"
@@ -155,7 +173,7 @@ fn anthropic_part(part: &Part) -> Result<Value, FactoryError> {
             json!({ "id": id, "input": input, "name": name, "type": "tool_use" })
         }
         Part::ToolResult { id, output, .. } => json!({
-            "content": [{ "text": tool_output_text(output), "type": "text" }],
+            "content": tool_output_text(output),
             "tool_use_id": id,
             "type": "tool_result"
         }),
