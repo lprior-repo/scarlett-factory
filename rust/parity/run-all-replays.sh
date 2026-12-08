@@ -30,7 +30,9 @@ done
 # Native registries are pinned to the locked package; a lab an online original refreshed would diverge.
 bash "$repo/rust/parity/refresh-factory-provider-registries.sh" --check-lab "$lab_source"
 
-node_path=$(realpath -e -- "$(command -v node)")
+# Pinned to an absolute Node 24.14.0 (the version the oauth-start trace ran the app under); a mise shim may resolve
+# differently. SCARLETT_REPLAY_NODE overrides it. The check below still enforces the shipped engines floor.
+node_path=$(realpath -e -- "${SCARLETT_REPLAY_NODE:-$HOME/.local/share/mise/installs/node/24.14.0/bin/node}")
 node_version=$("$node_path" -p 'process.versions.node')
 IFS=. read -r node_major node_minor _ <<<"$node_version"
 if ((node_major < 22 || (node_major == 22 && node_minor < 19))); then
@@ -51,10 +53,11 @@ replay_only=${SCARLETT_REPLAY_ONLY:-}
 run_root=$(mktemp -d "$host_tmp/sr.XXXXXX")
 chmod 700 "$run_root"
 mkdir -p "$run_root/home/.cache/tmp" "$run_root/tmp" "$run_root/pgsock" "$run_root/logs" "$run_root/output" "$run_root/lab"
-# Cargo runs inside the sandbox (fake-provider build): shared cache rw, rustup home found without HOME,
-# a sandbox-owned target dir (repo is read-only there), and no rustc-scoped wrapper: the shared cargo
-# config sets it, but it needs systemd-run --user, which the sandbox cannot reach.
-cargo_env=(--bind "$cargo_home" "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
+# Cargo runs inside the sandbox (fake-provider build): the shared cargo home is an overlay whose writes land
+# in a discarded tmpfs, so shipped Node code cannot change the host Cargo config or cache; rustup home found
+# without HOME, a sandbox-owned target dir (repo is read-only there), and no rustc-scoped wrapper: the shared
+# cargo config sets it, but it needs systemd-run --user, which the sandbox cannot reach.
+cargo_env=(--overlay-src "$cargo_home" --tmp-overlay "$cargo_home" --setenv CARGO_HOME "$cargo_home" --setenv RUSTUP_HOME "$rustup_home"
   --setenv CARGO_NET_OFFLINE true --setenv RUSTC_WRAPPER '' --setenv CARGO_TARGET_DIR "$run_root/cargo-target")
 if [[ -n ${RUSTUP_TOOLCHAIN:-} ]]; then cargo_env+=(--setenv RUSTUP_TOOLCHAIN "$RUSTUP_TOOLCHAIN"); fi
 rustc --edition=2024 "$repo/rust/parity/provider-check-fixture.rs" -o "$run_root/output/provider-check-fixture"
@@ -127,6 +130,7 @@ failed=0
 invocations=0
 REPLAY_ONLY=${REPLAY_ONLY:-}
 summary="$RUN_ROOT/summary.tsv"
+REPLAY_LOGS="$host_tmp/replay-logs/${RUN_ROOT##*/}"
 : > "$summary"
 
 stop_server() {
@@ -341,6 +345,10 @@ run_invocation() {
     run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
     stop_server
   fi
+  # Keep each invocation's full stdout+stderr beyond the run workspace's cleanup.
+  mkdir -p "$REPLAY_LOGS"
+  cp -- "$setup_log" "$REPLAY_LOGS/$label.setup.log" 2>/dev/null || true
+  cp -- "$run_log" "$REPLAY_LOGS/$label.run.log" 2>/dev/null || true
   if ((setup_rc == 0 && run_rc == 0)); then
     printf 'PASS %s\n' "$label"
     printf '%s\tPASS\t0\n' "$label" >>"$summary"
@@ -349,7 +357,7 @@ run_invocation() {
     printf 'FAIL %s (setup=%s run=%s)\n' "$label" "$setup_rc" "$run_rc"
     printf '%s\tFAIL\tsetup=%s run=%s\n' "$label" "$setup_rc" "$run_rc" >>"$summary"
     ((setup_rc == 0)) || { printf '%s setup output:\n' "$label"; tail -n 40 "$setup_log"; }
-    ((run_rc == 0)) || { printf '%s replay output:\n' "$label"; tail -n 60 "$run_log"; }
+    ((run_rc == 0)) || { printf '%s replay output:\n' "$label"; tail -n 200 "$run_log"; }
     failed=$((failed + 1))
   fi
 }
