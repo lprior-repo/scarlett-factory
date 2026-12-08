@@ -160,6 +160,12 @@ async fn github_ingress(
     if linked.is_empty() {
         return dispatch(pool, app, parsed).await;
     }
+    // The factory's linked ingest records no row for label changes, so the webhook is acknowledged plainly.
+    if parsed.event == "pull_request"
+        && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
+    {
+        return Ok(GithubIngress::Acknowledged(false));
+    }
     let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
         return Ok(GithubIngress::Proxy);
     };
@@ -252,7 +258,10 @@ fn linked_ingest(
     let (number, pull_request) = match (parsed.event.as_str(), action) {
         ("issue_comment", "created") => {
             let body = field_object(payload, "comment")?.get("body")?.as_str()?;
-            if body.contains('@') || body.contains(FACTORY_TRIAGE_COMMENT_MARKER) {
+            let first_line = body.lines().map(str::trim).find(|line| !line.is_empty());
+            if first_line.is_some_and(|line| line.starts_with('@'))
+                || body.contains(FACTORY_TRIAGE_COMMENT_MARKER)
+            {
                 return None;
             }
             (

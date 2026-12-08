@@ -76,10 +76,10 @@ run_inner() {
     psql_q "insert into integration_subscriptions (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at)
       values (gen_random_uuid(), 'github', 'org_oracle', 'change-request:42:99:7', NULL, NULL, NULL, 'open',
       '{\"installationExternalId\":\"42\",\"repositoryExternalId\":\"99\",\"changeRequestId\":\"7\",\"source\":\"manual\"}', now(), now())" >/dev/null
-    local name event action linked sender body sig status before after
+    local name event action linked sender comment body sig status before after
     : >"$LAB/$kind.out"
-    while IFS='|' read -r name event action linked sender; do
-      body=$(jq -nc --arg action "$action" --arg sender "${sender:-octocat}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:"please look",html_url:"https://github.com/octo/repo/pull/7#c"}}')
+    while IFS='|' read -r name event action linked sender comment; do
+      body=$(jq -nc --arg action "$action" --arg sender "${sender:-octocat}" --arg comment "${comment:-}" '{action:$action,installation:{id:42},repository:{id:99,full_name:"octo/repo"},sender:{login:$sender,type:(if ($sender | endswith("[bot]")) then "Bot" else "User" end)},issue:{number:7,pull_request:{url:"x"}},pull_request:{number:7,html_url:"https://github.com/octo/repo/pull/7",merged:true},comment:{body:($comment|if .=="" then "please look" else . end),html_url:"https://github.com/octo/repo/pull/7#c"}}')
       sig="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $NF}')"
       local broken=0
       link_seed "$(( ${linked:-0} == 2 ? 1 : ${linked:-0} ))"
