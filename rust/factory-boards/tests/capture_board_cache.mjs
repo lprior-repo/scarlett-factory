@@ -708,6 +708,11 @@ scenario("default-warn-goes-to-the-console", {
 // The runner.
 // ---------------------------------------------------------------------------------------------
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** Lets every pending microtask run (not a macrotask): what a step's synchronous effects trigger. */
+const drainMicrotasks = async () => {
+  for (let round = 0; round < MICROTASK_ROUNDS; round++) await Promise.resolve();
+};
+const MICROTASK_ROUNDS = 200;
 const FLUSH_ROUNDS = 40;
 const SETTLE_ROUNDS = 400;
 
@@ -877,6 +882,7 @@ async function runScenario({ name, spec }) {
       projectSkillNames: (step) => async () => [...(await cache.projectSkillNames(step.scope))],
     };
     for (const step of sc.steps) {
+      await drainMicrotasks();
       switch (step.op) {
         case "start":
           startTask(step.id, calls[step.call](step));
@@ -925,6 +931,7 @@ async function runScenario({ name, spec }) {
           throw new Error(`unknown step ${step.op}`);
       }
     }
+    await drainMicrotasks();
     for (const [id, task] of tasks) if (!task.done) throw new Error(`${name}: task ${id} left running`);
   } finally {
     Object.assign(console, consoleSaved);

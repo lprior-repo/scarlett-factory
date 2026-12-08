@@ -373,7 +373,7 @@ fn to_board_source_cases_match_original() -> TestResult {
         if label == "registry" {
             let src = to_board_source(None);
             let loaded = src.load();
-            assert!(!loaded.has("foo"), "toBoardSource({label}) loaded registry");
+            assert!(loaded.is_empty(), "toBoardSource({label}) loaded registry");
         } else {
             let src = to_board_source(None);
             let loaded = src.load();

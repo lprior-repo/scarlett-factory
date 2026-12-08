@@ -1,14 +1,15 @@
 //! Project board helpers from `dist/boards/project-boards.js`.
 //!
 //! Ports `isUntouchedReviewSeed`, `occupiedPhasesOf`, `ownReviewBoard`, `toBoardSource`, and
-//! the `NEW_PROJECT_SEED_ACTOR` constant. The `ProjectBoardCache` class is not ported here:
-//! it is stateful, async, and depends on storage, projects, and skill I/O owned by other
-//! slices.
+//! the `NEW_PROJECT_SEED_ACTOR` constant. The `ProjectBoardCache` class lives in
+//! `project_board_cache`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::OnceLock;
 
-use crate::board::Board;
-use crate::stored_board::StoredBoard;
+use crate::registry::BoardRegistry;
+use crate::stored_board::{StoredBoard, StoredPhase};
 
 /// A work item's board and stages, as `boardForWorkItem` derives from the stored item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,42 +26,30 @@ pub struct WorkItemLocation {
 /// user id.
 pub const NEW_PROJECT_SEED_ACTOR: &str = "factory:new-project";
 
-/// The phases every release seeded the Review board with; only runners and tools changed
-/// between them. Used by `is_untouched_review_seed` to detect the original seed.
-const REVIEW_SEED_PHASE_KEYS: &[&str] = &["intake", "review", "done", "canceled"];
-const REVIEW_SEED_PHASE_NAMES: &[&str] = &["Intake", "Reviewing", "Done", "Canceled"];
-const REVIEW_SEED_PHASE_KINDS: &[&str] = &["resting", "working", "terminal", "terminal"];
+/// The phases every release seeded the Review board with (`REVIEW_SEED_PHASES` of the original):
+/// the key, name and kind of each phase of the Review board's definition; only runners and tools
+/// changed between releases.
+fn review_seed() -> &'static StoredBoard {
+    static SEED: OnceLock<StoredBoard> = OnceLock::new();
+    SEED.get_or_init(crate::review_board::review_seed)
+}
 
 /// Whether `row` is the Review board as Factory seeded it: written once by Factory, never
 /// revised, and shaped like the seed. The actor alone is not proof, as any caller can pass it.
-///
-/// This checks: revision 1, created and updated by "factory", name "Review", and the same
-/// four phases in order (by position). The phases are sorted by position before comparison.
 pub fn is_untouched_review_seed(row: &StoredBoard) -> bool {
+    let seed = review_seed();
     if row.revision != 1 || row.created_by != "factory" {
         return false;
     }
-    if row.updated_by != "factory" || row.name != "Review" {
+    if row.updated_by != "factory" || row.name != seed.name {
         return false;
     }
-    if row.phases.len() != REVIEW_SEED_PHASE_KEYS.len() {
-        return false;
-    }
-
-    // Sort by position (the original sorts phases by position before comparing)
-    let mut sorted = row.phases.clone();
-    sorted.sort_by_key(|p| p.position);
-
-    for (i, phase) in sorted.iter().enumerate() {
-        if phase.key != REVIEW_SEED_PHASE_KEYS[i]
-            || phase.name != REVIEW_SEED_PHASE_NAMES[i]
-            || phase.kind != REVIEW_SEED_PHASE_KINDS[i]
-        {
-            return false;
-        }
-    }
-
-    true
+    let mut phases: Vec<&StoredPhase> = row.phases.iter().collect();
+    phases.sort_by_key(|phase| phase.position);
+    phases.len() == seed.phases.len()
+        && phases.iter().zip(&seed.phases).all(|(phase, expected)| {
+            phase.key == expected.key && phase.name == expected.name && phase.kind == expected.kind
+        })
 }
 
 /// Reads the phases cards sit in on each of a project's boards, for `occupiedPhases`.
@@ -110,62 +99,32 @@ pub fn own_review_board(
     }
 }
 
-/// A board registry: the original's `BoardRegistry` with `has` and iteration.
-pub trait BoardRegistry {
-    fn has(&self, id: &str) -> bool;
-    fn get_board(&self, id: &str) -> Option<Board>;
-    fn boards(&self) -> Vec<(String, Board)>;
-    fn clone_box(&self) -> Box<dyn BoardRegistry>;
+/// The boards every project is served until its own load: `toBoardSource` over a fixed registry.
+/// (A `ProjectBoardCache` is the per-project source; see `project_board_cache`.)
+#[derive(Debug, Clone)]
+pub struct BoardSource {
+    code_registry: Rc<BoardRegistry>,
 }
 
-/// The board source trait: a registry that can be loaded for a project.
-pub trait BoardSource {
-    fn load(&self) -> Box<dyn BoardRegistry>;
-    fn for_project(&self, project: &str) -> Box<dyn BoardRegistry>;
-}
+impl BoardSource {
+    pub fn code_registry(&self) -> &Rc<BoardRegistry> {
+        &self.code_registry
+    }
 
-/// Accepts either a fixed registry (tests, standalone services) or a per-project source.
-/// If `boards` is already a `BoardSource`, it is returned unchanged. Otherwise it is wrapped
-/// in a source that returns the registry for every project.
-pub fn to_board_source(boards: Option<Box<dyn BoardRegistry>>) -> Box<dyn BoardSource> {
-    match boards {
-        Some(reg) => Box::new(FixedBoardSource { registry: reg }),
-        None => Box::new(FixedBoardSource {
-            registry: Box::new(EmptyBoardRegistry {}),
-        }),
+    pub fn load(&self) -> Rc<BoardRegistry> {
+        Rc::clone(&self.code_registry)
+    }
+
+    pub fn for_project(&self) -> Rc<BoardRegistry> {
+        Rc::clone(&self.code_registry)
     }
 }
 
-struct FixedBoardSource {
-    registry: Box<dyn BoardRegistry>,
-}
-
-impl BoardSource for FixedBoardSource {
-    fn load(&self) -> Box<dyn BoardRegistry> {
-        self.registry.clone_box()
-    }
-
-    fn for_project(&self, _project: &str) -> Box<dyn BoardRegistry> {
-        self.registry.clone_box()
-    }
-}
-
-struct EmptyBoardRegistry {}
-
-impl BoardRegistry for EmptyBoardRegistry {
-    fn has(&self, _id: &str) -> bool {
-        false
-    }
-
-    fn get_board(&self, _id: &str) -> Option<Board> {
-        None
-    }
-
-    fn boards(&self) -> Vec<(String, Board)> {
-        Vec::new()
-    }
-
-    fn clone_box(&self) -> Box<dyn BoardRegistry> {
-        Box::new(Self {})
+/// Accepts a fixed registry (tests, standalone services) and wraps it in a source that serves it
+/// for every project. Without one the original installs `createBoardRegistry()`, which needs the
+/// `workBoard` constant; this port serves an empty registry instead (see `rust/MAP.md`).
+pub fn to_board_source(boards: Option<Rc<BoardRegistry>>) -> BoardSource {
+    BoardSource {
+        code_registry: boards.unwrap_or_default(),
     }
 }
