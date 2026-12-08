@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 use crate::memory_message_include::{IncludeSpec, include_windows};
 use crate::memory_message_query::{
-    DateRange, MessageFilter, count_rows, fetch_rows, matches_metadata,
+    DateRange, MessageFilter, count_rows, fetch_page, matches_metadata,
 };
 use crate::memory_messages::MemoryMessage;
 use crate::memory_threads::MemoryThreadError;
@@ -51,27 +51,60 @@ pub async fn list_messages(
         date_range: args.date_range,
         desc: args.desc,
     };
-    let (rows, total, has_more) = match args.metadata {
+    // Mastra treats an empty metadata object as no metadata filter at all.
+    let metadata = args.metadata.filter(|m| !m.is_empty());
+    let page = match metadata {
         Some(metadata) => paged_by_metadata(pool, &filter, metadata, args).await?,
         None => paged_in_sql(pool, &filter, args).await?,
     };
     let extra = include_windows(pool, args.include, args.resource_id).await?;
-    let messages = merge_includes(rows, extra, args.desc);
-    let all_returned = messages
-        .iter()
-        .filter(|m| args.thread_ids.contains(&m.thread_id))
-        .count() as i64
-        >= total;
+    let messages = merge_includes(page.rows, extra, args.desc);
+    let has_more = match page.more {
+        MoreRule::As(value) => value,
+        MoreRule::UnlessAllReturned(value) => {
+            value && !all_returned(&messages, args.thread_ids, page.total)
+        }
+    };
     Ok(MemoryMessagePage {
         messages,
-        total,
+        total: page.total,
         page: args.page,
         per_page: args.per_page,
-        has_more: has_more && !all_returned,
+        has_more,
     })
 }
 
-type PageParts = (Vec<MemoryMessage>, i64, bool);
+/// One page's rows and total, plus how Mastra derives `hasMore` for its path.
+struct PageParts {
+    rows: Vec<MemoryMessage>,
+    total: i64,
+    more: MoreRule,
+}
+
+impl PageParts {
+    fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            total: 0,
+            more: MoreRule::As(false),
+        }
+    }
+}
+
+/// `UnlessAllReturned` paths only report more pages while some thread rows are still unseen.
+#[derive(Clone, Copy)]
+enum MoreRule {
+    As(bool),
+    UnlessAllReturned(bool),
+}
+
+fn all_returned(messages: &[MemoryMessage], thread_ids: &[String], total: i64) -> bool {
+    messages
+        .iter()
+        .filter(|m| thread_ids.contains(&m.thread_id))
+        .count() as i64
+        >= total
+}
 
 async fn paged_in_sql(
     pool: &PgPool,
@@ -80,26 +113,58 @@ async fn paged_in_sql(
 ) -> Result<PageParts, MemoryThreadError> {
     match args.per_page {
         PerPage::All => {
-            let rows = fetch_rows(pool, filter, None, 0).await?;
+            let (rows, _) = fetch_page(pool, filter, None, 0, false).await?;
             let total = rows.len() as i64;
-            Ok((rows, total, false))
+            Ok(PageParts {
+                rows,
+                total,
+                more: MoreRule::As(false),
+            })
         }
-        PerPage::Count(0) => Ok((Vec::new(), 0, false)),
-        PerPage::Count(n) => {
-            let offset = args.page * n;
-            if args.include_total {
-                let total = count_rows(pool, filter).await?;
-                let rows = fetch_rows(pool, filter, Some(n), offset).await?;
-                Ok((rows, total, offset + n < total))
-            } else {
-                let mut rows = fetch_rows(pool, filter, Some(n + 1), offset).await?;
-                let has_more = rows.len() as i64 > n;
-                rows.truncate(n as usize);
-                let total = offset + rows.len() as i64;
-                Ok((rows, total, has_more))
-            }
+        PerPage::Count(0) => Ok(PageParts::empty()),
+        PerPage::Count(n) if args.include_total => {
+            page_with_total(pool, filter, args.page * n, n).await
         }
+        PerPage::Count(n) => page_peeked(pool, filter, args.page * n, n).await,
     }
+}
+
+/// Page and total from one statement; a count runs only for an empty page past the end.
+async fn page_with_total(
+    pool: &PgPool,
+    filter: &MessageFilter<'_>,
+    offset: i64,
+    n: i64,
+) -> Result<PageParts, MemoryThreadError> {
+    let (rows, total) = fetch_page(pool, filter, Some(n), offset, true).await?;
+    let total = match total {
+        Some(total) => total,
+        None if offset == 0 => 0,
+        None => count_rows(pool, filter).await?,
+    };
+    Ok(PageParts {
+        rows,
+        total,
+        more: MoreRule::UnlessAllReturned(offset + n < total),
+    })
+}
+
+/// Peeks one row past the page instead of counting; the total is then only what was seen.
+async fn page_peeked(
+    pool: &PgPool,
+    filter: &MessageFilter<'_>,
+    offset: i64,
+    n: i64,
+) -> Result<PageParts, MemoryThreadError> {
+    let (mut rows, _) = fetch_page(pool, filter, Some(n + 1), offset, false).await?;
+    let has_more = rows.len() as i64 > n;
+    rows.truncate(n as usize);
+    let total = offset + rows.len() as i64;
+    Ok(PageParts {
+        rows,
+        total,
+        more: MoreRule::As(has_more),
+    })
 }
 
 async fn paged_by_metadata(
@@ -108,26 +173,31 @@ async fn paged_by_metadata(
     metadata: &Map<String, Value>,
     args: &MessageListArgs<'_>,
 ) -> Result<PageParts, MemoryThreadError> {
-    let matched: Vec<MemoryMessage> = fetch_rows(pool, filter, None, 0)
-        .await?
+    let (all, _) = fetch_page(pool, filter, None, 0, false).await?;
+    let matched: Vec<MemoryMessage> = all
         .into_iter()
         .filter(|m| matches_metadata(m, metadata))
         .collect();
+    let total = matched.len() as i64;
     match args.per_page {
-        PerPage::All => {
-            let total = matched.len() as i64;
-            Ok((matched, total, false))
-        }
-        PerPage::Count(0) => Ok((Vec::new(), 0, false)),
+        PerPage::All => Ok(PageParts {
+            rows: matched,
+            total,
+            more: MoreRule::As(false),
+        }),
+        PerPage::Count(0) => Ok(PageParts::empty()),
         PerPage::Count(n) => {
-            let total = matched.len() as i64;
             let offset = args.page * n;
             let rows = matched
                 .into_iter()
                 .skip(offset as usize)
                 .take(n as usize)
                 .collect();
-            Ok((rows, total, offset + n < total))
+            Ok(PageParts {
+                rows,
+                total,
+                more: MoreRule::As(offset + n < total),
+            })
         }
     }
 }
@@ -163,18 +233,38 @@ fn validate_args(args: &MessageListArgs<'_>) -> Result<(), MemoryThreadError> {
             "threadId must be a non-empty string or array of non-empty strings",
         ));
     }
-    if let Some(metadata) = args.metadata {
-        for key in metadata.keys() {
-            if DISALLOWED_METADATA_KEYS.contains(&key.as_str()) {
-                return Err(invalid(&format!("Invalid metadata filter key \"{key}\".")));
-            }
-        }
+    if args.page < 0 {
+        return Err(invalid("Page number must be non-negative"));
     }
     if matches!(args.per_page, PerPage::Count(n) if n < 0) {
         return Err(invalid("perPage must be >= 0"));
     }
-    if args.page < 0 {
-        return Err(invalid("Page number must be non-negative"));
+    if let Some(metadata) = args.metadata {
+        validate_metadata(metadata)?;
     }
     Ok(())
+}
+
+/// Mastra's metadata filter contract: safe identifier keys and scalar values only.
+fn validate_metadata(metadata: &Map<String, Value>) -> Result<(), MemoryThreadError> {
+    for (key, value) in metadata {
+        if !is_safe_metadata_key(key) || DISALLOWED_METADATA_KEYS.contains(&key.as_str()) {
+            return Err(MemoryThreadError::InvalidArgument(format!(
+                "Invalid metadata filter key \"{key}\"."
+            )));
+        }
+        if matches!(value, Value::Array(_) | Value::Object(_)) {
+            return Err(MemoryThreadError::InvalidArgument(format!(
+                "Invalid metadata filter value for key \"{key}\". Values must be string, finite number, boolean, or null."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn is_safe_metadata_key(key: &str) -> bool {
+    key.len() <= 128
+        && key
+            .char_indices()
+            .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
 }

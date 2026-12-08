@@ -9,8 +9,10 @@ use crate::memory_threads::{MESSAGES, MemoryThreadError, THREADS, not_found};
 pub(crate) const MESSAGE_COLUMNS: &str = r#"id, thread_id, content, role, type, "resourceId",
     to_char(COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at"#;
 
-/// Ordering key shared by the list query; ISO-8601 text sorts chronologically.
+/// Timestamp key for date-range filters, as Mastra's date filter reads it.
 pub(crate) const ORDER_KEY: &str = r#"COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt")"#;
+/// Ordering key of list and include windows: Mastra orders by the raw `createdAt` column.
+pub(crate) const RAW_CREATED_AT: &str = r#""createdAt""#;
 
 /// A stored message; `content` is the parsed JSON document.
 #[derive(Clone, Debug, PartialEq)]
