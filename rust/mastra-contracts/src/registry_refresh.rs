@@ -37,18 +37,17 @@ pub fn is_offline(mastra_offline: Option<&str>) -> bool {
     is_true_flag(mastra_offline)
 }
 
-/// Whether `startAutoRefresh` is called at load: `AUTO_REFRESH === "true"`, or, unless it is
-/// exactly `"false"`, the dynamic (dev) mode. Offline always wins.
+/// Whether `startAutoRefresh` is called at load and actually runs. The original starts it when
+/// `MASTRA_AUTO_REFRESH_PROVIDERS` is `"true"` or, unless it is exactly `"false"`, when
+/// `MASTRA_DEV` is set; `startAutoRefresh` then returns unless dynamic loading (also `MASTRA_DEV`)
+/// is on. Offline always wins.
 #[must_use]
 pub fn should_autostart(
     mastra_dev: Option<&str>,
     mastra_offline: Option<&str>,
     auto_refresh: Option<&str>,
 ) -> bool {
-    if is_offline(mastra_offline) {
-        return false;
-    }
-    auto_refresh == Some("true") || (auto_refresh != Some("false") && is_dynamic(mastra_dev))
+    !is_offline(mastra_offline) && is_dynamic(mastra_dev) && auto_refresh != Some("false")
 }
 
 /// The `mastra` gateway is enabled only when `MASTRA_GATEWAY_API_KEY` is a non-empty string.
@@ -401,12 +400,11 @@ mod tests {
     #[test]
     fn gating_matches_original_env_rules() {
         assert!(should_autostart(Some("true"), None, None));
-        assert!(should_autostart(Some("1"), None, None));
+        assert!(should_autostart(Some("1"), None, Some("true")));
         assert!(!should_autostart(Some("false"), None, None));
         assert!(!should_autostart(Some("true"), Some("1"), None));
         assert!(!should_autostart(Some("true"), None, Some("false")));
-        assert!(should_autostart(None, None, Some("true")));
-        assert!(!should_autostart(None, None, Some("1")));
+        assert!(!should_autostart(None, None, Some("true")));
         assert!(!should_autostart(None, None, None));
         assert!(is_dynamic(Some("true")));
         assert!(!is_dynamic(Some("yes")));
