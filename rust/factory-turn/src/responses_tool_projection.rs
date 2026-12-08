@@ -11,7 +11,7 @@
 use serde_json::{Value, json};
 
 use crate::FactoryError;
-use crate::responses_tool_loop::{Step, ToolCall};
+use crate::responses_tool_loop::{Step, Steps, ToolCall};
 
 /// Identifiers and text shared by every message of one run.
 pub struct Context<'a> {
@@ -124,10 +124,10 @@ fn step_start(created_at: &str) -> Value {
 /// DB parts, UI parts, and the UI length after each step.
 type AssistantParts = (Vec<Value>, Vec<Value>, Vec<usize>);
 
-fn assistant_parts(steps: &[Step], created_at: &str) -> Result<AssistantParts, FactoryError> {
+fn assistant_parts(steps: &Steps, created_at: &str) -> Result<AssistantParts, FactoryError> {
     let mut db = Vec::new();
     let mut ui = Vec::new();
-    let mut ends = Vec::with_capacity(steps.len());
+    let mut ends = Vec::with_capacity(steps.count());
     for (index, step) in steps.iter().enumerate() {
         if index > 0 {
             db.push(step_start(created_at));
@@ -140,6 +140,12 @@ fn assistant_parts(steps: &[Step], created_at: &str) -> Result<AssistantParts, F
         ends.push(ui.len());
     }
     Ok((db, ui, ends))
+}
+
+/// The DB assistant parts of a tool run: each call's invocation and result,
+/// with a `step-start` between consecutive steps.
+pub fn assistant_db_parts(steps: &Steps, created_at: &str) -> Result<Vec<Value>, FactoryError> {
+    assistant_parts(steps, created_at).map(|(db, _, _)| db)
 }
 
 fn model_metadata(ctx: &Context<'_>) -> Value {
@@ -233,15 +239,12 @@ fn step_value(
 }
 
 /// Projects the steps of a tool-calling run into the generate body.
-pub fn project(steps: &[Step], ctx: &Context<'_>) -> Result<Value, FactoryError> {
-    let first = steps
-        .first()
-        .ok_or_else(|| FactoryError::new("a tool run has at least one step"))?;
-    let last = steps.last().unwrap_or(first);
+pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> {
+    let last = steps.terminal();
     let (db_all, ui_all, ui_ends) = assistant_parts(steps, ctx.created_at)?;
 
-    let mut step_values = Vec::with_capacity(steps.len());
-    let mut usages = Vec::with_capacity(steps.len());
+    let mut step_values = Vec::with_capacity(steps.count());
+    let mut usages = Vec::with_capacity(steps.count());
     let mut tool_calls = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
@@ -350,7 +353,7 @@ mod tests {
 
     #[test]
     fn ui_prefix_per_step_is_joined_by_step_start() -> Result<(), FactoryError> {
-        let steps = vec![step(vec![call("a")]), step(vec![call("b")])];
+        let steps = Steps::new(step(vec![call("a")]), vec![step(vec![call("b")])]);
         let body = with_ctx(|ctx| project(&steps, ctx))?;
         let parts = body["response"]["uiMessages"][0]["parts"]
             .as_array()
@@ -362,7 +365,7 @@ mod tests {
 
     #[test]
     fn step_messages_are_cumulative_pairs() -> Result<(), FactoryError> {
-        let steps = vec![step(vec![call("a")]), step(vec![call("b")])];
+        let steps = Steps::new(step(vec![call("a")]), vec![step(vec![call("b")])]);
         let body = with_ctx(|ctx| project(&steps, ctx))?;
         assert_eq!(
             body["steps"][0]["response"]["messages"]
@@ -381,7 +384,7 @@ mod tests {
 
     #[test]
     fn usage_sums_across_steps() -> Result<(), FactoryError> {
-        let steps = vec![step(vec![call("a")]), step(vec![call("b")])];
+        let steps = Steps::new(step(vec![call("a")]), vec![step(vec![call("b")])]);
         let body = with_ctx(|ctx| project(&steps, ctx))?;
         assert_eq!(body["totalUsage"]["inputTokens"], 8);
         assert_eq!(body["totalUsage"]["totalTokens"], 12);

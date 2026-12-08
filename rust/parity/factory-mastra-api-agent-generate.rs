@@ -44,6 +44,10 @@ mod usage;
 use anthropic::anthropic_generate_body;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use factory_turn::provider::WireRequest;
+use factory_turn::responses_tool_loop;
+use factory_turn::responses_tool_projection::{Context, project};
+use factory_turn::rig_http::RigHttp;
 use memory::Memory;
 use openai::generate_result;
 pub(super) use openai::output_text;
@@ -51,10 +55,6 @@ pub(super) use provider::post_responses;
 use provider::{Provider, provider_http};
 use request::{Turns, active_tools_are_inert, parse_turns, provider_request};
 use usage::js_numbers;
-use factory_turn::provider::WireRequest;
-use factory_turn::responses_tool_loop;
-use factory_turn::responses_tool_projection::{Context, project};
-use factory_turn::rig_http::RigHttp;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -434,7 +434,7 @@ async fn tool_run_result(
             Ok(steps) => steps,
             Err(error) => return provider_transport_error(&error, headers),
         };
-    for step in steps.iter_mut().skip(1) {
+    for step in steps.rest_mut() {
         js_numbers(&mut step.response);
     }
     let now = chrono::Utc::now();

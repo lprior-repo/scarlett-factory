@@ -52,6 +52,42 @@ pub fn has_tool_calls(response: &Value) -> bool {
         })
 }
 
+/// The steps of a tool-calling run. The head always exists, so a run has a
+/// first step by construction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Steps {
+    head: Step,
+    rest: Vec<Step>,
+}
+
+impl Steps {
+    pub fn new(head: Step, rest: Vec<Step>) -> Self {
+        Self { head, rest }
+    }
+
+    pub fn count(&self) -> usize {
+        1 + self.rest.len()
+    }
+
+    pub fn head(&self) -> &Step {
+        &self.head
+    }
+
+    /// The last step: the final outcome of the run. Its calls are empty, except
+    /// when the step limit cut the loop short.
+    pub fn terminal(&self) -> &Step {
+        self.rest.last().unwrap_or(&self.head)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Step> {
+        std::iter::once(&self.head).chain(&self.rest)
+    }
+
+    pub fn rest_mut(&mut self) -> &mut [Step] {
+        &mut self.rest
+    }
+}
+
 /// Runs the tool loop from the provider's answer to the first step.
 ///
 /// `registered` tells whether a tool name has a native handler. Native tool
@@ -63,27 +99,10 @@ pub async fn run<P: AsyncProvider>(
     first: Value,
     registered: &(dyn Fn(&str) -> bool + Sync),
     available: &[&str],
-) -> Result<Vec<Step>, FactoryError> {
-    let mut steps = Vec::new();
-    let mut body = wire.body.clone();
-    let mut response = first;
-    loop {
-        let calls = answer_calls(&response, registered, available)?;
-        let finished = calls.is_empty() || steps.len() + 1 == MAX_STEPS;
-        let next = if finished {
-            None
-        } else {
-            Some(append_turn(&body, &calls)?)
-        };
-        steps.push(Step {
-            request_body: body,
-            response,
-            calls,
-        });
-        let Some(next) = next else {
-            return Ok(steps);
-        };
-        body = next;
+) -> Result<Steps, FactoryError> {
+    let (head, mut next) = advance(wire.body.clone(), first, registered, available, 1)?;
+    let mut rest = Vec::new();
+    while let Some(body) = next {
         let reply = provider
             .send(&WireRequest {
                 path: wire.path.clone(),
@@ -91,8 +110,37 @@ pub async fn run<P: AsyncProvider>(
                 body: body.clone(),
             })
             .await?;
-        response = successful_body(reply)?;
+        let response = successful_body(reply)?;
+        let (step, following) = advance(body, response, registered, available, 2 + rest.len())?;
+        rest.push(step);
+        next = following;
     }
+    Ok(Steps::new(head, rest))
+}
+
+/// Answers one step's calls. `count` is the step's 1-based number; the step
+/// limit ends the loop after it, with its calls still answered.
+fn advance(
+    body: Value,
+    response: Value,
+    registered: &(dyn Fn(&str) -> bool + Sync),
+    available: &[&str],
+    count: usize,
+) -> Result<(Step, Option<Value>), FactoryError> {
+    let calls = answer_calls(&response, registered, available)?;
+    let next = if calls.is_empty() || count == MAX_STEPS {
+        None
+    } else {
+        Some(append_turn(&body, &calls)?)
+    };
+    Ok((
+        Step {
+            request_body: body,
+            response,
+            calls,
+        },
+        next,
+    ))
 }
 
 fn successful_body(reply: ProviderReply) -> Result<Value, FactoryError> {
@@ -235,7 +283,8 @@ mod tests {
             &["ghost_tool"],
         )
         .await?;
-        let [first, second] = steps.as_slice() else {
+        let all: Vec<&Step> = steps.iter().collect();
+        let [first, second] = all.as_slice() else {
             return Err(FactoryError::new("expected two steps"));
         };
         let call = first
@@ -283,7 +332,7 @@ mod tests {
             &["ghost_tool"],
         )
         .await?;
-        assert_eq!(steps.len(), MAX_STEPS);
+        assert_eq!(steps.count(), MAX_STEPS);
         assert!(steps.iter().all(|step| step.calls.len() == 1));
         let sent_count = provider
             .sent
