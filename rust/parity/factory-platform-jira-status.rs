@@ -121,7 +121,11 @@ impl Listing {
 
 /// The configured-project body (`routes.js:81-92`).
 fn status_body(connections: Vec<Value>) -> Value {
-    let connections: Vec<Value> = connections.into_iter().map(project_connection).collect();
+    let connections: Vec<Value> = connections
+        .into_iter()
+        .filter(|c| c.get("integrationId") == Some(&json!("jira")))
+        .map(project_connection)
+        .collect();
     let is_active = |connection: &Value| connection.get("status") == Some(&json!("active"));
     let active_count = connections.iter().filter(|c| is_active(c)).count();
     let sites: Vec<&str> = connections
