@@ -31,14 +31,19 @@ run_inner() {
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
+<<<<<<< HEAD
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+=======
+      setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle PORT=4127 \
@@ -56,6 +61,10 @@ run_inner() {
   }
   stop_app() { kill -TERM -- -"$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=''; }
   replay() {
+    local fixtures="$ROOT/factory-mastra-api-agent-generate-inputs.jsonl"
+    if [[ $STREAM_MEMORY_ORACLE == yes ]]; then
+      fixtures="$ROOT/factory-mastra-api-agent-stream-memory-inputs.jsonl"
+    fi
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       local name method path body status
@@ -68,6 +77,10 @@ run_inner() {
         < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
       [[ -z $body ]] || args+=(--data-binary "$body")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
+      if grep -q '"key":"part-error:' "$LAB/body"; then
+        node "$ROOT/factory-oracle-normalize-sse.mjs" --verify-error-estimates <"$LAB/body" >"$LAB/verified-body"
+        mv -- "$LAB/verified-body" "$LAB/body"
+      fi
       jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         def normalize_string: gsub("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";"<uuid>")
           | gsub("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.+-]+Z?";"<timestamp>")
@@ -75,7 +88,7 @@ run_inner() {
           | gsub("\"(?<timeKey>createdAt|updatedAt|timestamp|startedAt|endedAt)\"[[:space:]]*:[[:space:]]*[0-9]+";"\"\(.timeKey)\":\"<timestamp>\"");
         def norm: if type == "string" then normalize_string elif type == "array" then map(norm) elif type == "object" then with_entries(if .key == "date" and (.value|type) == "string" then .value="<timestamp>" elif (.key|test("^(createdAt|updatedAt|timestamp|startedAt|endedAt)$")) and (.value|type) == "number" then .value="<timestamp>" else .value |= norm end) else . end;
         {name:$name,status:$status,body:(try ($body|fromjson|norm) catch ($body|normalize_string)),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
-    done < "$ROOT/factory-mastra-api-agent-generate-inputs.jsonl"
+    done < "$fixtures"
   }
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
@@ -121,6 +134,12 @@ else
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
+  # The code-agent prompt prints paths from COMMON_BINARIES. Give both apps
+  # the same names and paths instead of masking changes to that prompt.
+  mkdir -p "$LAB/bin"
+  for name in python python3 node npm pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
+    if path=$(type -P "$name"); then ln -s "$path" "$LAB/bin/$name"; fi
+  done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
   mkdir -p "$LAB/app/.mastra"

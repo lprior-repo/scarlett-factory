@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use axum::body::{HttpBody, to_bytes};
+<<<<<<< HEAD
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
@@ -10,10 +11,87 @@ use serde_json::{Value, json};
 
 use super::{Original, local_mutation_request, native_json, native_raw_json, original};
 
+=======
+
+use axum::extract::{Extension, Request, State};
+
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+
+use axum::response::{IntoResponse, Response};
+
+use serde_json::{Value, json};
+
+use mastra_contracts::v8_json_diagnostic::json_parse_error;
+
+use super::{
+    Original, ProjectReads, local_mutation_request, native_json, native_raw_json, original,
+};
+
+#[path = "factory-mastra-api-agent-generate/anthropic.rs"]
+mod anthropic;
+#[path = "factory-mastra-api-agent-generate/code_agent.rs"]
+mod code_agent;
+#[path = "factory-mastra-api-agent-generate/completion.rs"]
+mod completion;
+#[path = "factory-mastra-api-agent-generate/memory.rs"]
+mod memory;
+#[path = "factory-mastra-api-agent-generate/openai.rs"]
+mod openai;
+#[path = "factory-mastra-api-agent-generate/openai_diagnostic.rs"]
+mod openai_diagnostic;
+#[path = "factory-mastra-api-agent-generate/provider.rs"]
+mod provider;
+#[path = "factory-mastra-api-agent-generate/request.rs"]
+mod request;
+#[path = "factory-mastra-api-agent-generate/stream.rs"]
+mod stream;
+#[path = "factory-mastra-api-agent-generate/tokenx.rs"]
+mod tokenx;
+#[path = "factory-mastra-api-agent-generate/usage.rs"]
+mod usage;
+
+use anthropic::anthropic_generate_body;
+use code_agent::code_agent_stream_error;
+use completion::invalid_request;
+use memory::Memory;
+use openai::generate_result;
+pub(super) use openai::output_text;
+pub(super) use provider::post_responses;
+use provider::{Provider, provider_http};
+use request::{Turns, active_tools_are_inert, parse_turns, provider_request};
+use usage::js_numbers;
+
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
 const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 
+<<<<<<< HEAD
 pub(super) async fn handle(State(original): State<Original>, request: Request) -> Response {
+=======
+const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
+
+const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
+
+/// Output cap for Claude ids outside `@mastra/core`'s capability table.
+const ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS: u64 = 128_000;
+
+fn received_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+pub(super) async fn handle(
+    State(original): State<Original>,
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
     if !local_mutation_request(&request) {
@@ -24,6 +102,12 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         );
     }
     let Some((agent_id, action)) = parse_path(&path) else {
+        if path
+            .strip_prefix("/api/agents/")
+            .is_some_and(|rest| rest.matches('/').count() > 1)
+        {
+            return plain_not_found(&headers);
+        }
         return original::proxy(State(original), request).await;
     };
     let Some(agent) = super::factory_mastra_api_agents::registry()
@@ -42,7 +126,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
         return original::proxy(State(original), request).await;
     }
     if !matches!(action, "generate" | "stream") || request.method() != Method::POST {
-        return original::proxy(State(original), request).await;
+        return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
     let invalid_body = || {
@@ -139,6 +223,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
+<<<<<<< HEAD
     let provider_headers = response.headers().clone();
     let raw = match response.bytes().await {
         Ok(raw) => raw,
@@ -154,6 +239,25 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
     let provider_response = if is_stream {
         match stream_response(&raw) {
             Some(response) => response,
+=======
+    if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
+        return invalid_request(
+            &headers,
+            "activeTools",
+            &format!(
+                "Invalid input: expected array, received {}",
+                received_type(active)
+            ),
+        );
+    }
+    if !active_tools_are_inert(&input, &agent) {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
+    let model = match input.get("model") {
+        None => "",
+        Some(model) => match model.as_str() {
+            Some(model) => model,
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
             None => {
                 return native_json(
                     StatusCode::BAD_GATEWAY,
@@ -174,14 +278,159 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             }
         }
     };
+<<<<<<< HEAD
     if is_stream {
         stream_result(
             agent_id,
+=======
+    let agent_instructions = agent.get("instructions").and_then(Value::as_str);
+    let instructions = match input.get("instructions") {
+        None | Some(Value::Null | Value::Bool(false)) => agent_instructions,
+        Some(Value::String(text)) if text.is_empty() => agent_instructions,
+        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => agent_instructions,
+        Some(Value::String(text)) => Some(text.as_str()),
+        Some(Value::Bool(true)) => return invalid_instruction("true", &headers),
+        Some(Value::Number(number)) => {
+            let mut buffer = ryu_js::Buffer::new();
+            return invalid_instruction(
+                buffer.format(number.as_f64().unwrap_or_default()),
+                &headers,
+            );
+        }
+        Some(_) => None,
+    };
+    let Some(instructions) = instructions else {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    };
+    let is_stream = action == "stream";
+    let memory = if input.get("memory").is_some() {
+        if is_stream {
+            return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+        }
+        let call = memory::Call {
+            provider,
+            agent_id,
+            model_id,
+            instructions,
+            stream: is_stream,
+        };
+        match memory::prepare(&storage.pool, &input, &call, &turns, &headers).await {
+            Ok(Some(memory)) => Some(memory),
+            Ok(None) => {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    if agent_id == "code-agent" && memory.is_none() {
+        if action == "stream" {
+            if turns.is_empty()
+                || turns
+                    .iter()
+                    .any(|turn| !matches!(turn.role, "user" | "assistant"))
+            {
+                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+            }
+            return code_agent_stream_error(&turns, &headers);
+        }
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
+            &headers,
+        );
+    }
+    if memory.is_none() && matches!(provider, Provider::Anthropic) && instructions.is_empty() {
+        return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
+    }
+    let request_wire = || provider_request(provider, model_id, instructions, &turns, is_stream);
+    let (wire, stored, ephemeral) = match memory {
+        Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
+        Some(Memory::Ephemeral { thread, resource }) => {
+            (request_wire(), None, Some((thread, resource)))
+        }
+        None => (request_wire(), None, None),
+    };
+    let mut wire = match wire {
+        Ok(wire) => wire,
+        Err(error) => {
+            tracing::warn!(%error, "native model provider body failed");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
+                &headers,
+            );
+        }
+    };
+    let http = match provider_http(provider, &mut wire) {
+        None => return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
+        Some(Ok(http)) => http,
+        Some(Err(error)) => return provider_transport_error(&error, &headers),
+    };
+    if is_stream {
+        let memory = match stored {
+            Some(run) => match memory::StreamTurn::start(&storage.pool, run).await {
+                Ok(turn) => Some(turn),
+                Err(error) => {
+                    tracing::warn!(%error, "native agent stream memory preparation failed");
+                    return memory::storage_failure(&headers);
+                }
+            },
+            None => None,
+        };
+        return match http.send_stream(&wire).await {
+            Ok(response) if (200..300).contains(&response.status) => {
+                stream::relay(stream::RelayInput {
+                    provider,
+                    upstream: response,
+                    agent_id,
+                    model_id,
+                    turns: &turns,
+                    headers: &headers,
+                    retry: matches!(provider, Provider::OpenAi).then_some((http, wire)),
+                    memory,
+                })
+                .await
+            }
+            Ok(response) => provider_status_error(response.status, &headers),
+            Err(error) => provider_transport_error(&error, &headers),
+        };
+    }
+    let response = match http.send_raw(&wire).await {
+        Ok(response) if (200..300).contains(&response.status) => response,
+        Ok(response) => return provider_status_error(response.status, &headers),
+        Err(error) => return provider_transport_error(&error, &headers),
+    };
+    let provider_headers = response.headers;
+    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&response.body) else {
+        return native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":"Invalid response from model provider"}),
+            &headers,
+        );
+    };
+    js_numbers(&mut provider_response);
+    if let Some(run) = stored {
+        return memory::complete(
+            &storage.pool,
+            run,
+            &wire.body,
+            &provider_response,
+            &provider_headers,
+            &headers,
+        )
+        .await;
+    }
+    match provider {
+        Provider::OpenAi => generate_result(
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
             model_id,
             &provider_body,
             &provider_response,
             &provider_headers,
             &headers,
+<<<<<<< HEAD
         )
     } else {
         generate_result(
@@ -191,6 +440,22 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &provider_headers,
             &headers,
         )
+=======
+        ),
+        Provider::Anthropic => {
+            let mut body = anthropic_generate_body(
+                model_id,
+                &wire.body,
+                &turns,
+                &provider_response,
+                &provider_headers,
+            );
+            if let Some((thread, resource)) = ephemeral {
+                body = memory::attach_ids(body, &thread, &resource);
+            }
+            native_json(StatusCode::OK, body, &headers)
+        }
+>>>>>>> 1210e2ef (Port Rig agent generation with scoped Mastra memory)
     }
 }
 
@@ -198,6 +463,24 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     (agent_id.find('/').is_none() && action.find('/').is_none()).then_some((agent_id, action))
+}
+
+fn plain_not_found(headers: &HeaderMap) -> Response {
+    let mut response = (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=UTF-8"),
+    );
+    super::factory_health::add_cors(headers, response.headers_mut());
+    response
+}
+
+fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":format!("Cannot use 'in' operator to search for 'content' in {value}")}),
+        headers,
+    )
 }
 
 async fn proxy_with_body(
