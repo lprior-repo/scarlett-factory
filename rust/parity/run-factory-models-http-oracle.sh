@@ -194,6 +194,9 @@ run_inner() {
     }
     for server_kind in original native; do
       reset_db
+      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
+      start_app "bootstrap-$server_kind"
+      stop_app
       seed_models
       user_project=$(jq -r '.user' "$LAB/model-project-ids.json")
       org_project=$(jq -r '.org' "$LAB/model-project-ids.json")
