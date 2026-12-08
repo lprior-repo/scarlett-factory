@@ -45,11 +45,18 @@ pub trait ThreadMetadataStore {
 
 /// The thread-metadata key holding the persisted tool-permission rules.
 const PERMISSION_RULES_KEY: &str = "permissionRules";
+/// Observational-memory defaults: `observationThreshold`/`reflectionThreshold` in
+/// `@mastra/code-sdk` `schema.js` (`z.number().default(3e4)` / `default(4e4)`), seeded into the
+/// session state by `getSchemaDefaults()` in `@mastra/core`. They are unconditional: the controller
+/// never reads the OM enable flag at bind, so `threshold()` is always defined.
+const OBSERVATION_THRESHOLD_DEFAULT: u64 = 30_000;
+const REFLECTION_THRESHOLD_DEFAULT: u64 = 40_000;
 
-/// The thread-metadata writes of a session bind: `allow` rules for the Factory tools with no rule
-/// yet (`applyFactoryToolPermissions`). The rules are written once, merged into the stored object,
-/// and nothing is written when the plan is empty. Thresholds are never written here: the original
-/// writes none at bind unless a configured value exists, and none does in the lab.
+/// The thread-metadata writes of a session bind. Observational-memory thresholds come first: when
+/// the thread stores none, the original writes the observer and reflector defaults (`loadMetadata`,
+/// `threshold()` falling back to the OM defaults 30000/40000). Then `allow` rules for the Factory
+/// tools with no rule yet (`applyFactoryToolPermissions`), merged into the stored object; nothing
+/// is written when the plan is empty. A stored threshold is never rewritten.
 pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     store: &S,
     thread_id: &str,
@@ -57,6 +64,14 @@ pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     tool_names: &[&str],
 ) -> Result<(), HostError> {
     let metadata = store.metadata(thread_id)?;
+    for (key, default) in [
+        ("observationThreshold", OBSERVATION_THRESHOLD_DEFAULT),
+        ("reflectionThreshold", REFLECTION_THRESHOLD_DEFAULT),
+    ] {
+        if !metadata.get(key).is_some_and(Value::is_number) {
+            store.set_metadata(thread_id, key, Value::from(default))?;
+        }
+    }
     let stored = metadata
         .get(PERMISSION_RULES_KEY)
         .and_then(Value::as_object);
@@ -176,13 +191,15 @@ mod bind_thread_metadata_tests {
     }
 
     #[test]
-    fn fresh_factory_thread_writes_cumulative_grants_without_thresholds() {
+    fn fresh_factory_thread_writes_default_thresholds_then_cumulative_grants() {
         let store = Threads::default();
         bind_thread_metadata(&store, "t", true, &["a", "b"]).expect("bind");
         let writes = store.writes.borrow().clone();
         assert_eq!(
             writes,
             vec![
+                ("observationThreshold".to_owned(), json!(30_000)),
+                ("reflectionThreshold".to_owned(), json!(40_000)),
                 (
                     PERMISSION_RULES_KEY.to_owned(),
                     rules(json!({}), json!({ "a": "allow" })),
@@ -215,10 +232,16 @@ mod bind_thread_metadata_tests {
     }
 
     #[test]
-    fn non_factory_thread_writes_nothing() {
+    fn non_factory_thread_writes_only_default_thresholds() {
         let store = Threads::default();
         bind_thread_metadata(&store, "t", false, &["a"]).expect("bind");
-        assert!(store.writes.borrow().is_empty());
+        let keys: Vec<String> = store
+            .writes
+            .borrow()
+            .iter()
+            .map(|(key, _)| key.clone())
+            .collect();
+        assert_eq!(keys, vec!["observationThreshold", "reflectionThreshold"]);
     }
 
     #[test]
@@ -235,6 +258,6 @@ mod bind_thread_metadata_tests {
             .iter()
             .map(|(key, _)| key.clone())
             .collect();
-        assert!(keys.is_empty());
+        assert!(!keys.iter().any(|key| key == PERMISSION_RULES_KEY));
     }
 }

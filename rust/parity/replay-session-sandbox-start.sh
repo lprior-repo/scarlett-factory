@@ -66,7 +66,7 @@ SQL
 mention_state() {
   local sql
   sql=$(pg <<'SQL'
-SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L', table_name, table_name, '%parity-title-main%'), ' UNION ALL ' ORDER BY table_name)
+SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L OR t::text LIKE %L', table_name, table_name, '%parity-title-main%', '%parity-title-org-other%'), ' UNION ALL ' ORDER BY table_name)
 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
 SQL
 )
