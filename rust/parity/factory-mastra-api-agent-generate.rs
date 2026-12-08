@@ -6,16 +6,17 @@ use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
-use serde_json::{Value, json};
 use factory_turn::rig_boundary::{
-    Exchange, Speaker, Turn, anthropic_stream, anthropic_stream_frames, anthropic_unary,
+    Exchange, Speaker, Turn, anthropic_max_output_tokens, anthropic_stream,
+    anthropic_stream_frames, anthropic_unary,
 };
 use factory_turn::rig_http::RigHttp;
+use serde_json::{Value, json};
 
 use std::sync::Arc;
 
 use super::factory_catalog_routes::CustomProviders;
-use super::factory_mastra_model_dispatch::{anthropic_max_output_tokens, anthropic_text};
+use super::factory_mastra_model_dispatch::anthropic_text;
 use super::factory_oauth_credential;
 use super::factory_request_auth::resolve_request_auth;
 use super::{
@@ -570,7 +571,9 @@ fn anthropic_reply(frames: &[Value]) -> Option<AnthropicReply> {
                 merge_usage(&mut reply.usage, &frame["message"]["usage"]);
             }
             "content_block_delta" if frame["delta"]["type"] == "text_delta" => {
-                reply.deltas.push(frame["delta"]["text"].as_str()?.to_owned());
+                reply
+                    .deltas
+                    .push(frame["delta"]["text"].as_str()?.to_owned());
             }
             "message_delta" => {
                 reply.stop_reason = frame["delta"]["stop_reason"].clone();
@@ -616,7 +619,8 @@ fn anthropic_stream_result(
         "contextManagement":reply.context_management
     }});
     let headers_metadata = provider_headers(response_headers);
-    let model_metadata = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+    let model_metadata =
+        json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let content = json!({
         "type":"text",
         "text":text,

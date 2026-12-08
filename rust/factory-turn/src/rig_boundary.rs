@@ -388,3 +388,37 @@ fn restore_responses_items(body: &mut Value) {
         }
     }
 }
+
+/// `@mastra/core`'s Claude `maxOutputTokens` capability table, matched in the same order.
+pub fn anthropic_max_output_tokens(model_id: &str) -> Option<u64> {
+    const LIMITS: &[(&[&str], u64)] = &[
+        (
+            &[
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-haiku-5-5",
+                "claude-opus-5",
+                "claude-fable-5-1",
+                "claude-fable-5",
+                "claude-opus-4-8",
+                "claude-opus-4-7",
+                "claude-sonnet-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+            ],
+            128_000,
+        ),
+        (
+            &["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
+            64_000,
+        ),
+        (&["claude-opus-4-1"], 32_000),
+        (&["claude-sonnet-4-"], 64_000),
+        (&["claude-opus-4-"], 32_000),
+        (&["claude-3-haiku"], 4_096),
+    ];
+    LIMITS
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|needle| model_id.contains(needle)))
+        .map(|(_, limit)| *limit)
+}
