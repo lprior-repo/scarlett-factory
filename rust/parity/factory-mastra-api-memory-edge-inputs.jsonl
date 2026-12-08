@@ -1,0 +1,13 @@
+{"name":"edge-create-no-metadata","method":"POST","path":"/api/memory/threads?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"edge-thread-nometa\",\"resourceId\":\"local\",\"title\":\"No metadata\"}"}
+{"name":"edge-create-unknown-agent","method":"POST","path":"/api/memory/threads?agentId=unknown-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"edge-thread-unknown\",\"resourceId\":\"local\"}"}
+{"name":"edge-create-missing-resource","method":"POST","path":"/api/memory/threads?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"edge-thread-noresource\"}"}
+{"name":"edge-create-other-resource","method":"POST","path":"/api/memory/threads?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"threadId\":\"memory-thread-a\",\"resourceId\":\"other\"}"}
+{"name":"edge-update-missing-thread","method":"PATCH","path":"/api/memory/threads/no-such-thread?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"title\":\"x\"}"}
+{"name":"edge-update-null-metadata","method":"PATCH","path":"/api/memory/threads/memory-thread-b?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"metadata\":null}"}
+{"name":"edge-update-array-body","method":"PATCH","path":"/api/memory/threads/memory-thread-b?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"[]"}
+{"name":"edge-update-unknown-agent","method":"PATCH","path":"/api/memory/threads/memory-thread-b?agentId=unknown-agent","headers":{"Content-Type":"application/json"},"body":"{\"title\":\"x\"}"}
+{"name":"edge-save-unknown-agent","method":"POST","path":"/api/memory/save-messages?agentId=unknown-agent","headers":{"Content-Type":"application/json"},"body":"{\"messages\":[]}"}
+{"name":"edge-save-empty","method":"POST","path":"/api/memory/save-messages?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"messages\":[]}"}
+{"name":"edge-delete-messages-empty","method":"POST","path":"/api/memory/messages/delete?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"messageIds\":[]}"}
+{"name":"edge-delete-thread-missing","method":"DELETE","path":"/api/memory/threads/no-such-thread?agentId=code-agent"}
+{"name":"edge-working-memory-missing-thread","method":"POST","path":"/api/memory/threads/no-such-thread/working-memory?agentId=code-agent","headers":{"Content-Type":"application/json"},"body":"{\"workingMemory\":\"x\",\"memoryConfig\":{\"workingMemory\":{\"enabled\":true,\"scope\":\"resource\"}}}"}

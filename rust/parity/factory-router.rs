@@ -585,11 +585,12 @@ async fn transcript_or_original(
     if !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let (Some(integrations), Ok(Path(path)), Some(query)) = (
-        storage.cold_session_integrations,
-        path,
-        query_pairs(&request),
-    ) else {
+    let integrations = storage
+        .cold_session_integrations
+        .or_else(|| matches!(&original, Original::Disabled).then_some(storage.integrations));
+    let (Some(integrations), Ok(Path(path)), Some(query)) =
+        (integrations, path, query_pairs(&request))
+    else {
         return original::proxy(State(original), request).await;
     };
     let pairs = query
@@ -608,6 +609,16 @@ async fn transcript_or_original(
         Ok(Read::Denied) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Session not found"}),
+            request.headers(),
+        ),
+        Ok(Read::ThreadNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Thread not found"}),
+            request.headers(),
+        ),
+        Ok(Read::Invalid(issues)) => native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "Invalid query parameters", "issues": issues}),
             request.headers(),
         ),
         Ok(Read::UseOriginal) => original::proxy(State(original), request).await,

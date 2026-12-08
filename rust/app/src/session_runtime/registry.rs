@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use factory_live_sessions::org_seed::seed_session_org;
+use mastra_settings::initial_state::BootSnapshot;
 use serde_json::{Map, Value};
 
 use super::live::LiveSession;
@@ -32,11 +33,25 @@ pub enum SessionError {
 #[derive(Debug, Default)]
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, Arc<LiveSession>>>,
+    boot: Option<BootSnapshot>,
 }
 
 impl SessionRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A registry whose new sessions seed `initialState` from the boot settings snapshot.
+    pub fn with_boot(boot: BootSnapshot) -> Self {
+        Self {
+            sessions: Mutex::default(),
+            boot: Some(boot),
+        }
+    }
+
+    /// The boot snapshot new sessions seed from, when the app loaded settings at boot.
+    pub fn boot(&self) -> Option<&BootSnapshot> {
+        self.boot.as_ref()
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<LiveSession>>> {

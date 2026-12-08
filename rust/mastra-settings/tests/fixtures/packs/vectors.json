@@ -1,0 +1,1478 @@
+[
+ {
+  "fn": "getBuiltinModePack",
+  "args": [
+   "anthropic"
+  ],
+  "expected": {
+   "value": {
+    "id": "anthropic",
+    "providerId": "anthropic",
+    "name": "Anthropic",
+    "description": "All Anthropic models via API key",
+    "models": {
+     "build": "anthropic/claude-fable-5",
+     "plan": "anthropic/claude-fable-5",
+     "fast": "anthropic/claude-haiku-4-5"
+    }
+   }
+  }
+ },
+ {
+  "fn": "getBuiltinModePack",
+  "args": [
+   "openai"
+  ],
+  "expected": {
+   "value": {
+    "id": "openai",
+    "providerId": "openai",
+    "name": "OpenAI",
+    "description": "All OpenAI models via API key",
+    "models": {
+     "build": "openai/gpt-5.6-sol",
+     "plan": "openai/gpt-5.6-sol",
+     "fast": "openai/gpt-5.4-mini"
+    }
+   }
+  }
+ },
+ {
+  "fn": "getBuiltinModePack",
+  "args": [
+   "github-copilot"
+  ],
+  "expected": {
+   "value": {
+    "id": "github-copilot",
+    "providerId": "github-copilot",
+    "name": "GitHub Copilot",
+    "description": "GitHub Copilot subscription",
+    "models": {
+     "build": "github-copilot/gpt-4.1",
+     "plan": "github-copilot/gemini-2.5-pro",
+     "fast": "github-copilot/grok-code-fast-1"
+    }
+   }
+  }
+ },
+ {
+  "fn": "getBuiltinModePack",
+  "args": [
+   "nope"
+  ],
+  "expected": {
+   "value": null
+  }
+ },
+ {
+  "fn": "getBuiltinModePack",
+  "args": [
+   "custom:x"
+  ],
+  "expected": {
+   "value": null
+  }
+ },
+ {
+  "fn": "listBuiltinModePacks",
+  "args": [],
+  "expected": {
+   "value": [
+    {
+     "id": "anthropic",
+     "name": "Anthropic",
+     "description": "All Anthropic models via API key",
+     "models": {
+      "build": "anthropic/claude-fable-5",
+      "plan": "anthropic/claude-fable-5",
+      "fast": "anthropic/claude-haiku-4-5"
+     }
+    },
+    {
+     "id": "openai",
+     "name": "OpenAI",
+     "description": "All OpenAI models via API key",
+     "models": {
+      "build": "openai/gpt-5.6-sol",
+      "plan": "openai/gpt-5.6-sol",
+      "fast": "openai/gpt-5.4-mini"
+     }
+    },
+    {
+     "id": "github-copilot",
+     "name": "GitHub Copilot",
+     "description": "GitHub Copilot subscription",
+     "models": {
+      "build": "github-copilot/gpt-4.1",
+      "plan": "github-copilot/gemini-2.5-pro",
+      "fast": "github-copilot/grok-code-fast-1"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": true
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "custom:a",
+   [
+    {
+     "name": "a"
+    }
+   ]
+  ],
+  "expected": {
+   "value": true
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "custom:a",
+   []
+  ],
+  "expected": {
+   "value": false
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "custom:b",
+   [
+    {
+     "name": "a"
+    }
+   ]
+  ],
+  "expected": {
+   "value": false
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "custom:",
+   [
+    {
+     "name": ""
+    }
+   ]
+  ],
+  "expected": {
+   "value": true
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "custom:a",
+   [
+    {
+     "name": 5
+    }
+   ]
+  ],
+  "expected": {
+   "value": false
+  }
+ },
+ {
+  "fn": "isKnownModePackId",
+  "args": [
+   "x",
+   [
+    {
+     "name": "x"
+    }
+   ]
+  ],
+  "expected": {
+   "value": false
+  }
+ },
+ {
+  "fn": "pruneUnknownModePackFallbacks",
+  "args": [
+   {
+    "anthropic": "openai",
+    "openai": "gone",
+    "custom:a": "github-copilot",
+    "gone": "openai"
+   },
+   [
+    {
+     "name": "a"
+    }
+   ]
+  ],
+  "expected": {
+   "value": {
+    "anthropic": "openai",
+    "custom:a": "github-copilot"
+   }
+  }
+ },
+ {
+  "fn": "pruneUnknownModePackFallbacks",
+  "args": [
+   {
+    "anthropic": "custom:b",
+    "custom:b": "openai"
+   },
+   [
+    {
+     "name": "b"
+    }
+   ]
+  ],
+  "expected": {
+   "value": {
+    "anthropic": "custom:b",
+    "custom:b": "openai"
+   }
+  }
+ },
+ {
+  "fn": "pruneUnknownModePackFallbacks",
+  "args": [
+   {},
+   []
+  ],
+  "expected": {
+   "value": {}
+  }
+ },
+ {
+  "fn": "pruneUnknownPackAccountPreferences",
+  "args": [
+   {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/claude-haiku-4-5": "b",
+     "anthropic/bogus": "c"
+    },
+    "openai": {},
+    "custom:a": {
+     "m1": "1",
+     "m2": "2"
+    },
+    "custom:b": {
+     "m2": "2"
+    },
+    "custom:c": {
+     "x": "1"
+    },
+    "missing": {
+     "a": 1
+    }
+   },
+   [
+    {
+     "name": "a",
+     "models": {
+      "build": "m1"
+     }
+    },
+    {
+     "name": "b",
+     "models": [
+      "m2"
+     ]
+    },
+    {
+     "name": "c",
+     "models": null
+    }
+   ],
+   {}
+  ],
+  "expected": {
+   "value": {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/claude-haiku-4-5": "b"
+    },
+    "custom:a": {
+     "m1": "1"
+    },
+    "custom:b": {
+     "m2": "2"
+    }
+   }
+  }
+ },
+ {
+  "fn": "pruneUnknownPackAccountPreferences",
+  "args": [
+   {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/claude-haiku-4-5": "b",
+     "anthropic/bogus": "c"
+    },
+    "openai": {},
+    "custom:a": {
+     "m1": "1",
+     "m2": "2"
+    },
+    "custom:b": {
+     "m2": "2"
+    },
+    "custom:c": {
+     "x": "1"
+    },
+    "missing": {
+     "a": 1
+    }
+   },
+   [
+    {
+     "name": "a",
+     "models": {
+      "build": "m1"
+     }
+    },
+    {
+     "name": "b",
+     "models": [
+      "m2"
+     ]
+    },
+    {
+     "name": "c",
+     "models": null
+    }
+   ],
+   {
+    "anthropic": {
+     "fast": "anthropic/bogus"
+    }
+   }
+  ],
+  "expected": {
+   "value": {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/bogus": "c"
+    },
+    "custom:a": {
+     "m1": "1"
+    },
+    "custom:b": {
+     "m2": "2"
+    }
+   }
+  }
+ },
+ {
+  "fn": "pruneUnknownPackAccountPreferences",
+  "args": [
+   {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/claude-haiku-4-5": "b",
+     "anthropic/bogus": "c"
+    },
+    "openai": {},
+    "custom:a": {
+     "m1": "1",
+     "m2": "2"
+    },
+    "custom:b": {
+     "m2": "2"
+    },
+    "custom:c": {
+     "x": "1"
+    },
+    "missing": {
+     "a": 1
+    }
+   },
+   [],
+   {}
+  ],
+  "expected": {
+   "value": {
+    "anthropic": {
+     "anthropic/claude-fable-5": "a",
+     "anthropic/claude-haiku-4-5": "b"
+    }
+   }
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "openai",
+    "openai": "github-copilot"
+   },
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": [
+    "anthropic",
+    "openai",
+    "github-copilot"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "openai",
+    "openai": "anthropic"
+   },
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": [
+    "anthropic",
+    "openai",
+    "anthropic"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "anthropic"
+   },
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": [
+    "anthropic",
+    "anthropic"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "ghost"
+   },
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": [
+    "anthropic"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "custom:a",
+    "custom:a": "openai"
+   },
+   "anthropic",
+   [
+    {
+     "name": "a"
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    "anthropic",
+    "custom:a",
+    "openai"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {
+    "anthropic": "custom:a",
+    "custom:a": "openai"
+   },
+   "anthropic",
+   []
+  ],
+  "expected": {
+   "value": [
+    "anthropic"
+   ]
+  }
+ },
+ {
+  "fn": "resolveModePackFallbackChain",
+  "args": [
+   {},
+   "openai",
+   []
+  ],
+  "expected": {
+   "value": [
+    "openai"
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {
+    "anthropic": "oauth",
+    "openai": "apikey"
+   },
+   []
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "anthropic",
+     "name": "Anthropic",
+     "description": "All Anthropic models via Max subscription",
+     "models": {
+      "build": "anthropic/claude-fable-5",
+      "plan": "anthropic/claude-fable-5",
+      "fast": "anthropic/claude-haiku-4-5"
+     }
+    },
+    {
+     "id": "openai",
+     "name": "OpenAI",
+     "description": "All OpenAI models via API key",
+     "models": {
+      "build": "openai/gpt-5.6-sol",
+      "plan": "openai/gpt-5.6-sol",
+      "fast": "openai/gpt-5.4-mini"
+     }
+    },
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {
+    "anthropic": "apikey",
+    "openai": "oauth",
+    "github-copilot": ""
+   },
+   []
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "anthropic",
+     "name": "Anthropic",
+     "description": "All Anthropic models via API key",
+     "models": {
+      "build": "anthropic/claude-fable-5",
+      "plan": "anthropic/claude-fable-5",
+      "fast": "anthropic/claude-haiku-4-5"
+     }
+    },
+    {
+     "id": "openai",
+     "name": "OpenAI",
+     "description": "All OpenAI models via Codex subscription",
+     "models": {
+      "build": "openai/gpt-5.6-sol",
+      "plan": "openai/gpt-5.6-sol",
+      "fast": "openai/gpt-5.4-mini"
+     }
+    },
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {
+    "github-copilot": "oauth"
+   },
+   []
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "github-copilot",
+     "name": "GitHub Copilot",
+     "description": "GitHub Copilot subscription",
+     "models": {
+      "build": "github-copilot/gpt-4.1",
+      "plan": "github-copilot/gemini-2.5-pro",
+      "fast": "github-copilot/grok-code-fast-1"
+     }
+    },
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   []
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {
+    "anthropic": "apikey"
+   },
+   [
+    {
+     "name": "mine",
+     "models": {
+      "build": "b",
+      "plan": "p",
+      "fast": "f",
+      "memory": "m"
+     }
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "anthropic",
+     "name": "Anthropic",
+     "description": "All Anthropic models via API key",
+     "models": {
+      "build": "anthropic/claude-fable-5",
+      "plan": "anthropic/claude-fable-5",
+      "fast": "anthropic/claude-haiku-4-5"
+     }
+    },
+    {
+     "id": "custom:mine",
+     "name": "mine",
+     "description": "Saved custom pack",
+     "models": {
+      "build": "b",
+      "plan": "p",
+      "fast": "f",
+      "memory": "m"
+     }
+    },
+    {
+     "id": "custom",
+     "name": "New Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {
+    "openai": "apikey"
+   },
+   [
+    {
+     "name": "partial",
+     "models": {
+      "build": "b"
+     }
+    },
+    {
+     "name": "empty",
+     "models": {
+      "memory": ""
+     }
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "openai",
+     "name": "OpenAI",
+     "description": "All OpenAI models via API key",
+     "models": {
+      "build": "openai/gpt-5.6-sol",
+      "plan": "openai/gpt-5.6-sol",
+      "fast": "openai/gpt-5.4-mini"
+     }
+    },
+    {
+     "id": "custom:partial",
+     "name": "partial",
+     "description": "Saved custom pack",
+     "models": {
+      "build": "b",
+      "plan": "",
+      "fast": ""
+     }
+    },
+    {
+     "id": "custom:empty",
+     "name": "empty",
+     "description": "Saved custom pack",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    },
+    {
+     "id": "custom",
+     "name": "New Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   [
+    {
+     "name": "weird",
+     "models": {
+      "build": 5,
+      "plan": null,
+      "fast": {
+       "x": 1
+      }
+     }
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "custom:weird",
+     "name": "weird",
+     "description": "Saved custom pack",
+     "models": {
+      "build": 5,
+      "plan": "",
+      "fast": {
+       "x": 1
+      }
+     }
+    },
+    {
+     "id": "custom",
+     "name": "New Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   [
+    {
+     "name": "string models",
+     "models": "abc"
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "custom:string models",
+     "name": "string models",
+     "description": "Saved custom pack",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    },
+    {
+     "id": "custom",
+     "name": "New Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   [
+    {
+     "models": {
+      "build": "x"
+     }
+    }
+   ]
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "custom:undefined",
+     "description": "Saved custom pack",
+     "models": {
+      "build": "x",
+      "plan": "",
+      "fast": ""
+     }
+    },
+    {
+     "id": "custom",
+     "name": "New Custom",
+     "description": "Choose a model for each mode",
+     "models": {
+      "build": "",
+      "plan": "",
+      "fast": ""
+     }
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   [
+    {
+     "name": "nomodels"
+    }
+   ]
+  ],
+  "expected": {
+   "throws": "TypeError"
+  }
+ },
+ {
+  "fn": "getAvailableModePacks",
+  "args": [
+   {},
+   [
+    null
+   ]
+  ],
+  "expected": {
+   "throws": "TypeError"
+  }
+ },
+ {
+  "fn": "getAvailableOmPacks",
+  "args": [
+   {}
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose any available model",
+     "modelId": ""
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableOmPacks",
+  "args": [
+   {
+    "google": "oauth",
+    "anthropic": "apikey",
+    "openai": "oauth",
+    "deepseek": "apikey"
+   }
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "gemini",
+     "name": "Gemini Flash",
+     "description": "Via Google OAuth",
+     "modelId": "google/gemini-3.5-flash"
+    },
+    {
+     "id": "anthropic",
+     "name": "Claude Haiku",
+     "description": "Via Anthropic API key",
+     "modelId": "anthropic/claude-haiku-4-5"
+    },
+    {
+     "id": "openai",
+     "name": "OpenAI Mini",
+     "description": "Via Codex subscription",
+     "modelId": "openai/gpt-6-luna"
+    },
+    {
+     "id": "deepseek",
+     "name": "DeepSeek",
+     "description": "Via DeepSeek API key",
+     "modelId": "deepseek/deepseek-v4-flash"
+    },
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose any available model",
+     "modelId": ""
+    }
+   ]
+  }
+ },
+ {
+  "fn": "getAvailableOmPacks",
+  "args": [
+   {
+    "google": "",
+    "anthropic": "oauth"
+   }
+  ],
+  "expected": {
+   "value": [
+    {
+     "id": "anthropic",
+     "name": "Claude Haiku",
+     "description": "Via Max subscription",
+     "modelId": "anthropic/claude-haiku-4-5"
+    },
+    {
+     "id": "custom",
+     "name": "Custom",
+     "description": "Choose any available model",
+     "modelId": ""
+    }
+   ]
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "google"
+  ],
+  "expected": {
+   "value": {
+    "id": "gemini",
+    "name": "Gemini Flash",
+    "description": "Via Google API key",
+    "modelId": "google/gemini-3.5-flash"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "anthropic"
+  ],
+  "expected": {
+   "value": {
+    "id": "anthropic",
+    "name": "Claude Haiku",
+    "description": "Via Anthropic API key",
+    "modelId": "anthropic/claude-haiku-4-5"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "openai"
+  ],
+  "expected": {
+   "value": {
+    "id": "openai",
+    "name": "OpenAI Mini",
+    "description": "Via OpenAI API key",
+    "modelId": "openai/gpt-6-luna"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "openai-codex"
+  ],
+  "expected": {
+   "value": {
+    "id": "openai",
+    "name": "OpenAI Mini",
+    "description": "Via OpenAI API key",
+    "modelId": "openai/gpt-6-luna"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "deepseek"
+  ],
+  "expected": {
+   "value": {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "description": "Via DeepSeek API key",
+    "modelId": "deepseek/deepseek-v4-flash"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "github-copilot"
+  ],
+  "expected": {
+   "value": {
+    "id": "custom",
+    "name": "Custom",
+    "description": "Uses the selected provider model",
+    "modelId": "google/gemini-3.5-flash"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "github-copilot",
+   "custom/model"
+  ],
+  "expected": {
+   "value": {
+    "id": "custom",
+    "name": "Custom",
+    "description": "Uses the selected provider model",
+    "modelId": "custom/model"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "github-copilot",
+   ""
+  ],
+  "expected": {
+   "value": {
+    "id": "custom",
+    "name": "Custom",
+    "description": "Uses the selected provider model",
+    "modelId": "google/gemini-3.5-flash"
+   }
+  }
+ },
+ {
+  "fn": "resolveProviderOMDefault",
+  "args": [
+   "openai-codex",
+   "custom/model"
+  ],
+  "expected": {
+   "value": {
+    "id": "openai",
+    "name": "OpenAI Mini",
+    "description": "Via OpenAI API key",
+    "modelId": "openai/gpt-6-luna"
+   }
+  }
+ },
+ {
+  "fn": "toMemoryModelId",
+  "args": [
+   "mastracode/anthropic/claude-fable-5"
+  ],
+  "expected": {
+   "value": "anthropic/claude-fable-5"
+  }
+ },
+ {
+  "fn": "toMemoryModelId",
+  "args": [
+   "openai/gpt-x"
+  ],
+  "expected": {
+   "value": "openai/gpt-x"
+  }
+ },
+ {
+  "fn": "toMemoryModelId",
+  "args": [
+   "mastracode/"
+  ],
+  "expected": {
+   "value": ""
+  }
+ },
+ {
+  "fn": "toMemoryModelId",
+  "args": [
+   "mastra/anthropic/x"
+  ],
+  "expected": {
+   "value": "mastra/anthropic/x"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   null,
+   {}
+  ],
+  "expected": {
+   "value": "google/gemini-3.5-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "",
+   {
+    "google": true
+   }
+  ],
+  "expected": {
+   "value": "google/gemini-3.5-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "anthropic/claude-fable-5",
+   {
+    "google": true
+   }
+  ],
+  "expected": {
+   "value": "google/gemini-3.5-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "anthropic/claude-fable-5",
+   {}
+  ],
+  "expected": {
+   "value": "anthropic/claude-haiku-4-5"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "mastracode/anthropic/claude-fable-5",
+   {}
+  ],
+  "expected": {
+   "value": "anthropic/claude-haiku-4-5"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "openai/gpt-x",
+   {}
+  ],
+  "expected": {
+   "value": "openai/gpt-6-luna"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "openai-codex/gpt-x",
+   {}
+  ],
+  "expected": {
+   "value": "openai/gpt-6-luna"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "deepseek/v",
+   {}
+  ],
+  "expected": {
+   "value": "deepseek/deepseek-v4-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "mistral/large",
+   {}
+  ],
+  "expected": {
+   "value": "mistral/large"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "mastra/anthropic/x",
+   {}
+  ],
+  "expected": {
+   "value": "mastra/anthropic/claude-haiku-4-5"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "mastra/mistral/x",
+   {}
+  ],
+  "expected": {
+   "value": "mastra/mistral/x"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "google/gemini-x",
+   {}
+  ],
+  "expected": {
+   "value": "google/gemini-3.5-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "google/gemini-x",
+   {
+    "google": false
+   }
+  ],
+  "expected": {
+   "value": "google/gemini-3.5-flash"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "/x",
+   {}
+  ],
+  "expected": {
+   "value": "/x"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "mastracode/",
+   {}
+  ],
+  "expected": {
+   "value": "mastracode/"
+  }
+ },
+ {
+  "fn": "resolveAutoOMModelId",
+  "args": [
+   "anthropic/",
+   {}
+  ],
+  "expected": {
+   "value": "anthropic/claude-haiku-4-5"
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "anthropic": "apikey",
+    "openai": "oauth"
+   }
+  ],
+  "expected": {
+   "value": {
+    "id": "openai",
+    "name": "OpenAI Mini",
+    "description": "Via Codex subscription",
+    "modelId": "openai/gpt-6-luna"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "anthropic": "apikey",
+    "openai": "apikey"
+   }
+  ],
+  "expected": {
+   "value": {
+    "id": "anthropic",
+    "name": "Claude Haiku",
+    "description": "Via Anthropic API key",
+    "modelId": "anthropic/claude-haiku-4-5"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "anthropic": "apikey"
+   },
+   "openai-codex"
+  ],
+  "expected": {
+   "value": {
+    "id": "anthropic",
+    "name": "Claude Haiku",
+    "description": "Via Anthropic API key",
+    "modelId": "anthropic/claude-haiku-4-5"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "openai": "oauth",
+    "anthropic": "oauth"
+   },
+   "anthropic"
+  ],
+  "expected": {
+   "value": {
+    "id": "anthropic",
+    "name": "Claude Haiku",
+    "description": "Via Max subscription",
+    "modelId": "anthropic/claude-haiku-4-5"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {},
+   "google"
+  ],
+  "expected": {
+   "value": null
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "google": "apikey",
+    "deepseek": "apikey"
+   },
+   "deepseek"
+  ],
+  "expected": {
+   "value": {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "description": "Via DeepSeek API key",
+    "modelId": "deepseek/deepseek-v4-flash"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {
+    "google": "oauth"
+   },
+   "github-copilot"
+  ],
+  "expected": {
+   "value": {
+    "id": "gemini",
+    "name": "Gemini Flash",
+    "description": "Via Google OAuth",
+    "modelId": "google/gemini-3.5-flash"
+   }
+  }
+ },
+ {
+  "fn": "selectPreferredOMPack",
+  "args": [
+   {}
+  ],
+  "expected": {
+   "value": null
+  }
+ }
+]

@@ -1,0 +1,8 @@
+{
+  "models": {
+    "omModelId": "openai/x",
+    "modeDefaults": {
+      "plan": "a"
+    }
+  }
+}
