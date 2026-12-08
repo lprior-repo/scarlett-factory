@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare the shipped issue filing lifecycle without credentials or network access.
 set -euo pipefail
-if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (disposable lab only)\n' "$0" >&2; exit 2
 fi
 while IFS=: read -r interface _; do

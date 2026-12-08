@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run only after the shipped server has initialized the disposable lab schema.
 set -euo pipefail
-if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity ]]; then
+if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (in the disposable lab)\n' "$0" >&2; exit 2
 fi
 while IFS=: read -r interface _; do
@@ -165,6 +165,37 @@ race_same_key() {
     post concurrent-replay 4 200 "$input"
     diff -q <(jq -cS . "$root/$mode.race-accepted.json") <(jq -cS . "$root/$mode.concurrent-replay.json")
 }
+race_card_gone() {
+    local input=$1 backend blocked
+    coproc CARD_GATE { exec psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1; }
+    local gate=$CARD_GATE_PID
+    # The caller reads the card before the delete commits, then waits on the row lock until the delete is committed.
+    printf "BEGIN; SELECT pg_backend_pid(); DELETE FROM factory_board_items WHERE id='%s7';\n" "$ids" >&"${CARD_GATE[1]}"
+    read -r -t 5 backend <&"${CARD_GATE[0]}"
+    [[ $backend =~ ^[0-9]+$ ]]
+    local audit_before
+    audit_before=$(sql -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project'")
+    post card-gone 7 422 "$input" & local poster=$!
+    for ((i=0; i<100; i++)); do
+        blocked=$(sql -c "WITH RECURSIVE waiting(pid) AS (
+            VALUES ($backend) UNION SELECT a.pid FROM pg_stat_activity a
+            JOIN waiting w ON w.pid=ANY(pg_blocking_pids(a.pid))
+            WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+        ) SELECT count(*) - 1 FROM waiting")
+        [[ $blocked == 1 ]] && break
+        sleep .025
+    done
+    printf 'COMMIT;\n\\q\n' >&"${CARD_GATE[1]}"
+    wait "$gate"
+    [[ $blocked == 1 ]] || { printf '%s: the concurrent caller did not reach the deleted card lock\n' "$mode" >&2; return 1; }
+    wait "$poster"
+    local audit_after
+    audit_after=$(sql -c "SELECT count(*) FROM audit_events WHERE factory_project_id='$project'")
+    printf '%s\n' "$((audit_after - audit_before))" >"$root/$mode.card-gone-audit-delta"
+    [[ $(cat "$root/$mode.card-gone-audit-delta") == 1 ]]
+    sql -c "SELECT coalesce(jsonb_agg(jsonb_build_object('action',action,'targets',targets,'metadata',metadata-'transitionId') ORDER BY action),'[]') FROM audit_events WHERE factory_project_id='$project' AND metadata->>'cause'='card-gone'" >"$root/$mode.card-gone-audit.json"
+    jq -e '.result.code=="invalid_transition" and .result.reason=="Work item not found."' "$root/$mode.card-gone.json" >/dev/null
+}
 version() { sql -c "SELECT version FROM factory_board_versions WHERE org_id='local' AND factory_project_id='$project'"; }
 snapshot() {
     sql <<SQL
@@ -215,6 +246,15 @@ assert_snapshot() {
         [[ $id == "${hash:0:8}-${hash:8:4}-8${hash:13:3}-a${hash:17:3}-${hash:20:12}" ]]
     done < <(jq -r '.audit[]|[.id,([.org_id,.factory_project_id,.action,.metadata.transitionId]|tojson)]|@tsv' "$1")
 }
+wait_decisions_settled() {
+    for ((i=0; i<200; i++)); do
+        [[ $(sql -c "SELECT count(*) FROM factory_deferred_decisions WHERE factory_project_id='$project' AND status IN ('pending','leased','retry')") == 0 ]] && return 0
+        sleep .05
+    done
+    printf 'deferred decisions did not settle before legacy snapshot\n' >&2
+    return 1
+}
+
 assert_legacy_snapshot() {
     jq -e --arg id "${ids}6" '
       (.cards|length)==6 and (.receipts|length)==5 and
@@ -279,18 +319,55 @@ SQL
     legacy_move="$(body held 5 6 'legacy-move')"
     post legacy-move 6 200 "$legacy_move"
     post legacy-replay 6 200 "$legacy_move"
+    wait_decisions_settled
     snapshot >"$root/$mode.legacy-snapshot.json"
     assert_legacy_snapshot "$root/$mode.legacy-snapshot.json"
+    sql -c "UPDATE factory_board_items SET stages='[\"ghost\"]' WHERE factory_project_id='$project' AND id='${ids}5'"
+    post ghost-stage 5 422 "$(body held 5 7 'ghost-stage')"
+    absent_body="$(body held 9 0 'absent-card')"
+    absent_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    post absent-card 9 422 "$absent_body"
+    post absent-card-replay 9 422 "$absent_body"
+    absent_after=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM factory_rule_evaluations e JOIN factory_rule_ingress i ON e.ingress_id=i.id::text WHERE i.factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    IFS='|' read -r ingress_before evaluation_before audit_before <<<"$absent_before"
+    IFS='|' read -r ingress_after evaluation_after audit_after <<<"$absent_after"
+    printf '%s %s %s\n' "$((ingress_after - ingress_before))" "$((evaluation_after - evaluation_before))" "$((audit_after - audit_before))" >"$root/$mode.absent-delta"
+    first_absent=$(jq -r .result.transitionId "$root/$mode.absent-card.json")
+    replay_absent=$(jq -r .result.transitionId "$root/$mode.absent-card-replay.json")
+    [[ $first_absent == "$replay_absent" ]] || { printf '%s absent-card replay transitionId %s != %s\n' "$mode" "$replay_absent" "$first_absent" >&2; exit 1; }
+    delta_absent=$(cat "$root/$mode.absent-delta")
+    [[ $delta_absent == "1 0 1" ]] || { printf '%s absent-card delta (ingress evaluation audit) %s, expected 1 0 1\n' "$mode" "$delta_absent" >&2; exit 1; }
+    sql -c "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, revision, created_at, updated_at) VALUES ('71000000-0000-4000-8000-000000000097','local','$project','Fixture 7',3,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');
+        INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ('${ids}7','local','$project','71000000-0000-4000-8000-000000000097','triage-lab','[\"held\"]','[{\"stage\":\"held\",\"enteredAt\":\"2026-01-02T00:00:00.000Z\",\"by\":\"fixture\"}]','{}',NULL,5,NULL,'local','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z','2026-01-02T00:00:00Z');"
+    # Board edits bump factory_board_definition_versions.version, the ProjectBoardCache key (storage/domains/boards/base.js:825); a bare phase UPDATE is never seen.
+    sql -c "UPDATE factory_board_phases SET next_phases='[]' WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
+    # Direct SQL is seen only after the board cache's 1s recheck (project-boards.js:12); board API writes invalidate it.
+    sleep 2
+    refused_before=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    post disallowed 7 422 "$(body queued 5 8 'disallowed')"
+    post disallowed-replay 7 422 "$(body queued 5 8 'disallowed')"
+    [[ $(jq -r .result.transitionId "$root/$mode.disallowed.json") == "$(jq -r .result.transitionId "$root/$mode.disallowed-replay.json")" ]]
+    refused_after=$(sql -c "SELECT (SELECT count(*) FROM factory_rule_ingress WHERE factory_project_id='$project'), (SELECT count(*) FROM audit_events WHERE factory_project_id='$project')")
+    IFS='|' read -r ingress_before audit_before <<<"$refused_before"
+    IFS='|' read -r ingress_after audit_after <<<"$refused_after"
+    printf '%s %s\n' "$((ingress_after - ingress_before))" "$((audit_after - audit_before))" >"$root/$mode.refusal-delta"
+    [[ $(cut -d' ' -f1 "$root/$mode.refusal-delta") == 1 ]]
+    sql -c "UPDATE factory_board_phases SET next_phases=NULL WHERE factory_project_id='$project' AND board_key='triage-lab' AND phase_key='held'; UPDATE factory_board_definition_versions SET version=md5(random()::text), updated_at=now() WHERE factory_project_id='$project'"
+    race_card_gone "$(body held 5 a 'card-gone')"
     stop
 done
 [[ ! -s $root/native.journal ]]
-for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay; do
+for label in move replay stale disarm silent race-accepted race-rejected concurrent-replay legacy-move legacy-replay ghost-stage absent-card absent-card-replay disallowed disallowed-replay card-gone; do
     for mode in original native; do
         transition=$(jq -er '.result.transitionId | select(test("^[0-9a-f-]{36}$"))' "$root/$mode.$label.json")
         sed "s/$transition/<transition>/g" "$root/$mode.$label.json" >"$root/$mode.$label.normalized"
     done
     cmp "$root/original.$label.normalized" "$root/native.$label.normalized"
 done
+cmp "$root/original.refusal-delta" "$root/native.refusal-delta"
+cmp "$root/original.absent-delta" "$root/native.absent-delta"
+cmp "$root/original.card-gone-audit-delta" "$root/native.card-gone-audit-delta"
+cmp "$root/original.card-gone-audit.json" "$root/native.card-gone-audit.json"
 normalize "$root/original.snapshot.json" >"$root/original.normalized.json"
 normalize "$root/native.snapshot.json" >"$root/native.normalized.json"
 cmp "$root/original.normalized.json" "$root/native.normalized.json"
@@ -314,7 +391,7 @@ for ((i=0; i<100; i++)); do
 done
 [[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}1'") == succeeded:2 ]]
 [[ $(sql -c "SELECT status||':'||attempts FROM factory_deferred_decisions WHERE work_item_id='${ids}4'") == pending:0 ]]
-post active-binding 4 501 "$(body queued 6 7 'cannot dismiss a real recipient')"
+post active-binding 4 501 "$(body queued 6 9 'cannot dismiss a real recipient')"
 stop
 
 # Given that PostgreSQL has paused a real settlement, SIGTERM stops HTTP intake but

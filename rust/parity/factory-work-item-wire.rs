@@ -68,6 +68,25 @@ pub(super) fn card_wire(
     work: &Value,
     sources: &[Value],
 ) -> Result<Value, CardWireError> {
+    wire_card(board, work, sources, false)
+}
+
+/// The wire body of a card the project still keeps on the retired Review board. The shipped
+/// wire spreads the joined row unchanged, so the board stays `review` (card-wire.js, legacy-review.js).
+pub(super) fn retained_review_card_wire(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+) -> Result<Value, CardWireError> {
+    wire_card(board, work, sources, true)
+}
+
+fn wire_card(
+    board: &Value,
+    work: &Value,
+    sources: &[Value],
+    retained_review: bool,
+) -> Result<Value, CardWireError> {
     let board = object(board, "board")?;
     if work.is_null() {
         return Err(CardWireError::MissingWorkItem);
@@ -80,8 +99,9 @@ pub(super) fn card_wire(
     let primary_type = primary
         .and_then(|source| source.get("source_type"))
         .and_then(Value::as_str);
-    if board_kind == Some("review")
-        || (board_kind.is_none() && primary_type == Some("pull-request"))
+    if !retained_review
+        && (board_kind == Some("review")
+            || (board_kind.is_none() && primary_type == Some("pull-request")))
     {
         return Err(CardWireError::LegacyReviewPlacement);
     }

@@ -21,7 +21,7 @@ use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_split_migration::copy_legacy_card;
-use super::factory_work_item_transition_store::{Move, Outcome, commit, replay};
+use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
 use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -205,13 +205,38 @@ pub(super) async fn handle(
         queue_stage_move: is_resting(input.stage),
     };
     match commit(pool, &request, |from| {
-        is_resting(from) && allowed(&board.definition, from, input.stage)
+        phase_kind(from).map(|_| {
+            if !is_resting(from) {
+                Allowance::Outside
+            } else if allowed(&board.definition, from, input.stage) {
+                Allowance::Allowed
+            } else {
+                Allowance::Refused(refusal(&board.definition, from, input.stage))
+            }
+        })
     })
     .await
     {
         // Outside this local-card subset, preserve the shipped engine's provider/rule path and rejections (board-work-items.js:335-363; transition-service.js:294-330).
         Ok(Outcome::OutsideContract) => fallback(parts, bytes).await,
         Ok(Outcome::Replay(result)) => respond(result, headers),
+        Ok(Outcome::Rejected {
+            result,
+            from,
+            title,
+        }) => {
+            audit(
+                pool,
+                &project,
+                &input,
+                Some(&from),
+                Some(&title),
+                &result,
+                headers,
+            )
+            .await;
+            respond(result, headers)
+        }
         Ok(Outcome::Evaluated {
             result,
             from,
@@ -233,7 +258,16 @@ pub(super) async fn handle(
             if changed || queued {
                 feed.touch(&project);
             }
-            audit(pool, &project, &input, &from, &title, &result, headers).await;
+            audit(
+                pool,
+                &project,
+                &input,
+                from.as_deref(),
+                title.as_deref(),
+                &result,
+                headers,
+            )
+            .await;
             respond(result, headers)
         }
         Err(failure) => internal(failure, headers),
@@ -254,12 +288,39 @@ fn allowed(board: &Value, from: &str, to: &str) -> bool {
     })
 }
 
+/// The shipped refusal for a move the board's declared next phases do not allow (transition-service.js:319-323).
+fn refusal(board: &Value, from: &str, to: &str) -> String {
+    let mut declared: Vec<&str> = Vec::new();
+    let phase = board["phases"]
+        .as_array()
+        .and_then(|phases| phases.iter().find(|p| p["key"] == from));
+    for next in phase
+        .and_then(|phase| phase["nextPhases"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !declared.contains(&next) {
+            declared.push(next);
+        }
+    }
+    let stages = if declared.is_empty() {
+        format!("No next stage is declared from {from}.")
+    } else {
+        format!("Next stages declared from {from}: {}.", declared.join(", "))
+    };
+    format!(
+        "The {} board does not allow moving from {from} to {to}. {stages}",
+        board["name"].as_str().unwrap_or_default()
+    )
+}
+
 async fn audit(
     pool: &PgPool,
     project: &str,
     input: &Input<'_>,
-    from: &str,
-    title: &str,
+    from: Option<&str>,
+    title: Option<&str>,
     result: &Value,
     headers: &HeaderMap,
 ) {
@@ -267,11 +328,14 @@ async fn audit(
         return;
     };
     let accepted = result["status"] == "accepted";
-    if accepted && result["stage"] == from && !input.reenter {
+    if accepted && from.is_some_and(|from| result["stage"] == from) && !input.reenter {
         return;
     }
     let mut metadata = json!({"transitionId":transition, "ingressType":"human", "cause":input.cause,
-        "configVersion":"factory-self-hosted-v1", "from":from, "to":input.stage});
+        "configVersion":"factory-self-hosted-v1", "to":input.stage});
+    if let Some(from) = from {
+        metadata["from"] = json!(from);
+    }
     if input.reenter {
         metadata["reenter"] = json!(true);
     }
@@ -283,12 +347,16 @@ async fn audit(
         metadata["reason"] = result["reason"].clone();
         "factory.work_item.transition_rejected"
     };
+    let mut target = json!({"type":"work_item", "id":result["itemId"]});
+    if let Some(title) = title {
+        target["name"] = json!(title);
+    }
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
         project,
         action,
-        targets: json!([{"type":"work_item", "id":result["itemId"], "name":title}]),
+        targets: json!([target]),
         metadata,
     };
     if let Err(failure) =

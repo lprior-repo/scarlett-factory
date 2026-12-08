@@ -2,7 +2,7 @@
 # Compare the public MCP discovery document, not token verification or the tool endpoint.
 set -euo pipefail
 if (($# != 3)); then printf 'usage: %s LAB RUST_ANYTHING CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+expected_db=postgres://factory:factory@127.0.0.1:${PGPORT:-54339}/scarlett_rust_parity
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     echo 'Requires the isolated Scarlett parity database.' >&2; exit 2
 fi
@@ -27,7 +27,7 @@ port=4162; base=http://127.0.0.1:$port
 route=/.well-known/oauth-protected-resource/mcp
 [[ -z $(ss -Hln "sport = :$port") ]] || { echo "Port $port is occupied." >&2; exit 2; }
 clean=(env -i "PATH=$PATH" "SCARLETT_PARITY_ORIGINAL_ROOT=$lab" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C.UTF-8 TZ=UTC HOST=127.0.0.1
-    "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=${PGPORT:-54339} PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-mcp-metadata)
 original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
@@ -105,14 +105,17 @@ stop() {
 cleanup() { stop; if [[ -n $dotenv ]]; then rm -- "$dotenv"; fi; }
 trap cleanup EXIT
 start() {
-    local label=$1 i
+    local label=$1
     shift
     "${clean[@]}" "MASTRACODE_UI_DIST=$root/ui" "$@" "$root/run-native" >"$root/$label.log" 2>&1 & native_pid=$!
-    for ((i=0;i<100;i++)); do
+    # The original's boot timeout is 60s; tune with SCARLETT_NATIVE_BOOT_TIMEOUT.
+    local boot_timeout=${SCARLETT_NATIVE_BOOT_TIMEOUT:-60} deadline
+    deadline=$((SECONDS+boot_timeout))
+    while ((SECONDS < deadline)); do
         curl -q --noproxy '*' -fsS --max-time 1 "$base/health" >/dev/null 2>&1 && return 0
         kill -0 "$native_pid" 2>/dev/null || break; sleep .1
     done
-    echo "Native startup failed; inspect $root/$label.log" >&2; return 1
+    echo "Native startup failed; inspect $root/$label.log" >&2; tail -n 40 "$root/$label.log" >&2; return 1
 }
 status() { curl -q --noproxy '*' -sS --max-time 4 -o "$response" -w '%{http_code}' "$@"; }
 # Without an issuer or a blank issuer, do not invent metadata.
