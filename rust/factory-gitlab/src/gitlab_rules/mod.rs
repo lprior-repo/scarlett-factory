@@ -6,6 +6,7 @@
 //! eligible targets as [`Ingest::Routed`] data and never claims they were applied.
 
 mod event;
+mod issue_update;
 mod keys;
 mod target;
 
