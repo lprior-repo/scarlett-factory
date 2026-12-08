@@ -593,6 +593,7 @@ dependencies = [
  "chrono-tz",
  "cron",
  "factory-github",
+ "factory-live-sessions",
  "factory-turn",
  "flate2",
  "form_urlencoded",
@@ -601,6 +602,7 @@ dependencies = [
  "icu_locale",
  "indexmap",
  "mastra-contracts",
+ "mastra-harness",
  "reqwest 0.12.28",
  "ring",
  "rustix",
@@ -617,7 +619,9 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tower",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -745,6 +749,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "factory-live-sessions"
+version = "0.1.0"
+dependencies = [
+ "mastra-contracts",
+ "mastra-sessions",
+ "mastra-workspace",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "factory-turn"
 version = "0.1.0"
 dependencies = [
@@ -752,6 +767,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "http",
+ "regex",
  "rig-agent",
  "rig-core",
  "rig-reqwest",
@@ -1591,6 +1607,29 @@ dependencies = [
  "sha2 0.10.9",
  "subtle",
  "url",
+]
+
+[[package]]
+name = "mastra-harness"
+version = "0.1.0"
+dependencies = [
+ "factory-turn",
+ "futures-executor",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+
+[[package]]
+name = "mastra-workspace"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

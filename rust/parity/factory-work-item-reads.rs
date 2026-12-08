@@ -100,6 +100,8 @@ pub(super) enum WorkItemReadError {
     CursorTimestamp,
     #[error(transparent)]
     Js(#[from] JsFault),
+    #[error("PgFactoryStorage: unknown column 'changed_at' on collection 'work_items'")]
+    LegacyChangedAt,
 }
 
 enum Filter<'a> {
@@ -312,10 +314,11 @@ async fn read(
     } else {
         None
     };
-    // The list reads the split tables (`#listWithOps`, base.js:1381-1385): `#copyLegacy` copies
-    // only for a lookup by id or source key (cards.js:146-147), and `workItemId` filters the
-    // assembled list in memory (board-work-items.js:151-160). Legacy rows are not read here.
-    if split_dry_run() {
+    // Split dry-run serves a whole list from the legacy table (`#listWithOps`, base.js:1381-1385);
+    // filtered reads stay with the original, which copies legacy rows for id and source-key
+    // lookups (cards.js:146-147).
+    let legacy = split_dry_run();
+    if legacy && !matches!(filter, Filter::Whole) {
         return Ok(WorkItemRead::Delegate);
     }
     // The original builds the full activity board before applying `since`; an orphan therefore
@@ -392,13 +395,24 @@ async fn read(
                 // Review cards move without a write, so a board showing one is read whole
                 // (`#listCached`, base.js:1502).
                 let previous = previous.filter(|previous| !previous.shows_review());
-                if let Err(error) = missing_work(&mut tx, scope, previous.as_deref()).await {
-                    cache.remove(scope);
-                    return Err(error);
+                if legacy {
+                    // The legacy table has no `changed_at`: a refresh within the TTL is a delta
+                    // that throws before it touches the cache (base.js:1398-1412, 1501).
+                    if previous.is_some() {
+                        return Err(WorkItemReadError::LegacyChangedAt);
+                    }
+                    let board = legacy_refresh(&mut tx, scope, version).await?;
+                    cache.insert(scope, Arc::clone(&board));
+                    board
+                } else {
+                    if let Err(error) = missing_work(&mut tx, scope, previous.as_deref()).await {
+                        cache.remove(scope);
+                        return Err(error);
+                    }
+                    let board = refresh(&mut tx, scope, version, previous.as_deref()).await?;
+                    cache.insert(scope, Arc::clone(&board));
+                    board
                 }
-                let board = refresh(&mut tx, scope, version, previous.as_deref()).await?;
-                cache.insert(scope, Arc::clone(&board));
-                board
             }
         };
         // A board showing Review cards answers only with the whole list: they move without a
@@ -418,6 +432,17 @@ async fn read(
         return Ok(read_cached(&board, filter, since, removed)?);
     }
     cache.remove(scope);
+    if legacy {
+        // Without a board version the original reads the legacy table whole and caches nothing
+        // (`#listCached`, base.js:1486-1491); the response carries no cursor.
+        let cards = project_cards(&mut tx, scope.0, scope.1).await?;
+        let id = snapshot_id(&mut tx).await?;
+        tx.commit().await?;
+        drop(refresh_lock);
+        return Ok(WorkItemRead::Snapshot(Arc::new(
+            factory_http_snapshot::board(&cards, &id, None),
+        )));
+    }
     missing_work(&mut tx, scope, None).await?;
     let uncached_board_id = if matches!(filter, Filter::Whole) {
         Some(snapshot_id(&mut tx).await?)
@@ -666,6 +691,28 @@ async fn refresh(
         snapshot_id(tx).await?,
         cards,
         previous,
+    )))
+}
+
+/// The legacy table's whole list as a board (`#listWithOps`, base.js:1381-1386). Never a delta:
+/// the original's delta orders and filters by `changed_at`, a column the legacy table lacks.
+async fn legacy_refresh(
+    tx: &mut PgConnection,
+    (org_id, project_id): (&str, &str),
+    version: String,
+) -> Result<Arc<Board>, WorkItemReadError> {
+    let cursor = Utc::now().timestamp_millis();
+    let cards = project_cards(tx, org_id, project_id)
+        .await?
+        .into_iter()
+        .map(|wire| Card::new(wire).map(Arc::new))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Arc::new(Board::new(
+        version,
+        cursor,
+        snapshot_id(tx).await?,
+        cards,
+        None,
     )))
 }
 

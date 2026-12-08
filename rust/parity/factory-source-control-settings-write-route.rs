@@ -6,18 +6,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use crate::original::Original;
-
-use super::{
-    ProjectReads, factory_source_control_settings_write as settings_write,
-    factory_webhooks::proxy_or_unavailable, native_json,
-};
+use super::{ProjectReads, factory_source_control_settings_write as settings_write, native_json};
 
 const LOCAL_ORG: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(super) async fn handle(
-    original: Original,
     storage: ProjectReads,
     repository_id: &str,
     request: Request,
@@ -26,7 +20,11 @@ pub(super) async fn handle(
     {
         Ok(settings_write::Lookup::Found(id)) => id,
         Ok(settings_write::Lookup::Conflict) => {
-            return proxy_or_unavailable(original, request).await;
+            return error(
+                StatusCode::CONFLICT,
+                "ambiguous_project_repository",
+                request.headers(),
+            );
         }
         Ok(settings_write::Lookup::NotFound) => return not_found(request.headers()),
         Err(error) => return internal(&error, request.headers()),
@@ -67,13 +65,9 @@ fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
 
 fn internal(error: &sqlx::Error, headers: &HeaderMap) -> Response {
     eprintln!("Native source-control settings write failed: {error}");
-    // The original answers with the database error's message, such as a non-uuid repository id.
-    let message = error
-        .as_database_error()
-        .map_or_else(|| error.to_string(), |cause| cause.message().to_owned());
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error":"internal_error", "message": message}),
+        json!({"error":"internal_error", "message":"Internal server error"}),
         headers,
     )
 }

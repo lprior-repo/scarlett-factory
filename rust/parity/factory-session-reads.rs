@@ -1,10 +1,12 @@
 //! Read-only pages of persisted Factory session messages. The caller must
 //! authenticate the local principal and ensure no in-memory sessions are active.
 
-use std::cmp::{Ordering, Reverse};
-use chrono::{DateTime, Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
-use serde_json::{Map, Value, json};
+use std::cmp::Reverse;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde_json::{Value, json};
 use sqlx::PgPool;
+
 use super::factory_projects::is_uuid;
 
 const LOCAL: &str = "local";
@@ -16,9 +18,6 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
-    /// The route's `404 {"error":"Thread not found"}`: the thread is missing or another
-    /// resource owns it.
-    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }
@@ -41,7 +40,6 @@ struct MessageRow {
     content: String,
     role: String,
     kind: Option<String>,
-    created_at: NaiveDateTime,
     created_at_z: Option<DateTime<Utc>>,
     thread_id: String,
     resource_id: String,
@@ -76,7 +74,7 @@ const PROJECT_SQL: &str =
 // `LIMIT NULL` is no limit, which is `perPage=false`. The scalar subquery is the same total
 // Mastra's `#fetchMessagePage` reads, in the same statement and snapshot as the page.
 const PAGE_SQL: &str = "SELECT id, content::text AS content, role, type AS kind, \
-    \"createdAt\" AS created_at, \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
+    \"createdAtZ\" AS created_at_z, thread_id, \"resourceId\" AS resource_id, \
     (SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2) AS total \
     FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2 \
     ORDER BY \"createdAt\" DESC, \"id\" DESC LIMIT $3 OFFSET $4";
@@ -108,44 +106,39 @@ pub(super) async fn get<'a>(
         _ => session_id.to_owned(),
     };
     if resource.is_empty() {
-        return Ok(Read::Denied);
+        return Ok(Read::UseOriginal);
     }
     if resource != session_id && !reaches_resource(pool, &resource, integrations).await? {
         return Ok(Read::Denied);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::ThreadNotFound);
+        return Ok(Read::UseOriginal);
     };
     if thread
         .resource_id
         .as_deref()
         .is_some_and(|owner| owner != resource)
     {
-        return Ok(Read::ThreadNotFound);
+        return Ok(Read::UseOriginal);
     }
 
     let (limit, offset) = match query.per_page {
         PerPage::Count(0) => {
             return Ok(Read::Native(page_json(Vec::new(), 0, &query, false)));
         }
-        PerPage::Count(per_page) => (
-            Some(per_page as i64),
-            u128::from(query.page) * u128::from(per_page),
-        ),
+        PerPage::Count(per_page) => match query.page.checked_mul(per_page) {
+            Some(offset) if offset <= MAX_SAFE_INTEGER => (Some(per_page as i64), offset),
+            _ => return Ok(Read::UseOriginal),
+        },
         PerPage::All => (None, 0),
     };
-    // Past the safe range the original's offset selects no row, and it skips the page query.
-    let mut rows = if offset > u128::from(MAX_SAFE_INTEGER) {
-        Vec::new()
-    } else {
-        sqlx::query_as::<_, MessageRow>(PAGE_SQL)
-            .bind(thread_id)
-            .bind(&resource)
-            .bind(limit)
-            .bind(offset as i64)
-            .fetch_all(pool)
-            .await?
-    };
+    let mut rows = sqlx::query_as::<_, MessageRow>(PAGE_SQL)
+        .bind(thread_id)
+        .bind(&resource)
+        .bind(limit)
+        .bind(offset as i64)
+        .fetch_all(pool)
+        .await?;
     let total = match rows.first() {
         Some(row) => row.total as u64,
         None if offset == 0 => 0,
@@ -158,41 +151,29 @@ pub(super) async fn get<'a>(
         }
     };
 
-    // The system role counts toward the page and total, but its rows are not messages.
-    rows.retain(|row| row.role != "system");
-    let mut stamped = Vec::with_capacity(rows.len());
-    for row in rows {
-        if !matches!(row.role.as_str(), "user" | "assistant" | "tool") {
-            return Ok(Read::UseOriginal);
-        }
-        let Some(created) = effective_time(&row) else {
-            return Ok(Read::UseOriginal);
-        };
-        stamped.push((created, row));
-    }
-    // SQL selects the page by createdAt; Mastra sorts the selected page by the effective wire
-    // timestamp, then by id with the locale-sensitive comparison.
-    stamped.sort_by_key(|(created, _)| Reverse(created.timestamp_millis()));
-    for group in stamped.chunk_by_mut(|a, b| a.0.timestamp_millis() == b.0.timestamp_millis()) {
-        if group.len() > 1 {
-            if !group.iter().all(|(_, row)| collatable(&row.id)) {
-                return Ok(Read::UseOriginal);
-            }
-            group.sort_by(|(_, a), (_, b)| collate(&b.id, &a.id));
-        }
-    }
-
-    let mut messages = Vec::with_capacity(stamped.len());
-    for (created, row) in &stamped {
-        let Some((content, typed)) = canonical_content(&row.content) else {
+    // SQL selects the page by createdAt; Mastra sorts the selected page by the
+    // effective wire timestamp, which can differ from the SQL sort column.
+    rows.sort_unstable_by_key(|row| Reverse(row.created_at_z.map(|at| at.timestamp_millis())));
+    let mut messages = Vec::with_capacity(rows.len());
+    let mut previous = None;
+    for row in &rows {
+        let Some(created) = row.created_at_z else {
             return Ok(Read::UseOriginal);
         };
-        let kind = if typed { row.kind.as_deref() } else { None };
-        messages.push(message_json(row, *created, content, kind));
+        let millis = created.timestamp_millis();
+        // A millisecond tie uses the original's locale-sensitive ID comparison.
+        if previous == Some(millis) || !matches!(row.role.as_str(), "user" | "assistant") {
+            return Ok(Read::UseOriginal);
+        }
+        previous = Some(millis);
+        let Some(content) = canonical_content(&row.content) else {
+            return Ok(Read::UseOriginal);
+        };
+        messages.push(message_json(row, created, content));
     }
 
     let has_more = match query.per_page {
-        PerPage::Count(per_page) => offset + u128::from(per_page) < u128::from(total),
+        PerPage::Count(per_page) => offset + per_page < total,
         PerPage::All => false,
     };
     Ok(Read::Native(page_json(messages, total, &query, has_more)))
@@ -292,121 +273,28 @@ async fn reaches_resource(
         .await
 }
 
-/// The message's wire timestamp: `createdAtZ`, else `createdAt` read in the server's local zone
-/// as the original's `new Date` does. A local time that is ambiguous or absent is left to the
-/// original.
-fn effective_time(row: &MessageRow) -> Option<DateTime<Utc>> {
-    match row.created_at_z {
-        Some(at) => Some(at),
-        None => Local
-            .from_local_datetime(&row.created_at)
-            .single()
-            .map(|at| at.with_timezone(&Utc)),
-    }
-}
-
-/// Symbols sort before digits, digits before letters, and letters case-insensitively, in the
-/// ICU root order `localeCompare` uses for ASCII.
-const SYMBOLS: &[u8] = b" _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
-
-fn primary_weight(byte: u8) -> Option<u16> {
-    match byte {
-        b'0'..=b'9' => Some(100 + u16::from(byte - b'0')),
-        b'a'..=b'z' => Some(200 + u16::from(byte - b'a')),
-        b'A'..=b'Z' => Some(200 + u16::from(byte - b'A')),
-        _ => SYMBOLS
-            .iter()
-            .position(|symbol| *symbol == byte)
-            .map(|index| index as u16),
-    }
-}
-
-/// Ids the collation below orders exactly: printable ASCII only.
-fn collatable(id: &str) -> bool {
-    id.bytes().all(|byte| primary_weight(byte).is_some())
-}
-
-/// Primary weights first (a shorter prefix sorts first), then lowercase before uppercase.
-/// Callers check `collatable` first.
-fn collate(left: &str, right: &str) -> Ordering {
-    left.bytes()
-        .map(primary_weight)
-        .cmp(right.bytes().map(primary_weight))
-        .then_with(|| {
-            left.bytes()
-                .map(|byte| byte.is_ascii_uppercase())
-                .cmp(right.bytes().map(|byte| byte.is_ascii_uppercase()))
-        })
-}
-
-/// The content shapes the original serves natively, with whether the message keeps its stored
-/// type. `None` for shapes the original decodes differently.
-pub(super) fn canonical_content(raw: &str) -> Option<(Value, bool)> {
-    // Content that is not JSON is a plain string the original wraps as a text part.
-    let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
-        return Some((
-            json!({"content": raw, "format": 2, "parts": [{"type": "text", "text": raw}]}),
-            false,
-        ));
-    };
-    let Value::Object(map) = parsed else {
+/// Accept exactly the v2 single-text shape and retain its stored JSON key order.
+fn canonical_content(raw: &str) -> Option<Value> {
+    let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
         return None;
     };
-    if map.get("format") == Some(&json!(2)) {
-        v2_content(map).map(|content| (content, true))
-    } else if map.get("format") == Some(&json!(1)) {
-        v1_content(&map).map(|content| (content, false))
-    } else {
-        None
-    }
-}
-
-/// The v2 shape, its key order retained: known keys only, and parts the original passes through.
-fn v2_content(map: Map<String, Value>) -> Option<Value> {
-    if !map
-        .keys()
-        .all(|key| matches!(key.as_str(), "format" | "parts" | "content"))
-    {
+    if map.len() != 2 || map.get("format") != Some(&json!(2)) {
         return None;
     }
     let Some(Value::Array(parts)) = map.get("parts") else {
         return None;
     };
-    if !parts.iter().all(valid_part) {
+    let [Value::Object(part)] = parts.as_slice() else {
+        return None;
+    };
+    if part.len() != 2 || part.get("type") != Some(&json!("text")) {
         return None;
     }
+    part.get("text")?.as_str()?;
     Some(Value::Object(map))
 }
 
-/// A text part with its string, or an image part with its payload.
-fn valid_part(part: &Value) -> bool {
-    let Value::Object(part) = part else {
-        return false;
-    };
-    if part.len() != 2 {
-        return false;
-    }
-    match part.get("type").and_then(Value::as_str) {
-        Some("text") => part.get("text").is_some_and(Value::is_string),
-        Some("image") => part.contains_key("image"),
-        _ => false,
-    }
-}
-
-/// The legacy `format: 1` shape with a string `content`; the original converts it to no parts.
-fn v1_content(map: &Map<String, Value>) -> Option<Value> {
-    if map.len() != 2 || !map.get("content").is_some_and(Value::is_string) {
-        return None;
-    }
-    Some(json!({"format": 2, "parts": []}))
-}
-
-fn message_json(
-    row: &MessageRow,
-    created: DateTime<Utc>,
-    content: Value,
-    kind: Option<&str>,
-) -> Value {
+fn message_json(row: &MessageRow, created: DateTime<Utc>, content: Value) -> Value {
     let mut message = json!({
         "id": row.id,
         "role": row.role,
@@ -416,7 +304,11 @@ fn message_json(
         "resourceId": row.resource_id,
     });
     // The row parser keeps a type only when it is set and is not the v2 marker.
-    if let Some(kind) = kind.filter(|kind| !kind.is_empty() && *kind != "v2") {
+    if let Some(kind) = row
+        .kind
+        .as_deref()
+        .filter(|kind| !kind.is_empty() && *kind != "v2")
+    {
         message["type"] = json!(kind);
     }
     message

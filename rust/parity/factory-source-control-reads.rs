@@ -69,7 +69,7 @@ struct ConnectionRow {
     repository_updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
+pub(super) fn date_string(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -124,23 +124,6 @@ struct Connection {
     created_at: String,
     installation: Value,
     repositories: Vec<Value>,
-}
-
-pub(super) async fn project_exists(
-    pool: &PgPool,
-    org_id: &str,
-    project_id: &str,
-) -> Result<bool, sqlx::Error> {
-    if !is_uuid(project_id) {
-        return Ok(false);
-    }
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE org_id = $1 AND id = $2::uuid)",
-    )
-    .bind(org_id)
-    .bind(project_id)
-    .fetch_one(pool)
-    .await
 }
 
 pub(super) async fn connections(

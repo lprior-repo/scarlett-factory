@@ -262,7 +262,7 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let metadata = row.get("metadata").cloned().unwrap_or(Value::Null);
     let source = source_row(row.get("external_source"), &metadata)?;
     let (provider_metadata, board_metadata) =
-        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()))?;
+        split_metadata(&metadata, source.as_ref().map(|s| s.provider.as_str()));
     Some(SplitCard {
         id,
         org_id,
@@ -495,25 +495,57 @@ fn provider_author(provider: &str, metadata: &Value) -> Option<String> {
     }
 }
 
-fn split_metadata(
-    metadata: &Value,
-    provider: Option<&str>,
-) -> Option<(Option<Value>, Option<Value>)> {
-    if metadata.is_null() {
-        return Some((None, None));
+/// `splitCardMetadata(metadata, providerKeys)` (metadata-keys.js:58-70) for any JSON value. Falsy
+/// values (null, false, 0, "") split to nothing. Truthy values enumerate like `Object.entries`:
+/// an object's keys, an array's indices, a string's characters; true and numbers have none.
+fn split_metadata(metadata: &Value, provider: Option<&str>) -> (Option<Value>, Option<Value>) {
+    if is_js_falsy(metadata) {
+        return (None, None);
     }
-    let object = metadata.as_object()?;
     let mut provider_values = Map::new();
     let mut board_values = Map::new();
-    for (key, value) in object {
-        if is_provider_key(provider, key) {
-            provider_values.insert(key.clone(), value.clone());
-        } else {
-            board_values.insert(key.clone(), value.clone());
+    let mut place = |key: String, value: Value| {
+        // JS assigns `board[key] = value`; a `__proto__` key sets a prototype and never an own key.
+        if key == "__proto__" {
+            return;
         }
+        if is_provider_key(provider, &key) {
+            provider_values.insert(key, value);
+        } else {
+            board_values.insert(key, value);
+        }
+    };
+    match metadata {
+        Value::Object(object) => {
+            for (key, value) in object {
+                place(key.clone(), value.clone());
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                place(index.to_string(), item.clone());
+            }
+        }
+        Value::String(text) => {
+            for (index, character) in text.chars().enumerate() {
+                place(index.to_string(), Value::String(character.to_string()));
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
     let source = (!provider_values.is_empty()).then_some(Value::Object(provider_values));
-    Some((source, Some(Value::Object(board_values))))
+    (source, Some(Value::Object(board_values)))
+}
+
+/// JS `!value` for a JSON value.
+fn is_js_falsy(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(flag) => !flag,
+        Value::Number(number) => matches!(number.as_f64(), Some(n) if n == 0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(_) | Value::Object(_) => false,
+    }
 }
 
 /// Provider metadata ownership mirrors metadata-keys.js:14-70 and each adapter's provider keys.
@@ -863,9 +895,7 @@ fn unique_violation(error: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
-    use super::source_row;
+    use super::*;
 
     #[test]
     fn slack_thread_source_has_no_provider_key_or_state_whatever_its_integration() {
@@ -883,5 +913,63 @@ mod tests {
         assert_eq!(row.provider, "slack-conn-1");
         assert_eq!(row.key, None);
         assert_eq!(row.state, None);
+    }
+
+    /// Expected halves come from the shipped `splitCardMetadata` (metadata-keys.js:58-70) run under
+    /// node: `(provider, board)`, with `None` for JS `null`.
+    #[test]
+    fn split_metadata_matches_js_for_every_json_type() {
+        let github = Some("github");
+        type Case<'a> = (Value, Option<&'a str>, Option<Value>, Option<Value>);
+        let cases: Vec<Case<'_>> = vec![
+            (json!(null), github, None, None),
+            (json!(false), github, None, None),
+            (json!(0), github, None, None),
+            (json!(0.0), github, None, None),
+            (json!(""), github, None, None),
+            (json!(true), github, None, Some(json!({}))),
+            (json!(5), github, None, Some(json!({}))),
+            (json!(-1.5), github, None, Some(json!({}))),
+            (json!("ab"), github, None, Some(json!({"0": "a", "1": "b"}))),
+            (json!("ab"), None, None, Some(json!({"0": "a", "1": "b"}))),
+            (json!([]), github, None, Some(json!({}))),
+            (
+                json!(["x", null, {"a": 1}]),
+                github,
+                None,
+                Some(json!({"0": "x", "1": null, "2": {"a": 1}})),
+            ),
+            (
+                json!({"labels": ["bug"], "author": "me", "board": "todo", "state": "open"}),
+                github,
+                Some(json!({"labels": ["bug"], "author": "me", "state": "open"})),
+                Some(json!({"board": "todo"})),
+            ),
+            (
+                json!({"board": "x", "n": 1}),
+                github,
+                None,
+                Some(json!({"board": "x", "n": 1})),
+            ),
+            (
+                json!({"labels": ["bug"], "board": "x"}),
+                None,
+                None,
+                Some(json!({"labels": ["bug"], "board": "x"})),
+            ),
+            (
+                json!({"__proto__": {"a": 1}, "x": 1, "author": "me"}),
+                github,
+                Some(json!({"author": "me"})),
+                Some(json!({"x": 1})),
+            ),
+        ];
+        for (metadata, provider, want_provider, want_board) in cases {
+            assert_eq!(
+                split_metadata(&metadata, provider),
+                (want_provider, want_board),
+                "metadata {metadata} provider {provider:?}"
+            );
+        }
     }
 }

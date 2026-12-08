@@ -99,22 +99,6 @@ pub fn anthropic_body(
     })
 }
 
-/// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
-pub fn anthropic_unary(
-    api_key: &str,
-    exchange: &Exchange<'_>,
-) -> Result<WireRequest, FactoryError> {
-    anthropic_body(api_key, exchange, Mode::Unary)
-}
-
-/// The streamed Anthropic Messages request for `exchange`.
-pub fn anthropic_stream(
-    api_key: &str,
-    exchange: &Exchange<'_>,
-) -> Result<WireRequest, FactoryError> {
-    anthropic_body(api_key, exchange, Mode::Streaming)
-}
-
 /// The OpenAI Responses body for `exchange`, with system turns as `system`
 /// items in `input` and the original's `{role, content}` shapes.
 pub fn responses_body(
@@ -142,6 +126,22 @@ pub fn responses_body(
 /// Decodes a Messages SSE reply into classified events.
 pub fn decode_anthropic_sse(bytes: &[u8]) -> Vec<WireEvent<MessagesEvent>> {
     decode_sse(&MessagesDecoder::new(Quirks::anthropic()), bytes)
+}
+
+/// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
+pub fn anthropic_unary(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
+    anthropic_body(api_key, exchange, Mode::Unary)
+}
+
+/// The streamed Anthropic Messages request for `exchange`.
+pub fn anthropic_stream(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
+    anthropic_body(api_key, exchange, Mode::Streaming)
 }
 
 /// The typed payloads of a Messages SSE reply, in order. `None` when a recognized frame is
