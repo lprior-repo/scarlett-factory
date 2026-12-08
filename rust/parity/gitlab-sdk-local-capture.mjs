@@ -1,16 +1,17 @@
 // Local-only capture of the shipped GitLab SDK's request targets and redirect behavior.
-// Binds loopback listeners only. Logs token presence, never the token value.
+// Binds loopback listeners only. Logs whether private-token matches a synthetic marker, never the header value.
 // Usage: SDK=<path to @mastra/factory dist/integrations/gitlab/api.js> node gitlab-sdk-local-capture.mjs
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 
 const sdk = await import(pathToFileURL(process.env.SDK).href);
-const TOKEN = "fixture-token";
+const SYNTHETIC_MARKER = "synthetic-marker-7f3a";
 const seenSame = [];
 const seenCross = [];
 
 function describe(req) {
-  const presence = req.headers["private-token"] ? "private-token present" : "private-token absent";
+  const header = req.headers["private-token"];
+  const presence = header === undefined ? "private-token absent" : header === SYNTHETIC_MARKER ? "private-token matches synthetic marker" : "private-token differs from synthetic marker";
   return `${req.url} [${presence}]`;
 }
 
@@ -65,14 +66,14 @@ for (const [name, baseUrl] of cases) {
   seenCross.length = 0;
   let result;
   try {
-    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: TOKEN });
+    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: SYNTHETIC_MARKER });
     result = { ok: true, value: await client.getCurrentUser() };
   } catch (error) {
     result = { ok: false, message: error.message, status: error.status ?? null };
   }
   let projects;
   try {
-    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: TOKEN });
+    const client = new sdk.GitLabApiClient({ baseUrl, accessToken: SYNTHETIC_MARKER });
     await client.listProjects({ page: 2 });
     projects = { ok: true };
   } catch (error) {
