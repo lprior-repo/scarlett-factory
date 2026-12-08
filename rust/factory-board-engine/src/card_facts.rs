@@ -177,8 +177,18 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         });
 
     // Provider metadata: stored or normalized
-    let provider_metadata_value = stored.and_then(|s| s.get("metadata"));
-    let provider_metadata = provider_metadata_value.and_then(Value::as_object);
+    let provider_metadata_value = stored
+        .and_then(|s| s.get("metadata"))
+        .and_then(|m| if m.is_null() { None } else { Some(m) })
+        .cloned()
+        .or_else(|| {
+            normalized
+                .as_ref()
+                .and_then(|(_, _, norm)| norm.metadata.clone().map(Value::Object))
+        });
+    let provider_metadata = provider_metadata_value
+        .as_ref()
+        .and_then(Value::as_object);
 
     // Repository: from adapter using key
     let repository = if let Some(normalized) = &normalized {
@@ -196,7 +206,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     // Compute assignees using the same logic as original JS
     let assignees_value = if source.is_some() {
         // Use provider metadata; if not an object, use null
-        provider_metadata_value
+        provider_metadata_value.as_ref()
     } else {
         None
     };
