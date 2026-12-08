@@ -53,18 +53,32 @@ fn request_body_matches_recorded_wire_bytes() -> TestResult {
 }
 
 #[test]
-fn pinned_headers_match_recorded_request() -> TestResult {
+fn request_headers_match_recorded_request_for_every_provider() -> TestResult {
+    // Every recorded header of every capture must be reproduced with its exact value,
+    // including the per-provider User-Agent.
+    use mastra_embed::remote::Provider;
     let doc = oracle()?;
-    let recorded = &doc["compat"]["request"]["headers"];
-    let key = str_field(&recorded["authorization"], "authorization")?;
-    let api_key = key.strip_prefix("Bearer ").ok_or("expected Bearer token")?;
-    let built = request_headers(api_key);
-    for (name, value) in built {
-        assert_eq!(
-            value,
-            str_field(&recorded[name], name)?,
-            "{name} header value"
-        );
+    for (provider_key, provider) in [
+        ("compat", Provider::OpenAiCompatible),
+        ("openai", Provider::OpenAi),
+        ("compatEscaped", Provider::OpenAiCompatible),
+    ] {
+        let recorded = doc[provider_key]["request"]["headers"]
+            .as_object()
+            .ok_or("headers must be an object")?;
+        let authorization = str_field(&recorded["authorization"], "authorization")?;
+        let api_key = authorization
+            .strip_prefix("Bearer ")
+            .ok_or("expected Bearer token")?;
+        let built = request_headers(provider, api_key);
+        assert_eq!(built.len(), recorded.len(), "{provider_key} header count");
+        for (name, value) in built {
+            assert_eq!(
+                value,
+                str_field(&recorded[name], name)?,
+                "{provider_key} {name} header value"
+            );
+        }
     }
     Ok(())
 }

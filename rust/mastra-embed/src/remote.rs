@@ -71,13 +71,36 @@ fn push_u_escape(out: &mut String, unit: u16) {
     }
 }
 
-/// Headers the original sends with every embedding call before any extra
-/// provider headers. `content-type` and `authorization` are the pinned ones; the
-/// remaining headers (`user-agent`, `accept`, …) come from the HTTP client.
-pub fn request_headers(api_key: &str) -> [(&'static str, String); 2] {
+/// The two `@ai-sdk` providers whose `doEmbed` the original can reach. Each sends its
+/// own package name in the User-Agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    /// `@ai-sdk/openai-compatible` 3.0.97 (`createOpenAICompatible`).
+    OpenAiCompatible,
+    /// `@ai-sdk/openai` 4.0.126 (`createOpenAI`).
+    OpenAi,
+}
+
+/// User-Agent the original sends, pinned from `parity/remote.json`. The runtime segment
+/// is `node.js/24`: `getRuntimeEnvironmentUserAgent` (`@ai-sdk/provider-utils` dist
+/// index.js:593-595) prefers `navigator.userAgent` when present, and Node 24 reports
+/// `Node.js/24`, which the lowercasing in that function turns into `node.js/24`.
+const fn user_agent(provider: Provider) -> &'static str {
+    match provider {
+        Provider::OpenAiCompatible => {
+            "ai-sdk-openai-compatible/3.0.97 ai-sdk-provider-utils/5.0.86 node.js/24"
+        }
+        Provider::OpenAi => "ai-sdk-openai/4.0.126 ai-sdk-provider-utils/5.0.86 node.js/24",
+    }
+}
+
+/// Headers the original sends with every embedding call, in the order the recorded
+/// capture lists them. The HTTP client may add more after these.
+pub fn request_headers(provider: Provider, api_key: &str) -> [(&'static str, String); 3] {
     [
         ("authorization", format!("Bearer {api_key}")),
         ("content-type", "application/json".to_owned()),
+        ("user-agent", user_agent(provider).to_owned()),
     ]
 }
 

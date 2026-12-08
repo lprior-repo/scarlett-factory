@@ -56,17 +56,37 @@ pub enum Error {
 
 static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
-/// Load the ONNX Runtime shared library once for this process.
+/// Load the ONNX Runtime shared library once for this process. `ort` panics when the
+/// library cannot be opened, so the load runs under `catch_unwind` and that panic becomes
+/// `OrtInit`; a missing file is reported before the load is attempted.
 fn init_ort(dylib: &Path) -> Result<(), Error> {
     ORT_INIT
         .get_or_init(|| {
-            ort::init_from(dylib.display().to_string())
-                .commit()
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            if !dylib.is_file() {
+                return Err(format!(
+                    "ONNX Runtime library not found at {}",
+                    dylib.display()
+                ));
+            }
+            let path = dylib.display().to_string();
+            std::panic::catch_unwind(move || {
+                ort::init_from(path)
+                    .commit()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap_or_else(|payload| Err(panic_message(payload.as_ref())))
         })
         .clone()
         .map_err(Error::OrtInit)
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_else(|| "panic while loading the library".to_owned())
 }
 
 fn read_json(path: &Path) -> Result<serde_json::Value, Error> {

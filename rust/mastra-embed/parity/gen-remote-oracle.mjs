@@ -2,6 +2,11 @@
 // installed lab dist (@ai-sdk/openai-compatible 3.0.97, @ai-sdk/openai 4.0.126) with a
 // capturing fetch stub, so the recorded request headers and body bytes are real.
 // usage: node gen-remote-oracle.mjs <node_modules dir> > parity/remote.json
+// The recorded User-Agent carries the runtime segment `node.js/<major>`; the shipped app
+// runs on Node 24, so the capture must too.
+if (!process.version.startsWith("v24.")) {
+  throw new Error(`run under Node 24 (shipped runtime); got ${process.version}`);
+}
 const nm = process.argv[2];
 if (!nm) throw new Error("usage: node gen-remote-oracle.mjs <node_modules dir>");
 
