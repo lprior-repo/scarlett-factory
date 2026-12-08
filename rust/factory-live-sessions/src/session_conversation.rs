@@ -5,8 +5,8 @@
 //! Shared by the sandbox start route (`session_sandbox_start`) and the project session create
 //! route. The AgentController create call itself is host-owned behind [`ConversationController`].
 
-use serde_json::{Map, Value};
 use mastra_agent::tool_permissions::{FACTORY_TOOLS_WITHOUT_APPROVAL, plan_factory_tool_grants};
+use serde_json::{Map, Value};
 
 use crate::org_seed::{SessionOrgStore, seed_session_org};
 use crate::session_sandbox_start::{HostError, ORG_SEED_WARNING, StartSession};
@@ -43,17 +43,13 @@ pub trait ThreadMetadataStore {
     fn set_metadata(&self, thread_id: &str, key: &str, value: Value) -> Result<(), HostError>;
 }
 
-/// The observer threshold default (`om.observer.threshold`).
-const OBSERVATION_THRESHOLD: u64 = 30_000;
-/// The reflector threshold default (`om.reflector.threshold`).
-const REFLECTION_THRESHOLD: u64 = 40_000;
 /// The thread-metadata key holding the persisted tool-permission rules.
 const PERMISSION_RULES_KEY: &str = "permissionRules";
 
-/// The thread-metadata writes of a session bind: the observer and reflector thresholds when the
-/// thread has no numeric value (`loadMetadata`), then `allow` rules for the Factory tools with no
-/// rule yet (`applyFactoryToolPermissions`). The rules are written once, merged into the stored
-/// object, and nothing is written when the plan is empty.
+/// The thread-metadata writes of a session bind: `allow` rules for the Factory tools with no rule
+/// yet (`applyFactoryToolPermissions`). The rules are written once, merged into the stored object,
+/// and nothing is written when the plan is empty. Thresholds are never written here: the original
+/// writes none at bind unless a configured value exists, and none does in the lab.
 pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     store: &S,
     thread_id: &str,
@@ -61,16 +57,9 @@ pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     tool_names: &[&str],
 ) -> Result<(), HostError> {
     let metadata = store.metadata(thread_id)?;
-    // `loadMetadata` runs before the session-created grant hook, and writes the thresholds.
-    for (key, default) in [
-        ("observationThreshold", OBSERVATION_THRESHOLD),
-        ("reflectionThreshold", REFLECTION_THRESHOLD),
-    ] {
-        if !metadata.get(key).is_some_and(Value::is_number) {
-            store.set_metadata(thread_id, key, Value::from(default))?;
-        }
-    }
-    let stored = metadata.get(PERMISSION_RULES_KEY).and_then(Value::as_object);
+    let stored = metadata
+        .get(PERMISSION_RULES_KEY)
+        .and_then(Value::as_object);
     let tools = stored
         .and_then(|rules| rules.get("tools"))
         .and_then(Value::as_object);
@@ -94,7 +83,11 @@ pub fn bind_thread_metadata<S: ThreadMetadataStore>(
     for name in planned {
         next_tools.insert(name.to_owned(), Value::String("allow".to_owned()));
         rules.insert("tools".to_owned(), Value::Object(next_tools.clone()));
-        store.set_metadata(thread_id, PERMISSION_RULES_KEY, Value::Object(rules.clone()))?;
+        store.set_metadata(
+            thread_id,
+            PERMISSION_RULES_KEY,
+            Value::Object(rules.clone()),
+        )?;
     }
     Ok(())
 }
@@ -170,7 +163,9 @@ mod bind_thread_metadata_tests {
         }
 
         fn set_metadata(&self, _thread_id: &str, key: &str, value: Value) -> Result<(), HostError> {
-            self.metadata.borrow_mut().insert(key.to_owned(), value.clone());
+            self.metadata
+                .borrow_mut()
+                .insert(key.to_owned(), value.clone());
             self.writes.borrow_mut().push((key.to_owned(), value));
             Ok(())
         }
@@ -181,15 +176,13 @@ mod bind_thread_metadata_tests {
     }
 
     #[test]
-    fn fresh_factory_thread_writes_thresholds_then_cumulative_grants() {
+    fn fresh_factory_thread_writes_cumulative_grants_without_thresholds() {
         let store = Threads::default();
         bind_thread_metadata(&store, "t", true, &["a", "b"]).expect("bind");
         let writes = store.writes.borrow().clone();
         assert_eq!(
             writes,
             vec![
-                ("observationThreshold".to_owned(), json!(30_000)),
-                ("reflectionThreshold".to_owned(), json!(40_000)),
                 (
                     PERMISSION_RULES_KEY.to_owned(),
                     rules(json!({}), json!({ "a": "allow" })),
@@ -205,33 +198,43 @@ mod bind_thread_metadata_tests {
     #[test]
     fn stored_thresholds_and_tool_rules_are_not_rewritten() {
         let store = Threads::default();
-        store.metadata.borrow_mut().insert("observationThreshold".to_owned(), json!(5_000));
-        store.metadata.borrow_mut().insert("reflectionThreshold".to_owned(), json!(6_000));
         store
             .metadata
             .borrow_mut()
-            .insert(PERMISSION_RULES_KEY.to_owned(), rules(json!({}), json!({ "a": "ask" })));
+            .insert("observationThreshold".to_owned(), json!(5_000));
+        store
+            .metadata
+            .borrow_mut()
+            .insert("reflectionThreshold".to_owned(), json!(6_000));
+        store.metadata.borrow_mut().insert(
+            PERMISSION_RULES_KEY.to_owned(),
+            rules(json!({}), json!({ "a": "ask" })),
+        );
         bind_thread_metadata(&store, "t", true, &["a"]).expect("bind");
         assert!(store.writes.borrow().is_empty());
     }
 
     #[test]
-    fn non_factory_thread_writes_only_missing_thresholds() {
+    fn non_factory_thread_writes_nothing() {
         let store = Threads::default();
         bind_thread_metadata(&store, "t", false, &["a"]).expect("bind");
-        let keys: Vec<String> = store.writes.borrow().iter().map(|(key, _)| key.clone()).collect();
-        assert_eq!(keys, vec!["observationThreshold", "reflectionThreshold"]);
+        assert!(store.writes.borrow().is_empty());
     }
 
     #[test]
     fn mcp_category_suppresses_grants() {
         let store = Threads::default();
-        store
-            .metadata
-            .borrow_mut()
-            .insert(PERMISSION_RULES_KEY.to_owned(), rules(json!({ "mcp": "ask" }), json!({})));
+        store.metadata.borrow_mut().insert(
+            PERMISSION_RULES_KEY.to_owned(),
+            rules(json!({ "mcp": "ask" }), json!({})),
+        );
         bind_thread_metadata(&store, "t", true, &["a"]).expect("bind");
-        let keys: Vec<String> = store.writes.borrow().iter().map(|(key, _)| key.clone()).collect();
-        assert_eq!(keys, vec!["observationThreshold", "reflectionThreshold"]);
+        let keys: Vec<String> = store
+            .writes
+            .borrow()
+            .iter()
+            .map(|(key, _)| key.clone())
+            .collect();
+        assert!(keys.is_empty());
     }
 }
