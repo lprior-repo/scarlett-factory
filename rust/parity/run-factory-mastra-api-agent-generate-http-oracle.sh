@@ -77,7 +77,7 @@ run_inner() {
           | gsub("\"(?<timeKey>createdAt|updatedAt|timestamp|startedAt|endedAt)\"[[:space:]]*:[[:space:]]*[0-9]+";"\"\(.timeKey)\":\"<timestamp>\"");
         def norm: if type == "string" then normalize_string elif type == "array" then map(norm) elif type == "object" then with_entries(if .key == "date" and (.value|type) == "string" then .value="<timestamp>" elif (.key|test("^(createdAt|updatedAt|timestamp|startedAt|endedAt)$")) and (.value|type) == "number" then .value="<timestamp>" else .value |= norm end) else . end;
         {name:$name,status:$status,body:(try ($body|fromjson|norm) catch ($body|normalize_string)),headers:($headers|split("\n")|map(sub("\r$";"")|select(test("^[^:]+:"))|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
-    done < "$ROOT/factory-mastra-api-agent-generate-inputs.jsonl"
+    done < "${ORACLE_INPUTS:-$ROOT/factory-mastra-api-agent-generate-inputs.jsonl}"
   }
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
@@ -146,6 +146,7 @@ else
     --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     --setenv NODE_MAJOR "$NODE_MAJOR" \
     --setenv ORIGINAL_ONLY "${ORIGINAL_ONLY:-no}" \
+    --setenv ORACLE_INPUTS "${ORACLE_INPUTS:-}" \
     /bin/bash "$ROOT/run-factory-mastra-api-agent-generate-http-oracle.sh" --inner || oracle_status=$?
   if [[ -n ${ORACLE_ARTIFACT_DIR:-} ]]; then
     mkdir -p -- "$ORACLE_ARTIFACT_DIR"

@@ -261,6 +261,9 @@ run_case() {
     replay-provider-capability-source.sh)
       bash "$script"
       ;;
+    replay-factory-tool-run.sh)
+      bash "$script" "$LAB" "$CANDIDATE"
+      ;;
     replay-whole-schema.sh)
       bash "$script" "$LAB"
       ;;
