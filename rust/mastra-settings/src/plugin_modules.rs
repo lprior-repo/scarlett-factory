@@ -4,10 +4,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Context, Ctx, Exception, Function, Module, Promise, Runtime};
+use rquickjs::promise::PromiseState;
 use serde_json::{Map, Value};
 
 use super::plugin_entry::normalize;
@@ -21,6 +23,11 @@ const LOADER_MODULE: &str = "scarlett-internal:node-loader";
 const NODE_LOADER_SOURCE: &str = include_str!("plugin_node_loader.js");
 const EVENTS_SPECIFIER: &str = "node:events";
 const ASYNC_HOOKS_SPECIFIER: &str = "node:async_hooks";
+const TIMERS_SPECIFIER: &str = "node:timers";
+const TIMERS_PROMISES_SPECIFIER: &str = "node:timers/promises";
+/// Declared by `load_plugin` to reach `runNodeTick`; its `scarlett-internal:` name passes the resolver.
+const TIMER_BRIDGE_NAME: &str = "scarlett-internal:timer-bridge";
+const TIMER_BRIDGE_SOURCE: &str = "export { runNodeTick } from \"scarlett-internal:node-loader\";\n";
 /// Named exports of `node:async_hooks` in Node 24.14.0: its ES namespace keys besides `default`.
 const ASYNC_HOOKS_EXPORTS: [&str; 7] = [
     "AsyncLocalStorage",
@@ -49,6 +56,18 @@ const EVENTS_EXPORTS: [&str; 15] = [
     "setMaxListeners",
     "usingDomains",
 ];
+/// Named exports of `node:timers` in Node 24.14.0: its ES namespace keys besides `default`.
+const TIMERS_EXPORTS: [&str; 7] = [
+    "clearImmediate",
+    "clearInterval",
+    "clearTimeout",
+    "promises",
+    "setImmediate",
+    "setInterval",
+    "setTimeout",
+];
+/// Named exports of `node:timers/promises` in Node 24.14.0: its ES namespace keys besides `default`.
+const TIMERS_PROMISES_EXPORTS: [&str; 4] = ["scheduler", "setImmediate", "setInterval", "setTimeout"];
 /// Built-in modules Node 24.14.0 resolves without a scheme: `module.builtinModules` minus its
 /// literal `node:` entries. Each is also importable as `node:<name>`.
 const BUILTIN_MODULES: [&str; 68] = [
@@ -129,6 +148,12 @@ impl Loader for NodeLoader {
         }
         if name == ASYNC_HOOKS_SPECIFIER {
             return Module::declare(ctx.clone(), name, node_facade_source("async_hooks", &ASYNC_HOOKS_EXPORTS));
+        }
+        if name == TIMERS_SPECIFIER {
+            return Module::declare(ctx.clone(), name, node_facade_source("timers", &TIMERS_EXPORTS));
+        }
+        if name == TIMERS_PROMISES_SPECIFIER {
+            return Module::declare(ctx.clone(), name, node_facade_source("timers/promises", &TIMERS_PROMISES_EXPORTS));
         }
         if name == PATH_SPECIFIER {
             return Module::declare(ctx.clone(), name, PATH_SOURCE);
@@ -459,6 +484,7 @@ pub fn load_plugin(input_json: &str) -> Result<String, String> {
         prepare_promise_hooks(&ctx)?;
         ctx.eval::<(), _>(LOADER_SOURCE)
             .map_err(|err| describe(&ctx, err))?;
+        let run_tick = node_tick(&ctx)?;
         let load: Function = ctx
             .globals()
             .get("__scarlettLoadPlugin")
@@ -466,10 +492,45 @@ pub fn load_plugin(input_json: &str) -> Result<String, String> {
         let promise: Promise = load
             .call((input_json.to_owned(),))
             .map_err(|err| describe(&ctx, err))?;
+        run_until_settled(&ctx, &promise, &run_tick)?;
         promise
             .finish::<String>()
             .map_err(|err| describe(&ctx, err))
     })
+}
+
+/// The loader's `runNodeTick`, reached through the bridge module.
+fn node_tick<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>, String> {
+    let bridge = Module::declare(ctx.clone(), TIMER_BRIDGE_NAME, TIMER_BRIDGE_SOURCE)
+        .map_err(|err| describe(ctx, err))?;
+    let (evaluated, _) = bridge.eval().map_err(|err| describe(ctx, err))?;
+    evaluated
+        .namespace()
+        .map_err(|err| describe(ctx, err))?
+        .get("runNodeTick")
+        .map_err(|err| describe(ctx, err))
+}
+
+/// Drains the job queue and runs Node's timer queue until `promise` settles or nothing ref'd is
+/// left to run. An idle wait sleeps until the next ref'd timer is due.
+fn run_until_settled<'js>(
+    ctx: &Ctx<'js>,
+    promise: &Promise<'js>,
+    run_tick: &Function<'js>,
+) -> Result<(), String> {
+    loop {
+        while ctx.execute_pending_job() {}
+        if promise.state() != PromiseState::Pending {
+            return Ok(());
+        }
+        let wait: f64 = run_tick.call(()).map_err(|err| describe(ctx, err))?;
+        if wait < 0.0 {
+            return Ok(());
+        }
+        if wait > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(wait / 1000.0));
+        }
+    }
 }
 
 /// Text of a pending JavaScript exception, or the Rust error when none is pending.

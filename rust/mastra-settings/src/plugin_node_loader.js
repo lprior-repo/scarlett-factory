@@ -339,6 +339,40 @@ const asyncContextFrame = {
   },
 };
 
+// `timers` binding: `internal/timers` schedules through these fields, and `runNodeTick` drives them. Times are
+// `monotonicMs` values, the clock `getLibuvNow` reports.
+const timerState = { nextTimerDue: 0, timerRefed: false, callbacks: undefined };
+const immediateInfo = new Uint32Array(3);
+const timeoutInfo = new Int32Array(1);
+const timersBinding = {
+  immediateInfo,
+  timeoutInfo,
+  // Immediate refs are counted in `immediateInfo[1]`, which `runNodeTick` reads directly.
+  toggleImmediateRef() {},
+  toggleTimerRef(refed) {
+    timerState.timerRefed = refed;
+  },
+  getLibuvNow: () => host.monotonicMs(),
+  scheduleTimer(ms) {
+    timerState.nextTimerDue = host.monotonicMs() + Math.max(1, ms);
+  },
+};
+
+function timerCallbacks() {
+  timerState.callbacks ??= requireBuiltin("internal/timers").getTimerCallbacks(host.drainMicrotasks);
+  return timerState.callbacks;
+}
+
+// Native-initiated calls go through the async_hooks trampoline once hooks are enabled. Afterwards the queued
+// microtasks run, as Node's InternalCallbackScope does when it closes.
+function runNative(fn, ...args) {
+  const result = asyncCallbackTrampoline === undefined
+    ? fn(...args)
+    : asyncCallbackTrampoline(0, {}, fn, ...args);
+  host.drainMicrotasks();
+  return result;
+}
+
 const bindings = {
   constants: () => ({ os: { signals }, fs: {}, crypto: {}, zlib: {}, trace: {} }),
   config: () => ({ hasIntl: false, hasInspector: false, noBrowserGlobals: false, bits: 64 }),
@@ -421,6 +455,7 @@ const bindings = {
   }),
   symbols: () => symbols,
   async_context_frame: () => asyncContextFrame,
+  timers: () => timersBinding,
 };
 
 function internalBinding(name) {
@@ -505,9 +540,40 @@ function requireBuiltin(id) {
   );
   run(module.exports, requireBuiltin, module, process, internalBinding, primordialsObject());
   if (id === "internal/async_hooks") internalBinding("async_wrap").setupHooks(module.exports.nativeHooks);
+  // Node's bootstrap runs `initializeDebugEnv(NODE_DEBUG)` before user code. `internal/timers` calls `debug()`
+  // on every insert, which throws until this runs; the loader passes no `NODE_DEBUG`, as a run without it does.
+  if (id === "internal/util/debuglog") module.exports.initializeDebugEnv(undefined);
   return module.exports;
 }
 
 export function loadNodeBuiltin(id) {
   return requireBuiltin(id);
 }
+
+// Called by the host once per loop turn. Returns -1 when nothing keeps the loop alive, 0 to run again without
+// waiting, or else the milliseconds until the next ref'd timer is due.
+export function runNodeTick() {
+  const { processImmediate, processTimers } = timerCallbacks();
+  const now = host.monotonicMs();
+  if (timerState.nextTimerDue !== 0 && timerState.nextTimerDue <= now) {
+    const ret = runNative(processTimers, now);
+    timerState.nextTimerDue = ret === 0 ? 0 : Math.abs(ret);
+    timerState.timerRefed = ret > 0;
+  }
+  if (immediateInfo[0] > 0) runNative(processImmediate);
+  if (immediateInfo[1] > 0) return 0;
+  if (immediateInfo[0] > 0) return timerState.timerRefed && timerState.nextTimerDue !== 0 ? 0 : -1;
+  if (timerState.timerRefed && timerState.nextTimerDue !== 0) {
+    return Math.max(0, timerState.nextTimerDue - host.monotonicMs());
+  }
+  return -1;
+}
+
+defineLazyProperties(globalThis, "timers", [
+  "clearImmediate",
+  "clearInterval",
+  "clearTimeout",
+  "setImmediate",
+  "setInterval",
+  "setTimeout",
+]);

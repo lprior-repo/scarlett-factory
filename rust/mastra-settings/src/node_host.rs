@@ -3,6 +3,8 @@
 //! `scarlett-internal:node-host`, which plugin code cannot import (see `plugin_modules`).
 
 use std::cell::RefCell;
+use std::sync::LazyLock;
+use std::time::Instant;
 
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{promise::PromiseHookType, Ctx, Error, FromJs, Function, Result, Runtime, Value};
@@ -26,6 +28,8 @@ impl ModuleDef for NodeHost {
         declare.declare("promiseDetails")?;
         declare.declare("builtinSource")?;
         declare.declare("setPromiseHooks")?;
+        declare.declare("monotonicMs")?;
+        declare.declare("drainMicrotasks")?;
         Ok(())
     }
 
@@ -49,6 +53,11 @@ impl ModuleDef for NodeHost {
             Function::new(ctx.clone(), |c: Ctx<'js>, init: Value<'js>, before: Value<'js>, after: Value<'js>, settled: Value<'js>| {
                 set_promise_hooks(c, init, before, after, settled)
             })?,
+        )?;
+        exports.export("monotonicMs", Function::new(ctx.clone(), monotonic_ms)?)?;
+        exports.export(
+            "drainMicrotasks",
+            Function::new(ctx.clone(), |c: Ctx<'js>| drain_microtasks(&c))?,
         )?;
         Ok(())
     }
@@ -171,4 +180,18 @@ fn hook_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<Functi
         return Ok(None);
     }
     Ok(Some(Function::from_js(ctx, value)?))
+}
+
+/// Origin of `monotonicMs`; fixed on first use.
+static MONOTONIC_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Whole milliseconds since the first call, the clock Node's timers read through `getLibuvNow`.
+fn monotonic_ms() -> f64 {
+    MONOTONIC_ORIGIN.elapsed().as_millis() as f64
+}
+
+/// Runs queued promise jobs until none remain. Node's timer callbacks call this between
+/// entries, where Node would drain `process.nextTick` and the microtask queue.
+fn drain_microtasks(ctx: &Ctx<'_>) {
+    while ctx.execute_pending_job() {}
 }
