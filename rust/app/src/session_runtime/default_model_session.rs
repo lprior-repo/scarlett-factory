@@ -18,6 +18,7 @@ pub struct LiveDefaultModelSession<'a> {
     session: &'a LiveSession,
     messages: &'a dyn FirstUserMessage,
     thread_id: String,
+    resource_id: String,
     snapshot: Map<String, Value>,
     current_model: String,
 }
@@ -26,6 +27,7 @@ impl<'a> LiveDefaultModelSession<'a> {
     pub fn new(session: &'a LiveSession, messages: &'a dyn FirstUserMessage) -> Self {
         Self {
             thread_id: session.current_thread().unwrap_or_default(),
+            resource_id: session.resource_id(),
             snapshot: session.state().get(),
             current_model: session.state().model().unwrap_or_default(),
             session,
@@ -62,7 +64,7 @@ impl DefaultModelSession for LiveDefaultModelSession<'_> {
     }
 
     fn resource_id(&self) -> &str {
-        self.session.resource_id()
+        &self.resource_id
     }
 
     fn thread_id(&self) -> &str {
