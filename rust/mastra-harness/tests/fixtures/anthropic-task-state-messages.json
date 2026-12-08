@@ -1,0 +1,51 @@
+[
+  {
+    "content": [
+      {
+        "text": "[tool]\nFAKE_TOOL_CALL task_write {\"tasks\":[{\"id\":\"task_a\",\"content\":\"Write tests\",\"status\":\"in_progress\",\"activeForm\":\"Writing tests\"},{\"id\":\"task_b\",\"content\":\"Ship\",\"status\":\"pending\",\"activeForm\":\"Shipping\"}]}",
+        "type": "text"
+      }
+    ],
+    "role": "user"
+  },
+  {
+    "content": [
+      {
+        "id": "toolu_7c901a76b6631c73ca4e",
+        "input": {
+          "tasks": [
+            {
+              "activeForm": "Writing tests",
+              "content": "Write tests",
+              "id": "task_a",
+              "status": "in_progress"
+            },
+            {
+              "activeForm": "Shipping",
+              "content": "Ship",
+              "id": "task_b",
+              "status": "pending"
+            }
+          ]
+        },
+        "name": "task_write",
+        "type": "tool_use"
+      }
+    ],
+    "role": "assistant"
+  },
+  {
+    "content": [
+      {
+        "content": "{\"content\":\"Tasks updated: [0/2 completed]\\nCurrently: Writing tests (task_a)\\nTask IDs:\\n- task_a: Write tests (in_progress)\\n- task_b: Ship (pending)\",\"isError\":false,\"tasks\":[{\"activeForm\":\"Writing tests\",\"content\":\"Write tests\",\"id\":\"task_a\",\"status\":\"in_progress\"},{\"activeForm\":\"Shipping\",\"content\":\"Ship\",\"id\":\"task_b\",\"status\":\"pending\"}]}",
+        "tool_use_id": "toolu_7c901a76b6631c73ca4e",
+        "type": "tool_result"
+      },
+      {
+        "text": "<current-task-list count=\"2\">\n  ▸ [in_progress] {id: task_a} Write tests\n  ○ [pending] {id: task_b} Ship\n</current-task-list>",
+        "type": "text"
+      }
+    ],
+    "role": "user"
+  }
+]
