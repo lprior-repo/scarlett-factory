@@ -25,15 +25,10 @@ use tokio::task::{JoinError, spawn_blocking};
 use tokio_util::io::ReaderStream;
 
 /// Server-owned prefixes. A path matches when it equals a prefix or continues with `/`.
-const SERVER_OWNED_PREFIXES: [&str; 7] = [
-    "api",
-    "web",
-    "auth",
-    "connect",
-    "health",
-    "mcp",
-    ".well-known",
-];
+const SERVER_OWNED_PREFIXES: [&str; 6] = ["api", "web", "auth", "connect", "health", "mcp"];
+
+/// OAuth protected-resource metadata. Owned by the server only while discovery is mounted.
+const MCP_DISCOVERY_PATH: &str = "/.well-known/oauth-protected-resource/mcp";
 
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
 const REVALIDATE_CACHE: &str = "no-cache";
@@ -173,6 +168,8 @@ impl UiDist {
         uri: &Uri,
         headers: &HeaderMap,
         allow_vite_html_fallback: bool,
+        mcp_discovery_mounted: bool,
+        mcp_routes: bool,
     ) -> Result<Option<Response>, AssetError> {
         if *method != Method::GET && *method != Method::HEAD {
             return Ok(None);
@@ -183,7 +180,7 @@ impl UiDist {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
         let html_navigation = allow_vite_html_fallback && accept.contains("text/html");
-        if is_server_owned(raw) {
+        if is_server_owned(raw, mcp_discovery_mounted) && (mcp_routes || !is_mcp_segment(raw)) {
             return Ok(None);
         }
         let Some(decoded) = percent_decode(raw) else {
@@ -196,7 +193,9 @@ impl UiDist {
             .skip_while(|part| *part == Component::CurDir);
         let first = components.next();
         if let Some(Component::Normal(name)) = first
-            && name.to_str().is_some_and(is_server_prefix)
+            && name
+                .to_str()
+                .is_some_and(|segment| server_owned_segment(segment, mcp_routes))
         {
             return Ok(None);
         }
@@ -282,7 +281,22 @@ fn is_server_prefix(segment: &str) -> bool {
     SERVER_OWNED_PREFIXES.contains(&segment)
 }
 
-fn is_server_owned(path: &str) -> bool {
+fn server_owned_segment(segment: &str, mcp_routes: bool) -> bool {
+    is_server_prefix(segment) && (mcp_routes || segment != "mcp")
+}
+
+fn is_mcp_segment(path: &str) -> bool {
+    path.strip_prefix('/')
+        .and_then(|relative| relative.split('/').next())
+        == Some("mcp")
+}
+
+fn is_server_owned(path: &str, discovery_mounted: bool) -> bool {
+    // The metadata route is registered only while discovery is mounted. Its trailing-slash form is
+    // not server-owned: the original serves the SPA shell for HTML navigation there.
+    if discovery_mounted && path == MCP_DISCOVERY_PATH {
+        return true;
+    }
     path.strip_prefix('/')
         .and_then(|relative| relative.split('/').next())
         .is_some_and(is_server_prefix)
@@ -419,7 +433,9 @@ mod tests {
         if let Some(accept) = accept {
             headers.insert(header::ACCEPT, accept.parse()?);
         }
-        Ok(dist.serve(&method, &uri, &headers, true).await?)
+        Ok(dist
+            .serve(&method, &uri, &headers, true, false, true)
+            .await?)
     }
 
     async fn body_text(response: Response) -> Result<String, Box<dyn Error>> {
@@ -440,16 +456,22 @@ mod tests {
 
     #[test]
     fn server_owned_prefixes_match_exact_or_nested_only() {
-        assert!(is_server_owned("/api"));
-        assert!(is_server_owned("/api/x"));
-        assert!(is_server_owned("/connect/x"));
-        assert!(is_server_owned("/health"));
-        assert!(is_server_owned("/mcp"));
-        assert!(is_server_owned("/.well-known/oauth-protected-resource/mcp"));
-        assert!(!is_server_owned("/apix"));
-        assert!(!is_server_owned("/healthz"));
-        assert!(!is_server_owned("/mcp-guide"));
-        assert!(!is_server_owned("/projects"));
+        assert!(is_server_owned("/api", false));
+        assert!(is_server_owned("/api/x", false));
+        assert!(is_server_owned("/connect/x", false));
+        assert!(is_server_owned("/health", false));
+        assert!(is_server_owned("/mcp", false));
+        assert!(is_server_owned(MCP_DISCOVERY_PATH, true));
+        assert!(!is_server_owned(
+            "/.well-known/oauth-protected-resource/mcp/",
+            true
+        ));
+        assert!(!is_server_owned(MCP_DISCOVERY_PATH, false));
+        assert!(!is_server_owned("/.well-known/other", true));
+        assert!(!is_server_owned("/apix", false));
+        assert!(!is_server_owned("/healthz", false));
+        assert!(!is_server_owned("/mcp-guide", false));
+        assert!(!is_server_owned("/projects", false));
     }
 
     #[tokio::test]
@@ -524,7 +546,7 @@ mod tests {
             axum::http::HeaderValue::from_static("text/html"),
         )]);
         assert!(
-            dist.serve(&Method::GET, &uri, &headers, false)
+            dist.serve(&Method::GET, &uri, &headers, false, false, true)
                 .await?
                 .is_none()
         );
@@ -565,7 +587,7 @@ mod tests {
         for path in ["/api/x", "/web", "/auth/login", "/connect", "/health"] {
             let uri: Uri = path.parse()?;
             assert!(
-                dist.serve(&Method::GET, &uri, &headers, false)
+                dist.serve(&Method::GET, &uri, &headers, false, false, true)
                     .await?
                     .is_none(),
                 "{path} must pass through"

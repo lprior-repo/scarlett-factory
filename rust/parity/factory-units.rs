@@ -403,6 +403,17 @@ pub(crate) fn should_serve_vite_html_fallback(
 ) -> bool {
     factory_route_registry::should_serve_vite_html_fallback(method, path, request_headers)
 }
+pub(crate) fn should_serve_vite_html_fallback_mcp_disabled(
+    method: &axum::http::Method,
+    path: &str,
+    request_headers: &HeaderMap,
+) -> bool {
+    factory_route_registry::should_serve_vite_html_fallback_mcp_disabled(
+        method,
+        path,
+        request_headers,
+    )
+}
 
 pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
@@ -412,6 +423,9 @@ pub(crate) use factory_intake_route_again_worker::run as run_route_again;
 pub(crate) use factory_router::router;
 pub(crate) fn native_request_gate(request: &Request) -> Option<Response> {
     factory_request_gate::response(request)
+}
+pub(crate) fn login_redirect(request: &Request) -> Option<Response> {
+    factory_request_gate::login_redirect(request)
 }
 
 pub(crate) use factory_intake_registry::preload as preload_boards;

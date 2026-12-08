@@ -788,7 +788,6 @@ async fn features_or_original(
     if request.method() == Method::GET
         && plain_loopback_request(&request)
         && let Some(configuration) = &storage.mcp_configuration
-        && configuration.dotenv.still_absent().await
     {
         factory_features::get(request.headers(), configuration.mcp_enabled)
     } else {
