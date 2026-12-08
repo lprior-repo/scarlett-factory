@@ -24,8 +24,23 @@ pub struct StepRun<'a> {
 pub fn run_steps<'a>(
     step_ids: &[&'a str],
     input: Option<Value>,
-    mut now: impl FnMut() -> i64,
+    now: impl FnMut() -> i64,
     mut hook: impl FnMut(&str, Option<&Value>) -> Result<Value, Value>,
+) -> StepRun<'a> {
+    run_steps_with_state(step_ids, input, &mut (), now, |step_id, input, ()| {
+        hook(step_id, input)
+    })
+}
+
+/// Runs `step_ids` in order with one `state` value shared by every step. Processor steps
+/// share one `MessageList` this way: each step reads and mutates the list the previous
+/// step left behind (run-registry-CCh16a_c.js:7779).
+pub fn run_steps_with_state<'a, S>(
+    step_ids: &[&'a str],
+    input: Option<Value>,
+    state: &mut S,
+    mut now: impl FnMut() -> i64,
+    mut hook: impl FnMut(&str, Option<&Value>, &mut S) -> Result<Value, Value>,
 ) -> StepRun<'a> {
     let mut steps = Map::new();
     if let Some(input) = &input {
@@ -36,7 +51,7 @@ pub fn run_steps<'a>(
     for &step_id in step_ids {
         let started_at = now();
         path.push(step_id);
-        match hook(step_id, input.as_ref()) {
+        match hook(step_id, input.as_ref(), state) {
             Ok(output) => {
                 let record = json!({
                     "endedAt": now(),
@@ -135,6 +150,26 @@ mod tests {
         assert!(body.get("input").is_none());
         assert_eq!(body["stepExecutionPath"], json!(["a"]));
         assert!(body["steps"].get("b").is_none());
+    }
+
+    #[test]
+    fn shared_state_carries_each_step_mutation_to_the_next() {
+        let mut seen: Vec<usize> = Vec::new();
+        let mut list = Vec::<Value>::new();
+        let run = run_steps_with_state(
+            &["a", "b", "c"],
+            Some(json!({})),
+            &mut list,
+            || 1,
+            |id, _, list| {
+                list.push(json!(id));
+                seen.push(list.len());
+                Ok(json!({"len": list.len()}))
+            },
+        );
+        assert_eq!(seen, vec![1, 2, 3]);
+        assert_eq!(list, vec![json!("a"), json!("b"), json!("c")]);
+        assert_eq!(run.outcome, Ok(json!({"len": 3})));
     }
 
     #[test]
