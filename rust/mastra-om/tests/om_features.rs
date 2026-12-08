@@ -1,0 +1,262 @@
+//! Replays `@mastra/memory` dist outputs (`fixtures/om-features-dist-vectors.json`, extracted by
+//! `fixtures/dump-om-features-vectors.mjs`) against the observe-side ports: temporal-gap reminders,
+//! attachment filtering, `<thread-title>` parsing, and title resolution.
+
+use mastra_om::observe::attachments::{
+    AttachmentFilter, ObserverFilePart, PartKind, parse_observe_attachments,
+    resolve_attachment_filter, resolve_mime_type, should_include_attachment,
+};
+use mastra_om::observe::temporal::{TemporalMessage, format_temporal_gap, plan_temporal_gap};
+use mastra_om::observe::thread_title::{
+    ThreadState, parse_thread_block_title, parse_thread_title, resolve_thread_title_update,
+};
+use serde_json::Value;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn vectors() -> Result<Value, serde_json::Error> {
+    serde_json::from_str(include_str!("fixtures/om-features-dist-vectors.json"))
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value], String> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| format!("missing array {key}"))
+}
+
+/// The config string the original's raw value maps to: `undefined` (null here) means all.
+fn raw_config(filter: &Value) -> String {
+    match filter {
+        Value::Null => "true".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn observer_part(value: &Value) -> ObserverFilePart<'_> {
+    ObserverFilePart {
+        kind: match value.get("type").and_then(Value::as_str) {
+            Some("image") => PartKind::Image,
+            Some("file") => PartKind::File,
+            _ => PartKind::Other,
+        },
+        mime_type: value.get("mimeType").and_then(Value::as_str),
+        data: value.get("data").and_then(Value::as_str),
+        filename: value.get("filename").and_then(Value::as_str),
+    }
+}
+
+#[test]
+fn attachment_mime_and_inclusion_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    let filters = array(&vectors, "attachmentFilters")?;
+    let parts = array(&vectors, "parts")?;
+    for entry in array(&vectors, "attachments")? {
+        let index = entry
+            .get("partIndex")
+            .and_then(Value::as_u64)
+            .ok_or("partIndex")? as usize;
+        let part = parts.get(index).ok_or("part index out of range")?;
+        let observer = observer_part(part);
+        assert_eq!(
+            Some(resolve_mime_type(&observer).as_str()),
+            entry.get("mimeType").and_then(Value::as_str),
+            "mime for part {index}"
+        );
+        let included = array(entry, "included")?;
+        for (filter_value, expected) in filters.iter().zip(included) {
+            let config = parse_observe_attachments(&raw_config(filter_value))?;
+            let filter = resolve_attachment_filter(&config, None);
+            assert_eq!(
+                should_include_attachment(&observer, &filter),
+                expected.as_bool() == Some(true),
+                "part {index} with filter {filter_value}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn auto_attachments_follow_model_capability() -> TestResult {
+    let auto = parse_observe_attachments("auto")?;
+    assert_eq!(
+        resolve_attachment_filter(&auto, Some(false)),
+        AttachmentFilter::Nothing
+    );
+    assert_eq!(
+        resolve_attachment_filter(&auto, Some(true)),
+        AttachmentFilter::All
+    );
+    assert_eq!(
+        resolve_attachment_filter(&auto, None),
+        AttachmentFilter::All
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_attachment_config_is_rejected() {
+    assert!(parse_observe_attachments("maybe").is_err());
+    assert!(parse_observe_attachments("[1]").is_err());
+}
+
+#[test]
+fn single_thread_titles_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "singleThread")? {
+        let output = entry
+            .get("output")
+            .and_then(Value::as_str)
+            .ok_or("output")?;
+        let expected = entry.get("threadTitle").and_then(Value::as_str);
+        assert_eq!(parse_thread_title(output), expected, "output: {output}");
+    }
+    Ok(())
+}
+
+#[test]
+fn multi_thread_titles_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "multiThread")? {
+        let output = entry
+            .get("output")
+            .and_then(Value::as_str)
+            .ok_or("output")?;
+        let threads = entry
+            .get("threads")
+            .and_then(Value::as_object)
+            .ok_or("threads")?;
+        for (id, thread) in threads {
+            let open = format!("<thread id=\"{id}\">");
+            let start = output.find(&open).ok_or("thread block open tag")?;
+            let block = &output[start..];
+            let end = block.find("</thread>").ok_or("thread block close tag")?;
+            assert_eq!(
+                parse_thread_block_title(&block[..end]),
+                thread.get("threadTitle").and_then(Value::as_str),
+                "thread {id}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn thread_title_updates_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    let no_metadata = Value::Null;
+    for entry in array(&vectors, "titleUpdates")? {
+        let thread = entry.get("thread").ok_or("thread")?;
+        let state = ThreadState {
+            title: thread.get("title").and_then(Value::as_str),
+            metadata: thread.get("metadata").unwrap_or(&no_metadata),
+        };
+        let generated = entry.get("generated").and_then(Value::as_str);
+        let expected = entry.get("update").and_then(Value::as_str);
+        assert_eq!(
+            resolve_thread_title_update(state, generated),
+            expected,
+            "{entry}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn temporal_gap_text_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for entry in array(&vectors, "formatTemporalGap")? {
+        let gap = entry.get("gapMs").and_then(Value::as_i64).ok_or("gapMs")?;
+        let expected = entry.get("gapText").and_then(Value::as_str);
+        assert_eq!(format_temporal_gap(gap).as_deref(), expected, "gap {gap}");
+    }
+    Ok(())
+}
+
+fn temporal_message(value: &Value) -> Result<TemporalMessage, String> {
+    Ok(TemporalMessage {
+        id: value
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("message id")?
+            .to_owned(),
+        created_at_ms: value
+            .get("createdAt")
+            .and_then(Value::as_i64)
+            .ok_or("createdAt")?,
+        part_created_at_ms: value
+            .pointer("/content/parts")
+            .and_then(Value::as_array)
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(|part| part.get("createdAt").and_then(Value::as_i64))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        metadata: value
+            .pointer("/content/metadata")
+            .cloned()
+            .unwrap_or(Value::Null),
+    })
+}
+
+#[test]
+fn temporal_gap_signals_match_dist() -> TestResult {
+    let vectors = vectors()?;
+    for scenario in array(&vectors, "temporalGaps")? {
+        let name = scenario.get("name").and_then(Value::as_str).ok_or("name")?;
+        let all = array(scenario, "all")?
+            .iter()
+            .map(temporal_message)
+            .collect::<Result<Vec<_>, _>>()?;
+        let latest_id = scenario
+            .get("latest")
+            .and_then(Value::as_str)
+            .ok_or("latest")?;
+        let latest = all
+            .iter()
+            .find(|message| message.id == latest_id)
+            .ok_or("latest message")?;
+        let expected = array(scenario, "signals")?.first();
+        // Timestamp text comes from `Intl`, which the planner receives injected; the expected text
+        // is that injection, so the test covers the planner's gating and attributes.
+        let expected_text = expected
+            .and_then(|signal| signal.pointer("/attributes/timestamp"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let got = plan_temporal_gap(&all, latest, &|_: i64| expected_text.to_owned());
+        match (got, expected) {
+            (None, None) => {}
+            (Some(signal), Some(expected)) => {
+                assert_eq!(
+                    Some(signal.contents.as_str()),
+                    expected.get("contents").and_then(Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    Some(signal.created_at_ms),
+                    expected.get("createdAt").and_then(Value::as_i64),
+                    "{name}"
+                );
+                assert_eq!(
+                    Some(signal.accepted_at_ms),
+                    expected.get("acceptedAt").and_then(Value::as_i64),
+                    "{name}"
+                );
+                assert_eq!(
+                    Some(&signal.attributes),
+                    expected.get("attributes"),
+                    "{name}"
+                );
+                assert_eq!(Some(&signal.metadata), expected.get("metadata"), "{name}");
+            }
+            (got, expected) => {
+                return Err(format!("{name}: got {got:?}, expected {expected:?}").into());
+            }
+        }
+    }
+    Ok(())
+}
