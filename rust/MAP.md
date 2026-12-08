@@ -382,9 +382,9 @@ Capture method: throwaway Node 20 scripts in `/tmp/viwaf` (`capture.mjs`, `captu
 Replay tests: `tests/integration_core_replay.rs` (5 tests, one per function) and `tests/gitlab_member_gate_replay.rs` (1 test, 11 rows, including the 5 s hang row). Every test compares exact outputs and returns `Result`; no unwrap, expect, or panic.
 
 Not ported (honest):
-- `resolveSubscriptionSession`, `createSessionAsRowOwner`, and the session-controller/thread runtime they drive. Named in the `subscription_session.rs` header. Belongs to slice 1 session ownership and the controller.
+- The session-controller and thread runtime that `resolveSubscriptionSession` drives (`getSession`, `createSession`, `queryThreadById`, `switchThread`). The resolver and `createSessionAsRowOwner` are ported in `factory-integration-core/src/session_resolve.rs` behind the `SessionController` and `SessionLookup` traits; the live controller is not.
 - `seedSessionOrg` and `readRequestContextOrgId` are already in `mastra-memory` (`org_seed.rs`); they are not re-ported here.
-- The GitLab `webhook-dispatch.js` remainder (event classification, delivery, the subscription loop). Only the sender gate is ported.
+- The GitLab `webhook-dispatch.js` loop (classify, list, deliver per subscription) is ported in `factory-gitlab` (see its section below). The sender gate here is its `isTrustedGitLabSender` counterpart.
 - The GitHub author gate (`isAuthorizedGithubSender`) is ported in `factory-github`, not here.
 - Slack, Linear and Jira consumers of `announcePullRequest` and the subscription context. Their adapters are not in this crate.
 - The live `WorkItemStore`, `ChannelSink` and GitLab HTTP transport. Only the traits are defined; their implementations belong to the storage, Slack and GitLab adapters.
@@ -463,9 +463,94 @@ Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`, `
 
 Ported: host resolution (`web_url` host with port, trailing dot stripped, declared `X-Gitlab-Instance` mismatch refuses) and classification of Merge Request Hook (approved, unapproved, merge, close, reopen, update with/without `oldrev`) and Note Hook on a MergeRequest (DiffNote vs plain comment) into a notification, or refusal. JS `getString`/`getNumber` semantics: empty strings and zero ids/iids count as absent. Numbers serialize as integers when integral.
 
-Not ported (open dependency): `dispatchGitLabWebhook` (lines 150-200+), `isTrustedGitLabSender` (134-149), `notificationTargetUrl` (123-127). They need `subscription-session.js` (`resolveSubscriptionSession`, `subscriptionRunContext`, out of this slice), the integration's `controller`, a `PlatformProxy`-style member-access lookup (`getProjectMemberAccessLevel`, `resolveActiveConnectionForHost`), and a 5-second race timeout. The narrow trait for those is not defined yet; dispatch stays unported.
+Dispatch is ported in the next section (`webhook_dispatch.rs`). `notificationTargetUrl` and the signal payload are in `webhook_signal.rs`.
 
 Fixtures: `rust/factory-gitlab/tests/fixtures/classify.json` (JSON only; `classify` 29 cases, `host` 5 cases), replayed by `tests/classify_replay.rs`. Capture method: `/tmp/gl-capture/capture-pure.mjs` (throwaway, not committed) imports `/tmp/gl-dist/integrations/gitlab/webhook-dispatch.js` under Node 26 and calls `gitlabWebhookHost` and `classifyGitLabWebhook` directly with each input, recording the output or `undefined` (serialized as `null`). Note: an earlier capture (`/tmp/gl-capture/capture-webhook.mjs`) wrapped each payload twice and yielded all-`null` classify results; those results were discarded and are not in the repo.
+
+## factory-gitlab (slice 12): webhook dispatch (`dispatchGitLabWebhook`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/webhook-dispatch.js`, `dispatchGitLabWebhook` and its sender gate. Crate: `rust/factory-gitlab`, modules `src/webhook_dispatch.rs` and `src/webhook_signal.rs` (`notificationTargetUrl`, the `sendNotificationSignal` payload, `kind_wire`).
+
+Ported: the subscription loop for one merge request. Order: classify (unclassified gives `ignored`), GitLab integration required, list subscriptions by target (`reopen` includes terminal ones), then per subscription: connection mismatch skip, sender gate, `resolveSubscriptionSession` (`factory_integration_core::session_resolve`, commit 9cd5325, with its replay in `factory-integration-core/tests/session_resolve_replay.rs`), skip when none, run context (memoised), send signal, await `persisted` and `accepted`, retire on merged, closed or reopen. Refusals map to `skipped`, `failed` and the observer callbacks.
+
+Warnings: the JS calls `console.warn(message, error)` for a failed organization lookup. Node prints the error with its stack; the port appends the error's `Display` text to the message (`... organization. Error: {error}`) and does not reproduce stack frames. The resolver replay does not compare warnings (its capture silences `console.warn`), so this text has no captured evidence yet.
+
+Member-lookup race: the 5-second `PERMISSION_CHECK_TIMEOUT` is in `rust/factory-integration-core/src/member_access.rs` (detached worker, `recv_timeout`), gated by `tests/gitlab_member_gate_replay.rs`.
+
+Project id: the JS passes the stored `subscription.data.projectId` string unchanged to the member lookup. The port previously took `i64` and mapped non-numeric ids to refusal; both were wrong. `GitLabSubscription.project_id` and `GitLabMemberAccess` now take `&str`. The gate fixture `gitlab_member_gate.jsonl` records the eight lookups as `"7"`, not `7`; this change is mechanical.
+
+`DispatchError` to HTTP: the original has no mapping. `dispatchGitLabWebhook` catches per subscription: any error in the loop body (sender gate, resolver, tenant identity, signal, retire) is counted as `failed` and passed to `onTargetError`, so it never reaches the handler. Errors that do escape: GitLab not configured and subscription listing failures (both before the loop; `DispatchError::GitLabRequired` and `Listing`), and `ingestFactoryEvent` failures in `processGitLabWebhook` (no try; ingest is outside this crate). These throw out of the webhook handler (the `Hono` app has no `onError` in this package). `WebhookOutcome` has no error variant and `handle_gitlab_webhook` does not call dispatch. Mapping an escaping error to a status is a host-app decision with no pinned behavior; it is not ported and not invented.
+
+Open dependencies: none new. `NotificationSender` and `DispatchObserver` are narrow traits in `webhook_dispatch.rs`, implemented by the replay fakes. `SessionLookup` and `TenantCredentialPrimer` are traits in `factory_integration_core::subscription_session`, implemented by the replay fakes; the real `subscription-session.js` store adapters are not wired here.
+
+Fixture: `rust/factory-gitlab/tests/fixtures/dispatch.json` (21 cases, JSON only), replayed in full by `tests/dispatch_replay.rs`, which passes. Real code under test: classification, sender gate, listing, connection mismatch, tenant run context, signal construction, retirement, session resolution, and the error mapping. The fake store records `updateStatus` and throws `retire failed` when the case sets `retireThrows`, without logging, as the JS fake does.
+
+Capture method: throwaway script in `/tmp/gl-capture` (not committed; the repo carries no JS). It imports the `@mastra/factory` dist copy at `/tmp/gl-dist` (built for Node 26) and drives `dispatchGitLabWebhook` with a recording store, member-access, session and primer stub. Each case records `result` and an ordered `log` of store, member, resolver and callback operations, plus the `sendNotificationSignal` signal and user.
+
+
+### factory-gitlab: reconciliation interval and open modules
+
+Ported: `reconciliation-config.js` (`gitlabReconciliationInterval`) in `factory-gitlab/src/reconciliation_config.rs`. The env lookup is injected; the replay `tests/reconciliation_config_replay.rs` checks 21 cases captured from the JS (`tests/fixtures/reconciliation_config.json`, method below). The JS blank test is `primary?.trim()`, so it uses the JS trim set (`factory_reconcile::config::js_trim`): U+FEFF and the Unicode spaces count as blank, U+0085 and U+180E do not. The primary value is passed on untrimmed, as in the JS; `optional_positive_integer` parses it with the JS `Number` rules. The 9 unicode cases were added after a review found Rust `str::trim` disagreed on U+FEFF and U+0085. It reuses `factory_reconcile::config::optional_positive_integer`.
+
+Capture method for that fixture: throwaway `/tmp/gl-capture-rc/capture.mjs` (not committed) imports `dist/integrations/gitlab/reconciliation-config.js`, sets `process.env` per case, and prints `{name, env, result}`. The 9 unicode cases were appended to the fixture by the throwaway `/tmp/gl-recon/capture-recon.mjs` (not committed), which imports the same module, sets the env per case and writes `result` as the JS return value (`null` when undefined).
+
+Open (not ported; JS line counts in `dist/integrations/gitlab/`): `rules.js` 796; `integration.js` 741; `routes.js` 513; `default-rules.js` 254; `merge-request-reconciler.js` 287; `issue-reconciler.js` 122; `agent-tools.js` 39 (needs the Mastra tool runtime); `reconciler.js` 30 (orchestrates the three reconcilers above, so it cannot be ported first). `discovery.js` ported (see the discovery section). The remaining `api.js` endpoints and `webhook.js` parts beyond the ported ingress are covered by the existing sections above.
+
+### factory-gitlab: version control (`version-control.js`, narrowed)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/version-control.js` (664 lines; builder 3-391, `webBaseUrl` 466-478, helpers 558-663). Crate: `rust/factory-gitlab`, module `src/version_control/` (`inputs`, `validate`, `mapping`, `ops`, `mod`). Replay `tests/version_control_replay.rs`, fixture `tests/fixtures/version_control.json`, which records requests, context resolutions, storage calls and outcomes per case.
+
+Narrowed surface, only: list and get pull requests, register installation and repositories, get repository target and access. Other operations are not ported. The one divergence from the JS is deliberate: `get_pull_request` with an empty GitLab body returns a plain error rather than a value. Unknown `state` values and pages beyond `u32::MAX` follow the JS (forwarded and sent as-is); the list replay covers both.
+
+Page parity (`api.js` forwards `options.page ?? 1` through `String(value)`): every page-valued `GitLabApiClient` endpoint takes `Option<i64>`, the type of every JS safe integer, so zero, negatives and values past `u32::MAX` are sent as-is. Captured in `tests/fixtures/api_replay.json` (`*PageZero`, `*PageNegative`, `*PagePastU32`, `*PageMaxSafe` for listProjects, listIssues, listNotes, listMergeRequests, listMergeRequestNotes, listMergeRequestDiscussions, listProjectMembers) from the installed `api.js` under Node 26 and Node 20, identical. Not representable in `i64` and so unreachable from the port: fractional, `NaN`, `Infinity` and string pages (the JS sends `page=1.5`, `page=NaN`, `page=Infinity` verbatim). The port's callers only pass positive safe integers, so these are not reachable. A missing page is `None`, sent as `page=1`, as in JS. The version-control cursor (`page_cursor`) is `i64` too, since its value is a positive safe integer.
+
+Capture method: throwaway Node 26 script in `/tmp/gl-capture/vc/` (not committed) imports the real `version-control.js` built in `/tmp/gl-dist`, drives each op against a fake GitLab transport and recording store/context stubs, and writes `version-control-replay.json`, which was copied to the fixture.
+
+### factory-gitlab: rules.js (`rules.js`, 796 lines, not ported as a unit)
+
+Already ported in `mastra-contracts`: the exported pure projections `activitySignalFor`, `boardEventFor`, `updateEventFor` (`gitlab_rules_events.rs`), and `mergeRequestSourceKey` (`gitlab_mr_reconcile_events.rs`), plus the reference codecs in `gitlab_reference.rs`.
+
+Not ported: `GitLabRules` (lines 200-758, the ingest and rule-evaluation class), the non-exported helpers `settled`, `combined`, `timestamp`, `labelColors`, `eventName`, `hostFromPayload`, `cardInOtherGitLabProject`, `carriesAttachedMergeRequest`, `withRuleTimeout`, `gitlabMergeRequestTrusted`, `currentLists`, and `attachGitLabRules`. The class needs modules that are not ported in Rust: `rules/event-rules.js` (283), `rules/validation.js` (470), `boards/semantics.js` (339), `boards/project-boards.js` (443), `integrations/closing-references.js` (67), the work-items storage contract (`storage/domains/work-items/base.js`, 3198), and `integration.js` (741; only its reference codecs are ported). Non-exported helpers cannot be captured from `dist` directly, so they need the class as the capture surface.
+
+## factory-gitlab (slice 12): intake lookup (`intake-lookup.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/intake-lookup.js` (83 lines). Crate: `rust/factory-gitlab`, module `src/intake_lookup.rs` (`lookup_gitlab_intake`), replay `tests/intake_lookup_replay.rs`, fixture `tests/fixtures/intake_lookup.json` (39 cases, JSON only).
+
+Ported: the URL match (`GITLAB_ITEM_URL`, case-insensitive, trimmed with the JS trim set), the host and path link lookup through the linked connections, the `resolveConnection` → `readWorkItem` path, the author trust check through `getProjectMemberAccessLevel` (trusted at access level 30 or more; a failed read counts as 0), and the issue and merge-request facts built from `cardRuleFacts` and `externalSourceForWorkItem`. Returns `not_linked`, `not_found`, `found`, or no result for a non-item URL.
+
+Open dependency (narrow ports, not implemented here): `GitLabIntakePorts`. `cardRuleFacts` and `externalSourceForWorkItem` enter as `card_rule_facts` and `external_source`; the replay test echoes them as `{__cardFacts}` and `{__externalSource}`, so it checks the wiring, not the rule-facts or external-source logic. The connection list, resolver, work-item read and member-access read enter through the same trait; the replay fakes them from each case's recorded connections, item and flags.
+
+Divergence, documented rather than copied: a connection missing `installation`, `providerMetadata` or `repositories`, or with a non-string slug, is skipped. The JS throws a `TypeError` there. A `null` assignee or reviewer element fails with the JS message.
+
+Fixture method: throwaway `/tmp/gl-intake/capture.mjs` (not committed) imports `dist/integrations/gitlab/intake-lookup.js`, wires `deps` to each case's connections, item, member level and failure flags, echoes the two stubs as above, and writes `{name, url, scope, sourceControl, connections, item, memberLevel, result, calls, flags}`. `result` is `{kind: "value", value}` or `{kind: "error", message}`; `calls` records each port call in order.
+
+## factory-gitlab (slice 12): session subscriptions (`session-subscriptions.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/session-subscriptions.js` (189 lines). Crate: `rust/factory-gitlab`, module `src/session_subscriptions.rs`, replay `tests/session_subscriptions_replay.rs`, fixture `tests/fixtures/session_subscriptions.json` (90 cases, JSON only).
+
+Ported: `parseMergeRequestUrl`, created-MR parsing (`parseCreated`), the GitLab subscribe and unsubscribe flows with their refusal messages, the subscription tool offer gate (`tools`), and the subscribe tool's input acceptance (`schema`). The replay runs the real module against narrow ports (`SubscriptionPorts`, `SourceControlStorage`, `VersionControl`, `Repository` and `Installation` lookups) implemented by replay fakes that record each call in order.
+
+Caller identity: the port takes `user_id` already resolved. The JS resolves it as `workosId ?? id` (`auth.js` `getFactoryAuthUserId`); the replay applies that rule when loading the session, so `subscribedByUserId` matches the JS.
+
+Known gap, not ported: the Mastra tool runtime (`createTool`, the `execute` wrapper) and its input validation error text. For a rejected `mergeRequest` the JS returns `{error: true, message: "Tool input validation failed ...", validationErrors}`; the port returns only the rejection. The replay's `normalize` strips the message and validation fields from the JS value before comparing, so accept/reject is verified and the message text is not.
+
+Capture method: throwaway `/tmp/gl-sess/capture.mjs` (not committed; the repo carries no JS). It imports the `@mastra/factory` dist copy, drives each exported function and tool `execute` with a recording GitLab stub and session/world fixtures, and writes `{name, op, input, session, world, result, calls}` per case. The schema cases pass the base session so the org and user rung resolve as in the tool.
+
+Verification: `cargo test --test session_subscriptions_replay` passes; `cargo clippy --all-targets -- -D warnings` is clean.
+
+## factory-gitlab (slice 12): discovery sweep (`discovery.js`)
+
+Pinned source: `@mastra/factory/dist/integrations/gitlab/discovery.js` with `routes.js` (`ingestListedEvents`, `routedGitLabSourceIds`). Crate: `rust/factory-gitlab`, modules `src/discovery.rs` (`attach_gitlab_discovery`, `Discovery::sweep`) and `src/routed_sources.rs` (`routed_source_ids`, intake ports `IntakeConfig`), replay `tests/discovery_replay.rs`, fixture `tests/fixtures/discovery.json` (16 cases, JSON only).
+
+Ported: the per-project sweep over linked repositories (merge requests, five pages, `includeDrafts: false`) and GitLab sources (issues, five pages), the settled-delivery memory that skips listed events every Factory settled last sweep, openings before head updates, and per-project failure recording. Ports are narrow traits (`DiscoveryStore`, `GitLabReads`, `ListedIngest`); a missing ingest attaches nothing (`None`).
+
+Not ported: the reconciler counters (`checked`, `updated`, `closed`, `missing`), which the reconciler merges in; the replay drops them from captured summaries before comparing.
+
+Number normalization: the replay compares JS numbers as integers. `mastra_contracts::gitlab_polling_events::js_number` returns whole values as `f64` (`iid: 7.0`), which serializes as `7.0` where `JSON.stringify` writes `7`; recorded as a finding for the contracts crate, not changed here.
+
+Capture method: throwaway `/tmp/gl-disc/capture.mjs` (not committed) imports the real `discovery.js` with `rules.js` stubbed; plan values `throw:<message>` make a port call throw. Writes `{name, plan, attached, runs: [{summary, calls, ingested}]}` per case.
+
+Verification: `cargo test --test discovery_replay` passes; fmt and clippy are clean for `factory-gitlab`.
 
 ## Slice 13: factory-jira (Jira adapter), partial
 
