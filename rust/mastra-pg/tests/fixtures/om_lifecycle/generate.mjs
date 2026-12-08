@@ -203,6 +203,27 @@ try {
     memory.setBufferingReflectionFlag(R2, false),
   );
 
+  await step("subms-observed-r3", 5200, async () => {
+    await pool.query(
+      `UPDATE public.mastra_observational_memory SET "lastObservedAt" = $1::timestamp, "lastObservedAtZ" = $1::timestamptz WHERE id = $2`,
+      ["1970-01-01 00:00:00.001500", R3],
+    );
+    return null;
+  });
+  await step("read-subms-observed-r3", 5210, async () =>
+    (await memory.getObservationalMemory(thread, resource))?.lastObservedAt?.getTime() ?? null,
+  );
+  await step("subms-negative-observed-r3", 5220, async () => {
+    await pool.query(
+      `UPDATE public.mastra_observational_memory SET "lastObservedAt" = $1::timestamp, "lastObservedAtZ" = $1::timestamptz WHERE id = $2`,
+      ["1969-12-31 23:59:59.998500", R3],
+    );
+    return null;
+  });
+  await step("read-subms-negative-observed-r3", 5230, async () =>
+    (await memory.getObservationalMemory(thread, resource))?.lastObservedAt?.getTime() ?? null,
+  );
+
   await step("clear-thread", 6000, () => memory.clearObservationalMemory(thread, resource));
 
   await pool.end();
