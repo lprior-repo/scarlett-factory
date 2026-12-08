@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
 use super::factory_board_reads::review_board_in_use;
 use super::factory_decision_query::{DecisionQuery, MILLIS_PER_DAY, date_millis, encode_cursor};
-use super::factory_intake_registry::{RegistryError, registry_snapshot};
+use super::factory_intake_registry::{RegistryError, ready_registry_snapshot, registry_snapshot};
 use super::factory_metrics_storage::{MetricsStorageError, SplitWindow, require_seeded_work};
 use super::factory_projects::is_uuid;
 use super::factory_work_item_split_migration::copy_legacy_cards_owned;
@@ -467,13 +467,13 @@ impl Decision {
     }
 }
 
-/// Return `None` when native Work-board data cannot establish applicability.
+/// Return `None` when the registry is not ready or the card has no work item.
 pub(super) async fn retry_phase_overtaken(
     connection: &mut PgConnection,
     org: &str,
     project: &str,
     row: &Decision,
-) -> Result<Option<bool>, sqlx::Error> {
+) -> Result<Option<bool>, ReadError> {
     let Some((work_item_id, role)) = row.skill_card() else {
         return Ok(Some(false));
     };
@@ -486,10 +486,13 @@ pub(super) async fn retry_phase_overtaken(
     let Some(card) = card else {
         return Ok(Some(true));
     };
-    if !card.has_work || !card.built_in_work {
+    if !card.has_work {
         return Ok(None);
     }
-    let roles = work_roles(connection, org, project).await?;
+    let Some(registry) = ready_registry_snapshot(connection, org, project).await? else {
+        return Ok(None);
+    };
+    let boards = registry.phase_roles();
     let siblings = sqlx::query_as::<_, (String, String)>(TRANSITIONS)
         .bind(org)
         .bind(project)
@@ -501,7 +504,7 @@ pub(super) async fn retry_phase_overtaken(
         row,
         role,
         &card,
-        Some(&roles),
+        boards.get(card.board.as_str()),
         Some(&sibling_stages),
     )))
 }
