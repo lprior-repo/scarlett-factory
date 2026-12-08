@@ -112,16 +112,21 @@ run_inner() {
     name=$(jq -r '.name' <<<"$line")
     method=$(jq -r '.method' <<<"$line")
     path=$(jq -r '.path' <<<"$line")
-    body=$(jq -c --arg runId "$run_id" --arg toolCallId "$tool_call_id" '
-      .bodyJson | walk(if type == "string" then gsub("\\{\\{runId\\}\\}"; $runId) | gsub("\\{\\{toolCallId\\}\\}"; $toolCallId) else . end)' <<<"$line")
+    if jq -e 'has("body")' <<<"$line" >/dev/null; then
+      body=$(jq -r '.body' <<<"$line")
+    else
+      body=$(jq -c --arg runId "$run_id" --arg toolCallId "$tool_call_id" '
+        .bodyJson | walk(if type == "string" then gsub("\\{\\{runId\\}\\}"; $runId) | gsub("\\{\\{toolCallId\\}\\}"; $toolCallId) else . end)' <<<"$line")
+    fi
     local -a args=(-sS --max-time 30 -N -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
     while IFS= read -r -d '' header; do args+=(-H "$header"); done \
       < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
     args+=(--data-binary "$body")
+    if [[ $step_kind == dbdown ]]; then pg_ctl -D "$LAB/pgdata" -t 10 -m fast stop >/dev/null 2>&1 || true; fi
     provider_before=$(wc -l <"$LAB/original.provider.jsonl")
     status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
     provider_after=$(wc -l <"$LAB/original.provider.jsonl")
-    db_rows >"$LAB/db.json"
+    if [[ $step_kind == dbdown ]]; then printf '[]' >"$LAB/db.json"; else db_rows >"$LAB/db.json"; fi
     tail -n +$((provider_before + 1)) "$LAB/original.provider.jsonl" | head -n $((provider_after - provider_before)) |
       jq -s -c '[.[] | {method,path,body,userAgent}]' >"$LAB/provider.json"
     record=$(jq -nc --arg name "$name" --arg scenario "$scenario" --arg step "$step_kind" --arg path "$path" \
@@ -144,8 +149,8 @@ run_inner() {
   declare -A seed_run=() seed_call=()
   while IFS= read -r line; do
     [[ -n $line ]] || continue
-    scenario=$(jq -r '.scenario' <<<"$line")
-    kind=$(jq -r '.step' <<<"$line")
+    scenario=$(jq -r '.scenario // .name' <<<"$line")
+    kind=$(jq -r '.step // "resume"' <<<"$line")
     if [[ $kind == seed ]]; then
       step "$line" "$scenario" seed '' ''
       printf '%s\n' "$record" >>"$out"
@@ -153,7 +158,7 @@ run_inner() {
       seed_run[$scenario]=$(jq -r '.runId' <<<"$ids")
       seed_call[$scenario]=$(jq -r '.toolCallId' <<<"$ids")
     else
-      step "$line" "$scenario" resume "${seed_run[$scenario]}" "${seed_call[$scenario]}"
+      step "$line" "$scenario" "$kind" "${seed_run[$scenario]:-}" "${seed_call[$scenario]:-}"
       printf '%s\n' "$record" >>"$out"
     fi
   done < "$ORACLE_INPUTS"
@@ -175,8 +180,8 @@ else
   BINARY=$(realpath -e -- "$binary")
   ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   NM_SOURCE=${SCARLETT_NODE_MODULES:-/home/lewis/src/Scarlett/node_modules}
-  ORACLE_INPUTS="$ROOT/factory-mastra-api-tool-approval-park-inputs.jsonl"
-  OUT="$ROOT/factory-mastra-api-tool-approval-park-http-oracle.recorded.jsonl"
+  ORACLE_INPUTS=${ORACLE_INPUTS_FILE:-$ROOT/factory-mastra-api-tool-approval-park-inputs.jsonl}
+  OUT=${ORACLE_OUT:-$ROOT/factory-mastra-api-tool-approval-park-http-oracle.recorded.jsonl}
   [[ ! -e $OUT ]] || { printf 'Refusing to overwrite existing %s\n' "$OUT" >&2; exit 2; }
   [[ -f $ORACLE_INPUTS ]] || { printf 'Missing inputs: %s\n' "$ORACLE_INPUTS" >&2; exit 2; }
   [[ -x $BINARY ]] || { printf 'Rust binary is not executable: %s\n' "$BINARY" >&2; exit 2; }
