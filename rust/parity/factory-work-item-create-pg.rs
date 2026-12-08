@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
 use super::factory_metrics_storage::SplitWindow;
-use super::factory_work_item_create_store::{Filing, Placement, file_work_card};
+use super::factory_work_item_create_store::{Filing, Intent, Placement, RuleMaterialization, file_work_card};
 use crate::fresh_schema::{StartupSchemaOutcome, ensure_public_schema};
 
 const ORG: &str = "org-1";
@@ -36,7 +36,7 @@ fn gitlab_issue(external: &str, title: Option<&str>, parent: Option<&str>) -> Ma
 }
 
 async fn file(pool: &PgPool, window: &SplitWindow, input: Map<String, Value>) -> Result<Placement, super::factory_work_item_create_store::Error> {
-    file_work_card(pool, window, ORG, USER, PROJECT, input).await
+    file_work_card(pool, window, ORG, USER, PROJECT, Intent::Manual, input).await
 }
 
 async fn row_counts(pool: &PgPool) -> Result<(i64, i64, i64), sqlx::Error> {
@@ -58,6 +58,16 @@ fn new_id(placement: Placement) -> Result<String, Failure> {
 
 fn is_reused(placement: &Placement) -> bool {
     matches!(placement, Placement::Written(Filing::Reused { .. }))
+}
+
+async fn card_snapshot(pool: &PgPool, card: &str) -> Result<(String, i64, String), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT w.title, b.revision::bigint, b.updated_at::text FROM factory_board_items b \
+         JOIN factory_work_items w ON w.id::text = b.work_item_id WHERE b.id::text = $1",
+    )
+    .bind(card)
+    .fetch_one(pool)
+    .await
 }
 
 #[tokio::test]
@@ -160,5 +170,43 @@ async fn file_work_card_is_one_transaction_on_the_shipped_schema() -> Result<(),
     let recovered = new_id(file(&pool, &window, gitlab_issue("53", Some("Board fails"), None)).await?)?;
     assert!(!recovered.is_empty());
     assert_eq!(row_counts(&pool).await?, (expected.0 + 1, expected.1 + 1, expected.2 + 1));
+
+    // Rule materialization of a validated decision: board, stage, actor and key come from the
+    // decision; no card number; a repeat delivery with preserve reuse changes nothing.
+    let rule = RuleMaterialization::new("work".into(), "intake".into(), "gitlab:740:rt-open:issue-intake".into());
+    let before = row_counts(&pool).await?;
+    let ruled = new_id(
+        file_work_card(&pool, &window, ORG, USER, PROJECT, Intent::Rule(&rule), gitlab_issue("54", Some("Rule card"), None))
+            .await?,
+    )?;
+    let (created_by, stages, key, number): (String, String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT created_by, stages::text, metadata::jsonb ->> 'factoryRuleMaterializationKey', \
+                metadata::jsonb ->> 'cardNumber' FROM factory_board_items WHERE id::text = $1",
+    )
+    .bind(&ruled)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        (created_by.as_str(), stages.as_str(), key.as_deref(), number.as_deref()),
+        ("factory-rule-dispatcher", r#"["intake"]"#, Some("gitlab:740:rt-open:issue-intake"), None),
+    );
+    assert_eq!(row_counts(&pool).await?, (before.0 + 1, before.1 + 1, before.2 + 1));
+    let snapshot = card_snapshot(&pool, &ruled).await?;
+    let repeat = file_work_card(
+        &pool,
+        &window,
+        ORG,
+        USER,
+        PROJECT,
+        Intent::Rule(&rule),
+        gitlab_issue("54", Some("Retitled by a later delivery"), None),
+    )
+    .await?;
+    let Placement::Written(Filing::Reused { item: _, fields }) = &repeat else {
+        return Err("expected a preserve reuse".into());
+    };
+    assert!(fields.is_empty());
+    assert_eq!(card_snapshot(&pool, &ruled).await?, snapshot);
+    assert_eq!(row_counts(&pool).await?, (before.0 + 1, before.1 + 1, before.2 + 1));
     Ok(())
 }

@@ -85,6 +85,7 @@ impl<'a> Issue<'a> {
         org: &str,
         project: &str,
         input: &Map<String, Value>,
+        preserve: bool,
     ) -> Result<Option<Placement>, Error> {
         let integration = self.provider.integration();
         let key = format!("{integration}:issue:{}", self.external_id);
@@ -129,6 +130,17 @@ impl<'a> Issue<'a> {
                 Relation::Legacy => return Ok(Some(Placement::OutsideContract)),
                 Relation::Invalid(message) => return Ok(Some(Placement::InvalidParent(message))),
             }
+        }
+        if preserve {
+            // Preserve reuse leaves the existing card untouched: no UPDATE, no revision bump.
+            return match card_wire(&board, &work_row, &sources) {
+                Ok(item) => Ok(Some(Placement::Written(Filing::Reused {
+                    item,
+                    fields: Vec::new(),
+                }))),
+                Err(CardWireError::LegacyReviewPlacement) => Ok(Some(Placement::OutsideContract)),
+                Err(error) => Err(error.into()),
+            };
         }
         let metadata = input.get("metadata");
         let Some(mut plan) = plan_reuse(&board, source, metadata, self.url) else {

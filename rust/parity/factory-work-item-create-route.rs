@@ -24,7 +24,7 @@ use super::factory_intake_order_store::{read_order, uses_intake_order};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_create_source::Issue;
-use super::factory_work_item_create_store::{Filing, Placement, enter_work_intake, file_work_card};
+use super::factory_work_item_create_store::{Filing, Intent, Placement, enter_work_intake, file_work_card};
 use super::factory_work_item_patch_input::parse_create;
 use super::factory_work_item_patch_source::IssueProvider;
 use super::factory_work_item_reads::scoped_project_exists;
@@ -192,6 +192,7 @@ pub(super) async fn handle(
         LOCAL,
         LOCAL,
         &project,
+        Intent::Manual,
         input,
     )
     .await

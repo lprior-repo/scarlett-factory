@@ -31,21 +31,52 @@ pub(super) enum Filing {
     Reused { item: Value, fields: Vec<String> },
 }
 
+/// How a Work card reaches the writer. `Manual` is the HTTP filing contract. `Rule` is the
+/// factory rule dispatcher's materialization of a validated shipped decision; request input
+/// can never select it.
+#[derive(Clone, Copy)]
+pub(super) enum Intent<'a> {
+    Manual,
+    Rule(&'a RuleMaterialization),
+}
+
+/// Board, entry stage and materialization key of one validated rule decision.
+pub(super) struct RuleMaterialization {
+    board: String,
+    stage: String,
+    materialization_key: String,
+}
+
+impl RuleMaterialization {
+    /// Callers pass only values from a decision the rule commit has authenticated.
+    pub(super) fn new(board: String, stage: String, materialization_key: String) -> Self {
+        Self {
+            board,
+            stage,
+            materialization_key,
+        }
+    }
+}
+
+const RULE_ACTOR: &str = "factory-rule-dispatcher";
+
 pub(super) async fn file_work_card(
     pool: &PgPool,
     window: &SplitWindow,
     org: &str,
     user: &str,
     project: &str,
-    mut input: Map<String, Value>,
+    intent: Intent<'_>,
+    input: Map<String, Value>,
 ) -> Result<Placement, Error> {
-    match file_once(pool, window, org, user, project, &mut input).await {
+    match file_once(pool, window, org, user, project, intent, &mut input.clone()).await {
         Err(Error::Database(ref error))
             if error.as_database_error().and_then(|db| db.constraint())
                 == Some(IDENTITY_CONSTRAINT) =>
         {
             // The original retries the whole upsert when another request inserts its source first.
-            file_once(pool, window, org, user, project, &mut input).await
+            // Each attempt consumes its own clone, so the retry sees the untouched input.
+            file_once(pool, window, org, user, project, intent, &mut input.clone()).await
         }
         result => result,
     }
@@ -57,12 +88,18 @@ async fn file_once(
     org: &str,
     user: &str,
     project: &str,
+    intent: Intent<'_>,
     input: &mut Map<String, Value>,
 ) -> Result<Placement, Error> {
+    let rule = match intent {
+        Intent::Manual => None,
+        Intent::Rule(rule) => Some(rule),
+    };
+    let user = if rule.is_some() { RULE_ACTOR } else { user };
     let issue = input.get("externalSource").and_then(Issue::parse);
     // Joined origin metadata wins even when the origin's value is null. Only source-less
     // cards allocate a number.
-    let numbered = if issue.is_none() {
+    let numbered = if issue.is_none() && rule.is_none() {
         let (id, highest): (String, f64) = sqlx::query_as(
         "SELECT gen_random_uuid()::text, COALESCE(max(CASE WHEN jsonb_typeof(n.value) = 'number' \
              THEN (n.value #>> '{}')::double precision END), 0) \
@@ -96,7 +133,8 @@ async fn file_once(
         (None, pool.begin().await?)
     };
     if let Some(issue) = &issue
-        && let Some(placement) = issue.reuse(&mut tx, org, project, input).await?
+        && let Some(placement) =
+            issue.reuse(&mut tx, org, project, input, rule.is_some()).await?
     {
         if matches!(placement, Placement::Written(_)) {
             tx.commit().await?;
@@ -175,6 +213,18 @@ async fn file_once(
             _ => None,
         })
     };
+    let board_metadata = match rule {
+        Some(rule) => {
+            let mut fields = board_metadata.unwrap_or_default();
+            fields.insert(
+                "factoryRuleMaterializationKey".into(),
+                json!(rule.materialization_key),
+            );
+            Some(fields)
+        }
+        None => board_metadata,
+    };
+    let stage = rule.map_or("intake", |rule| rule.stage.as_str());
     insert_board_item(
         &mut tx,
         &BoardItemRow {
@@ -182,10 +232,10 @@ async fn file_once(
             org_id: org,
             factory_project_id: project,
             work_item_id: &work_id,
-            board: "work",
+            board: rule.map_or("work", |rule| rule.board.as_str()),
             parent_board_item_id: input.get("parentWorkItemId").and_then(Value::as_str),
-            stages: json!(["intake"]),
-            stage_history: json!([{"stage": "intake", "enteredAt": now.to_rfc3339_opts(SecondsFormat::Millis, true), "by": user}]),
+            stages: json!([stage]),
+            stage_history: json!([{"stage": stage, "enteredAt": now.to_rfc3339_opts(SecondsFormat::Millis, true), "by": user}]),
             sessions,
             metadata: board_metadata,
             revision: 1,
