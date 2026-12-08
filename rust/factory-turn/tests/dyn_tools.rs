@@ -434,12 +434,56 @@ fn non_canonical_numeric_names_are_not_array_indices() -> Result<(), FactoryErro
 }
 
 #[test]
-fn tool_named_proto_in_base_fails_closed() {
-    let result = assemble(DynToolSources {
-        base: vec![tool("__proto__", "x")],
+fn base_proto_tool_creates_no_own_key_and_keeps_other_base_tools() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("__proto__", "x"), tool("read", "r")],
         ..sources()
-    });
-    assert!(result.is_err());
+    })?;
+    assert_eq!(names, vec!["read"]);
+    Ok(())
+}
+
+#[test]
+fn base_proto_tool_makes_tool_instance_keys_visible_to_extra_and_plugins() -> Result<(), FactoryError>
+{
+    let names = names_of(DynToolSources {
+        base: vec![tool("__proto__", "x"), tool("read", "r")],
+        extra: vec![
+            tool("description", "x"),
+            tool("execute", "x"),
+            tool("inputSchema", "x"),
+            tool("id", "x"),
+            tool("write", "x"),
+        ],
+        plugins: vec![plugin("mcp", "x", false), plugin("grep", "x", false)],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["read", "write", "grep"]);
+    Ok(())
+}
+
+#[test]
+fn extra_and_plugin_proto_tools_are_skipped_and_set_no_prototype() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("read", "r")],
+        extra: vec![tool("__proto__", "x"), tool("description", "x")],
+        plugins: vec![plugin("__proto__", "x", false), plugin("execute", "x", false)],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["read", "description", "execute"]);
+    Ok(())
+}
+
+#[test]
+fn disabled_proto_name_is_a_no_op_for_own_tools_and_prototype() -> Result<(), FactoryError> {
+    let names = names_of(DynToolSources {
+        base: vec![tool("__proto__", "x"), tool("read", "r"), tool("write", "w")],
+        disabled: vec!["__proto__".to_owned(), "write".to_owned()],
+        extra: vec![tool("description", "x")],
+        ..sources()
+    })?;
+    assert_eq!(names, vec!["read"]);
+    Ok(())
 }
 
 #[test]

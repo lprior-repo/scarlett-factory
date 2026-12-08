@@ -26,8 +26,9 @@
 //! `Object.prototype` names (`constructor`, `toString`, ...), so extra and plugin
 //! tools under those names are omitted, and the returned list enumerates
 //! array-index names first in ascending order, as `Object.entries` would. A
-//! `__proto__` tool would set the prototype rather than a property, so assembly
-//! fails on it. Tool names here are plain strings.
+//! `__proto__` write sets the prototype instead of an own key: no tool is listed,
+//! and the own keys of a `Tool` instance become `in`-visible for later names.
+//! Tool names here are plain strings.
 
 use std::collections::BTreeSet;
 
@@ -93,46 +94,83 @@ const OBJECT_PROTOTYPE_NAMES: &[&str] = &[
     "valueOf",
 ];
 
-/// Insertion-ordered tools keyed by name. Linear lookup: a turn holds tens of
-/// tools, and each step writes a handful.
+/// Own keys the original `Tool` constructor assigns to each tool instance. Once a
+/// `__proto__` write has made a tool the prototype, `in` finds these. `execute`
+/// is assigned for every tool that has a handler, which every tool here has.
+const TOOL_INSTANCE_KEYS: &[&str] = &[
+    "id",
+    "title",
+    "description",
+    "inputSchema",
+    "outputSchema",
+    "suspendSchema",
+    "resumeSchema",
+    "requestContextSchema",
+    "renderOnly",
+    "mastra",
+    "requireApproval",
+    "beforeApproval",
+    "strict",
+    "outputValidation",
+    "providerOptions",
+    "toModelOutput",
+    "transform",
+    "inputExamples",
+    "mcp",
+    "mcpMetadata",
+    "background",
+    "onInputStart",
+    "onInputDelta",
+    "onInputAvailable",
+    "onOutput",
+    "execute",
+];
+
+/// JS object state of the turn's tools: own tools in insertion order, and whether
+/// a `__proto__` write replaced the prototype.
 #[derive(Default)]
-struct Tools(Vec<Tool>);
+struct Tools {
+    list: Vec<Tool>,
+    /// `tools["__proto__"] = tool` with an object value replaces the prototype and
+    /// creates no own key. A tool value is always an object, so the write is never ignored.
+    prototype_replaced: bool,
+}
 
 impl Tools {
-    /// JS `name in tools`: an own tool, or an inherited `Object.prototype` property.
+    /// JS `name in tools`: an own tool, an `Object.prototype` name, or, once the
+    /// prototype was replaced, a key of the new prototype (a `Tool` instance).
     fn contains(&self, name: &str) -> bool {
-        OBJECT_PROTOTYPE_NAMES.contains(&name) || self.own(name)
+        OBJECT_PROTOTYPE_NAMES.contains(&name)
+            || (self.prototype_replaced && TOOL_INSTANCE_KEYS.contains(&name))
+            || self.own(name)
     }
 
     fn own(&self, name: &str) -> bool {
-        self.0.iter().any(|tool| tool.name == name)
+        self.list.iter().any(|tool| tool.name == name)
     }
 
-    /// `tools[name] = tool`: replaces the own tool of the same name in place, or appends it.
-    fn set(&mut self, tool: Tool) -> Result<(), FactoryError> {
+    /// `tools[name] = tool`: replaces the own tool of the same name in place, or
+    /// appends it. A `__proto__` name sets the prototype instead.
+    fn set(&mut self, tool: Tool) {
         if tool.name == "__proto__" {
-            return Err(FactoryError::new(
-                "a tool named __proto__ would set the object prototype, not a tool",
-            ));
-        }
-        if let Some(slot) = self.0.iter_mut().find(|slot| slot.name == tool.name) {
+            self.prototype_replaced = true;
+        } else if let Some(slot) = self.list.iter_mut().find(|slot| slot.name == tool.name) {
             *slot = tool;
         } else {
-            self.0.push(tool);
+            self.list.push(tool);
         }
-        Ok(())
     }
 
     /// `if (!(name in tools)) tools[name] = tool`.
     fn set_if_absent(&mut self, tool: Tool) {
         if !self.contains(&tool.name) {
-            self.0.push(tool);
+            self.list.push(tool);
         }
     }
 
     /// `delete tools[name]`: removes the own tool only.
     fn delete(&mut self, name: &str) {
-        self.0.retain(|tool| tool.name != name);
+        self.list.retain(|tool| tool.name != name);
     }
 }
 
@@ -178,15 +216,15 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
 
     let mut tools = Tools::default();
     for tool in base.into_iter().chain(builtin) {
-        tools.set(tool)?;
+        tools.set(tool);
     }
     if let Some(tool) = notification_inbox {
-        tools.set(tool)?;
+        tools.set(tool);
     }
     match web_search {
         WebSearch::Absent => {
             for tool in mcp {
-                tools.set(tool)?;
+                tools.set(tool);
             }
         }
         WebSearch::ProviderRoute(route) => {
@@ -196,19 +234,19 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
                     route.name
                 )));
             }
-            tools.set(route)?;
+            tools.set(route);
             for tool in mcp {
-                tools.set(tool)?;
+                tools.set(tool);
             }
         }
         WebSearch::Configured(web) => {
             let mcp_names: BTreeSet<String> = mcp.iter().map(|tool| tool.name.clone()).collect();
             for tool in mcp {
-                tools.set(tool)?;
+                tools.set(tool);
             }
             for tool in web {
                 if !mcp_names.contains(&tool.name) {
-                    tools.set(tool)?;
+                    tools.set(tool);
                 }
             }
         }
@@ -226,7 +264,7 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
         if plugin.background && !background_tools_enabled {
             background_disabled.insert(plugin.tool.name.clone());
         }
-        tools.0.push(plugin.tool);
+        tools.list.push(plugin.tool);
     }
 
     for name in disabled.iter().chain(&denied) {
@@ -235,7 +273,7 @@ pub fn assemble(sources: DynToolSources) -> Result<DynTools, FactoryError> {
     background_disabled.retain(|name| tools.own(name));
 
     Ok(DynTools {
-        tools: js_key_order(tools.0),
+        tools: js_key_order(tools.list),
         background_disabled,
     })
 }
