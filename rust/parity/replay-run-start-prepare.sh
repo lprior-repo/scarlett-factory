@@ -37,6 +37,7 @@ set -euo pipefail
 pgdata="$RUN_ROOT/pgdata"
 initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null
 pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT" -l "$RUN_ROOT/postgres.log" start >/dev/null
+pg_ctl -D "$pgdata" status >/dev/null || { echo 'own Postgres did not start; aborting' >&2; exit 1; }
 trap 'pg_ctl -D "$pgdata" -w -m fast stop >/dev/null 2>&1 || true' EXIT
 createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 cd "$LAB"

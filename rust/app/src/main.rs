@@ -343,6 +343,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let route_again_wake = units::RouteAgainWake::default();
     let sessions = Arc::new(dev::session_runtime::SessionRegistry::new());
     let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
+    let live_sessions =
+        dev::session_runtime::live_session_controller(&sessions, Arc::clone(&live_runs));
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
     let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
@@ -434,6 +436,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .layer(axum::Extension(route_again_wake))
     .layer(axum::Extension(sessions))
     .layer(axum::Extension(live_runs))
+    .layer(axum::Extension(live_sessions))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
     let mcp_discovery_mounted =
         units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());

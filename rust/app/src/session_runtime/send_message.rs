@@ -42,11 +42,18 @@ pub async fn send_message<R: TurnRunner>(
         .current_thread()
         .ok_or_else(|| FactoryError("session has no thread to send to".to_owned()))?;
     let _hold = admit(runs, &thread).await?;
+    let mut abort = session.abort_signal();
     session.begin_turn();
     let _turn = TurnGuard(session);
-    let turn = runner
-        .run_turn(&thread, session.resource_id(), prompt)
-        .await?;
+    let resource_id = session.resource_id();
+    let turn = tokio::select! {
+        biased;
+        _ = abort.changed() => Turn {
+            events: Vec::new(),
+            messages: Vec::new(),
+        },
+        turn = runner.run_turn(&thread, &resource_id, prompt) => turn?,
+    };
     session.record_events(&turn.events);
     Ok(turn)
 }

@@ -3,6 +3,8 @@
 //! visibility route performs on the controller: `getSession`, `deleteSession` and
 //! `setResourceId`.
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -11,6 +13,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub struct BlockingRun {
     pub run_id: String,
     pub suspended: bool,
+}
+
+/// A blocking run and the thread it runs on, as `listActiveThreadRuns` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveRun {
+    pub run_id: String,
+    pub thread_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +157,21 @@ impl LiveRunRegistry {
         ids
     }
 
+    /// The blocking runs, sorted by run id, as `listActiveThreadRuns` lists them.
+    pub fn active_runs(&self) -> Vec<ActiveRun> {
+        let mut runs: Vec<ActiveRun> = self
+            .runs()
+            .iter()
+            .filter(|(_, run)| run.blocking)
+            .map(|(run_id, run)| ActiveRun {
+                run_id: run_id.clone(),
+                thread_id: run.thread_id.clone(),
+            })
+            .collect();
+        runs.sort_by(|a, b| a.run_id.cmp(&b.run_id));
+        runs
+    }
+
     fn runs(&self) -> MutexGuard<'_, HashMap<String, Run>> {
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -207,19 +231,22 @@ impl Drop for RunGuard {
     }
 }
 
+/// A boxed future, so the controller can be used as a trait object.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 /// The controller operations the visibility route needs on a materialized session. The
 /// native runtime implements this; the lock is never held across an await.
-pub trait LiveSessionController: Sync {
+pub trait LiveSessionController: Send + Sync {
     /// `controller.getSession(sessionId)` is defined.
     fn live_session_exists(&self, session_id: &str) -> bool;
     /// `controller.deleteSession({ sessionId })`.
-    fn delete_session(&self, session_id: &str) -> impl Future<Output = Result<(), String>> + Send;
+    fn delete_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Result<(), String>>;
     /// `live.setResourceId({ resourceId })`.
-    fn set_resource_id(
-        &self,
-        session_id: &str,
-        resource_id: &str,
-    ) -> impl Future<Output = Result<(), String>> + Send;
+    fn set_resource_id<'a>(
+        &'a self,
+        session_id: &'a str,
+        resource_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 #[cfg(test)]
