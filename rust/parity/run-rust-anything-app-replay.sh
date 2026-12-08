@@ -225,6 +225,8 @@ jq -s '
   . as $reports | .[0] + {
     passed: (map(.passed) | add), total: (map(.total) | add), skipped: (map(.skipped) | add),
     failures: (map(.failures) | add), report: ($reports | map(.report) | join(", ")),
+    groups: (map(.groups // []) | add | group_by(.id)
+      | map(.[0] + {cases: (map(.cases) | add)}) | sort_by(-.cases, .id)),
     fallback: {
       cases: (map(.fallback.cases) | add), total: (map(.fallback.total) | add),
       names: (map(.fallback.names) | add)
