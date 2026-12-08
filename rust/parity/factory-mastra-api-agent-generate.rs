@@ -7,6 +7,10 @@ use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
+use factory_turn::rig_boundary::{
+    Exchange, Speaker, Turn, anthropic_stream, anthropic_stream_frames, anthropic_unary,
+};
+use factory_turn::rig_http::RigHttp;
 
 use std::sync::Arc;
 
@@ -105,11 +109,16 @@ pub(super) async fn handle(
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     };
     if provider == "anthropic" && !model_id.is_empty() {
-        let native = if action == "generate" {
-            anthropic_generate(&headers, &input, messages, &agent, model_id).await
-        } else {
-            None
-        };
+        let native = anthropic_generate(
+            &headers,
+            &input,
+            messages,
+            &agent,
+            agent_id,
+            model_id,
+            action == "stream",
+        )
+        .await;
         return match native {
             Some(response) => response,
             None => proxy_with_body(original, parts, axum::body::Body::from(bytes)).await,
@@ -410,7 +419,7 @@ fn generate_result(
     native_json(StatusCode::OK, body, headers)
 }
 
-/// Native `@ai-sdk/anthropic` Messages call for a non-streaming `anthropic/<model>` generate. Like
+/// Native `@ai-sdk/anthropic` Messages call for an `anthropic/<model>` generate or stream. Like
 /// the openai path it needs a loopback `ANTHROPIC_BASE_URL`. `None` is returned before any request
 /// is sent, so the caller falls back to the original server.
 async fn anthropic_generate(
@@ -418,7 +427,9 @@ async fn anthropic_generate(
     input: &Value,
     messages: &[Value],
     agent: &Value,
+    agent_id: &str,
     model_id: &str,
+    stream: bool,
 ) -> Option<Response> {
     if messages
         .iter()
@@ -428,47 +439,59 @@ async fn anthropic_generate(
     }
     let max_tokens = anthropic_max_output_tokens(model_id)?;
     let base_url = std::env::var("ANTHROPIC_BASE_URL").unwrap_or_default();
-    let provider_url = provider_url(&base_url, "messages")?;
+    let origin = anthropic_origin(&base_url)?;
     let instructions = input
         .get("instructions")
         .and_then(Value::as_str)
         .or_else(|| agent.get("instructions").and_then(Value::as_str))
         .unwrap_or_default();
-    let mut provider_body = json!({
-        "max_tokens":max_tokens,
-        "messages":messages
-            .iter()
-            .map(|message| json!({
-                "role":message["role"],
-                "content":[{"type":"text","text":message["content"]}]
-            }))
-            .collect::<Vec<_>>(),
-        "model":model_id,
-    });
+    let contents: Vec<&str> = messages
+        .iter()
+        .map(|message| message["content"].as_str().unwrap_or_default())
+        .collect();
+    let instruction = [instructions];
+    let mut turns = Vec::with_capacity(messages.len() + 1);
     if !instructions.is_empty() {
-        provider_body["system"] = json!([{"type":"text","text":instructions}]);
+        turns.push(Turn {
+            speaker: Speaker::System,
+            parts: &instruction,
+        });
     }
+    for (message, text) in messages.iter().zip(&contents) {
+        let speaker = if message["role"] == "user" {
+            Speaker::User
+        } else {
+            Speaker::Assistant
+        };
+        turns.push(Turn {
+            speaker,
+            parts: std::slice::from_ref(text),
+        });
+    }
+    let exchange = Exchange {
+        model: model_id,
+        max_tokens: Some(max_tokens),
+        turns: &turns,
+    };
+    let api_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
+    let wire = if stream {
+        anthropic_stream(&api_key, &exchange)
+    } else {
+        anthropic_unary(&api_key, &exchange)
+    }
+    .ok()?;
     let user_text = messages
         .iter()
         .rev()
         .find(|message| message["role"] == "user")
         .and_then(|message| message["content"].as_str())
         .unwrap_or_default();
-    let api_key = std::env::var("ANTHROPIC_API_KEY").unwrap_or_default();
-    let response = match reqwest::Client::new()
-        .post(provider_url)
-        .header("x-api-key", api_key)
-        .header("anthropic-version", "2023-06-01")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::to_vec(&provider_body).unwrap_or_default())
-        .send()
-        .await
-    {
-        Ok(response) if response.status().is_success() => response,
+    let response = match RigHttp::new(origin).ok()?.send_raw(&wire).await {
+        Ok(response) if response.status / 100 == 2 => response,
         Ok(response) => {
             return Some(native_json(
                 StatusCode::BAD_GATEWAY,
-                json!({"error":format!("Model provider returned HTTP {}", response.status().as_u16())}),
+                json!({"error":format!("Model provider returned HTTP {}", response.status)}),
                 headers,
             ));
         }
@@ -481,19 +504,26 @@ async fn anthropic_generate(
             ));
         }
     };
-    let response_headers = response.headers().clone();
-    let raw = match response.bytes().await {
-        Ok(raw) => raw,
-        Err(error) => {
-            eprintln!("Native model provider response error: {error}");
+    if stream {
+        let Some(reply) =
+            anthropic_stream_frames(&response.body).and_then(|frames| anthropic_reply(&frames))
+        else {
             return Some(native_json(
                 StatusCode::BAD_GATEWAY,
-                json!({"error":"Model provider response failed"}),
+                json!({"error":"Invalid response from model provider"}),
                 headers,
             ));
-        }
-    };
-    let Ok(provider_response) = serde_json::from_slice::<Value>(&raw) else {
+        };
+        return Some(anthropic_stream_result(
+            agent_id,
+            model_id,
+            user_text,
+            &reply,
+            &response.headers,
+            headers,
+        ));
+    }
+    let Ok(provider_response) = serde_json::from_slice::<Value>(&response.body) else {
         return Some(native_json(
             StatusCode::BAD_GATEWAY,
             json!({"error":"Invalid response from model provider"}),
@@ -502,12 +532,177 @@ async fn anthropic_generate(
     };
     Some(anthropic_generate_result(
         model_id,
-        &provider_body,
+        &wire.body,
         user_text,
         &provider_response,
-        &response_headers,
+        &response.headers,
         headers,
     ))
+}
+
+/// The fields of a Messages stream that the native stream reply is built from.
+struct AnthropicReply {
+    id: String,
+    deltas: Vec<String>,
+    usage: Value,
+    stop_reason: Value,
+    stop_sequence: Value,
+    container: Value,
+    context_management: Value,
+}
+
+/// Folds Messages stream frames into one reply. `None` when a frame is an error or the stream
+/// never started a message.
+fn anthropic_reply(frames: &[Value]) -> Option<AnthropicReply> {
+    let mut reply = AnthropicReply {
+        id: String::new(),
+        deltas: Vec::new(),
+        usage: json!({}),
+        stop_reason: Value::Null,
+        stop_sequence: Value::Null,
+        container: Value::Null,
+        context_management: Value::Null,
+    };
+    for frame in frames {
+        match frame["type"].as_str()? {
+            "message_start" => {
+                reply.id = frame["message"]["id"].as_str()?.to_owned();
+                merge_usage(&mut reply.usage, &frame["message"]["usage"]);
+            }
+            "content_block_delta" if frame["delta"]["type"] == "text_delta" => {
+                reply.deltas.push(frame["delta"]["text"].as_str()?.to_owned());
+            }
+            "message_delta" => {
+                reply.stop_reason = frame["delta"]["stop_reason"].clone();
+                reply.stop_sequence = frame["delta"]["stop_sequence"].clone();
+                reply.container = frame["delta"]["container"].clone();
+                reply.context_management = frame["context_management"].clone();
+                merge_usage(&mut reply.usage, &frame["usage"]);
+            }
+            "error" => return None,
+            _ => {}
+        }
+    }
+    (!reply.id.is_empty()).then_some(reply)
+}
+
+fn merge_usage(usage: &mut Value, update: &Value) {
+    if let (Some(target), Some(source)) = (usage.as_object_mut(), update.as_object()) {
+        target.extend(source.clone());
+    }
+}
+
+fn anthropic_stream_result(
+    agent_id: &str,
+    model_id: &str,
+    user_text: &str,
+    reply: &AnthropicReply,
+    response_headers: &HeaderMap,
+    headers: &HeaderMap,
+) -> Response {
+    let text = reply.deltas.concat();
+    let message_id = STABLE_UUID;
+    let run_id = STABLE_UUID;
+    let text_id = STABLE_UUID;
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let timestamp_string = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let usage = anthropic_usage(&reply.usage);
+    let provider_metadata = json!({"anthropic":{
+        "usage":reply.usage,
+        "cacheCreationInputTokens":reply.usage["cache_creation_input_tokens"],
+        "stopSequence":reply.stop_sequence,
+        "iterations":reply.usage["iterations"],
+        "container":reply.container,
+        "contextManagement":reply.context_management
+    }});
+    let headers_metadata = provider_headers(response_headers);
+    let model_metadata = json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+    let content = json!({
+        "type":"text",
+        "text":text,
+        "providerOptions":{"mastra":{"createdAt":timestamp}}
+    });
+    let response_data = json!({
+        "id":reply.id,
+        "timestamp":timestamp_string,
+        "modelId":model_id,
+        "headers":headers_metadata,
+        "messages":[{"role":"assistant","content":[content.clone()]}]
+    });
+    let output_step = json!({
+        "content":[content.clone()],
+        "usage":usage,
+        "warnings":[],
+        "response":response_data,
+        "providerMetadata":provider_metadata
+    });
+    let output = json!({
+        "text":text,
+        "toolCalls":[],
+        "usage":usage,
+        "steps":[output_step]
+    });
+    let user_message = json!({
+        "role":"user",
+        "content":[{"type":"text","text":user_text,"providerOptions":{"mastra":{"createdAt":timestamp}}}]
+    });
+    let assistant_message = json!({"role":"assistant","content":[content]});
+    let messages = json!({
+        "all":[user_message.clone(), assistant_message.clone()],
+        "user":[user_message],
+        "nonUser":[assistant_message]
+    });
+    let metadata = json!({
+        "providerMetadata":provider_metadata,
+        "id":reply.id,
+        "timestamp":timestamp_string,
+        "modelId":model_id,
+        "headers":headers_metadata,
+        "modelMetadata":model_metadata
+    });
+    let step_payload = json!({
+        "messageId":message_id,
+        "stepResult":{"reason":"stop","rawReason":reply.stop_reason,"isContinued":false},
+        "metadata":metadata,
+        "output":output,
+        "messages":messages,
+        "processorRetryCount":0
+    });
+    let mut finish_payload = step_payload.clone();
+    finish_payload["stopCause"] = json!("model_finished");
+    let mut events = vec![
+        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":agent_id,"messageId":message_id}}),
+        json!({"runId":run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":message_id,"startedAt":timestamp,"modelId":model_id,"provider":"anthropic","request":{}}}),
+        json!({"type":"text-start","runId":run_id,"from":"AGENT","payload":{"id":text_id}}),
+    ];
+    for delta in &reply.deltas {
+        events.push(json!({"type":"text-delta","runId":run_id,"from":"AGENT","payload":{"id":text_id,"text":delta}}));
+    }
+    events.push(json!({"type":"text-end","runId":run_id,"from":"AGENT","payload":{"type":"text-end","id":text_id}}));
+    events.push(json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":step_payload}));
+    events.push(json!({"type":"finish","runId":run_id,"from":"AGENT","payload":finish_payload}));
+    let mut body = String::new();
+    for event in events {
+        body.push_str("data: ");
+        body.push_str(&serde_json::to_string(&event).unwrap_or_default());
+        body.push_str("\n\n");
+    }
+    body.push_str("data: [DONE]\n\n");
+    let mut response = native_raw_json(StatusCode::OK, body, headers);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
+}
+
+/// The origin of a loopback `ANTHROPIC_BASE_URL` that ends in `/v1`. Rig sends `/v1/messages` to it.
+fn anthropic_origin(base: &str) -> Option<&str> {
+    let origin = base.trim_end_matches('/').strip_suffix("/v1")?;
+    let url = reqwest::Url::parse(origin).ok()?;
+    let host = url.host_str()?;
+    (url.scheme().eq_ignore_ascii_case("http") && matches!(host, "127.0.0.1" | "::1"))
+        .then_some(origin)
 }
 
 /// `@ai-sdk/anthropic`'s usage conversion. The raw Messages usage object is kept under `raw`.
@@ -521,16 +716,16 @@ fn anthropic_usage(usage: &Value) -> Value {
         .as_u64()
         .unwrap_or_default();
     json!({
-        "cacheCreationInputTokens":cache_write,
-        "cachedInputTokens":cache_read,
         "inputTokens":input,
         "outputTokens":output,
+        "totalTokens":input + output,
+        "cachedInputTokens":cache_read,
+        "cacheCreationInputTokens":cache_write,
         "raw":{
-            "inputTokens":{"cacheRead":cache_read,"cacheWrite":cache_write,"noCache":input,"total":input},
+            "inputTokens":{"total":input,"noCache":input,"cacheRead":cache_read,"cacheWrite":cache_write},
             "outputTokens":{"total":output},
             "raw":usage
-        },
-        "totalTokens":input + output
+        }
     })
 }
 
