@@ -241,6 +241,12 @@ mod factory_model_reasoning;
 mod factory_model_selection;
 #[path = "factory-models-route.rs"]
 mod factory_models_route;
+#[path = "factory-oauth-random.rs"]
+mod factory_oauth_random;
+#[path = "factory-oauth-routes.rs"]
+mod factory_oauth_routes;
+#[path = "factory-oauth-sessions.rs"]
+mod factory_oauth_sessions;
 #[path = "factory-parked-approval.rs"]
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]

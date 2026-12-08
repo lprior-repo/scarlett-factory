@@ -1039,6 +1039,14 @@ pub fn router(
                 .post(factory_custom_providers::check),
         )
         .route(
+            "/web/config/providers/{provider}/oauth/start",
+            any(factory_web_not_found::handle).post(factory_oauth_routes::start),
+        )
+        .route(
+            "/web/config/providers/{provider}/oauth/session/{session_id}",
+            any(factory_web_not_found::handle).delete(factory_oauth_routes::cancel_session),
+        )
+        .route(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
