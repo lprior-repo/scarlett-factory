@@ -188,6 +188,29 @@ impl ApprovalRegistry {
         json!({ "accepted": true })
     }
 
+    /// Releases every parked gate matching the filter as a decline, so each
+    /// waiter rejects its tool call. Returns the released call ids in order.
+    pub fn cancel(
+        &mut self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Vec<String> {
+        let (released, kept): (Vec<Gate>, Vec<Gate>) = std::mem::take(&mut self.gates)
+            .into_iter()
+            .partition(|g| g.owner.matches(call, thread, run));
+        self.gates = kept;
+        released
+            .into_iter()
+            .map(|gate| {
+                let id = gate.owner.call.clone();
+                let reason = decline_reason(None);
+                self.resolved.push((gate.owner, ApprovalDecision::Denied { reason }));
+                id
+            })
+            .collect()
+    }
+
     /// The decision delivered to an exact gate, if one was delivered. Taking it
     /// consumes it.
     fn take_decision(&mut self, call: &str, thread: &str, run: &str) -> Option<ApprovalDecision> {
@@ -352,6 +375,16 @@ impl ApprovalHub {
     /// Applies a UI approval response and wakes the parked gates.
     pub fn respond_to_approval(&self, response: Response<'_>) -> Result<Value, FactoryError> {
         self.with_state(|state| state.respond(response))
+    }
+
+    /// Declines every parked gate matching the filter and wakes the waiters.
+    pub fn cancel(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Result<Vec<String>, FactoryError> {
+        self.with_state(|state| state.cancel(call, thread, run))
     }
 
     /// Marks the hub closed and wakes every waiter, so a gate that will never

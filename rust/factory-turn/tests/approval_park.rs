@@ -819,3 +819,32 @@ fn wait_for_parked_times_out_on_empty_hub() -> TestResult {
         Err(format!("empty hub waited to {outcome:?}").into())
     }
 }
+
+#[test]
+fn cancel_declines_only_gates_matching_the_filter() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
+    registry.arm("c2", TOOL, "t2", "r2", &Value::Null);
+    let released = registry.cancel(None, Some("t1"), Some("r1"));
+    assert_eq!(released, vec!["c1".to_owned()]);
+    assert_eq!(registry.gate_count(), 1);
+    assert_eq!(
+        registry.decision_for("c1", "t1", "r1"),
+        Some(&declined()),
+        "a cancelled gate declines with the default reason"
+    );
+    assert!(registry.decision_for("c2", "t2", "r2").is_none());
+    Ok(())
+}
+
+#[test]
+fn cancel_without_filter_releases_every_gate() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("c1", TOOL, "t1", "r1", &Value::Null);
+    registry.arm("c2", TOOL, "t2", "r2", &Value::Null);
+    let released = registry.cancel(None, None, None);
+    assert_eq!(released, vec!["c1".to_owned(), "c2".to_owned()]);
+    assert_eq!(registry.gate_count(), 0);
+    assert_eq!(registry.decision_for("c2", "t2", "r2"), Some(&declined()));
+    Ok(())
+}
