@@ -793,6 +793,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "http",
+ "mastra-contracts",
  "rig-agent",
  "rig-core",
  "rig-reqwest",
