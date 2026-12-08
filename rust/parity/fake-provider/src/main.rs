@@ -31,6 +31,8 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 #[derive(Clone)]
 struct ProviderState {
     log_path: Option<String>,
+    /// `FAKE_PROVIDER_SCRIPT`: ordered steps, one consumed per model request.
+    script: Option<std::sync::Arc<std::sync::Mutex<std::vec::IntoIter<Value>>>>,
 }
 
 fn digest(value: &str) -> String {
@@ -428,6 +430,30 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
     events
 }
 
+// Scripted step -> (assistant text, tool call). Tool steps render on OpenAI shapes only.
+fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Value>), Response> {
+    match step["kind"].as_str() {
+        Some("text") => Ok((step["text"].as_str().unwrap_or_default().to_string(), None)),
+        Some("tool") => Ok((
+            String::new(),
+            Some(json!({
+                "id": format!("call_{request_id}"),
+                "name": step["name"].clone(),
+                "arguments": step["arguments"].to_string(),
+            })),
+        )),
+        Some("error") => {
+            let status = StatusCode::from_u16(step["status"].as_u64().unwrap_or(500) as u16)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            Err(json_response(status, step["body"].clone()))
+        }
+        _ => Err(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("unknown fake-provider script step: {step}")}),
+        )),
+    }
+}
+
 async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
@@ -455,22 +481,42 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         }
     }
 
-    let prompt = response_text(&body);
-    let text = structured_text(&body, &prompt).unwrap_or(prompt);
+    let scripted = match (&state.script, method == axum::http::Method::POST) {
+        (Some(script), true) => match script.lock().expect("script lock").next() {
+            Some(step) => Some(step),
+            None => {
+                return json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": "fake-provider script exhausted"}),
+                );
+            }
+        },
+        _ => None,
+    };
+    let (text, call) = match scripted {
+        Some(step) => match scripted_reply(&step, &request_id) {
+            Ok(reply) => reply,
+            Err(response) => return response,
+        },
+        None => {
+            let prompt = response_text(&body);
+            let text = structured_text(&body, &prompt).unwrap_or(prompt);
+            let call = tool_call(&body, &request_id, &text);
+            (text, call)
+        }
+    };
 
     if path.ends_with(":generateContent") {
         json_response(StatusCode::OK, gemini_object(&text))
     } else if path.ends_with("/messages") {
         json_response(StatusCode::OK, message_object(&body, &request_id, &text))
     } else if path.ends_with("/responses") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
         } else {
             json_response(StatusCode::OK, response_object(&body, &request_id, &text, call.as_ref()))
         }
     } else if path.ends_with("/chat/completions") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
         } else {
@@ -489,7 +535,14 @@ async fn main() {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let state = ProviderState { log_path };
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        let steps: Vec<Value> = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    });
+    let state = ProviderState { log_path, script };
     // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
     // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.
     let app = Router::new()
