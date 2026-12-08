@@ -5,8 +5,8 @@ use serde_json::{Map, Value, json};
 
 use crate::board_events::{author_trusted, trusted_pull_request_source};
 use crate::pull_requests::{
-    PullRequestItem, WorkItemSources, is_open_pull_request_source, pointed_pull_request,
-    pull_request_source_number, working_pull_request,
+    PULL_REQUEST_NUMBER_KEYS, PullRequestItem, WorkItemSources, is_open_pull_request_source,
+    pointed_pull_request, pull_request_source_number, source_metadata, working_pull_request,
 };
 
 /// The source type a pull request card carries.
@@ -26,7 +26,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     let working = if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE) {
         None
     } else {
-        working_pull_request(&pr_item, None).and_then(|i| {
+        working_pull_request(&pr_item, pointer).and_then(|i| {
             pr_item
                 .work_item
                 .as_ref()
@@ -35,18 +35,40 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         })
     };
 
-    let pull_request = pointer
+    let pull_request_value = pointer
+        .map(|p| {
+            if p.fract() == 0.0 && p >= 0.0 && p <= u64::MAX as f64 {
+                json!(p as u64)
+            } else {
+                json!(p)
+            }
+        })
         .or_else(|| {
             working.as_ref().and_then(|s| {
                 is_open_pull_request_source(s)
                     .then(|| pull_request_source_number(s))
                     .flatten()
+                    .map(|n| json!(n))
             })
-        })
-        .map(|p| json!(p));
+        });
 
-    let session_opened = pointer.is_some()
-        && working.as_ref().and_then(|s| pull_request_source_number(s)) != pointer;
+    let session_opened = if let Some(p) = pointer {
+        if working.is_none() {
+            true
+        } else {
+            working.as_ref().map(|s| {
+                source_metadata(s).is_some_and(|meta| {
+                    PULL_REQUEST_NUMBER_KEYS.iter().all(|key| {
+                        meta.get(*key)
+                            .and_then(Value::as_f64)
+                            .is_none_or(|n| n != p)
+                    })
+                })
+            }).unwrap_or(true)
+        }
+    } else {
+        false
+    };
 
     let pull_request_trusted = if source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE)
     {
@@ -88,8 +110,21 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     };
 
     let own_pull_request = source.is_some_and(|s| source_type(s) == PULL_REQUEST_SOURCE_TYPE);
-    let attached_open_pull_request =
-        pointer.is_some() && !own_pull_request || (own_pull_request && pull_request.is_some());
+    let attached_open_pull_request = if own_pull_request {
+        // For own PR cards, check for OTHER attached open PRs
+        pr_item
+            .work_item
+            .as_ref()
+            .and_then(|w| w.sources.as_ref())
+            .is_some_and(|sources| {
+                sources.iter().any(|s| {
+                    is_open_pull_request_source(s)
+                        && pull_request_source_number(s).is_some()
+                })
+            })
+    } else {
+        pointer.is_some() || pull_request_value.is_some()
+    };
 
     let has_pr_sources = pr_item
         .work_item
@@ -106,7 +141,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     );
     facts.insert(
         "item.title".to_owned(),
-        item.get("title").cloned().unwrap_or_default(),
+        item.get("title").cloned().unwrap_or(Value::Null),
     );
 
     if let Some(author) = author {
@@ -138,7 +173,7 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
         );
     }
 
-    if let Some(pull_request) = pull_request {
+    if let Some(pull_request) = pull_request_value {
         facts.insert("item.pullRequest".to_owned(), pull_request);
     }
     facts.insert(
