@@ -285,4 +285,104 @@ for mode in explicit cold-derived; do
 done
 cmp "$root/original-explicit/rollback.body" "$root/native-explicit/rollback.body"
 cmp "$root/original-cold-derived/stale.body" "$root/native-cold-derived/stale.body"
-printf 'PASS: board delete refusals, cascade, explicit and derived order, cold stale seed, concurrent delete, audit and rollback; successful Rust deletions ran without Node\n'
+# A legacy work item inserted after boot leaves the project pending for the Rust probe. The
+# original's split state was read at boot, so both must answer the same DELETE the same way.
+pending_project=a5100000-0000-4000-8000-000000000003
+pending_path=/web/factory/projects/$pending_project
+pending_version=
+
+reset_pending_project() {
+    sql <<SQL
+DROP TABLE IF EXISTS work_items;
+DELETE FROM audit_events WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_board_items WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_intake_routes WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_intake_route_locks WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_board_phases WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_boards WHERE org_id='local' AND factory_project_id='$pending_project';
+DELETE FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id='$pending_project';
+INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
+  VALUES ('$pending_project', 'local', 'local', 'Board deletion pending replay', now(), now())
+  ON CONFLICT (id) DO NOTHING;
+SQL
+}
+
+seed_pending() {
+    reset_pending_project
+    start_server seed-pending 4129 env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    local project_url=$base$pending_path
+    curl -fsS --max-time 10 "${headers[@]}" "$project_url/boards" >/dev/null
+    curl -fsS --max-time 10 "${headers[@]}" "$project_url/intake-routes" >/dev/null
+    curl -fsS --max-time 10 "${headers[@]}" -H 'Content-Type: application/json' \
+        --data '{"key":"custom-pending","name":"custom-pending","description":null,"phases":[{"key":"open","name":"Open","kind":"resting"},{"key":"done","name":"Done","kind":"terminal"}]}' \
+        "$project_url/boards" >/dev/null
+    stop_server
+}
+
+exercise_pending() {
+    local label=$1
+    shift
+    local dir=$root/$label url status
+    mkdir "$dir"
+    seed_pending
+    pending_version=$(sql -c "SELECT version FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id='$pending_project'")
+    start_server "$label" 4130 "$@"
+    url=$base$pending_path/boards/custom-pending
+    sql <<SQL
+CREATE TABLE work_items (
+    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+    board text, external_source json, source_key text, claim_key text,
+    parent_work_item_id text, title text NOT NULL, description text,
+    stages json NOT NULL, stage_history json NOT NULL, sessions json NOT NULL,
+    metadata json, triage_type text, autonomy_armed_at timestamptz,
+    plans_preapproved_at timestamptz, accepted_at timestamptz,
+    comment_count integer NOT NULL DEFAULT 0, feed_activity_at timestamptz,
+    revision integer NOT NULL DEFAULT 1, created_by text NOT NULL,
+    created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+);
+INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages, stage_history, sessions,
+                        created_by, created_at, updated_at)
+VALUES ('71000000-0000-4000-8000-000000000301', 'local', '$pending_project', 'custom-pending',
+        'Board delete pending legacy fixture', '["open"]', '[]', '{}', 'local',
+        '2026-02-03T10:00:00Z', '2026-02-03T10:00:00Z');
+SQL
+    status=$(curl -sS --max-time 10 "${headers[@]}" -X DELETE -o "$dir/pending.body" \
+        -w '%{http_code}' "$url?expectedRevision=1")
+    [[ $status == 204 && ! -s $dir/pending.body ]]
+    sql <<SQL >"$dir/effects.tsv"
+SELECT 'version', version <> '$pending_version' FROM factory_board_definition_versions
+  WHERE org_id='local' AND factory_project_id='$pending_project';
+SELECT 'board', board_key, revision, position FROM factory_boards
+  WHERE org_id='local' AND factory_project_id='$pending_project' ORDER BY board_key;
+SELECT 'phase', board_key, phase_key, position FROM factory_board_phases
+  WHERE org_id='local' AND factory_project_id='$pending_project' ORDER BY board_key, position;
+SELECT 'route', name, board_key, position, revision FROM factory_intake_routes
+  WHERE org_id='local' AND factory_project_id='$pending_project' ORDER BY position, name;
+SELECT 'lock', intake_order, intake_order_origin, seeded_defaults FROM factory_intake_route_locks
+  WHERE org_id='local' AND factory_project_id='$pending_project';
+SELECT 'legacy', id, board, title, revision FROM work_items
+  WHERE factory_project_id='$pending_project' ORDER BY id;
+SELECT 'item', count(*) FROM factory_board_items
+  WHERE org_id='local' AND factory_project_id='$pending_project';
+SELECT 'audit', action, actor_id, actor_type, targets->0->>'name', metadata, context FROM audit_events
+  WHERE org_id='local' AND factory_project_id='$pending_project'
+    AND action IN ('factory.board.deleted','factory.intake_route.deleted')
+  ORDER BY action, targets->0->>'name';
+SQL
+    grep -Fx $'version\tt' "$dir/effects.tsv"
+    grep -Fx $'item\t0' "$dir/effects.tsv"
+    [[ $(grep -c '^legacy' "$dir/effects.tsv") == 1 ]]
+    [[ $(grep -c $'^audit\tfactory.board.deleted\t' "$dir/effects.tsv") == 1 ]]
+    if grep -E $'^(board|phase)\tcustom-pending\t' "$dir/effects.tsv"; then
+        return 1
+    fi
+    stop_server
+}
+
+exercise_pending original-pending env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+exercise_pending native-pending "$wrapper"
+[[ ! -s $root/native-pending.journal ]]
+for artifact in pending.body effects.tsv; do
+    cmp "$root/original-pending/$artifact" "$root/native-pending/$artifact"
+done
+printf 'PASS: board delete refusals, cascade, explicit and derived order, cold stale seed, concurrent delete, audit and rollback, pending split; successful Rust deletions ran without Node\n'
