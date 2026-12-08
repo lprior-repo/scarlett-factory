@@ -9,6 +9,7 @@ pub mod index;
 pub mod js_text;
 pub mod observation_lines;
 pub mod observer_output;
+pub mod persist;
 pub mod prompt;
 pub mod prompt_consts;
 pub mod section;
