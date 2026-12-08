@@ -349,7 +349,8 @@ mod tests {
     #[test]
     fn auto_om_model_matches_js_vectors() {
         let default_om = FALLBACK_OM_MODEL_ID;
-        let cases: &[(Option<&str>, &dyn Fn(&str) -> bool, &str)] = &[
+        type Case<'a> = (Option<&'a str>, &'a dyn Fn(&str) -> bool, &'a str);
+        let cases: &[Case<'_>] = &[
             (
                 Some("google/gemini-3.5-flash"),
                 &none_usable,

@@ -100,12 +100,18 @@ pub fn anthropic_body(
 }
 
 /// The unary Anthropic Messages request for `exchange`, the body the original sends for a whole reply.
-pub fn anthropic_unary(api_key: &str, exchange: &Exchange<'_>) -> Result<WireRequest, FactoryError> {
+pub fn anthropic_unary(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
     anthropic_body(api_key, exchange, Mode::Unary)
 }
 
 /// The streamed Anthropic Messages request for `exchange`.
-pub fn anthropic_stream(api_key: &str, exchange: &Exchange<'_>) -> Result<WireRequest, FactoryError> {
+pub fn anthropic_stream(
+    api_key: &str,
+    exchange: &Exchange<'_>,
+) -> Result<WireRequest, FactoryError> {
     anthropic_body(api_key, exchange, Mode::Streaming)
 }
 
