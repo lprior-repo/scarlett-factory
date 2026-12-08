@@ -6,6 +6,7 @@
 mod board;
 mod engine;
 mod ports;
+pub mod start_coordinator;
 mod states;
 pub mod transition;
 
@@ -14,4 +15,8 @@ pub use engine::Engine;
 pub use ports::{
     AutoStart, Boards, MoveRequest, PhaseOutcomes, RunEnd, RunPause, RunStore, Transitions,
     WorkItems,
+};
+pub use start_coordinator::{
+    Failure, SourceControlHandle, StartConfig, StartCoordinator, StartPorts, TenantStores,
+    call_array,
 };
