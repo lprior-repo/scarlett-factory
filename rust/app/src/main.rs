@@ -365,10 +365,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         })
     });
     let route_again = dispatch_enabled.then(|| {
-        let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), route_again_wake.clone());
-        tokio::spawn(
-            async move { units::run_route_again(&pool, &feed, &wake, worker_shutdown).await },
-        )
+        let (pool, feed, wake, window) = (
+            pool.clone(),
+            Arc::clone(&feed),
+            route_again_wake.clone(),
+            split_window.clone(),
+        );
+        tokio::spawn(async move {
+            units::run_route_again(&pool, &window, &feed, &wake, worker_shutdown).await
+        })
     });
     let app = units::router(
         units::ProjectReads {

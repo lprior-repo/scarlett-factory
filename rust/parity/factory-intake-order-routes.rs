@@ -27,6 +27,7 @@ use super::factory_intake_order_store::{
 use super::factory_intake_registry::{RegisteredBoard, registry, registry_snapshot};
 use super::factory_intake_reroute_store::{self, PlannedMove};
 use super::factory_intake_sample::{SampleError, sample, untouched_cards};
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, native_json, original};
 
@@ -63,7 +64,7 @@ pub(super) async fn handle(
     let Ok(Path(project)) = path else {
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
-    match get(&storage.pool, LOCAL, &project).await {
+    match get(&storage.pool, LOCAL, &project, &storage.split_window).await {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) => {
@@ -104,7 +105,16 @@ pub(super) async fn reroute(
     let Ok(Path(project)) = path else {
         return native_json(StatusCode::NOT_FOUND, not_found(), request.headers());
     };
-    match reroute_inner(&storage.pool, &project, operation, &feed, request.headers()).await {
+    match reroute_inner(
+        &storage.pool,
+        &project,
+        operation,
+        &feed,
+        request.headers(),
+        &storage.split_window,
+    )
+    .await
+    {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => original::proxy(State(original), request).await,
         Err(error) if matches!(operation, Reroute::Apply) => {
@@ -124,11 +134,12 @@ async fn reroute_inner(
     operation: Reroute,
     feed: &Feed,
     headers: &HeaderMap,
+    split_window: &SplitWindow,
 ) -> Result<Option<Reply>, OrderError> {
     if !project_exists(pool, LOCAL, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
-    if split_pending(pool, LOCAL, project).await? {
+    if split_pending(split_window) {
         return Ok(None);
     }
     let plan = plan_reroute(pool, LOCAL, project, operation).await?;
@@ -206,10 +217,8 @@ async fn update(
         Ok(false) => return native_json(StatusCode::NOT_FOUND, not_found(), request.headers()),
         Err(error) => return write_error("order update", error, request.headers()),
     }
-    match split_pending(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return original::proxy(State(original), request).await,
-        Err(error) => return write_error("order update", error, request.headers()),
+    if split_pending(&storage.split_window) {
+        return original::proxy(State(original), request).await;
     }
     let (parts, body) = request.into_parts();
     let reply = |status, body| native_json(status, body, &parts.headers);
@@ -235,7 +244,7 @@ async fn update(
             );
         }
     };
-    match apply(pool, &project, edit, &parts.headers).await {
+    match apply(pool, &project, edit, &parts.headers, &storage.split_window).await {
         Ok((status, body)) => reply(status, body),
         Err(error) => write_error("order update", error, &parts.headers),
     }
@@ -255,6 +264,7 @@ async fn apply(
     project: &str,
     edit: OrderEdit<'_>,
     headers: &HeaderMap,
+    split_window: &SplitWindow,
 ) -> Result<Reply, OrderError> {
     let registered = registry(pool, LOCAL, project).await?;
     ensure(pool, LOCAL, project).await?;
@@ -295,7 +305,7 @@ async fn apply(
             .await;
         }
     }
-    get(pool, LOCAL, project)
+    get(pool, LOCAL, project, split_window)
         .await?
         .ok_or(OrderError::Unavailable)
 }
@@ -318,14 +328,10 @@ fn not_found() -> Value {
     json!({"error":"Project not found"})
 }
 
-/// Delegates only in the dry-run mode, which native does not serve. Pending is not checked: the
-/// boot pass finishes the whole-table split before the server listens.
-pub(super) async fn split_pending(
-    _pool: &PgPool,
-    _org: &str,
-    _project: &str,
-) -> Result<bool, sqlx::Error> {
-    Ok(std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run"))
+/// The original's `#split.pending` gate (base.js:797-812, 1006, 1567): native serves only once the
+/// boot state is not pending. The dry-run mode is served by the original and always delegates.
+pub(super) fn split_pending(window: &SplitWindow) -> bool {
+    window.pending() || std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
 }
 
 async fn plan_reroute(
@@ -383,13 +389,18 @@ async fn plan_reroute(
     })
 }
 
-async fn get(pool: &PgPool, org: &str, project: &str) -> Result<Option<Reply>, OrderError> {
+async fn get(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+    split_window: &SplitWindow,
+) -> Result<Option<Reply>, OrderError> {
     if !project_exists(pool, org, project).await? {
         return Ok(Some((StatusCode::NOT_FOUND, not_found())));
     }
     // listShared is a split-table read. The original process still owns any in-flight legacy
     // card copying and its dry-run mode; do not silently compare against an incomplete sample.
-    if split_pending(pool, org, project).await? {
+    if split_pending(split_window) {
         return Ok(None);
     }
     let registry = registry(pool, org, project).await?;

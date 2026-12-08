@@ -24,6 +24,7 @@ use super::factory_intake_route_again_arrival::normalize;
 use super::factory_intake_route_again_file::{CanonicalJiraOrigin, source_type};
 use super::factory_intake_route_again_queue::enqueue;
 use super::factory_intake_rules::project_not_found_body;
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::{Original, ProjectReads, native_json, original};
@@ -65,7 +66,16 @@ pub(super) async fn handle(
             request.headers(),
         );
     };
-    match check(&storage.pool, &project, &decision, &wake, request.headers()).await {
+    match check(
+        &storage.pool,
+        &storage.split_window,
+        &project,
+        &decision,
+        &wake,
+        request.headers(),
+    )
+    .await
+    {
         Ok(Some((status, body))) => native_json(status, body, request.headers()),
         Ok(None) => native_json(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -85,6 +95,7 @@ pub(super) async fn handle(
 
 async fn check(
     pool: &PgPool,
+    window: &SplitWindow,
     project: &str,
     id: &str,
     wake: &Wake,
@@ -106,7 +117,7 @@ async fn check(
             json!({"error":"intake_decision_resolved","message":"This item has been filed since."}),
         )));
     }
-    let Some(resolution) = resolve(pool, project, &arrival).await? else {
+    let Some(resolution) = resolve(pool, window, project, &arrival).await? else {
         return Ok(None);
     };
     let placement = match resolution {
@@ -182,10 +193,11 @@ async fn pending_arrival(
 
 pub(super) async fn resolve(
     pool: &PgPool,
+    window: &SplitWindow,
     project: &str,
     arrival: &Value,
 ) -> Result<Option<Resolution>, OrderError> {
-    if split_pending(pool, LOCAL, project).await? {
+    if split_pending(window) {
         return Ok(None);
     }
     let snapshot = registry_snapshot(pool, LOCAL, project).await?;

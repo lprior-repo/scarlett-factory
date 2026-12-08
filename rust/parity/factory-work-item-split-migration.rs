@@ -7,7 +7,6 @@ use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::factory_metrics_storage::SplitWindow;
 
-const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
 const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
     WHERE w.org_id = $1 AND w.id::text = $2";
 const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
@@ -104,10 +103,7 @@ pub(super) async fn copy_legacy_card_on(
     org_id: &str,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !exists {
+    if !window.pending() {
         return Ok(false);
     }
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
@@ -129,13 +125,10 @@ pub(super) async fn copy_legacy_card(
     org_id: &str,
     card_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !exists {
+    if !window.pending() {
         return Ok(false);
     }
+    let mut connection = pool.acquire().await?;
     let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
         .bind(org_id)
         .bind(card_id)
@@ -144,9 +137,6 @@ pub(super) async fn copy_legacy_card(
     else {
         return Ok(false);
     };
-    if !window.pending() {
-        return Ok(false);
-    }
     drop(connection);
     copy_legacy_row(pool, window, &row).await
 }

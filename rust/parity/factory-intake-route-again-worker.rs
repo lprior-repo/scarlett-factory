@@ -15,21 +15,25 @@ use super::factory_intake_route_again::{
 use super::factory_intake_route_again_arrival::normalize;
 use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{self as queue, DISPATCHER, Receipt};
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_route_dispatch_supervisor::{self, PumpOutcome};
 use super::factory_sandbox_env_read::project_exists;
 
 pub(crate) async fn run(
     pool: &PgPool,
+    window: &SplitWindow,
     feed: &Feed,
     wake: &Wake,
     stop: watch::Receiver<bool>,
 ) -> u64 {
     let owner = OnceCell::new();
-    factory_route_dispatch_supervisor::run(&wake.0, stop, || dispatch(pool, feed, &owner)).await
+    factory_route_dispatch_supervisor::run(&wake.0, stop, || dispatch(pool, window, feed, &owner))
+        .await
 }
 
 async fn dispatch(
     pool: &PgPool,
+    window: &SplitWindow,
     feed: &Feed,
     owner: &OnceCell<String>,
 ) -> Result<PumpOutcome, OrderError> {
@@ -41,7 +45,7 @@ async fn dispatch(
             return Ok(PumpOutcome::Idle(None));
         }
         for receipt in &page {
-            if settle(pool, feed, owner, receipt).await? {
+            if settle(pool, window, feed, owner, receipt).await? {
                 return Ok(PumpOutcome::Settled);
             }
         }
@@ -51,6 +55,7 @@ async fn dispatch(
 
 async fn settle(
     pool: &PgPool,
+    window: &SplitWindow,
     feed: &Feed,
     owner: &OnceCell<String>,
     receipt: &Receipt,
@@ -67,7 +72,7 @@ async fn settle(
     let project = &receipt.project;
     let exists = project_exists(pool, LOCAL, project).await?;
     let resolution = if exists {
-        let Some(resolution) = resolve(pool, project, arrival).await? else {
+        let Some(resolution) = resolve(pool, window, project, arrival).await? else {
             return Ok(false);
         };
         Some(resolution)
