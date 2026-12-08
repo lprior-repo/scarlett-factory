@@ -4,15 +4,19 @@
 //! `submit_plan` tools call `suspend()` and are registered for `code-agent` (Scarlett never sets
 //! `disableBuiltinTools`). The original's approve, decline and send paths resume such a run by
 //! `runId`. A resume checks the stored suspended runs: an unknown run gets the not-found response,
-//! and a run that does not suspend the named tool call gets `tool_call_not_suspended`. Resuming a
-//! run that does suspend it is not ported yet and keeps the not-found response.
+//! and a run that does not suspend the named tool call gets `tool_call_not_suspended`. A suspended
+//! `request_access` call is checked against its resume schema. Other suspended tools' resumes are
+//! not ported yet and keep the not-found response.
 
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use mastra_harness::resume::{StoredRun, stored_run, target_is_suspended, tool_call_not_suspended};
+use mastra_harness::resume::{
+    NO_MODEL_ERROR, REQUEST_ACCESS, StoredRun, invalid_resume_data, request_access_resume_error,
+    resume_data, stored_run, suspended_tool_name, target_is_suspended, tool_call_not_suspended,
+};
 use mastra_pg::workflow_legacy_snapshot::load_suspended_snapshots_by_run_id;
 use serde_json::{Map, Value, json};
 
@@ -29,7 +33,7 @@ const WORKFLOW_SCHEMA: &str = "public";
 #[derive(Clone, Copy)]
 enum Action {
     /// `approve-tool-call` / `decline-tool-call` (stream) and their `-generate` twins.
-    Resume(&'static str),
+    Resume(&'static str, bool),
     /// `approve-network-tool-call` / `decline-network-tool-call`.
     Network,
     /// `send-tool-approval`.
@@ -90,7 +94,7 @@ pub(super) async fn handle(
         Err(error) => return malformed_json(&bytes, &error, &headers),
     };
     let fields: &[(&str, Kind)] = match action {
-        Action::Resume(_) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
+        Action::Resume(..) => &[("runId", Kind::Str), ("toolCallId", Kind::Str)],
         Action::Network => &[("runId", Kind::Str)],
         Action::Send => &[
             ("resourceId", Kind::Str),
@@ -109,12 +113,12 @@ pub(super) async fn handle(
     }
     let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default();
     match action {
-        Action::Resume(_) | Action::Network if field("runId").is_empty() => native_json(
+        Action::Resume(..) | Action::Network if field("runId").is_empty() => native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Run id is required"}),
             &headers,
         ),
-        Action::Resume(method) => {
+        Action::Resume(method, approved) => {
             let run_id = field("runId");
             let tool_call_id = field("toolCallId");
             let snapshots =
@@ -141,15 +145,22 @@ pub(super) async fn handle(
                 } => {
                     let ids: Vec<&str> =
                         suspended_tool_call_ids.iter().map(String::as_str).collect();
-                    if target_is_suspended(&ids, Some(tool_call_id)) {
-                        // Resuming a run that suspends the named call is not ported yet.
-                        no_suspended_run(name, method, run_id, &headers)
-                    } else {
+                    if !target_is_suspended(&ids, Some(tool_call_id)) {
                         native_json(
                             StatusCode::INTERNAL_SERVER_ERROR,
                             json!({"error": tool_call_not_suspended(name, method, tool_call_id).message}),
                             &headers,
                         )
+                    } else {
+                        let reason = body.get("reason").and_then(Value::as_str);
+                        let data = resume_data(method, approved, reason);
+                        match suspended_tool_name(&snapshots, tool_call_id).as_deref() {
+                            Some(REQUEST_ACCESS) => {
+                                request_access_resume(name, method, &data, &headers)
+                            }
+                            // Other suspended tools' resume paths are not ported yet.
+                            _ => no_suspended_run(name, method, run_id, &headers),
+                        }
                     }
                 }
             }
@@ -189,13 +200,31 @@ fn no_suspended_run(name: &str, method: &str, run_id: &str, headers: &HeaderMap)
     )
 }
 
+/// A resume of a suspended `request_access` call. The stream route sends `"yes"` or `"n"`, which
+/// passes its schema; the run then needs a controller session this port does not have. The
+/// generate route sends `{approved}`, which fails the `string | string[]` schema.
+fn request_access_resume(name: &str, method: &str, data: &Value, headers: &HeaderMap) -> Response {
+    if let Some(validation) = request_access_resume_error(data) {
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": invalid_resume_data(name, method, REQUEST_ACCESS, &validation).message}),
+            headers,
+        );
+    }
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": NO_MODEL_ERROR}),
+        headers,
+    )
+}
+
 fn parse_route(path: &str) -> Option<(&str, Action)> {
     let (agent_id, action) = path.strip_prefix("/api/agents/")?.split_once('/')?;
     let action = match action {
-        "approve-tool-call" | "decline-tool-call" => Action::Resume("resumeStream"),
-        "approve-tool-call-generate" | "decline-tool-call-generate" => {
-            Action::Resume("resumeGenerate")
-        }
+        "approve-tool-call" => Action::Resume("resumeStream", true),
+        "decline-tool-call" => Action::Resume("resumeStream", false),
+        "approve-tool-call-generate" => Action::Resume("resumeGenerate", true),
+        "decline-tool-call-generate" => Action::Resume("resumeGenerate", false),
         "approve-network-tool-call" | "decline-network-tool-call" => Action::Network,
         "send-tool-approval" => Action::Send,
         _ => return None,
