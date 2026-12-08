@@ -217,7 +217,18 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
     ) -> Result<Turn, FactoryError> {
         let run_id = self.env.new_id();
-        let mut guard = self.lifecycle.begin_run(thread, &run_id);
+        self.run_turn_as(&run_id, thread, resource, prompt)
+    }
+
+    /// Runs the turn under `run_id`, which the caller minted.
+    pub(crate) fn run_turn_as(
+        &self,
+        run_id: &str,
+        thread: &str,
+        resource: &str,
+        prompt: &str,
+    ) -> Result<Turn, FactoryError> {
+        let mut guard = self.lifecycle.begin_run(thread, run_id);
         let mut events = vec![json!({"type": "agent_start"})];
         let mut messages = Vec::new();
 
@@ -229,7 +240,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
         let tools = Registry::new(Vec::new())?.for_turn(None)?;
-        let recorder = Recorder::new(thread, resource, &run_id, &self.env);
+        let recorder = Recorder::new(thread, resource, run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
