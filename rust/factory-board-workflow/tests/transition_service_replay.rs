@@ -495,8 +495,6 @@ fn audit_entry_matches(actual: &AuditEntry, expected: &Value) -> bool {
     true
 }
 
-
-
 #[test]
 fn transition_service_scenarios_match_js() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
