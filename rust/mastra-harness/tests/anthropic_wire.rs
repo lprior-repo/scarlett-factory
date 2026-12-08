@@ -5,6 +5,9 @@
 use factory_turn::state_signal::StateSignal;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use mastra_harness::request::{anthropic, turn_body};
+
+/// The agent instructions the recorded oracles send as the system prompt.
+const RECORDED_INSTRUCTIONS: &str = "Be helpful";
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -64,6 +67,6 @@ fn tool_result_and_signal_share_one_user_message_as_recorded() {
     let prompt = recorded[0]["content"][0]["text"]
         .as_str()
         .expect("recorded user text");
-    let body = turn_body(&anthropic(), prompt, &history()).expect("turn body");
+    let body = turn_body(&anthropic(), RECORDED_INSTRUCTIONS, prompt, &history()).expect("turn body");
     assert_eq!(body["messages"], recorded);
 }

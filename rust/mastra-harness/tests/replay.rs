@@ -22,6 +22,8 @@ const FIXTURE: &str = concat!(
     "/../parity/harness-recorder/fixtures/harness-session.json"
 );
 const THREAD: &str = "00000000-0000-4000-8000-0000000000aa";
+/// The agent instructions the recorded oracles send as the system prompt.
+const RECORDED_INSTRUCTIONS: &str = "Be helpful";
 const TS: &str = "2024-01-01T00:00:00.000Z";
 const HTTP_DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
 const PROVIDER_BASE: &str = "http://127.0.0.1:4010";
@@ -181,6 +183,7 @@ fn runtime(
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
         model,
+        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: FakeProvider {
             script: RefCell::new(exchanges.iter().cloned().collect()),
             seen: RefCell::new(Vec::new()),
@@ -358,6 +361,7 @@ fn run_case_over_rig(case: &Value) -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
         model: model_of(case),
+        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: build_turn_model("test-model", base, "test-key")?,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
@@ -409,6 +413,7 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
         model: responses(),
+        system: RECORDED_INSTRUCTIONS.to_owned(),
         provider: Unreachable,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
