@@ -27,6 +27,8 @@ use mastra_contracts::v8_json_diagnostic::json_parse_error;
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
 const PROVIDER_REGISTRY: &str = include_str!("factory-mastra-provider-registry.json");
+
+const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 /// The compiled-in registry snapshot, parsed once. The unit test `registry_snapshot_parses` pins
 /// that the embedded JSON is valid, so the `Null` fallback is unreachable in a built binary.
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
@@ -976,7 +978,7 @@ pub(super) async fn enhance_instructions(
     }
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
-        json!({"error": "No model available: this run started without a controller session context, so no model selection could be resolved."}),
+        json!({"error": NO_MODEL_ERROR}),
         request.headers(),
     )
 }
@@ -1222,6 +1224,28 @@ pub(super) async fn get_agent_plan(
     original::proxy(State(original), request).await
 }
 
+/// `getVoice()` on an agent with tools resolves its model through `getDynamicModel`, which throws
+/// without a controller session context; the original route answers 500 with that message.
+fn default_voice_model_error(
+    registry: &Value,
+    agent_id: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let has_tools = registry
+        .get("agents")
+        .and_then(|agents| agents.get(agent_id))
+        .and_then(|agent| agent.get("tools"))
+        .and_then(Value::as_object)
+        .is_some_and(|tools| !tools.is_empty());
+    has_tools.then(|| {
+        native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": NO_MODEL_ERROR}),
+            headers,
+        )
+    })
+}
+
 pub(super) async fn get_agent_speakers(
     State(original): State<Original>,
     Path(agent_id): Path<String>,
@@ -1247,7 +1271,9 @@ pub(super) async fn get_agent_speakers(
         // Configured voice providers may call external services; preserve the original route for that branch.
         return original::proxy(State(original), request).await;
     }
-    // `DefaultVoice` (no voice configured) resolves `getSpeakers()` to `[]` without throwing.
+    if let Some(response) = default_voice_model_error(&registry, &agent_id, request.headers()) {
+        return response;
+    }
     native_json(StatusCode::OK, json!([]), request.headers())
 }
 
@@ -1275,7 +1301,9 @@ pub(super) async fn get_agent_listener(
     {
         return original::proxy(State(original), request).await;
     }
-    // `DefaultVoice` (no voice configured) resolves `getListener()` to `{enabled:false}` without throwing.
+    if let Some(response) = default_voice_model_error(&registry, &agent_id, request.headers()) {
+        return response;
+    }
     native_json(StatusCode::OK, json!({"enabled": false}), request.headers())
 }
 
@@ -1290,6 +1318,22 @@ mod tests {
                 .get("agents")
                 .is_some_and(Value::is_object)
         );
+    }
+
+    #[test]
+    fn default_voice_fails_only_for_agents_with_tools() {
+        let registry = serde_json::json!({"agents": {
+            "with-tools": {"tools": {"read": {}}},
+            "no-tools": {"tools": {}}
+        }});
+        let headers = axum::http::HeaderMap::new();
+        let failed = super::default_voice_model_error(&registry, "with-tools", &headers)
+            .expect("agent with tools must fail the default voice model resolution");
+        assert_eq!(
+            failed.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(super::default_voice_model_error(&registry, "no-tools", &headers).is_none());
     }
 
     #[test]
