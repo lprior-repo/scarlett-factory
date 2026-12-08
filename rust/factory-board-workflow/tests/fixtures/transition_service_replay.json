@@ -207,6 +207,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -215,6 +216,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -227,20 +229,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-1"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-1",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -312,14 +322,14 @@
       "result": {
         "status": "accepted",
         "stage": "planning",
-        "revision": 2,
-        "transitionId": "replay-id"
+        "revision": 2
       },
       "audit": [],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-2"
           }
         ]
       }
@@ -353,16 +363,40 @@
       },
       "item": null,
       "result": {
-        "status": "error",
-        "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Work item not found."
       },
-      "audit": [],
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "missing"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "to": "planning",
+            "code": "invalid_transition",
+            "reason": "Work item not found."
+          }
+        }
+      ],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-3"
           },
           {
             "type": "get",
@@ -373,6 +407,12 @@
             "workItemId": "missing",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-3",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -435,6 +475,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -443,6 +484,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -458,7 +500,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-4"
           },
           {
             "type": "get",
@@ -470,6 +513,12 @@
             "expectedRevision": 1,
             "destinationStage": "planning",
             "destinationBoard": "nonexistent",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-4",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -532,6 +581,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -540,6 +590,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -553,7 +604,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-5"
           },
           {
             "type": "get",
@@ -564,6 +616,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "nonexistent",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-5",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -626,6 +684,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -634,6 +693,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -649,7 +709,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-6"
           },
           {
             "type": "get",
@@ -661,6 +722,12 @@
             "expectedRevision": 1,
             "destinationStage": "planning",
             "destinationBoard": "review",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-6",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -714,27 +781,34 @@
       "result": {
         "status": "error",
         "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "message": "Cannot read properties of undefined (reading 'status')"
       },
       "audit": [],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-7"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 99,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-7",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -809,6 +883,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -817,6 +892,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -829,7 +905,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-8"
           },
           {
             "type": "get",
@@ -840,6 +917,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-8",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -848,7 +931,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:1bbea73e-19de-41d3-ade5-069804b529ef",
+                  "idempotencyKey": "factory-stage:test-id",
                   "message": "This work was moved from the intake stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -913,6 +996,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -921,6 +1005,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -934,7 +1019,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-9"
           },
           {
             "type": "get",
@@ -945,6 +1031,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-9",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "approval_required",
@@ -1008,6 +1100,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1016,6 +1109,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -1028,7 +1122,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-10"
           },
           {
             "type": "get",
@@ -1039,6 +1134,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "done",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-10",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1103,6 +1204,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1111,6 +1213,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -1123,20 +1226,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-11"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-11",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1216,6 +1327,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1224,6 +1336,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -1236,7 +1349,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-12"
           },
           {
             "type": "get",
@@ -1247,6 +1361,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-12",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1325,6 +1445,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1333,6 +1454,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -1346,20 +1468,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-13"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-13",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "card_busy",
@@ -1424,6 +1554,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1432,6 +1563,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": "run_start",
             "configVersion": "1",
@@ -1444,7 +1576,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-14"
           },
           {
             "type": "get",
@@ -1455,6 +1588,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-14",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1519,6 +1658,7 @@
           "actorId": "github:octocat",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1527,6 +1667,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -1539,7 +1680,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-15"
           },
           {
             "type": "get",
@@ -1550,6 +1692,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "github:octocat",
+            "ingressIdentity": "ingress-15",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1623,6 +1771,7 @@
           "actorId": "gitlab:gl-user",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1631,6 +1780,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -1643,7 +1793,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-16"
           },
           {
             "type": "get",
@@ -1654,6 +1805,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "gitlab:gl-user",
+            "ingressIdentity": "ingress-16",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1727,6 +1884,7 @@
           "actorId": "system-1",
           "actorType": "system",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1735,6 +1893,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -1747,7 +1906,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-17"
           },
           {
             "type": "get",
@@ -1758,6 +1918,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "system-1",
+            "ingressIdentity": "ingress-17",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1831,6 +1997,7 @@
           "actorId": "agent:binding-123",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1839,6 +2006,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -1851,20 +2019,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-18"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:binding-123",
+            "ingressIdentity": "ingress-18",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "agent:binding-123",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -1940,6 +2116,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -1948,6 +2125,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -1960,7 +2138,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-19"
           },
           {
             "type": "get",
@@ -1971,6 +2150,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-19",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2046,6 +2231,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2054,6 +2240,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2066,7 +2253,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-20"
           },
           {
             "type": "get",
@@ -2077,6 +2265,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-20",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -2139,6 +2333,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2147,6 +2342,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2160,20 +2356,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-21"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-21",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2259,6 +2463,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2267,6 +2472,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2280,7 +2486,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-22"
           },
           {
             "type": "get",
@@ -2291,6 +2498,23 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-22",
+            "transitionId": "test-id",
+            "causalChain": [
+              "step-0",
+              "step-1",
+              "step-2",
+              "step-3",
+              "step-4",
+              "step-5",
+              "step-6",
+              "step-7",
+              "step-8",
+              "step-9"
+            ],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "causal_depth_exceeded",
@@ -2357,6 +2581,7 @@
           "actorId": "github:pr-bot",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2365,6 +2590,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -2377,7 +2603,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-23"
           },
           {
             "type": "get",
@@ -2388,6 +2615,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "github:pr-bot",
+            "ingressIdentity": "ingress-23",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2462,6 +2695,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2470,6 +2704,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2482,20 +2717,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-24"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-24",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2571,6 +2814,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2579,6 +2823,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2591,20 +2836,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-25"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-25",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2685,6 +2938,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2693,6 +2947,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -2706,7 +2961,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-26"
           },
           {
             "type": "get",
@@ -2717,6 +2973,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-26",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -2779,6 +3041,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2787,6 +3050,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2799,7 +3063,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-27"
           },
           {
             "type": "get",
@@ -2810,6 +3075,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-27",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -2818,7 +3089,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:33c65a7e-7173-4026-8c45-0c4e7504390a",
+                  "idempotencyKey": "factory-stage:test-id",
                   "message": "This work was moved from the execute stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -2883,6 +3154,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2891,6 +3163,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2904,7 +3177,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-28"
           },
           {
             "type": "get",
@@ -2915,6 +3189,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-28",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -2978,6 +3258,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -2986,6 +3267,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -2998,7 +3280,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-29"
           },
           {
             "type": "get",
@@ -3009,6 +3292,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "done",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-29",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3017,7 +3306,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:efa2ed96-a03b-4bb7-b94e-e1d0bd5a84d7",
+                  "idempotencyKey": "factory-stage:test-id",
                   "message": "This work was moved from the planning stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -3083,6 +3372,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3091,6 +3381,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": "run_start",
             "configVersion": "1",
@@ -3103,7 +3394,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-30"
           },
           {
             "type": "get",
@@ -3114,6 +3406,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-30",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3176,6 +3474,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3184,6 +3483,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -3196,7 +3496,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-31"
           },
           {
             "type": "get",
@@ -3207,6 +3508,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-31",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -3277,6 +3584,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3285,6 +3593,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -3298,7 +3607,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-32"
           },
           {
             "type": "get",
@@ -3309,6 +3619,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-32",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "approval_required",
@@ -3371,6 +3687,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3379,6 +3696,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -3392,7 +3710,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-33"
           },
           {
             "type": "get",
@@ -3403,6 +3722,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "nonexistent-very-long-phase-name-that-exceeds-the-maximum-length-allowed-for-a-rejection-reason-which-is-512-characters",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-33",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -3462,7 +3787,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-34"
           },
           {
             "type": "get",
@@ -3473,6 +3799,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "intake",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-34",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3536,7 +3868,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-35"
           },
           {
             "type": "get",
@@ -3547,6 +3880,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-35",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3612,6 +3951,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3620,6 +3960,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -3632,20 +3973,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-36"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-36",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3725,6 +4074,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3733,6 +4083,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -3745,7 +4096,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-37"
           },
           {
             "type": "get",
@@ -3756,6 +4108,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-37",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3833,6 +4191,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3841,6 +4200,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -3853,20 +4213,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-38"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-38",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -3946,6 +4314,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -3954,6 +4323,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -3966,7 +4336,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-39"
           },
           {
             "type": "get",
@@ -3977,6 +4348,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-39",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4055,6 +4432,7 @@
           "actorId": "github:pr-author",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4063,6 +4441,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -4075,7 +4454,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-40"
           },
           {
             "type": "get",
@@ -4086,6 +4466,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "github:pr-author",
+            "ingressIdentity": "ingress-40",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4165,6 +4551,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4173,6 +4560,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4185,20 +4573,34 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-41"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-41",
+            "transitionId": "test-id",
+            "causalChain": [
+              "step-0",
+              "step-1",
+              "step-2",
+              "step-3",
+              "step-4"
+            ],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4282,6 +4684,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4290,6 +4693,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4302,20 +4706,37 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-42"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-42",
+            "transitionId": "test-id",
+            "causalChain": [
+              "step-0",
+              "step-1",
+              "step-2",
+              "step-3",
+              "step-4",
+              "step-5",
+              "step-6",
+              "step-7"
+            ],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4391,6 +4812,7 @@
           "actorId": "agent:binding-xyz",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4399,6 +4821,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -4411,7 +4834,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-43"
           },
           {
             "type": "get",
@@ -4422,6 +4846,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:binding-xyz",
+            "ingressIdentity": "ingress-43",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:binding-xyz",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4500,6 +4930,7 @@
           "actorId": "github:contributor",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4508,6 +4939,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -4520,7 +4952,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-44"
           },
           {
             "type": "get",
@@ -4531,6 +4964,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "github:contributor",
+            "ingressIdentity": "ingress-44",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4604,6 +5043,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4612,6 +5052,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4624,20 +5065,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-45"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-45",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4712,6 +5161,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4720,6 +5170,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4732,20 +5183,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-46"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-46",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4825,6 +5284,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4833,6 +5293,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4845,20 +5306,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-47"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-47",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -4933,6 +5402,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -4941,6 +5411,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -4953,20 +5424,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-48"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-48",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5048,6 +5527,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5056,6 +5536,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -5068,20 +5549,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-49"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-49",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5156,6 +5645,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5164,6 +5654,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -5176,20 +5667,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-50"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-50",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5268,6 +5767,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5276,6 +5776,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -5288,7 +5789,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-51"
           },
           {
             "type": "get",
@@ -5299,6 +5801,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "intake",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-51",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5307,7 +5815,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:e8f6d126-15d3-4593-a847-5c3c35d18949",
+                  "idempotencyKey": "factory-stage:test-id",
                   "message": "This work was moved from the planning stage to the intake stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -5372,6 +5880,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5380,6 +5889,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -5393,7 +5903,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-52"
           },
           {
             "type": "get",
@@ -5404,6 +5915,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-52",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "approval_required",
@@ -5466,6 +5983,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5474,6 +5992,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -5486,20 +6005,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-53"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-53",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5574,6 +6101,7 @@
           "actorId": "factory-system",
           "actorType": "system",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5582,6 +6110,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -5594,7 +6123,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-54"
           },
           {
             "type": "get",
@@ -5605,6 +6135,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "factory-system",
+            "ingressIdentity": "ingress-54",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5683,6 +6219,7 @@
           "actorId": "gitlab:gl-contributor",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5691,6 +6228,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "system",
             "cause": null,
             "configVersion": "1",
@@ -5703,7 +6241,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-55"
           },
           {
             "type": "get",
@@ -5714,6 +6253,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "gitlab:gl-contributor",
+            "ingressIdentity": "ingress-55",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5793,6 +6338,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5801,6 +6347,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -5813,20 +6360,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-56"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-56",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -5902,6 +6457,7 @@
           "actorId": "agent:different-binding",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -5910,6 +6466,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -5922,7 +6479,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-57"
           },
           {
             "type": "get",
@@ -5933,6 +6491,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:different-binding",
+            "ingressIdentity": "ingress-57",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:different-binding",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6006,6 +6570,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6014,6 +6579,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -6027,7 +6593,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-58"
           },
           {
             "type": "get",
@@ -6038,6 +6605,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-58",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -6100,6 +6673,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6108,6 +6682,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -6120,20 +6695,28 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-59"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-59",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": null,
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6214,6 +6797,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6222,6 +6806,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -6234,7 +6819,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-60"
           },
           {
             "type": "get",
@@ -6245,6 +6831,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-60",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6320,6 +6912,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6328,6 +6921,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -6340,7 +6934,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-61"
           },
           {
             "type": "get",
@@ -6351,6 +6946,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "done",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-61",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "disarm",
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6417,6 +7018,7 @@
           "actorId": "agent:agent-1",
           "actorType": "agent",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6425,6 +7027,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "agent",
             "cause": null,
             "configVersion": "1",
@@ -6438,7 +7041,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-62"
           },
           {
             "type": "get",
@@ -6449,6 +7053,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "approved",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-62",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -6502,27 +7112,34 @@
       "result": {
         "status": "error",
         "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "message": "Cannot read properties of undefined (reading 'status')"
       },
       "audit": [],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-63"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-63",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6589,14 +7206,14 @@
       "result": {
         "status": "error",
         "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "message": "Cannot read properties of undefined (reading 'status')"
       },
       "audit": [],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-64"
           },
           {
             "type": "get",
@@ -6607,6 +7224,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-64",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6677,6 +7300,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.stage_moved",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6685,6 +7309,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -6697,20 +7322,34 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-65"
           },
           {
             "type": "get",
             "id": "item-1"
           },
           {
-            "type": "list_deferred_decisions"
+            "type": "list_deferred_decisions",
+            "workItemId": "item-1"
           },
           {
             "type": "commit",
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-65",
+            "transitionId": "test-id",
+            "causalChain": [
+              "a",
+              1,
+              "b",
+              true,
+              "c"
+            ],
+            "autonomy": "arm",
+            "consentedBy": "alice",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6791,6 +7430,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6799,6 +7439,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -6812,7 +7453,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-66"
           },
           {
             "type": "get",
@@ -6823,6 +7465,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-66",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -6877,14 +7525,14 @@
       "result": {
         "status": "error",
         "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "message": "Cannot read properties of undefined (reading 'status')"
       },
       "audit": [],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-67"
           },
           {
             "type": "get",
@@ -6895,6 +7543,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "agent:agent-1",
+            "ingressIdentity": "ingress-67",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": "agent:agent-1",
             "evaluation": {
               "outcome": "accepted",
               "intents": {
@@ -6964,6 +7618,7 @@
           "actorId": "alice",
           "actorType": "human",
           "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
           "targets": [
             {
               "type": "work_item",
@@ -6972,6 +7627,7 @@
             }
           ],
           "metadata": {
+            "transitionId": "test-id",
             "ingressType": "human",
             "cause": null,
             "configVersion": "1",
@@ -6985,7 +7641,8 @@
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-68"
           },
           {
             "type": "get",
@@ -6996,6 +7653,12 @@
             "workItemId": "item-1",
             "expectedRevision": 1,
             "destinationStage": "execute",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-68",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",
@@ -7034,16 +7697,40 @@
       },
       "item": null,
       "result": {
-        "status": "error",
-        "name": "TypeError",
-        "message": "Cannot read properties of undefined (reading 'status')",
-        "reason": "Cannot read properties of undefined (reading 'status')"
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "Work item not found."
       },
-      "audit": [],
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "idempotencyKey": "test-id",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "missing-2"
+            }
+          ],
+          "metadata": {
+            "transitionId": "test-id",
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "to": "planning",
+            "code": "invalid_transition",
+            "reason": "Work item not found."
+          }
+        }
+      ],
       "journal": {
         "calls": [
           {
-            "type": "result_by_ingress"
+            "type": "result_by_ingress",
+            "identity": "ingress-69"
           },
           {
             "type": "get",
@@ -7054,6 +7741,12 @@
             "workItemId": "missing-2",
             "expectedRevision": 1,
             "destinationStage": "planning",
+            "actorId": "alice",
+            "ingressIdentity": "ingress-69",
+            "transitionId": "test-id",
+            "causalChain": [],
+            "autonomy": null,
+            "consentedBy": null,
             "evaluation": {
               "outcome": "rejected",
               "code": "invalid_transition",

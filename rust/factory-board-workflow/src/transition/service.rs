@@ -1,7 +1,7 @@
 //! The transition service (`FactoryTransitionService` in `rules/transition-service.js`):
 //! replays a stored answer, reconciles a stale move, decides the move and commits it.
 
-use std::collections::HashMap;
+use serde_json::{Map, Value, json};
 
 use super::audit::{AuditEntry, AuditRecorder, AuditTarget, audit_actor_of};
 use super::board::TransitionBoard;
@@ -15,8 +15,20 @@ use super::rejection::{
 };
 use super::request::{TransitionRequest, reached_target};
 use super::store::{
-    BUSY_DEFERRED_STATUSES, BusyQuery, CommitInput, TransitionResult, TransitionStore, WorkItem,
+    BUSY_DEFERRED_STATUSES, BusyQuery, CommitInput, CommitOutcome, TransitionResult,
+    TransitionStore, WorkItem,
 };
+
+/// The message of the TypeError JS throws when a commit answers `stale`: the stale commit has
+/// no `result`, and `#commit` reads `result.status` from it.
+const STALE_COMMIT_READ_ERROR: &str = "Cannot read properties of undefined (reading 'status')";
+
+/// An exception the JS transition service throws instead of answering a move.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransitionError {
+    pub name: String,
+    pub message: String,
+}
 
 /// The rejection reason for a move whose work item the store does not hold.
 const ITEM_NOT_FOUND: &str = "Work item not found.";
@@ -76,14 +88,18 @@ impl<'s> TransitionService<'s> {
         self
     }
 
-    /// Answers a transition request (`transition`). Records the transition exactly once.
-    pub fn transition(&self, mut call: TransitionCall) -> TransitionResult {
+    /// Answers a transition request (`transition`). Records the transition exactly once. An `Err`
+    /// is the exception JS throws instead of answering; nothing is recorded for it.
+    pub fn transition(
+        &self,
+        mut call: TransitionCall,
+    ) -> Result<TransitionResult, TransitionError> {
         let identity = call.request.ingress.identity.clone();
         if let Some(stored) =
             self.store
                 .result_by_ingress(&call.org_id, &call.factory_project_id, &identity)
         {
-            return stored;
+            return Ok(stored);
         }
         let transition_id = call
             .request
@@ -96,13 +112,13 @@ impl<'s> TransitionService<'s> {
                 &call,
                 &transition_id,
                 refuse("invalid_transition", ITEM_NOT_FOUND),
-            );
+            )?;
             self.record_transition(&call, &result, &transition_id, None);
-            return result;
+            return Ok(result);
         };
         adopt_card_board(&mut call.request, &item);
         let mut from = item;
-        let mut result = self.decide_and_commit(&call, &transition_id, &from, false);
+        let mut result = self.decide_and_commit(&call, &transition_id, &from, false)?;
         let conflict = conflict_of(&result).cloned();
         if let Some(conflict) = conflict {
             match self.store.get(&call.org_id, &call.work_item_id) {
@@ -110,7 +126,7 @@ impl<'s> TransitionService<'s> {
                     if reached_target(&call.request, current.board_id(), &current.stages) =>
                 {
                     call.request.expected_revision = current.revision;
-                    result = self.decide_and_commit(&call, &transition_id, &current, true);
+                    result = self.decide_and_commit(&call, &transition_id, &current, true)?;
                     from = current;
                     if let Some(again) = conflict_of(&result).cloned() {
                         result = self
@@ -124,7 +140,7 @@ impl<'s> TransitionService<'s> {
             }
         }
         self.record_transition(&call, &result, &transition_id, Some(&from));
-        result
+        Ok(result)
     }
 
     /// Routes and decides the move, then commits it (`#evaluateAndCommit`).
@@ -134,7 +150,7 @@ impl<'s> TransitionService<'s> {
         transition_id: &str,
         item: &WorkItem,
         reached: bool,
-    ) -> TransitionResult {
+    ) -> Result<TransitionResult, TransitionError> {
         let route = match pipeline::route(&self.boards, call, item) {
             Ok(route) => route,
             Err(refusal) => return self.refused(call, transition_id, refusal),
@@ -179,7 +195,7 @@ impl<'s> TransitionService<'s> {
         call: &TransitionCall,
         transition_id: &str,
         refusal: Refusal,
-    ) -> TransitionResult {
+    ) -> Result<TransitionResult, TransitionError> {
         let evaluation = Evaluation::Rejected {
             code: refusal.code,
             reason: refusal.reason,
@@ -187,15 +203,16 @@ impl<'s> TransitionService<'s> {
         self.commit(call, transition_id, evaluation, no_consent())
     }
 
-    /// Hands the evaluation to the store (`#commit`). The store answers `None` for a missing
-    /// work item, which is the same `invalid_transition` rejection JS returns.
+    /// Hands the evaluation to the store (`#commit`). A missing work item is the
+    /// `invalid_transition` rejection JS returns. A stale commit carries no result, and JS reads
+    /// `result.status` from it, so it throws that read's TypeError.
     fn commit(
         &self,
         call: &TransitionCall,
         transition_id: &str,
         evaluation: Evaluation,
         consent: ConsentEffect,
-    ) -> TransitionResult {
+    ) -> Result<TransitionResult, TransitionError> {
         let request = &call.request;
         let destination_board = if request.moves_between_boards() {
             request.to_board.clone()
@@ -217,14 +234,19 @@ impl<'s> TransitionService<'s> {
             causal_chain: call.causal_chain.clone(),
             evaluation,
         };
-        self.store.commit(input).unwrap_or_else(|| {
-            TransitionResult::Rejected(rejection(
+        match self.store.commit(input) {
+            CommitOutcome::Committed(result) => Ok(result),
+            CommitOutcome::Missing => Ok(TransitionResult::Rejected(rejection(
                 transition_id,
                 &call.work_item_id,
                 "invalid_transition",
                 ITEM_NOT_FOUND,
-            ))
-        })
+            ))),
+            CommitOutcome::Stale => Err(TransitionError {
+                name: "TypeError".to_owned(),
+                message: STALE_COMMIT_READ_ERROR.to_owned(),
+            }),
+        }
     }
 
     /// Constructs an audit entry for a transition.
@@ -320,44 +342,42 @@ fn adopt_card_board(request: &mut TransitionRequest, item: &WorkItem) {
     }
 }
 
-/// The audit metadata of a transition (`#recordTransition`).
+/// The audit metadata of a transition (`#recordTransition`), with the JS value types.
 fn transition_metadata(
     call: &TransitionCall,
     result: &TransitionResult,
     transition_id: &str,
     item: Option<&WorkItem>,
-) -> HashMap<String, String> {
+) -> Map<String, Value> {
     let request = &call.request;
-    let mut metadata = HashMap::new();
-    metadata.insert("transitionId".to_owned(), transition_id.to_owned());
-    metadata.insert("ingressType".to_owned(), request.ingress.kind.clone());
-    if let Some(cause) = request.cause.as_deref() {
-        metadata.insert("cause".to_owned(), cause.to_owned());
-    }
-    metadata.insert("configVersion".to_owned(), "1".to_owned());
+    let mut metadata = Map::new();
+    metadata.insert("transitionId".to_owned(), json!(transition_id));
+    metadata.insert("ingressType".to_owned(), json!(request.ingress.kind));
+    metadata.insert("cause".to_owned(), json!(request.cause));
+    metadata.insert("configVersion".to_owned(), json!("1"));
     if let Some(from) = item.and_then(|i| single_stage(&i.stages)) {
-        metadata.insert("from".to_owned(), from.to_owned());
+        metadata.insert("from".to_owned(), json!(from));
     }
     if request.moves_between_boards() {
-        metadata.insert("fromBoard".to_owned(), request.board.clone());
+        metadata.insert("fromBoard".to_owned(), json!(request.board));
         if let Some(to_board) = &request.to_board {
-            metadata.insert("toBoard".to_owned(), to_board.clone());
+            metadata.insert("toBoard".to_owned(), json!(to_board));
         }
     }
     if request.reenter {
-        metadata.insert("reenter".to_owned(), "true".to_owned());
+        metadata.insert("reenter".to_owned(), json!(true));
     }
     match result {
         TransitionResult::Accepted {
             stage, revision, ..
         } => {
-            metadata.insert("to".to_owned(), stage.to_owned());
-            metadata.insert("revision".to_owned(), revision.to_string());
+            metadata.insert("to".to_owned(), json!(stage));
+            metadata.insert("revision".to_owned(), json!(revision));
         }
         TransitionResult::Rejected(rejection) => {
-            metadata.insert("to".to_owned(), request.stage.clone());
-            metadata.insert("code".to_owned(), rejection.code.to_owned());
-            metadata.insert("reason".to_owned(), rejection.reason.to_owned());
+            metadata.insert("to".to_owned(), json!(request.stage));
+            metadata.insert("code".to_owned(), json!(rejection.code));
+            metadata.insert("reason".to_owned(), json!(rejection.reason));
         }
     }
     metadata

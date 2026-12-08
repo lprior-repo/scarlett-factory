@@ -3,7 +3,7 @@
 
 use crate::transition::actor::TransitionActor;
 use serde::Serialize;
-use std::collections::HashMap;
+use serde_json::{Map, Value};
 
 /// Extract audit actor info for the transition log.
 pub fn audit_actor_of(actor: &TransitionActor) -> AuditActorInfo {
@@ -64,7 +64,7 @@ pub struct AuditEntry {
     pub action: String,
     pub idempotency_key: String,
     pub targets: Vec<AuditTarget>,
-    pub metadata: HashMap<String, String>,
+    pub metadata: Map<String, Value>,
 }
 
 /// Audit recorder that logs transition events.
