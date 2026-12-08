@@ -31,7 +31,7 @@ pub(crate) fn message_from_row(row: &PgRow) -> Result<MemoryMessage, MemoryThrea
         thread_id: row.try_get("thread_id")?,
         resource_id: row.try_get("resourceId")?,
         role: row.try_get("role")?,
-        content: parse_content(&content)?,
+        content: parse_content(&content),
         msg_type: row.try_get("type")?,
         created_at: row.try_get("created_at")?,
     })
@@ -45,17 +45,17 @@ pub(crate) fn content_text(content: &Value) -> String {
     }
 }
 
-/// Parses stored or string content into the JSON document a reader sees.
-pub(crate) fn parse_content(text: &str) -> Result<Value, MemoryThreadError> {
-    serde_json::from_str(text)
-        .map_err(|e| MemoryThreadError::Database(sqlx::Error::Decode(Box::new(e))))
+/// Parses stored or string content into the JSON document a reader sees; text that is not
+/// JSON (legacy plaintext rows) is returned as a string, as Mastra does.
+pub(crate) fn parse_content(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
 }
 
 /// Echo form of an input content: string content is parsed, objects pass through.
-pub(crate) fn content_value(content: &Value) -> Result<Value, MemoryThreadError> {
+pub(crate) fn content_value(content: &Value) -> Value {
     match content {
         Value::String(text) => parse_content(text),
-        other => Ok(other.clone()),
+        other => other.clone(),
     }
 }
 
