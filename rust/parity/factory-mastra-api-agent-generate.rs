@@ -204,6 +204,7 @@ pub(super) async fn handle(
             &headers,
         );
     };
+    let provider_name = provider;
     let provider = match provider {
         "openai" => WireKind::OpenAi,
         "anthropic" => WireKind::Anthropic,
@@ -211,15 +212,10 @@ pub(super) async fn handle(
             if let Some(error) = provider::unsafe_gateway_override() {
                 return provider_transport_error(error, &headers);
             }
-            if let Some((status, error)) =
-                super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
-            {
-                if action == "stream" {
-                    return stream_events::missing_key_stream_error(
-                        &turns, agent_id, provider, model_id, &error, &headers,
-                    );
-                }
-                return native_json(status, json!({"error":error}), &headers);
+            if let Some(response) = missing_key_response(
+                provider, model, agent_id, model_id, action == "stream", &turns, &headers,
+            ) {
+                return response;
             }
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::unknown_provider_error(provider, model)
@@ -316,7 +312,12 @@ pub(super) async fn handle(
         }
     };
     let http = match provider_http(provider, &mut wire) {
-        None => return unavailable(&headers),
+        None => {
+            return missing_key_response(
+                provider_name, model, agent_id, model_id, is_stream, &turns, &headers,
+            )
+            .unwrap_or_else(|| unavailable(&headers));
+        }
         Some(Ok(http)) => http,
         Some(Err(error)) => return provider_transport_error(&error, &headers),
     };
@@ -523,6 +524,25 @@ fn invalid_instruction(value: &str, headers: &HeaderMap) -> Response {
         json!({"error":format!("Cannot use 'in' operator to search for 'content' in {value}")}),
         headers,
     )
+}
+
+/// The original's missing-key failure for a models.dev provider, `None` when a key resolves.
+fn missing_key_response(
+    provider: &str,
+    model: &str,
+    agent_id: &str,
+    model_id: &str,
+    is_stream: bool,
+    turns: &[request::Turn<'_>],
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let (status, error) =
+        super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)?;
+    Some(if is_stream {
+        stream_events::missing_key_stream_error(turns, agent_id, provider, model_id, &error, headers)
+    } else {
+        native_json(status, json!({"error":error}), headers)
+    })
 }
 
 fn unavailable(headers: &HeaderMap) -> Response {
