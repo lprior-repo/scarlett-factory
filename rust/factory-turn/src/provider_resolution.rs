@@ -13,10 +13,40 @@ use crate::ports::CredentialScope;
 use crate::default_model::ProviderDefaults;
 use crate::provider_ids::get_auth_provider_id;
 
+/// A decrypted provider API key. `Debug` is redacted, so a derived `Debug` on a holder never
+/// prints it; the key leaves this type only through [`SecretKey::expose`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretKey(String);
+
+impl SecretKey {
+    /// The key itself, for the one wire request that authenticates with it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SecretKey(<redacted>)")
+    }
+}
+
+impl From<String> for SecretKey {
+    fn from(key: String) -> Self {
+        Self(key)
+    }
+}
+
+impl From<&str> for SecretKey {
+    fn from(key: &str) -> Self {
+        Self(key.to_owned())
+    }
+}
+
 /// One decrypted `model_provider_credentials` row, as the resolver needs it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum StoredCredential {
-    ApiKey { key: String },
+    ApiKey { key: SecretKey },
     /// An OAuth credential. Refresh and token exchange are not ported, so this never
     /// resolves to a key; it is reported as `ResolveError::OAuthUnavailable`.
     OAuth,
@@ -46,7 +76,7 @@ pub trait CredentialRows {
 /// The credential a provider call authenticates with.
 #[derive(Clone, PartialEq, Eq)]
 pub enum ResolvedCredential {
-    ApiKey(String),
+    ApiKey(SecretKey),
     /// The server process's own credentials, for a provider the operator opted into.
     Deployment,
 }
@@ -78,6 +108,8 @@ pub enum ResolveError {
     MissingCredential { provider: String },
     /// The row is OAuth, which this port cannot exchange or refresh yet.
     OAuthUnavailable { provider: String },
+    /// The credential is the deployment's or another principal's, not the principal's own.
+    NotPersonal { provider: String },
     Store(String),
 }
 
@@ -136,6 +168,23 @@ pub fn resolve_provider(
     }
 }
 
+impl ResolvedProvider {
+    /// The key a session title is generated with: the principal's own saved row. A deployment
+    /// credential, or a row the organization or another principal owns, is refused.
+    pub fn personal_api_key(&self, principal_user_id: &str) -> Result<&SecretKey, ResolveError> {
+        match &self.credential {
+            ResolvedCredential::ApiKey(key)
+                if self.owner_user_id.as_deref() == Some(principal_user_id) =>
+            {
+                Ok(key)
+            }
+            ResolvedCredential::ApiKey(_) | ResolvedCredential::Deployment => {
+                Err(ResolveError::NotPersonal { provider: self.provider.clone() })
+            }
+        }
+    }
+}
+
 impl std::fmt::Display for ResolveError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -145,6 +194,10 @@ impl std::fmt::Display for ResolveError {
             Self::OAuthUnavailable { provider } => write!(
                 formatter,
                 "the saved login for provider `{provider}` must be renewed"
+            ),
+            Self::NotPersonal { provider } => write!(
+                formatter,
+                "the credential for provider `{provider}` is not the principal's own"
             ),
             Self::Store(message) => formatter.write_str(message),
         }

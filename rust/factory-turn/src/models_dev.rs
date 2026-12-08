@@ -25,22 +25,24 @@ pub fn provider(provider_id: &str) -> Option<&'static Value> {
     (entry.get("gateway")?.as_str()? == "models.dev").then_some(entry)
 }
 
-/// The base url for `model_id`, as Mastra's gateway builds it: `<PROVIDER>_BASE_URL` (uppercased,
-/// `-` as `_`) wins, then the model's override `api`, then the registry `url`.
+/// The base url for `model_id` from the registry: the model's override `api`, else the provider's
+/// registry `url`. Environment never names an endpoint here; a caller passes it explicitly.
 pub fn model_base_url(provider_id: &str, model_id: &str) -> Option<String> {
-    env_base_url(provider_id)
-        .or_else(|| {
-            model_override(provider_id, model_id)?
-                .get("api")?
-                .as_str()
-                .map(str::to_owned)
-        })
+    model_override(provider_id, model_id)
+        .and_then(|entry| entry.get("api")?.as_str().map(str::to_owned))
         .or_else(|| registry_url(provider_id))
 }
 
-/// The base url: `<PROVIDER>_BASE_URL` (uppercased, `-` as `_`) overrides the registry `url`.
+/// The registry base url for `provider_id`.
 pub fn base_url(provider_id: &str) -> Option<String> {
-    env_base_url(provider_id).or_else(|| registry_url(provider_id))
+    registry_url(provider_id)
+}
+
+fn registry_url(provider_id: &str) -> Option<String> {
+    registry_entry(provider_id)?
+        .get("url")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Whether the model's registry override names the `responses` shape, which Mastra serves over
@@ -62,36 +64,6 @@ fn model_override(provider_id: &str, model_id: &str) -> Option<&'static Value> {
     registry_entry(provider_id)?
         .get("modelOverrides")?
         .get(model_id)
-}
-
-fn env_base_url(provider_id: &str) -> Option<String> {
-    let env_name = format!(
-        "{}_BASE_URL",
-        provider_id.to_ascii_uppercase().replace('-', "_")
-    );
-    non_empty_env(&env_name)
-}
-
-fn registry_url(provider_id: &str) -> Option<String> {
-    registry_entry(provider_id)?
-        .get("url")?
-        .as_str()
-        .map(str::to_owned)
-}
-
-/// The first non-empty variable named by `apiKeyEnvVar`, which may be a string or an array.
-pub fn api_key(provider_id: &str) -> Option<String> {
-    let entry = registry_entry(provider_id)?;
-    let names: Vec<&str> = match entry.get("apiKeyEnvVar")? {
-        Value::String(name) => vec![name.as_str()],
-        Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
-        _ => return None,
-    };
-    names.into_iter().find_map(non_empty_env)
-}
-
-fn non_empty_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
