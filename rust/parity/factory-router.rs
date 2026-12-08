@@ -620,7 +620,17 @@ async fn decisions_route(
             json!({"error": "invalid_cursor"}),
             request.headers(),
         ),
-        Ok(Read::NeedsMigration) => original::proxy(State(original), request).await,
+        Ok(Read::CorruptLinkage {
+            board_id,
+            work_item_id,
+        }) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "internal_error",
+                "message": format!("Board item {board_id} has no work item {work_item_id}."),
+            }),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native decision list read error: {error}");
             native_json(

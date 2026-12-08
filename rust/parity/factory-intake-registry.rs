@@ -244,6 +244,26 @@ impl RegistrySnapshot {
         self.retired_review_in_use || self.stored.iter().any(|board| board.key == REVIEW)
     }
 
+    /// Each compiled board's working-phase roles, as `boards.load` answers `roleForPhase`.
+    pub(super) fn phase_roles(&self) -> HashMap<String, HashMap<String, String>> {
+        let mut roles: HashMap<String, HashMap<String, String>> = self
+            .work
+            .iter()
+            .chain(self.stored.iter())
+            .filter_map(|board| {
+                let compiled = compile(&board.definition)?;
+                Some((board.key.clone(), compiled.roles.into_iter().collect()))
+            })
+            .collect();
+        if self.retired_review_in_use {
+            roles.insert(
+                REVIEW.to_owned(),
+                HashMap::from([("review".to_owned(), "review".to_owned())]),
+            );
+        }
+        roles
+    }
+
     pub(super) fn compile(self) -> Vec<RegisteredBoard> {
         let mut result = Vec::with_capacity(
             self.stored.len()
