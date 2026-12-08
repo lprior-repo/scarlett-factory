@@ -4,7 +4,6 @@
 //! the `NEW_PROJECT_SEED_ACTOR` constant. The `ProjectBoardCache` class lives in
 //! `project_board_cache`.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -54,22 +53,28 @@ pub fn is_untouched_review_seed(row: &StoredBoard) -> bool {
 
 /// Reads the phases cards sit in on each of a project's boards, for `occupiedPhases`.
 /// Returns `None` while cards from before the work-item split are still being copied
-/// (`legacy_backfill_pending`). Otherwise returns a map from board key to the set of
-/// occupied phases on that board.
+/// (`legacy_backfill_pending`). Otherwise returns the board keys and the set of occupied phases
+/// on each, both in first-seen order like the original's `Map` of `Set`s.
 pub fn occupied_phases_of(
     legacy_backfill_pending: bool,
     work_items: &[WorkItemLocation],
-) -> Option<HashMap<String, Vec<String>>> {
+) -> Option<Vec<(String, Vec<String>)>> {
     if legacy_backfill_pending {
         return None;
     }
 
-    let mut occupied = HashMap::new();
+    let mut occupied: Vec<(String, Vec<String>)> = Vec::new();
     for item in work_items {
-        let phases = occupied.entry(item.board.clone()).or_insert_with(Vec::new);
+        let at = match occupied.iter().position(|(board, _)| *board == item.board) {
+            Some(at) => at,
+            None => {
+                occupied.push((item.board.clone(), Vec::new()));
+                occupied.len() - 1
+            }
+        };
         for stage in &item.stages {
-            if !phases.contains(stage) {
-                phases.push(stage.clone());
+            if !occupied[at].1.contains(stage) {
+                occupied[at].1.push(stage.clone());
             }
         }
     }

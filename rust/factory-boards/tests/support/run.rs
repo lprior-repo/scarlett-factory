@@ -215,25 +215,31 @@ fn hooks_of(setup: &Value, script: &Rc<Script>, options: &mut ProjectBoardCacheO
     }
 }
 
+/// The scripted `[board, phases]` list as the driver builds it: a `Map` of boards to `Set`s of
+/// phases, so a repeated phase is kept once and a repeated board keeps its first position.
 fn occupied_of(value: &Value) -> Res<Option<OccupiedPhases>> {
     if value.is_null() {
         return Ok(None);
     }
     let entries = value.as_array().ok_or("occupiedPhases needs a list")?;
-    entries
-        .iter()
-        .map(|entry| {
-            let board = entry
-                .get(0)
-                .and_then(Value::as_str)
-                .ok_or("missing board")?;
-            Ok((
-                board.to_owned(),
-                strings(entry.get(1).ok_or("missing phases")?)?,
-            ))
-        })
-        .collect::<Res<Vec<_>>>()
-        .map(Some)
+    let mut occupied: OccupiedPhases = Vec::new();
+    for entry in entries {
+        let board = entry
+            .get(0)
+            .and_then(Value::as_str)
+            .ok_or("missing board")?;
+        let mut phases: Vec<String> = Vec::new();
+        for phase in strings(entry.get(1).ok_or("missing phases")?)? {
+            if !phases.contains(&phase) {
+                phases.push(phase);
+            }
+        }
+        match occupied.iter_mut().find(|(known, _)| known == board) {
+            Some(slot) => slot.1 = phases,
+            None => occupied.push((board.to_owned(), phases)),
+        }
+    }
+    Ok(Some(occupied))
 }
 
 type Done = Rc<RefCell<Option<Result<Value, String>>>>;

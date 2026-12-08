@@ -187,7 +187,7 @@ scenario("first-load-work-seeds-triage-into-empty-project", {
   ports: { seededBoardKeys: [ok([])] },
   steps: [...describeOnce()],
 });
-scenario("first-load-project-with-stored-work-runs-real-migrations", {
+scenario("first-load-project-with-stored-work-hands-storage-the-migration-descriptors", {
   ports: {
     seededBoardKeys: [ok(["work"])],
     snapshot: [snapshot([row("work")])],
@@ -273,6 +273,15 @@ scenario("migration-context-retired-settings-and-occupied-phases", {
     retiredAutomationSettings: [ok({ autoRun: true })],
     occupiedPhases: [ok([["work", ["intake", "planning"]], ["other", ["x"]]])],
     applyBoardMigrations: [ok([], { hooks: [{ name: "context", ops: "tx1", codePhases: ["work", "review"], warn: ["old setting"] }] })],
+  },
+  steps: [...describeOnce()],
+});
+scenario("migration-context-occupied-phases-are-sets-in-first-seen-order", {
+  setup: { projects: true, retiredAutomationSettings: true, occupiedPhases: true },
+  ports: {
+    retiredAutomationSettings: [ok({ autoRun: true })],
+    occupiedPhases: [ok([["work", ["planning", "intake", "planning"]], ["other", ["x", "x"]], ["work", ["z", "a", "z"]]])],
+    applyBoardMigrations: [ok([], { hooks: [{ name: "context", ops: "tx1", codePhases: [], warn: [] }] })],
   },
   steps: [...describeOnce()],
 });
@@ -506,6 +515,33 @@ scenario("migration-warnings-are-per-project", {
     ],
   },
   steps: [...describeOnce(S1), ...describeOnce(S2)],
+});
+
+scenario("load-and-describe-waiters-on-one-load-complete-in-promise-order", {
+  ports: { readVersion: [ok("v1", { gate: "g" })] },
+  steps: [
+    { op: "start", id: "a", call: "load", scope: S1 },
+    { op: "start", id: "b", call: "describe", scope: S1 },
+    { op: "start", id: "c", call: "load", scope: S1 },
+    { op: "start", id: "d", call: "describe", scope: S1 },
+    { op: "flush" },
+    { op: "release", gate: "g" },
+    { op: "flush" },
+    { op: "settle", id: "a" },
+    { op: "settle", id: "b" },
+    { op: "settle", id: "c" },
+    { op: "settle", id: "d" },
+  ],
+});
+scenario("load-of-a-fresh-entry-and-describe-of-it", {
+  steps: [
+    ...describeOnce(),
+    { op: "start", id: "a", call: "load", scope: S1 },
+    { op: "start", id: "b", call: "describe", scope: S1 },
+    { op: "flush" },
+    { op: "settle", id: "a" },
+    { op: "settle", id: "b" },
+  ],
 });
 
 // --- cache timing and reuse ------------------------------------------------------------------
@@ -948,7 +984,7 @@ async function runScenario({ name, spec }) {
         case "settle": {
           const task = tasks.get(step.id);
           for (let round = 0; round < SETTLE_ROUNDS && !task.done; round++) await tick();
-          if (!task.done) { console.error(events.map(e=>e.t+":"+(e.port??e.id??e.msg??"")).join(" | ")); throw new Error(`${name}: task ${step.id} never settled`); }
+          if (!task.done) throw new Error(`${name}: task ${step.id} never settled`);
           rec(task.error === undefined ? { t: "result", id: step.id, ok: task.value } : { t: "result", id: step.id, error: task.error.message });
           break;
         }

@@ -515,7 +515,11 @@ impl ProjectBoardCache {
     }
 
     pub async fn load(&self, scope: &Scope) -> PortResult<Rc<BoardRegistry>> {
-        Ok(Rc::clone(&self.describe(scope).await?.registry))
+        let description = self.describe(scope).await?;
+        // `load` of the original awaits `describe`, which is a turn of its own: a `load` caller
+        // finishes after a `describe` caller that joined the same load.
+        YieldNow::default().await;
+        Ok(Rc::clone(&description.registry))
     }
 
     /// The project's boards with their source, whether they can be edited, and problems,
