@@ -24,7 +24,10 @@ fn messages_turns(body: &Value) -> Result<Vec<(Speaker, String)>, Box<dyn Error>
     for part in body["system"].as_array().ok_or("system is not an array")? {
         turns.push((Speaker::System, text_of(part["text"].as_str())?));
     }
-    for message in body["messages"].as_array().ok_or("messages is not an array")? {
+    for message in body["messages"]
+        .as_array()
+        .ok_or("messages is not an array")?
+    {
         let speaker = speaker_of(message["role"].as_str())?;
         turns.push((speaker, joined_text(&message["content"])?));
     }
@@ -56,7 +59,9 @@ fn joined_text(content: &Value) -> Result<String, Box<dyn Error>> {
     if let Some(text) = content.as_str() {
         return Ok(text.to_owned());
     }
-    let parts = content.as_array().ok_or("content is neither a string nor an array")?;
+    let parts = content
+        .as_array()
+        .ok_or("content is neither a string nor an array")?;
     let mut text = String::new();
     for part in parts {
         text.push_str(&text_of(part["text"].as_str())?);
@@ -73,7 +78,11 @@ fn replay_line(line: &str) -> TestResult {
     let path = case["path"].as_str().ok_or("line without path")?;
     let expected = &case["body"];
     let streaming = expected["stream"] == Value::Bool(true);
-    let mode = if streaming { Mode::Streaming } else { Mode::Unary };
+    let mode = if streaming {
+        Mode::Streaming
+    } else {
+        Mode::Unary
+    };
     let model = expected["model"].as_str().ok_or("body without model")?;
 
     let owned = match path {
@@ -113,5 +122,87 @@ fn every_captured_request_is_reproduced() -> TestResult {
     for (index, line) in lines.iter().enumerate() {
         replay_line(line).map_err(|error| format!("line {}: {error}", index + 1))?;
     }
+    Ok(())
+}
+
+/// A whitespace-only prompt after history: rig drops its text block, so the
+/// boundary must put the prompt back byte-exact, last, after the history.
+#[test]
+fn blank_prompt_after_history_is_sent_exact() -> TestResult {
+    let turns = [
+        Turn {
+            speaker: Speaker::User,
+            text: "hi",
+        },
+        Turn {
+            speaker: Speaker::Assistant,
+            text: "yo",
+        },
+        Turn {
+            speaker: Speaker::User,
+            text: "  \n",
+        },
+    ];
+    let exchange = Exchange {
+        model: "claude-sonnet-4-5",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body,
+        serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 64,
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+                {"role": "assistant", "content": [{"type": "text", "text": "yo"}]},
+                {"role": "user", "content": [{"type": "text", "text": "  \n"}]},
+            ],
+        })
+    );
+
+    let responses = responses_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        responses.body,
+        serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "max_output_tokens": 64,
+            "input": [
+                {"content": [{"type": "input_text", "text": "hi"}], "role": "user"},
+                {"content": "yo", "role": "assistant"},
+                {"content": [{"type": "input_text", "text": "  \n"}], "role": "user"},
+            ],
+        })
+    );
+    Ok(())
+}
+
+/// A whitespace-only prompt with no history: both bodies still carry it, so
+/// the Responses `input` is never empty.
+#[test]
+fn blank_only_prompt_is_sent_exact() -> TestResult {
+    let turns = [Turn {
+        speaker: Speaker::User,
+        text: " \t",
+    }];
+    let exchange = Exchange {
+        model: "claude-sonnet-4-5",
+        max_tokens: Some(64),
+        turns: &turns,
+    };
+
+    let anthropic = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        anthropic.body["messages"],
+        serde_json::json!([{"role": "user", "content": [{"type": "text", "text": " \t"}]}])
+    );
+
+    let responses = responses_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(
+        responses.body["input"],
+        serde_json::json!([{"content": [{"type": "input_text", "text": " \t"}], "role": "user"}])
+    );
     Ok(())
 }

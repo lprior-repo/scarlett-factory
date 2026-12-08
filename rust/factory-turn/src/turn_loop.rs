@@ -47,9 +47,8 @@ pub fn run_turn(
     let mut messages: Vec<Message> = Vec::new();
     let mut steps = 0;
     loop {
-        let request =
-            build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
-                .map_err(TurnFailure::Other)?;
+        let request = build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
+            .map_err(TurnFailure::Other)?;
         let reply = provider.send(&request).map_err(TurnFailure::Other)?;
         if !(200..300).contains(&reply.status) {
             return Err(api_error(reply));

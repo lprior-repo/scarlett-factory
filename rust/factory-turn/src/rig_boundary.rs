@@ -12,8 +12,8 @@ use rig_core::operation::Completion;
 use rig_core::providers::anthropic::streaming::{MessagesDecoder, MessagesEvent};
 use rig_core::providers::anthropic::wire::Quirks;
 use rig_core::providers::openai::OpenAIConfig;
-use rig_core::providers::openai::responses_api::wire::Responses;
 use rig_core::providers::openai::responses_api::streaming::{ResponsesDecoder, ResponsesEvent};
+use rig_core::providers::openai::responses_api::wire::Responses;
 use rig_core::wire::{Decoder, Framing, Mode, WireEvent};
 use serde_json::Value;
 

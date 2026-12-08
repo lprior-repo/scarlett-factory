@@ -13,8 +13,8 @@ use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, Message as RigMessage, ToolChoice, ToolName,
     ToolResult, ToolResultContent,
 };
-use rig_core::providers::anthropic::{AnthropicConfig, Messages, ToolInputStreaming};
 use rig_core::operation::Completion;
+use rig_core::providers::anthropic::{AnthropicConfig, Messages, ToolInputStreaming};
 use rig_core::wire::{Body, Encoded, Mode, Wire};
 use serde_json::{Map, Value, json};
 

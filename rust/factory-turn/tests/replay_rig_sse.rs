@@ -51,7 +51,11 @@ data: [DONE]
 #[test]
 fn messages_reply_decodes_to_known_events_in_order() {
     let events = decode_anthropic_sse(MESSAGES_REPLY.as_bytes());
-    assert!(events.iter().all(|event| matches!(event, WireEvent::Known(_))));
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, WireEvent::Known(_)))
+    );
     let kinds: Vec<String> = events
         .iter()
         .filter_map(|event| match event {
@@ -86,7 +90,11 @@ fn messages_reply_decodes_to_known_events_in_order() {
 #[test]
 fn responses_reply_decodes_text_deltas_and_stops_at_done() {
     let events = decode_responses_sse(RESPONSES_REPLY.as_bytes());
-    assert!(events.iter().all(|event| matches!(event, WireEvent::Known(_))));
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, WireEvent::Known(_)))
+    );
     let frames: Vec<&ResponsesEvent> = events
         .iter()
         .filter_map(|event| match event {
