@@ -295,16 +295,19 @@ fn is_js_whitespace(character: char) -> bool {
     character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
 }
 
-/// Build-mode marker read by `scripts/package-native.sh`, which refuses a `--bin` that is not the native-only build.
+/// Build mode, printed by `dev --build-mode`. `scripts/package-native.sh` runs that on the staged
+/// binary and refuses anything but the native-only build, so the marker is proven in the linked output.
 #[cfg(feature = "native-only")]
-#[used]
-static BUILD_MODE: &str = "scarlett-build-mode:native-only";
+const BUILD_MODE: &str = "scarlett-build-mode:native-only";
 #[cfg(not(feature = "native-only"))]
-#[used]
-static BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
+const BUILD_MODE: &str = "scarlett-build-mode:node-comparison";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
+        println!("{BUILD_MODE}");
+        return Ok(());
+    }
     launch_environment::load(launch_root::root())?;
     let database_url = disposable_database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
