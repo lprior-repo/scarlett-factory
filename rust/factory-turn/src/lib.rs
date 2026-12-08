@@ -10,6 +10,7 @@ use std::fmt;
 
 pub mod agent_catalog;
 pub mod anthropic_stream;
+pub mod complete_text;
 pub mod credential_policy;
 pub mod default_model;
 pub mod dyn_tools;
@@ -18,6 +19,9 @@ pub mod goal_step;
 pub mod memory_settings;
 pub mod message_store;
 pub mod model_packs;
+pub mod models_dev;
+pub mod om_model;
+pub mod om_observer;
 pub mod ports;
 pub mod provider;
 pub mod provider_ids;

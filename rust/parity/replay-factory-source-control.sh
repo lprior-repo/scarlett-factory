@@ -128,3 +128,59 @@ run_pass() {
 }
 run_pass both github,gitlab "$root/inputs-both.jsonl"
 run_pass github-only github "$root/inputs-github.jsonl"
+fault_env=("${env_common[@]}" "SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab" "GITHUB_ACCESS_TOKEN=scarlett-parity-synthetic-github-token" "GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token")
+fault_wrapper=$root/run-native-only-db-fault
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab\nexec %q "$@"\n' \
+    "$candidate" >"$fault_wrapper"
+chmod +x "$fault_wrapper"
+# A project-lookup database fault is request-time, not fixture state: boot each server normally, rename
+# the projects table once it answers, POST a connection, then restore the table. The original's status
+# and body are the oracle; the native replay must match them byte for byte.
+db_fault=$root/db-fault
+mkdir -p "$db_fault"
+fault_path=/web/factory/projects/$project/source-control-connections
+fault_body=$(jq -cn --arg installation "$installation" '{integrationId:"github",installationId:$installation}')
+fault_pid=
+stop_fault_server() {
+    if [[ -n $fault_pid ]]; then
+        kill -TERM -- "-$fault_pid" 2>/dev/null || true
+        wait "$fault_pid" 2>/dev/null || true
+        fault_pid=
+    fi
+}
+restore_projects() {
+    sql -c "ALTER TABLE IF EXISTS factory_projects_parity_hidden RENAME TO factory_projects;" >/dev/null 2>&1 || true
+}
+trap 'stop_fault_server; restore_projects' EXIT
+run_db_fault() {
+    local label=$1
+    shift
+    setsid env -i "${fault_env[@]}" "$@" >"$db_fault/$label.server.log" 2>&1 &
+    fault_pid=$!
+    local ready=no
+    for _ in $(seq 1 600); do
+        if curl --noproxy '*' -fsS -o /dev/null "$origin/health" 2>/dev/null; then
+            ready=yes
+            break
+        fi
+        kill -0 "$fault_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    [[ $ready == yes ]] || { cat -- "$db_fault/$label.server.log" >&2; return 1; }
+    sql -c "ALTER TABLE factory_projects RENAME TO factory_projects_parity_hidden;" >/dev/null
+    local status
+    status=$(curl --noproxy '*' -sS -o "$db_fault/$label.body" -w '%{http_code}' -X POST \
+        -H "origin: $origin" -H 'content-type: application/json' --data "$fault_body" "$origin$fault_path") || status=000
+    restore_projects
+    stop_fault_server
+    printf '%s\n' "$status" >"$db_fault/$label.status"
+}
+reset_fixture
+run_db_fault original npm --prefix "$lab" run dev
+run_db_fault native "$fault_wrapper"
+[[ $(cat -- "$db_fault/original.status") == 500 ]] &&
+    jq -e '.error == "internal_error" and (.message | type == "string" and length > 0)' "$db_fault/original.body" >/dev/null ||
+    { printf 'Original project-lookup fault response differed: %s\n' "$(cat -- "$db_fault/original.status")" >&2; exit 1; }
+cmp -s -- "$db_fault/original.status" "$db_fault/native.status" &&
+    cmp -s -- "$db_fault/original.body" "$db_fault/native.body" ||
+    { printf 'Native project-lookup fault response differed from the original.\n' >&2; exit 1; }

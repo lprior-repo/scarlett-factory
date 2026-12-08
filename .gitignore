@@ -18,3 +18,4 @@ test-pg-data/
 # Python bytecode caches
 __pycache__/
 *.pyc
+!rust/mastra-settings/node-lib/internal/deps/**/dist/

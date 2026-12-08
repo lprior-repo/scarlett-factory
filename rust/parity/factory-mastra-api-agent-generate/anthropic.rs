@@ -117,7 +117,7 @@ pub(super) fn anthropic_generate_body(
 }
 
 pub(super) fn anthropic_warnings(model_id: &str) -> Value {
-    if super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id).is_some()
+    if factory_turn::rig_boundary::anthropic_max_output_tokens(model_id).is_some()
     {
         return json!([]);
     }

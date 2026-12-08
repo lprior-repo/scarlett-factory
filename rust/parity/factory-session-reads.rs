@@ -19,10 +19,11 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
-    /// The thread guard's `404 {"error":"Thread not found"}`.
-    ThreadNotFound,
     /// The route's zod `400 {"error":"Invalid query parameters","issues":[…]}`.
     Invalid(Vec<Value>),
+    /// The route's `404 {"error":"Thread not found"}`: the thread is missing or another
+    /// resource owns it.
+    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }

@@ -307,7 +307,7 @@ pub(super) fn provider_request(
         }
         WireKind::Anthropic => {
             let max_tokens =
-                super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
+                factory_turn::rig_boundary::anthropic_max_output_tokens(model_id)
                     .unwrap_or(super::ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS);
             anthropic_body(
                 &api_key,
