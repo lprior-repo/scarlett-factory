@@ -5,6 +5,7 @@
 set -euo pipefail
 
 SCENARIOS=(lanes-one-each expired-lease stale-binding)
+DRIVER=${DRIVER:-drive.mjs}
 
 run_inner() {
   local port=54339
@@ -14,7 +15,7 @@ run_inner() {
   for name in "${SELECTED[@]}"; do
     db="oracle_${name//-/_}"
     createdb -h 127.0.0.1 -p "$port" -U factory "$db"
-    DATABASE_URL="postgres://factory@127.0.0.1:$port/$db" node "$ROOT/drive.mjs" "$APP" "$name"
+    DATABASE_URL="postgres://factory@127.0.0.1:$port/$db" node "$ROOT/$DRIVER" "$APP" "$name"
   done
 }
 
@@ -40,5 +41,5 @@ mkdir -p "$LAB/home" "$LAB/pgsock"
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$LAB" "$LAB" \
   --proc /proc --dev /dev --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv TMPDIR "$LAB" \
-  --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" \
+  --setenv APP "$APP" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv DRIVER "$DRIVER" \
   /bin/bash "$ROOT/run-dispatcher-oracle.sh" --inner "${SELECTED[@]}"

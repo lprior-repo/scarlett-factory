@@ -12,4 +12,6 @@ pub mod relocate;
 pub mod requested_decision;
 pub mod rule_group;
 pub mod store;
+pub mod transition_apply;
+pub mod transition_message;
 pub mod transition_policy;

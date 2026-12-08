@@ -47,7 +47,7 @@ export function plain(value) {
 
 // Wraps `target` so each method call is recorded as {op, args, result|error}. Synchronous methods
 // (subscriptions) keep their synchronous return value.
-function recording(calls, name, target) {
+export function recording(calls, name, target) {
   return new Proxy(target, {
     get(t, prop) {
       const value = Reflect.get(t, prop, t);
@@ -97,7 +97,7 @@ export function unmodelled(calls, name) {
   );
 }
 
-export async function setup({ labDir, databaseUrl, warn = () => {} }) {
+export async function setup({ labDir, databaseUrl, warn = () => {}, domains = async () => ({}) }) {
   const root = path.resolve(labDir);
   const dist = (rel) => import(pathToFileURL(path.join(root, "node_modules/@mastra/factory/dist", rel)).href);
   const { PgFactoryStorage } = await import(pathToFileURL(path.join(root, "node_modules/@mastra/pg/dist/index.js")).href);
@@ -111,6 +111,8 @@ export async function setup({ labDir, databaseUrl, warn = () => {} }) {
   const workItems = pg.registerDomain(new WorkItemsStorage());
   const factoryProjects = pg.registerDomain(new FactoryProjectsStorage());
   const storedBoards = pg.registerDomain(new StoredBoardsStorage());
+  const extra = {};
+  for (const [name, domain] of Object.entries(await domains(dist))) extra[name] = pg.registerDomain(domain);
   await pg.init();
   for (const name of pg.domainNames()) {
     const error = pg.domainInitError(name);
@@ -132,7 +134,9 @@ export async function setup({ labDir, databaseUrl, warn = () => {} }) {
     },
   });
 
+  const recorded = Object.fromEntries(Object.entries(extra).map(([name, domain]) => [name, recording(calls, name, domain)]));
   return {
+    ...recorded,
     pg,
     storage: recording(calls, "work-items", workItems),
     factoryProjects: recording(calls, "projects", factoryProjects),
