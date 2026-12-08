@@ -70,6 +70,19 @@ impl SessionRegistry {
         self.boot.as_ref()
     }
 
+    /// The `initialState` a new session starts with: the boot snapshot's `globalInitialState`,
+    /// overridden key by key by the caller's `initialState`, as `BootSnapshot::initial_state`
+    /// layers `config_initial` over the same seed.
+    fn initial_state(&self, spec: &SessionSpec) -> Map<String, Value> {
+        let mut state = self
+            .boot
+            .as_ref()
+            .map(|boot| boot.global_seed().clone())
+            .unwrap_or_default();
+        state.extend(spec.initial_state.clone());
+        state
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<LiveSession>>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -86,13 +99,14 @@ impl SessionRegistry {
         if let Some(existing) = self.get_session(&spec.id) {
             return adopt(existing, &spec);
         }
+        let initial_state = self.initial_state(&spec);
         let mut session = LiveSession::new(
             spec.id.clone(),
             spec.owner_id.clone(),
             spec.resource_id.clone(),
             spec.thread_id.clone(),
             spec.project_id.clone(),
-            spec.initial_state.clone(),
+            initial_state,
         );
         session.attach_workspace(&self.sandboxes.create(&spec.id), spec.repo.clone());
         seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
@@ -139,12 +153,16 @@ fn check_resource(
 }
 
 #[cfg(test)]
-pub(crate) fn test_registry() -> SessionRegistry {
-    let sandboxes = LocalFactorySandbox::new(
+pub(crate) fn test_sandboxes() -> LocalFactorySandbox {
+    LocalFactorySandbox::new(
         "/unused/sandboxes",
         SandboxEnv::Fixed(std::collections::BTreeMap::new()),
-    );
-    SessionRegistry::new(sandboxes)
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_registry() -> SessionRegistry {
+    SessionRegistry::new(test_sandboxes())
 }
 
 #[cfg(test)]
@@ -153,7 +171,9 @@ mod tests {
 
     use serde_json::{Map, Value, json};
 
-    use super::{SessionError, SessionSpec, test_registry};
+    use mastra_settings::initial_state::BootSnapshot;
+    use super::{SessionError, SessionSpec, test_registry, test_sandboxes};
+
 
     fn spec(id: &str, resource_id: &str, org_id: Option<&str>) -> SessionSpec {
         SessionSpec {
@@ -236,6 +256,27 @@ mod tests {
         assert_eq!(
             session.state().value("factoryOrgUnresolved"),
             Some(Value::Bool(false))
+        );
+    }
+
+    #[test]
+    fn a_new_session_starts_from_the_boot_snapshot_and_the_callers_state_overrides_it() {
+        let mut settings = mastra_settings::model::Settings::defaults();
+        settings.doc["preferences"]["yolo"] = json!(false);
+        settings.doc["models"]["subagentModels"] = json!({"explore": "m2"});
+        let boot = BootSnapshot::new(&settings, &[], true);
+        let registry = SessionRegistry::with_boot(boot, test_sandboxes());
+        let initial_state = Map::from_iter([("yolo".to_owned(), json!("caller"))]);
+        let session = registry
+            .create_session(SessionSpec {
+                initial_state,
+                ..spec("s1", "r1", None)
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(session.state().value("yolo"), Some(json!("caller")));
+        assert_eq!(
+            session.state().value("subagentModelId_explore"),
+            Some(json!("m2"))
         );
     }
 

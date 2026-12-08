@@ -1152,6 +1152,18 @@ pub fn router(
             "/web/config/default-model",
             any(factory_model_preferences::handle),
         )
+        .route(
+            "/web/config/om/thresholds",
+            any(factory_om_config::handle),
+        )
+        .route(
+            "/web/config/om/observe-attachments",
+            any(factory_om_config::handle),
+        )
+        .route(
+            "/web/config/om/{role}/model",
+            any(factory_om_config::handle),
+        )
         .route("/web/config/models", any(factory_models_route::models))
         .route(
             "/web/config/model-packs",
