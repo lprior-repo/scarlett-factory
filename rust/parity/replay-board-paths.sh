@@ -40,6 +40,7 @@ while read -r name; do
         *-delegated)
             grep -Fxq 'status = 200' "$cases/http/$name.toml"
             grep -Fxq 'content-type = "text/html"' "$cases/http/$name.toml"
+            cp -- "$cases/http/$name."{toml,body} "$native/rust/app-cases/http/"
             continue
             ;;
         *-slashes-in-query)
