@@ -337,6 +337,15 @@ Not ported (refused, or silently not modelled, as stated):
 - The original deduplicates deprecation warnings per board id for the process lifetime; the port returns the warning per call and holds no process state.
 - Triage board (`workSeedWithTriage`, `dist/boards/work-seeds.js`): not ported. It needs `workBoard`'s stored definition, including runner `skill`, `instructions` and `goal`, which the port does not model. Triage behaviour is unverified; `triageTypes` is in `board_gaps.json` only as a reference list.
 
+**semantics.js port** (added 2026-12-07): All 30 exports from `@mastra/factory/dist/boards/semantics.js` are now implemented in `src/semantics.rs`:
+- Board resolution: `boardForWorkItem`, `boardFlow`, `boardFlowFor`, `intakeTarget`, `withIntakeTarget`, `withBoardFlow`, `withBoardFlows`, `rulePhaseContext`, `withSourceExternalId`
+- Phase semantics: `workItemPhaseKind`, `workItemPhaseSemantics`, `resolvePhaseSemantics`, `boardPhaseOutcomes`, `rulePhaseField`
+- PR card logic: `hasPullRequest`, `isPullRequestCard`, `pullRequestSourceNumber`, `trustedPullRequestSource`, `cardOwnsBranch`, `newestOwnedOpenPullRequestNumber`, `pullRequestCardRejection`, `isOpenPullRequestSource`, `isPullRequestCard`, `sourceExternalId`
+- Review logic: `reviewedChangeRequest`, `hasRecordedVerdict`, `reviewsPullRequest`
+- Flow configuration: `resolveBoardClosure`, `withBoardClosure`, `boundChangeRequestNumber`
+
+Replay test: `tests/semantics_replay.rs` (14 tests, fixture-driven). Clippy `--all-targets -D warnings` clean.
+
 ## factory-github: GitHub webhook receiver (pure layers)
 
 Crate `rust/factory-github` ports `integrations/github/webhook.js` (`handleGithubWebhook`, `dispatchGithubWebhook`, `classifyGithubWebhook`, `isAuthorizedGithubSender`, `isIgnoredFactoryAppComment`), `review-verdict.js` (`requestsChangesVerdict`), `app-identity.js` (`GithubAppIdentity`), and the collaborator permission cache and REST path from `integration.js`. The crate owns no I/O.

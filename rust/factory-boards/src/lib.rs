@@ -9,6 +9,7 @@ mod exit_tool;
 pub mod flow;
 mod notices;
 pub mod phase;
+pub mod semantics;
 pub mod stored_board;
 
 pub use board::{Board, BoardDefinitionError, BoardResult, SourceClosed};
