@@ -571,7 +571,14 @@ async fn transcript_or_original(
 ) -> Response {
     use factory_session_reads::Read;
 
-    if request.method() != Method::GET || !plain_loopback_request(&request) {
+    if request.method() != Method::GET {
+        // The original registers only GET here; any other method falls through to its plain 404.
+        if matches!(&original, Original::Disabled) {
+            return (StatusCode::NOT_FOUND, "404 Not Found").into_response();
+        }
+        return original::proxy(State(original), request).await;
+    }
+    if !plain_loopback_request(&request) {
         return original::proxy(State(original), request).await;
     }
     let (Some(integrations), Ok(Path(path)), Some(query)) = (
