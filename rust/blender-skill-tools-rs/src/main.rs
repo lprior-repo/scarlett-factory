@@ -2,14 +2,24 @@
 //! generated Blender-side programs and judges their measurements natively.
 
 use anyhow::Result;
-use blender_skill_tools::{addon, addon::AddonArgs, bind, bind::BindArgs, bake_action, bake_action::BakeArgs, env, garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa, qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check, rig_check::RigCheckArgs, runner, rigify_build, rigify_build::RigifyBuildArgs, terrain, terrain::TerrainArgs, scatter, scatter::ScatterArgs, stress_poses, stress_poses::StressPosesArgs};
+use blender_skill_tools::{
+    addon, addon::AddonArgs, bake_action, bake_action::BakeArgs, bind, bind::BindArgs, env,
+    garment, garment::GarmentArgs, kit, kit::KitArgs, loop_check, loop_check::LoopArgs, qa,
+    qa::QaArgs, retarget, retarget::RetargetArgs, review, review::ReviewArgs, rig_check,
+    rig_check::RigCheckArgs, rigify_build, rigify_build::RigifyBuildArgs, runner, scatter,
+    scatter::ScatterArgs, stress_poses, stress_poses::StressPosesArgs, terrain,
+    terrain::TerrainArgs,
+};
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "blender-tools", about = "Run Blender skill operations headless and print one JSON result.")]
+#[command(
+    name = "blender-tools",
+    about = "Run Blender skill operations headless and print one JSON result."
+)]
 struct Cli {
     /// Open this .blend before running.
     #[arg(long, global = true)]
@@ -73,7 +83,10 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::from(1),
         Err(e) if e.downcast_ref::<runner::ProgramPrinted>().is_some() => ExitCode::SUCCESS,
         Err(e) => {
-            println!("{}", serde_json::json!({"ok": false, "error": format!("{e:#}")}));
+            println!(
+                "{}",
+                serde_json::json!({"ok": false, "error": format!("{e:#}")})
+            );
             ExitCode::from(1)
         }
     }
@@ -83,7 +96,11 @@ fn main() -> ExitCode {
 fn dispatch(cli: &Cli) -> Result<bool> {
     let blend = cli.blend.as_deref();
     // `--print-program` needs no Blender install: the program is only printed.
-    let exe = if cli.print_program { PathBuf::new() } else { runner::locate()? };
+    let exe = if cli.print_program {
+        PathBuf::new()
+    } else {
+        runner::locate()?
+    };
     match &cli.cmd {
         Cmd::Which => {
             println!("{}", exe.display());
@@ -152,15 +169,25 @@ mod tests {
 
     #[test]
     fn cli_parses_global_flags_before_subcommand() {
-        let cli = parse(&["blender-tools", "--blend", "f.blend", "--user-prefs", "env-report"]);
+        let cli = parse(&[
+            "blender-tools",
+            "--blend",
+            "f.blend",
+            "--user-prefs",
+            "env-report",
+        ]);
         assert!(cli.is_some_and(|c| {
-            c.user_prefs && c.blend.as_deref() == Some(Path::new("f.blend")) && matches!(c.cmd, Cmd::EnvReport)
+            c.user_prefs
+                && c.blend.as_deref() == Some(Path::new("f.blend"))
+                && matches!(c.cmd, Cmd::EnvReport)
         }));
     }
 
     #[test]
     fn kit_check_rejects_non_positive_grid() {
         let cli = parse(&["blender-tools", "kit-check", "--grid", "0"]);
-        assert!(cli.is_some_and(|c| matches!(c.cmd, Cmd::KitCheck(ref a) if a.validate().is_err())));
+        assert!(
+            cli.is_some_and(|c| matches!(c.cmd, Cmd::KitCheck(ref a) if a.validate().is_err()))
+        );
     }
 }

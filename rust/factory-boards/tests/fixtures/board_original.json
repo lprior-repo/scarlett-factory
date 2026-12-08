@@ -1,0 +1,1473 @@
+{
+ "boards": [
+  {
+   "label": "work",
+   "decl": {
+    "id": "work",
+    "name": "Work",
+    "initialPhase": "intake",
+    "sourceClosed": {
+     "completed": "done",
+     "canceled": "canceled"
+    },
+    "phases": {
+     "intake": {
+      "name": "Intake",
+      "kind": "resting",
+      "nextPhases": [
+       "planning",
+       "pr-review",
+       "done",
+       "canceled"
+      ]
+     },
+     "planning": {
+      "name": "Planning",
+      "kind": "working",
+      "runner": {
+       "skill": "factory-plan",
+       "context": "work"
+      },
+      "nextPhases": [
+       "execute",
+       "intake",
+       "done",
+       "canceled"
+      ],
+      "exitTool": {
+       "id": "submit_plan",
+       "autoApprove": false
+      },
+      "outcomes": [
+       {
+        "key": "advance",
+        "label": "Plan approved",
+        "to": "execute"
+       },
+       {
+        "key": "rest",
+        "label": "Needs a person before planning can go on",
+        "to": "intake"
+       },
+       {
+        "key": "done",
+        "label": "Already done; nothing to build",
+        "to": "done"
+       },
+       {
+        "key": "cancel",
+        "label": "Not worth doing",
+        "to": "canceled"
+       }
+      ]
+     },
+     "execute": {
+      "name": "Building",
+      "kind": "working",
+      "runner": {
+       "skill": "factory-build",
+       "context": "work",
+       "goal": {
+        "objective": "Build the plan approved in Planning for this work item. Done when every step of that plan is implemented on the work branch; the plan's verification gates (the tests, typecheck and lint it names, else the narrowest relevant ones) were run on the final head and passed; the branch is pushed; and the builder reported its outcome with factory_report_outcome (review after opening the change request, or replan if the plan proved wrong); the builder's latest message names the outcome and the pushed head. Factory moves the card once the run ends. Also done, with no outcome reported and the card left in Building, when the change request was opened but is tracked on its own card and the builder's latest message posts its link and says a person should confirm it is reviewed there. Continue while any of that is missing. Waiting only when the agent asked a person a question it cannot answer from the repository.",
+        "maxRuns": 20
+       }
+      },
+      "nextPhases": [
+       "pr-review",
+       "planning",
+       "done",
+       "canceled"
+      ],
+      "outcomes": [
+       {
+        "key": "review",
+        "label": "Change request opened for review",
+        "to": "pr-review"
+       },
+       {
+        "key": "replan",
+        "label": "The plan proved wrong",
+        "to": "planning"
+       },
+       {
+        "key": "done",
+        "label": "Nothing left to change",
+        "to": "done"
+       },
+       {
+        "key": "cancel",
+        "label": "Not worth doing",
+        "to": "canceled"
+       }
+      ]
+     },
+     "pr-review": {
+      "name": "Review",
+      "kind": "working",
+      "runner": {
+       "skill": "factory-review",
+       "context": "review"
+      },
+      "tools": [
+       "factory_record_review_verdict",
+       "factory_review_source"
+      ],
+      "nextPhases": [
+       "intake",
+       "planning",
+       "execute",
+       "done",
+       "canceled"
+      ]
+     },
+     "done": {
+      "name": "Done",
+      "kind": "terminal",
+      "nextPhases": [
+       "pr-review"
+      ]
+     },
+     "canceled": {
+      "name": "Canceled",
+      "kind": "terminal",
+      "nextPhases": [
+       "intake",
+       "pr-review"
+      ]
+     }
+    }
+   },
+   "expected": {
+    "id": "work",
+    "name": "Work",
+    "initialPhase": "intake",
+    "sourceClosed": {
+     "completed": "done",
+     "canceled": "canceled"
+    },
+    "phases": {
+     "intake": {
+      "kind": "resting",
+      "name": "Intake",
+      "nextPhases": [
+       "planning",
+       "pr-review",
+       "done",
+       "canceled"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "planning": {
+      "kind": "working",
+      "name": "Planning",
+      "nextPhases": [
+       "execute",
+       "intake",
+       "done",
+       "canceled"
+      ],
+      "role": "work",
+      "autoStart": false,
+      "tools": []
+     },
+     "execute": {
+      "kind": "working",
+      "name": "Building",
+      "nextPhases": [
+       "pr-review",
+       "planning",
+       "done",
+       "canceled"
+      ],
+      "role": "work",
+      "autoStart": false,
+      "tools": []
+     },
+     "pr-review": {
+      "kind": "working",
+      "name": "Review",
+      "nextPhases": [
+       "intake",
+       "planning",
+       "execute",
+       "done",
+       "canceled"
+      ],
+      "role": "review",
+      "autoStart": false,
+      "tools": [
+       "factory_record_review_verdict",
+       "factory_review_source"
+      ]
+     },
+     "done": {
+      "kind": "terminal",
+      "name": "Done",
+      "nextPhases": [
+       "pr-review"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "canceled": {
+      "kind": "terminal",
+      "name": "Canceled",
+      "nextPhases": [
+       "intake",
+       "pr-review"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     }
+    },
+    "transitions": [
+     [
+      "intake",
+      "intake",
+      true
+     ],
+     [
+      "intake",
+      "planning",
+      true
+     ],
+     [
+      "intake",
+      "execute",
+      false
+     ],
+     [
+      "intake",
+      "pr-review",
+      true
+     ],
+     [
+      "intake",
+      "done",
+      true
+     ],
+     [
+      "intake",
+      "canceled",
+      true
+     ],
+     [
+      "planning",
+      "intake",
+      true
+     ],
+     [
+      "planning",
+      "planning",
+      true
+     ],
+     [
+      "planning",
+      "execute",
+      true
+     ],
+     [
+      "planning",
+      "pr-review",
+      false
+     ],
+     [
+      "planning",
+      "done",
+      true
+     ],
+     [
+      "planning",
+      "canceled",
+      true
+     ],
+     [
+      "execute",
+      "intake",
+      false
+     ],
+     [
+      "execute",
+      "planning",
+      true
+     ],
+     [
+      "execute",
+      "execute",
+      true
+     ],
+     [
+      "execute",
+      "pr-review",
+      true
+     ],
+     [
+      "execute",
+      "done",
+      true
+     ],
+     [
+      "execute",
+      "canceled",
+      true
+     ],
+     [
+      "pr-review",
+      "intake",
+      true
+     ],
+     [
+      "pr-review",
+      "planning",
+      true
+     ],
+     [
+      "pr-review",
+      "execute",
+      true
+     ],
+     [
+      "pr-review",
+      "pr-review",
+      true
+     ],
+     [
+      "pr-review",
+      "done",
+      true
+     ],
+     [
+      "pr-review",
+      "canceled",
+      true
+     ],
+     [
+      "done",
+      "intake",
+      false
+     ],
+     [
+      "done",
+      "planning",
+      false
+     ],
+     [
+      "done",
+      "execute",
+      false
+     ],
+     [
+      "done",
+      "pr-review",
+      true
+     ],
+     [
+      "done",
+      "done",
+      true
+     ],
+     [
+      "done",
+      "canceled",
+      false
+     ],
+     [
+      "canceled",
+      "intake",
+      true
+     ],
+     [
+      "canceled",
+      "planning",
+      false
+     ],
+     [
+      "canceled",
+      "execute",
+      false
+     ],
+     [
+      "canceled",
+      "pr-review",
+      true
+     ],
+     [
+      "canceled",
+      "done",
+      false
+     ],
+     [
+      "canceled",
+      "canceled",
+      true
+     ]
+    ],
+    "roleForPhase": {
+     "intake": null,
+     "planning": "work",
+     "execute": "work",
+     "pr-review": "review",
+     "done": null,
+     "canceled": null
+    },
+    "phaseForRole": {
+     "work": "planning",
+     "review": "pr-review",
+     "other": null
+    },
+    "startsAutomatically": {
+     "intake": false,
+     "planning": false,
+     "execute": false,
+     "pr-review": false,
+     "done": false,
+     "canceled": false
+    },
+    "flow": {
+     "initialPhase": "intake",
+     "completed": {
+      "phase": "done",
+      "title": "Done"
+     },
+     "canceled": {
+      "phase": "canceled",
+      "title": "Canceled"
+     },
+     "pullRequestReview": "pr-review",
+     "build": "execute",
+     "buildRole": "work"
+    }
+   }
+  },
+  {
+   "label": "review",
+   "decl": {
+    "id": "review",
+    "name": "Review",
+    "initialPhase": "intake",
+    "phases": {
+     "intake": {
+      "name": "Intake",
+      "kind": "resting",
+      "nextPhases": [
+       "review",
+       "done",
+       "canceled"
+      ]
+     },
+     "review": {
+      "name": "Reviewing",
+      "kind": "working",
+      "runner": {
+       "context": "review",
+       "skill": "factory-review"
+      },
+      "tools": [
+       "factory_record_review_verdict",
+       "factory_review_source"
+      ],
+      "nextPhases": [
+       "intake",
+       "done",
+       "canceled"
+      ]
+     },
+     "done": {
+      "name": "Done",
+      "kind": "terminal",
+      "nextPhases": [
+       "review"
+      ]
+     },
+     "canceled": {
+      "name": "Canceled",
+      "kind": "terminal",
+      "nextPhases": [
+       "review"
+      ]
+     }
+    }
+   },
+   "expected": {
+    "id": "review",
+    "name": "Review",
+    "initialPhase": "intake",
+    "sourceClosed": null,
+    "phases": {
+     "intake": {
+      "kind": "resting",
+      "name": "Intake",
+      "nextPhases": [
+       "review",
+       "done",
+       "canceled"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "review": {
+      "kind": "working",
+      "name": "Reviewing",
+      "nextPhases": [
+       "intake",
+       "done",
+       "canceled"
+      ],
+      "role": "review",
+      "autoStart": false,
+      "tools": [
+       "factory_record_review_verdict",
+       "factory_review_source"
+      ]
+     },
+     "done": {
+      "kind": "terminal",
+      "name": "Done",
+      "nextPhases": [
+       "review"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "canceled": {
+      "kind": "terminal",
+      "name": "Canceled",
+      "nextPhases": [
+       "review"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     }
+    },
+    "transitions": [
+     [
+      "intake",
+      "intake",
+      true
+     ],
+     [
+      "intake",
+      "review",
+      true
+     ],
+     [
+      "intake",
+      "done",
+      true
+     ],
+     [
+      "intake",
+      "canceled",
+      true
+     ],
+     [
+      "review",
+      "intake",
+      true
+     ],
+     [
+      "review",
+      "review",
+      true
+     ],
+     [
+      "review",
+      "done",
+      true
+     ],
+     [
+      "review",
+      "canceled",
+      true
+     ],
+     [
+      "done",
+      "intake",
+      false
+     ],
+     [
+      "done",
+      "review",
+      true
+     ],
+     [
+      "done",
+      "done",
+      true
+     ],
+     [
+      "done",
+      "canceled",
+      false
+     ],
+     [
+      "canceled",
+      "intake",
+      false
+     ],
+     [
+      "canceled",
+      "review",
+      true
+     ],
+     [
+      "canceled",
+      "done",
+      false
+     ],
+     [
+      "canceled",
+      "canceled",
+      true
+     ]
+    ],
+    "roleForPhase": {
+     "intake": null,
+     "review": "review",
+     "done": null,
+     "canceled": null
+    },
+    "phaseForRole": {
+     "work": null,
+     "review": "review",
+     "other": null
+    },
+    "startsAutomatically": {
+     "intake": false,
+     "review": false,
+     "done": false,
+     "canceled": false
+    },
+    "flow": {
+     "initialPhase": "intake",
+     "completed": {
+      "phase": "done",
+      "title": "Done"
+     },
+     "canceled": {
+      "phase": "canceled",
+      "title": "Canceled"
+     },
+     "pullRequestReview": "review"
+    }
+   }
+  },
+  {
+   "label": "selfReview",
+   "decl": {
+    "id": "self-review",
+    "name": "Self review",
+    "initialPhase": "intake",
+    "phases": {
+     "intake": {
+      "name": "Intake",
+      "kind": "resting",
+      "nextPhases": [
+       "build",
+       "done"
+      ]
+     },
+     "build": {
+      "name": "Build",
+      "kind": "working",
+      "runner": {
+       "skill": "factory-build",
+       "context": "work"
+      },
+      "tools": [
+       "factory_record_review_verdict"
+      ],
+      "nextPhases": [
+       "selfcheck",
+       "done"
+      ]
+     },
+     "selfcheck": {
+      "name": "Self check",
+      "kind": "working",
+      "runner": {
+       "context": "review"
+      },
+      "tools": [
+       "factory_record_review_verdict"
+      ],
+      "nextPhases": [
+       "build",
+       "done"
+      ]
+     },
+     "done": {
+      "name": "Done",
+      "kind": "terminal",
+      "nextPhases": [
+       "build"
+      ]
+     }
+    }
+   },
+   "expected": {
+    "id": "self-review",
+    "name": "Self review",
+    "initialPhase": "intake",
+    "sourceClosed": null,
+    "phases": {
+     "intake": {
+      "kind": "resting",
+      "name": "Intake",
+      "nextPhases": [
+       "build",
+       "done"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "build": {
+      "kind": "working",
+      "name": "Build",
+      "nextPhases": [
+       "selfcheck",
+       "done"
+      ],
+      "role": "work",
+      "autoStart": false,
+      "tools": [
+       "factory_record_review_verdict"
+      ]
+     },
+     "selfcheck": {
+      "kind": "working",
+      "name": "Self check",
+      "nextPhases": [
+       "build",
+       "done"
+      ],
+      "role": "review",
+      "autoStart": false,
+      "tools": [
+       "factory_record_review_verdict"
+      ]
+     },
+     "done": {
+      "kind": "terminal",
+      "name": "Done",
+      "nextPhases": [
+       "build"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     }
+    },
+    "transitions": [
+     [
+      "intake",
+      "intake",
+      true
+     ],
+     [
+      "intake",
+      "build",
+      true
+     ],
+     [
+      "intake",
+      "selfcheck",
+      false
+     ],
+     [
+      "intake",
+      "done",
+      true
+     ],
+     [
+      "build",
+      "intake",
+      false
+     ],
+     [
+      "build",
+      "build",
+      true
+     ],
+     [
+      "build",
+      "selfcheck",
+      true
+     ],
+     [
+      "build",
+      "done",
+      true
+     ],
+     [
+      "selfcheck",
+      "intake",
+      false
+     ],
+     [
+      "selfcheck",
+      "build",
+      true
+     ],
+     [
+      "selfcheck",
+      "selfcheck",
+      true
+     ],
+     [
+      "selfcheck",
+      "done",
+      true
+     ],
+     [
+      "done",
+      "intake",
+      false
+     ],
+     [
+      "done",
+      "build",
+      true
+     ],
+     [
+      "done",
+      "selfcheck",
+      false
+     ],
+     [
+      "done",
+      "done",
+      true
+     ]
+    ],
+    "roleForPhase": {
+     "intake": null,
+     "build": "work",
+     "selfcheck": "review",
+     "done": null
+    },
+    "phaseForRole": {
+     "work": "build",
+     "review": "selfcheck",
+     "other": null
+    },
+    "startsAutomatically": {
+     "intake": false,
+     "build": false,
+     "selfcheck": false,
+     "done": false
+    },
+    "flow": {
+     "initialPhase": "intake",
+     "completed": {
+      "phase": "done",
+      "title": "Done"
+     },
+     "canceled": {
+      "phase": "done",
+      "title": "Done"
+     },
+     "selfReview": "selfcheck",
+     "build": "build",
+     "buildRole": "work"
+    }
+   }
+  },
+  {
+   "label": "plainBuild",
+   "decl": {
+    "id": "plain",
+    "name": "Plain",
+    "initialPhase": "intake",
+    "phases": {
+     "intake": {
+      "name": "Intake",
+      "kind": "resting",
+      "nextPhases": [
+       "build",
+       "canceled"
+      ]
+     },
+     "build": {
+      "name": "Build",
+      "kind": "working",
+      "runner": {
+       "context": "work"
+      },
+      "autoStart": true,
+      "nextPhases": [
+       "done"
+      ],
+      "outcomes": [
+       {
+        "key": "ship",
+        "label": "Shipped",
+        "to": "done"
+       }
+      ]
+     },
+     "done": {
+      "name": "Done",
+      "kind": "terminal"
+     },
+     "canceled": {
+      "name": "Canceled",
+      "kind": "terminal"
+     }
+    }
+   },
+   "expected": {
+    "id": "plain",
+    "name": "Plain",
+    "initialPhase": "intake",
+    "sourceClosed": null,
+    "phases": {
+     "intake": {
+      "kind": "resting",
+      "name": "Intake",
+      "nextPhases": [
+       "build",
+       "canceled"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "build": {
+      "kind": "working",
+      "name": "Build",
+      "nextPhases": [
+       "done"
+      ],
+      "role": "work",
+      "autoStart": true,
+      "tools": []
+     },
+     "done": {
+      "kind": "terminal",
+      "name": "Done",
+      "nextPhases": [],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "canceled": {
+      "kind": "terminal",
+      "name": "Canceled",
+      "nextPhases": [],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     }
+    },
+    "transitions": [
+     [
+      "intake",
+      "intake",
+      true
+     ],
+     [
+      "intake",
+      "build",
+      true
+     ],
+     [
+      "intake",
+      "done",
+      false
+     ],
+     [
+      "intake",
+      "canceled",
+      true
+     ],
+     [
+      "build",
+      "intake",
+      false
+     ],
+     [
+      "build",
+      "build",
+      true
+     ],
+     [
+      "build",
+      "done",
+      true
+     ],
+     [
+      "build",
+      "canceled",
+      false
+     ],
+     [
+      "done",
+      "intake",
+      false
+     ],
+     [
+      "done",
+      "build",
+      false
+     ],
+     [
+      "done",
+      "done",
+      true
+     ],
+     [
+      "done",
+      "canceled",
+      false
+     ],
+     [
+      "canceled",
+      "intake",
+      false
+     ],
+     [
+      "canceled",
+      "build",
+      false
+     ],
+     [
+      "canceled",
+      "done",
+      false
+     ],
+     [
+      "canceled",
+      "canceled",
+      true
+     ]
+    ],
+    "roleForPhase": {
+     "intake": null,
+     "build": "work",
+     "done": null,
+     "canceled": null
+    },
+    "phaseForRole": {
+     "work": "build",
+     "review": null,
+     "other": null
+    },
+    "startsAutomatically": {
+     "intake": false,
+     "build": true,
+     "done": false,
+     "canceled": false
+    },
+    "flow": {
+     "initialPhase": "intake",
+     "completed": {
+      "phase": "done",
+      "title": "Done"
+     },
+     "canceled": {
+      "phase": "canceled",
+      "title": "Canceled"
+     }
+    }
+   }
+  },
+  {
+   "label": "reviewOnly",
+   "decl": {
+    "id": "review-only",
+    "name": "Review only",
+    "initialPhase": "queue",
+    "sourceClosed": {
+     "completed": "closed",
+     "canceled": "dropped"
+    },
+    "phases": {
+     "queue": {
+      "name": "Queue",
+      "kind": "resting",
+      "next": "review"
+     },
+     "review": {
+      "name": "Review",
+      "kind": "working",
+      "runner": {
+       "context": "review"
+      },
+      "tools": [
+       "factory_review_source"
+      ],
+      "nextPhases": [
+       "queue",
+       "closed"
+      ]
+     },
+     "closed": {
+      "name": "Closed",
+      "kind": "terminal"
+     },
+     "dropped": {
+      "name": "Dropped",
+      "kind": "terminal",
+      "nextPhases": [
+       "queue"
+      ]
+     }
+    }
+   },
+   "expected": {
+    "id": "review-only",
+    "name": "Review only",
+    "initialPhase": "queue",
+    "sourceClosed": {
+     "completed": "closed",
+     "canceled": "dropped"
+    },
+    "phases": {
+     "queue": {
+      "kind": "resting",
+      "name": "Queue",
+      "nextPhases": [
+       "review"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "review": {
+      "kind": "working",
+      "name": "Review",
+      "nextPhases": [
+       "queue",
+       "closed"
+      ],
+      "role": "review",
+      "autoStart": false,
+      "tools": [
+       "factory_review_source"
+      ]
+     },
+     "closed": {
+      "kind": "terminal",
+      "name": "Closed",
+      "nextPhases": [],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     },
+     "dropped": {
+      "kind": "terminal",
+      "name": "Dropped",
+      "nextPhases": [
+       "queue"
+      ],
+      "role": null,
+      "autoStart": false,
+      "tools": []
+     }
+    },
+    "transitions": [
+     [
+      "queue",
+      "queue",
+      true
+     ],
+     [
+      "queue",
+      "review",
+      true
+     ],
+     [
+      "queue",
+      "closed",
+      false
+     ],
+     [
+      "queue",
+      "dropped",
+      false
+     ],
+     [
+      "review",
+      "queue",
+      true
+     ],
+     [
+      "review",
+      "review",
+      true
+     ],
+     [
+      "review",
+      "closed",
+      true
+     ],
+     [
+      "review",
+      "dropped",
+      false
+     ],
+     [
+      "closed",
+      "queue",
+      false
+     ],
+     [
+      "closed",
+      "review",
+      false
+     ],
+     [
+      "closed",
+      "closed",
+      true
+     ],
+     [
+      "closed",
+      "dropped",
+      false
+     ],
+     [
+      "dropped",
+      "queue",
+      true
+     ],
+     [
+      "dropped",
+      "review",
+      false
+     ],
+     [
+      "dropped",
+      "closed",
+      false
+     ],
+     [
+      "dropped",
+      "dropped",
+      true
+     ]
+    ],
+    "roleForPhase": {
+     "queue": null,
+     "review": "review",
+     "closed": null,
+     "dropped": null
+    },
+    "phaseForRole": {
+     "work": null,
+     "review": "review",
+     "other": null
+    },
+    "startsAutomatically": {
+     "queue": false,
+     "review": false,
+     "closed": false,
+     "dropped": false
+    },
+    "flow": {
+     "initialPhase": "queue",
+     "completed": {
+      "phase": "closed",
+      "title": "Closed"
+     },
+     "canceled": {
+      "phase": "dropped",
+      "title": "Dropped"
+     },
+     "pullRequestReview": "review"
+    }
+   }
+  }
+ ],
+ "errors": [
+  {
+   "label": "unknownTarget",
+   "decl": {
+    "id": "bad",
+    "name": "Bad",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting",
+      "nextPhases": [
+       "nope"
+      ]
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Phase \"a\" targets undefined phase \"nope\"."
+   }
+  },
+  {
+   "label": "outcomeOffList",
+   "decl": {
+    "id": "bad2",
+    "name": "Bad2",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting",
+      "nextPhases": [
+       "b"
+      ]
+     },
+     "b": {
+      "name": "B",
+      "kind": "working",
+      "runner": {
+       "context": "work"
+      },
+      "outcomes": [
+       {
+        "key": "x",
+        "label": "X",
+        "to": "a"
+       }
+      ]
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Phase \"b\" outcome \"x\" goes to \"a\", which is not one of its nextPhases (none)."
+   }
+  },
+  {
+   "label": "restingInitialMissing",
+   "decl": {
+    "id": "bad3",
+    "name": "Bad3",
+    "initialPhase": "zz",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting"
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Initial phase \"zz\" is not defined."
+   }
+  },
+  {
+   "label": "workingInitial",
+   "decl": {
+    "id": "bad4",
+    "name": "Bad4",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "working",
+      "runner": {
+       "context": "work"
+      }
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Initial phase \"a\" must be a resting phase."
+   }
+  },
+  {
+   "label": "badKind",
+   "decl": {
+    "id": "bad5",
+    "name": "Bad5",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "paused"
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Phase \"a\" must declare kind 'resting', 'working', or 'terminal'."
+   }
+  },
+  {
+   "label": "terminalRole",
+   "decl": {
+    "id": "bad6",
+    "name": "Bad6",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting",
+      "nextPhases": [
+       "d"
+      ]
+     },
+     "d": {
+      "name": "D",
+      "kind": "terminal",
+      "role": "work"
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Phase \"d\" is terminal and cannot declare a role."
+   }
+  },
+  {
+   "label": "sourceClosedNotTerminal",
+   "decl": {
+    "id": "bad7",
+    "name": "Bad7",
+    "initialPhase": "a",
+    "sourceClosed": {
+     "completed": "a",
+     "canceled": "a"
+    },
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting"
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Board sourceClosed.completed \"a\" must name a terminal phase."
+   }
+  },
+  {
+   "label": "autoStartNotWorking",
+   "decl": {
+    "id": "bad8",
+    "name": "Bad8",
+    "initialPhase": "a",
+    "phases": {
+     "a": {
+      "name": "A",
+      "kind": "resting",
+      "autoStart": true
+     }
+    }
+   },
+   "error": {
+    "class": "BoardDefinitionError",
+    "message": "Phase \"a\" is resting and cannot declare autoStart."
+   }
+  }
+ ]
+}

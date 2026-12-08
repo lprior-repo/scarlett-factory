@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 
 use super::factory_intake_rules::project_not_found_body;
-use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
 use super::{ProjectReads, native_json};
 
@@ -274,9 +273,7 @@ async fn receipt(
     {
         return Ok(Some(invalid_item()));
     }
-    if target.kind == AGENT_WAITING
-        || !storage_ready(&mut tx, target.org_id, target.project_id).await?
-    {
+    if target.kind == AGENT_WAITING || !storage_ready(&mut tx).await? {
         return Ok(None);
     }
     if !source_is_current(&mut tx, target, occurrence).await? {
@@ -299,15 +296,11 @@ pub(super) async fn project_exists(
         .await
 }
 
-pub(super) async fn storage_ready(
-    conn: &mut PgConnection,
-    org: &str,
-    project: &str,
-) -> Result<bool, sqlx::Error> {
+pub(super) async fn storage_ready(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
     let table_exists: bool = sqlx::query_scalar(RECEIPT_TABLE)
         .fetch_one(&mut *conn)
         .await?;
-    Ok(table_exists && !split_migration_pending_on(conn, org, project).await?)
+    Ok(table_exists)
 }
 
 async fn source_is_current(

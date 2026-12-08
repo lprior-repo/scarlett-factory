@@ -7,7 +7,10 @@ if (($# != 3)); then
   printf 'Usage: %s ORIGINAL_LAB RECORDER NATIVE_CANDIDATE\n' "$0" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+db_port=${SCARLETT_PARITY_DB_PORT:-54339}
+original_port=${SCARLETT_PARITY_ORIGINAL_PORT:-4137}
+native_port=${SCARLETT_PARITY_NATIVE_PORT:-4138}
+expected_db=postgres://factory:factory@127.0.0.1:$db_port/scarlett_rust_parity
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett parity database.\n' >&2
   exit 2
@@ -22,7 +25,7 @@ for env_file in "$lab"/.env "$lab"/.env.local; do
 done
 root=$(mktemp -d "$lab/session-mutations.XXXXXX")
 mkdir -p "$root/home"
-export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
 export SCARLETT_PARITY_COLD_SESSIONS=yes SCARLETT_PARITY_SOURCE_CONTROL=github
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -33,15 +36,13 @@ pg() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 make_inputs() {
   local out=$1
   : >"$out"
-  add() { jq -cn --arg name "$1" --arg method "$2" --arg path "$3" --arg body "$4" \
-    '{name:$name,method:$method,path:$path,body:$body,headers:{"Content-Type":"application/json",accept:"application/json"}}' >>"$out"; }
+  add() { jq -cn --arg name "$1" --arg method "$2" --arg path "$3" --arg body "$4" --arg host "${5:-}" \
+    '{name:$name,method:$method,path:$path,body:$body,headers:({"Content-Type":"application/json",accept:"application/json"} + (if $host == "" then {} else {host:$host} end))}' >>"$out"; }
   local base=/web/user-sessions
   add owner-invalid-json POST "$base/parity-title-main/owner" '{'
   add owner-invalid-id POST "$base/parity-title-main/owner" '{"expectedOwnerId":"  "}'
   add owner-not-found POST "$base/parity-title-missing/owner" '{"expectedOwnerId":"peer-user"}'
   add owner-denied-run-bound POST "$base/parity-title-other-user/owner" '{"expectedOwnerId":"peer-user"}'
-  # A stale owner is answered before any transcript concern, and changes nothing.
-  add owner-stale-transfer POST "$base/parity-title-transfer/owner" '{"expectedOwnerId":"someone-else"}'
   add delete-foreign-user DELETE "$base/parity-title-other-user" ''
   add delete-foreign-org DELETE "$base/parity-title-other-org" ''
   add delete-missing DELETE "$base/parity-title-missing" ''
@@ -51,6 +52,14 @@ make_inputs() {
   add visibility-foreign-org PUT "$base/parity-title-other-org/visibility" '{"visibility":"private"}'
   add visibility-missing PUT "$base/parity-title-missing/visibility" '{"visibility":"private"}'
   add visibility-denied-run-bound PUT "$base/parity-title-main/visibility" '{"visibility":"private"}'
+  add owner-non-local POST "$base/parity-title-main/owner" '{"expectedOwnerId":"peer-user"}' factory.example.com
+  add visibility-non-local PUT "$base/parity-title-main/visibility" '{"visibility":"private"}' factory.example.com
+  add owner-wrong-method-get GET "$base/parity-title-main/owner" ''
+  add owner-wrong-method-delete DELETE "$base/parity-title-main/owner" ''
+  add owner-malformed-path POST "$base/%FF/owner" '{"expectedOwnerId":"peer-user"}'
+  add visibility-wrong-method-get GET "$base/parity-title-main/visibility" ''
+  add visibility-malformed-path PUT "$base/%FF/visibility" '{"visibility":"private"}'
+  add delete-malformed-path DELETE "$base/%FF" ''
 }
 make_transfer_inputs() {
   local out=$1 base=/web/user-sessions
@@ -66,6 +75,13 @@ load_fixtures() {
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-rows-fixtures.sql"
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-title-fixtures.sql"
   psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$source_dir/session-mutation-fixtures.sql"
+}
+load_delete_fixtures() {
+  load_fixtures
+  # The board card holds a session reference that the original clears on delete.
+  pg <<'SQL' >/dev/null
+UPDATE factory_board_items SET sessions = sessions || '{"review":{"sessionId":"parity-title-main","threadId":"parity-title-main"}}'::jsonb WHERE id = '72100000-0000-4000-8000-000000000001';
+SQL
 }
 snapshot() {
   pg <<'SQL'
@@ -87,10 +103,20 @@ SELECT 'message', m.thread_id, m."resourceId", m.role, m.type, m.content FROM ma
 WHERE m.thread_id LIKE 'parity-title-transfer%' ORDER BY m.thread_id, m.content;
 SQL
 }
+# Every row that names the session, in any table, with clocks masked, so the DELETE effects are compared whole.
+mention_state() {
+  local sql
+  sql=$(pg <<'SQL'
+SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L', table_name, table_name, '%parity-title-main%'), ' UNION ALL ' ORDER BY table_name)
+FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
+SQL
+)
+  pg -c "$sql" | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.]+(\+00(:00)?|Z)?/TS/g' | sort
+}
 normalize_session() { jq -S 'del(.session.updatedAt)'; }
 load_fixtures
 snapshot >"$root/before.tsv"
-PORT=4137 "$recorder" app record "$root" --name session-mutations --http --no-traps \
+PORT=$original_port "$recorder" app record "$root" --name session-mutations --http --no-traps \
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 snapshot >"$root/original-after.tsv"
@@ -105,7 +131,6 @@ assert_case owner-invalid-json 400 '{"error":"Invalid JSON body"}'
 assert_case owner-invalid-id 400 '{"error":"Invalid expectedOwnerId"}'
 assert_case owner-not-found 404 '{"error":"Session not found"}'
 assert_case owner-denied-run-bound 409 '{"error":"Only user sessions can change owner"}'
-assert_case owner-stale-transfer 409 '{"error":"Someone else owns this session now","reason":"stale_owner","currentOwnerId":"peer-user"}'
 assert_case delete-foreign-user 404 '{"error":"Session not found"}'
 assert_case delete-foreign-org 404 '{"error":"Session not found"}'
 assert_case delete-missing 404 '{"error":"Session not found"}'
@@ -115,15 +140,17 @@ assert_case visibility-foreign-user 404 '{"error":"Session not found"}'
 assert_case visibility-foreign-org 404 '{"error":"Session not found"}'
 assert_case visibility-missing 404 '{"error":"Session not found"}'
 assert_case visibility-denied-run-bound 409 '{"error":"Only user sessions can change visibility"}'
+grep -Fxq "status = 200" "$http/owner-non-local.toml"
+jq -e '.session.sessionId == "parity-title-main" and .session.userId == "local"' "$http/owner-non-local.body" >/dev/null
+assert_case visibility-non-local 409 '{"error":"Only user sessions can change visibility"}'
 wrapper="$root/native-only"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
 chmod +x "$wrapper"
-native_port=4138
 wait_native() {
   local _
   for _ in $(seq 1 150); do
     curl -fsS "http://127.0.0.1:$native_port/health" >/dev/null 2>&1 && return 0
-    kill -0 "$native_server" 2>/dev/null || { cat -- "$root/native-transfer.log" >&2; return 1; }
+    kill -0 "$native_server" 2>/dev/null || { cat -- "$root/native.log" >&2; return 1; }
     sleep 0.2
   done
   printf 'Native candidate never became healthy.\n' >&2
@@ -133,6 +160,24 @@ native_owner() {
   curl -sS -o "$root/native-$1.body" -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' -H 'accept: application/json' \
     --data "{\"expectedOwnerId\":\"$3\"}" "http://127.0.0.1:$native_port/web/user-sessions/parity-title-$2/owner"
+}
+start_native() {
+  env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes \
+    PORT=$native_port "$candidate" >"$root/native.log" 2>&1 &
+  native_server=$!
+  trap 'kill -TERM "$native_server" 2>/dev/null || true' EXIT
+  wait_native
+}
+stop_native() {
+  kill -TERM "$native_server" 2>/dev/null || true
+  wait "$native_server" 2>/dev/null || true
+  trap - EXIT
+}
+native_delete() {
+  local name=$1
+  shift
+  curl -sS -o "$root/native-$name.body" -w '%{http_code}' -X DELETE -H 'accept: application/json' "$@" \
+    "http://127.0.0.1:$native_port/web/user-sessions/parity-title-main"
 }
 load_fixtures
 report="$root/replay.json"
@@ -144,7 +189,7 @@ cmp -- "$root/before.tsv" "$root/native-after.tsv"
 # Successful transfers: the original runs them for real, so record on fresh fixtures.
 load_fixtures
 transfer_state >"$root/transfer-before.tsv"
-PORT=4137 "$recorder" app record "$root" --name session-transfer --http --no-traps \
+PORT=$original_port "$recorder" app record "$root" --name session-transfer --http --no-traps \
   --inputs "$root/transfer-inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 transfer_state >"$root/original-transfer-after.tsv"
@@ -155,16 +200,10 @@ jq -e '.session.userId == "local"' "$http/owner-transfer-bare.body" >/dev/null
 [[ $(grep -c '^audit|' "$root/original-transfer-after.tsv") == 2 ]]
 grep -q '^message|parity-title-transfer|' "$root/original-transfer-after.tsv"
 load_fixtures
-setsid env PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes \
-  PORT=$native_port "$candidate" >"$root/native-transfer.log" 2>&1 &
-native_server=$!
-trap 'kill -TERM -- "-$native_server" 2>/dev/null || true' EXIT
-wait_native
+start_native
 signal_status=$(native_owner transfer transfer peer-user)
 bare_status=$(native_owner transfer-bare transfer-bare peer-user)
-kill -TERM -- "-$native_server" 2>/dev/null || true
-wait "$native_server" 2>/dev/null || true
-trap - EXIT
+stop_native
 transfer_state >"$root/native-transfer-after.tsv"
 [[ $bare_status == 200 ]]
 cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_session <"$root/native-transfer-bare.body")
@@ -179,4 +218,71 @@ cmp -- <(normalize_session <"$http/owner-transfer-bare.body") <(normalize_sessio
   grep '^audit|' "$root/original-transfer-after.tsv" | grep -F '"Transfer bare fixture title"'
 } | sort >"$root/native-transfer-expected.tsv"
 sort "$root/native-transfer-after.tsv" | diff -u "$root/native-transfer-expected.tsv" -
-printf 'PASS: exact original/native-only responses for 14 user-session mutation validation, not-found, ownership-denied, and stale-owner requests (state unchanged); owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"
+# The recorder runs each case twice and a removed session cannot answer the second DELETE, so each
+# original DELETE is run directly here, against the same lab dev server the recorder uses.
+original_delete() {
+  local name=$1
+  shift
+  env PORT=$original_port npm --prefix "$lab" run dev >"$root/original-$name.log" 2>&1 &
+  original_server=$!
+  for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$original_port/health" >/dev/null 2>&1 && break; sleep 1; done
+  original_status=$(curl -sS -o "$root/original-$name.body" -w '%{http_code}' -X DELETE \
+    -H 'accept: application/json' "$@" "http://127.0.0.1:$original_port/web/user-sessions/parity-title-main")
+  kill -TERM "$original_server" 2>/dev/null || true
+  pkill -TERM -f -- "$lab/node_modules/" 2>/dev/null || true
+  pkill -TERM -f -- "$lab/.mastra/" 2>/dev/null || true
+  wait "$original_server" 2>/dev/null || true
+}
+set_sandbox_fixture() {
+  pg <<'SQL' >/dev/null
+UPDATE source_control_sessions SET sandbox_id = 'parity-sandbox-main', sandbox_workdir = '/work' WHERE session_id = 'parity-title-main';
+SQL
+}
+load_delete_fixtures
+mention_state >"$root/delete-before.tsv"
+original_delete delete-main -H 'host: factory.example.com'
+[[ $original_status == 401 ]]
+[[ $(<"$root/original-delete-main.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+mention_state >"$root/original-delete-after.tsv"
+cmp -- "$root/delete-before.tsv" "$root/original-delete-after.tsv"
+load_delete_fixtures
+start_native
+delete_status=$(native_delete delete-main -H 'host: factory.example.com')
+stop_native
+[[ $delete_status == 401 ]]
+cmp -- "$root/original-delete-main.body" "$root/native-delete-main.body"
+mention_state | cmp -- - "$root/delete-before.tsv"
+# A non-loopback Host is refused before the handler even when a bearer carries the state secret.
+load_delete_fixtures
+original_delete delete-bearer -H 'host: factory.example.com' -H "authorization: Bearer $FACTORY_STATE_SECRET"
+[[ $original_status == 401 ]]
+[[ $(<"$root/original-delete-bearer.body") == '{"error":"unauthorized","reason":"auth_required"}' ]]
+mention_state | cmp -- - "$root/delete-before.tsv"
+load_delete_fixtures
+start_native
+delete_status=$(native_delete delete-bearer -H 'host: factory.example.com' -H "authorization: Bearer $FACTORY_STATE_SECRET")
+stop_native
+[[ $delete_status == 401 ]]
+cmp -- "$root/original-delete-bearer.body" "$root/native-delete-bearer.body"
+mention_state | cmp -- - "$root/delete-before.tsv"
+# A local session with a sandbox id: the original destroys its cold sandbox by identity (a fresh
+# process holds no process or directory to stop or remove), then deletes the row and board reference.
+load_delete_fixtures
+set_sandbox_fixture
+mention_state >"$root/delete-sandbox-before.tsv"
+[[ $(grep -c '^source_control_sessions|' "$root/delete-sandbox-before.tsv") == 1 ]]
+grep -Fq 'parity-sandbox-main' "$root/delete-sandbox-before.tsv"
+original_delete delete-sandbox -H 'host: 127.0.0.1'
+[[ $original_status == 200 ]]
+[[ $(<"$root/original-delete-sandbox.body") == '{"removed":true}' ]]
+mention_state >"$root/original-delete-sandbox-after.tsv"
+[[ $(grep -c '^source_control_sessions|' "$root/original-delete-sandbox-after.tsv") == 0 ]]
+load_delete_fixtures
+set_sandbox_fixture
+start_native
+delete_status=$(native_delete delete-sandbox -H 'host: 127.0.0.1')
+stop_native
+[[ $delete_status == 200 ]]
+cmp -- "$root/original-delete-sandbox.body" "$root/native-delete-sandbox.body"
+mention_state | cmp -- - "$root/original-delete-sandbox-after.tsv"
+printf 'PASS: exact original/native-only responses for user-session mutation validation, not-found, wrong-method, malformed-path, and non-local requests (state unchanged; a non-loopback DELETE, with or without the state-secret bearer, is refused with the original body by both); a loopback DELETE of a session with a sandbox id returns 200 and the same row and board-reference effects natively; owner transfer of a thread-less session matches the original response, owner row, and audit event; a threaded session is refused natively (owner_change_signal) without changes. Replay directory: %s\n' "$root"

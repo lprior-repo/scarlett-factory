@@ -3,9 +3,11 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
+use super::factory_board_compile_errors::{Problem, first_error};
 use super::factory_boards::{
     BoardDefinition, BoardGet, BoardProjection, BoardReadError, BoardSource, FACTORY_SKILL_NAMES,
     PhaseProjection, SkillEnv, WORK_BOARD_KEY, read_board, skill_problems, stored_next_phases,
@@ -13,9 +15,9 @@ use super::factory_boards::{
 };
 use super::factory_intake_board_compile::{compile, phase_order_key};
 use super::factory_intake_registry::{
-    REVIEW_PHASES, RegistryError, StoredBoard, registry_snapshot, work_definition_ready,
+    REVIEW_PHASES, RegistryError, StoredBoard, hidden_review_board, registry_snapshot,
+    work_definition_ready,
 };
-use super::factory_metrics_storage::split_migration_pending;
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::factory_skill_originals::resolve_local_root;
@@ -81,10 +83,6 @@ pub(super) async fn get(
     project_id: &str,
     board_key: Option<&str>,
 ) -> Result<BoardRead, BoardCatalogError> {
-    if is_uuid(project_id) && project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        // Project lookup is UUID-typed; board storage uses the raw text scope.
-        return Ok(delegate(unsupported("noncanonical project scope")));
-    }
     match board_key {
         None => catalog(pool, org_id, project_id).await,
         Some(WORK_BOARD_KEY) => work_detail(pool, org_id, project_id).await,
@@ -102,7 +100,15 @@ async fn work_detail(
         project_skills: &skills,
         local_skill_exists: &|_| false,
     };
-    let board = match read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await? {
+    let mut get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    if matches!(get, BoardGet::WorkNotSeeded) {
+        // The original's describe() seeds a missing Work row, then reads it.
+        if !registry_snapshot(pool, org_id, project_id).await?.prepared {
+            return Ok(delegate(DelegateReason::RegistryNotReady));
+        }
+        get = read_board(pool, org_id, project_id, WORK_BOARD_KEY, &env).await?;
+    }
+    let board = match get {
         BoardGet::Found(board) => board,
         BoardGet::InvalidProjectId | BoardGet::ProjectNotFound => {
             return Ok(BoardRead::ProjectNotFound);
@@ -112,9 +118,6 @@ async fn work_detail(
             return Ok(delegate(unsupported("the Work board key was refused")));
         }
     };
-    if split_migration_pending(pool, org_id, project_id).await? {
-        return Ok(delegate(DelegateReason::SplitMigrationPending));
-    }
     if !work_definition_ready(pool, org_id, project_id).await? {
         return Ok(delegate(DelegateReason::WorkNotReady));
     }
@@ -143,33 +146,37 @@ async fn custom_detail(
             json!({"error": "board_not_found"}),
         ));
     }
-    if board_key == REVIEW_BOARD_KEY {
-        // The registry hides untouched Review rows; detail may still return their stored definition.
-        return Ok(delegate(unsupported(
-            "the Review definition may be retired",
-        )));
-    }
-    if split_requires_original(pool, org_id, project_id).await? {
+    if split_requires_original() {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org_id, project_id).await?;
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
+    let review_in_use = snapshot.retired_review_in_use;
     let Some(stored) = snapshot
         .stored
         .into_iter()
         .find(|board| board.key == board_key)
     else {
+        if board_key == REVIEW_BOARD_KEY {
+            // The registry hides an untouched Review seed; the original still returns its stored row.
+            if let Some(hidden) = hidden_review_board(pool, org_id, project_id).await? {
+                return hidden_review_detail(hidden, review_in_use);
+            }
+        }
         return Ok(BoardRead::BoardNotFound(json!({
             "error": "board_not_found",
             "message": format!("Board \"{board_key}\" does not exist.")
         })));
     };
     let revision = stored.revision;
-    let board = match BoardDefinition::from_stored(stored) {
+    let board = match BoardDefinition::from_stored(&stored) {
         Ok(board) => board,
-        Err(reason) => return Ok(delegate(reason)),
+        Err(StoredRefusal::Problem(message)) => {
+            return Ok(BoardRead::Native(refused_detail(&stored, message)));
+        }
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
     let problems = stored_skill_problems(pool, org_id, project_id, &board).await?;
     Ok(BoardRead::Native(detail_response(
@@ -182,6 +189,36 @@ async fn custom_detail(
             source: BoardSource::Stored,
             code_behaviour: None,
             problems,
+        },
+        true,
+    )))
+}
+
+/// The untouched Review seed the registry hides. The original's detail returns its stored row with
+/// no problems: its definition is builtin while the retired Review board is in use.
+fn hidden_review_detail(
+    stored: StoredBoard,
+    review_in_use: bool,
+) -> Result<BoardRead, BoardCatalogError> {
+    let revision = stored.revision;
+    let board = match BoardDefinition::from_stored(&stored) {
+        Ok(board) => board,
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+    };
+    Ok(BoardRead::Native(detail_response(
+        &BoardProjection {
+            key: board.key,
+            name: board.name,
+            description: board.description,
+            phases: board.phases,
+            revision,
+            source: if review_in_use {
+                BoardSource::Builtin
+            } else {
+                BoardSource::Stored
+            },
+            code_behaviour: None,
+            problems: Vec::new(),
         },
         true,
     )))
@@ -200,15 +237,9 @@ pub(super) async fn stored_skill_problems<'c>(
     Ok(skill_problems(&board.key, ordered, &skills.env(&exists)))
 }
 
-pub(super) async fn split_requires_original(
-    pool: &PgPool,
-    org: &str,
-    project: &str,
-) -> Result<bool, sqlx::Error> {
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
-        return Ok(true);
-    }
-    split_migration_pending(pool, org, project).await
+/// The dry-run split mode keeps legacy rows and is served only by the original (base.js:905-922).
+pub(super) fn split_requires_original() -> bool {
+    std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run")
 }
 
 #[derive(Default)]
@@ -270,6 +301,88 @@ fn unsupported(reason: impl Into<String>) -> DelegateReason {
     DelegateReason::UnsupportedRow(reason.into())
 }
 
+/// Why a stored row does not become a board here: the original's problem text, or a row this read
+/// does not model, which the reference server answers.
+enum StoredRefusal {
+    Problem(String),
+    Unsupported(DelegateReason),
+}
+
+impl StoredRefusal {
+    /// Problem texts are reported natively where they are rendered; any other caller hands the
+    /// read to the reference server.
+    fn into_delegate(self) -> DelegateReason {
+        match self {
+            Self::Problem(_) => DelegateReason::BoardProblems,
+            Self::Unsupported(reason) => reason,
+        }
+    }
+}
+
+fn compilation_unsupported(key: &str) -> StoredRefusal {
+    StoredRefusal::Unsupported(unsupported(format!(
+        "board `{key}` requires compilation diagnostics"
+    )))
+}
+
+/// The original's detail for a stored row that does not compile: the row as stored, with its
+/// problem text and no skill problems.
+fn refused_detail(stored: &StoredBoard, message: String) -> Value {
+    json!({
+        "board": {
+            "key": stored.key,
+            "name": stored.definition["name"],
+            "description": stored.definition["description"],
+            "phases": stored_phases(&stored.definition["phases"]),
+            "revision": stored.revision,
+            "source": "stored",
+            "editable": true,
+            "codeBehaviour": null,
+            "problems": [message],
+        },
+        "canEdit": true,
+    })
+}
+
+/// Phases in the original's key order; the stored jsonb value sorts keys by length.
+fn stored_phases(phases: &Value) -> Value {
+    const ORDER: [&str; 11] = [
+        "key",
+        "name",
+        "description",
+        "kind",
+        "runner",
+        "nextPhases",
+        "autoStart",
+        "autoStartWhen",
+        "exitTool",
+        "tools",
+        "outcomes",
+    ];
+    let Some(phases) = phases.as_array() else {
+        return phases.clone();
+    };
+    Value::Array(
+        phases
+            .iter()
+            .map(|phase| match phase.as_object() {
+                Some(object) => Value::Object(
+                    ORDER
+                        .iter()
+                        .map(|key| {
+                            (
+                                (*key).to_owned(),
+                                object.get(*key).cloned().unwrap_or(Value::Null),
+                            )
+                        })
+                        .collect(),
+                ),
+                None => phase.clone(),
+            })
+            .collect(),
+    )
+}
+
 pub(super) async fn review_board_in_use<'c>(
     executor: impl sqlx::Executor<'c, Database = sqlx::Postgres>,
     org_id: &str,
@@ -287,26 +400,31 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
     if !is_uuid(project) || !project_exists(pool, org, project).await? {
         return Ok(BoardRead::ProjectNotFound);
     }
-    if split_requires_original(pool, org, project).await? {
+    if split_requires_original() {
         return Ok(delegate(DelegateReason::SplitMigrationPending));
     }
     let snapshot = registry_snapshot(pool, org, project).await?;
     if !snapshot.prepared {
         return Ok(delegate(DelegateReason::RegistryNotReady));
     }
-    let work = match snapshot.work.map(BoardDefinition::from_stored).transpose() {
-        Ok(work) => work,
-        Err(reason) => return Ok(delegate(reason)),
-    };
-    let stored = match snapshot
-        .stored
-        .into_iter()
+    let work = match snapshot
+        .work
+        .as_ref()
         .map(BoardDefinition::from_stored)
-        .collect::<Result<Vec<_>, _>>()
+        .transpose()
     {
-        Ok(stored) => stored,
-        Err(reason) => return Ok(delegate(reason)),
+        Ok(work) => work,
+        Err(refusal) => return Ok(delegate(refusal.into_delegate())),
     };
+    let mut refused = Vec::new();
+    let mut stored = Vec::new();
+    for board in &snapshot.stored {
+        match BoardDefinition::from_stored(board) {
+            Ok(board) => stored.push(board),
+            Err(StoredRefusal::Problem(message)) => refused.push(message),
+            Err(refusal) => return Ok(delegate(refusal.into_delegate())),
+        }
+    }
     let phases = work.iter().chain(&stored).flat_map(|board| &board.phases);
     let skills = BoardSkills::load(pool, org, project, phases).await?;
     let exists = |name: &str| skills.local_skill_exists(name);
@@ -326,12 +444,9 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
         )
         .chain(stored.iter().map(|board| (board, CatalogSource::Stored)))
         .map(|(board, source)| catalog_entry(board, source, &skill_env, &mut problems))
-        .collect::<Result<Vec<_>, _>>();
-    let boards = match boards {
-        Ok(boards) => boards,
-        Err(reason) => return Ok(delegate(reason)),
-    };
+        .collect::<Vec<_>>();
     body.insert("boards".to_owned(), Value::Array(boards));
+    problems.extend(refused);
     if !problems.is_empty() {
         body.insert("problems".to_owned(), json!(problems));
     }
@@ -339,15 +454,25 @@ async fn catalog(pool: &PgPool, org: &str, project: &str) -> Result<BoardRead, B
 }
 
 impl BoardDefinition {
-    fn from_stored(board: StoredBoard) -> Result<Self, DelegateReason> {
-        if compile(&board.definition).is_none() {
-            return Err(unsupported(format!(
-                "board `{}` requires compilation diagnostics",
-                board.key
-            )));
+    fn from_stored(board: &StoredBoard) -> Result<Self, StoredRefusal> {
+        if board.key != WORK_BOARD_KEY && board.key != REVIEW_BOARD_KEY {
+            match first_error(&board.definition) {
+                Problem::Valid => {}
+                Problem::Message(message) => {
+                    return Err(StoredRefusal::Problem(format!(
+                        "Board '{}' could not be loaded: {message}",
+                        board.key
+                    )));
+                }
+                Problem::Unported => return Err(compilation_unsupported(&board.key)),
+            }
         }
-        serde_json::from_value(board.definition)
-            .map_err(|error| unsupported(format!("board `{}`: {error}", board.key)))
+        if compile(&board.definition).is_none() {
+            return Err(compilation_unsupported(&board.key));
+        }
+        Self::deserialize(&board.definition).map_err(|error| {
+            StoredRefusal::Unsupported(unsupported(format!("board `{}`: {error}", board.key)))
+        })
     }
 
     fn retired_review() -> Self {
@@ -402,14 +527,11 @@ fn catalog_entry(
     source: CatalogSource,
     skills: &SkillEnv<'_>,
     project_problems: &mut Vec<String>,
-) -> Result<Value, DelegateReason> {
-    let initial = board
-        .phases
-        .first()
-        .ok_or_else(|| unsupported("the board has no phases"))?;
+) -> Value {
+    let initial = board.phases.first().map_or("", |phase| phase.key.as_str());
     let ordered = ordered_phases(board);
     let declared = declared_moves(board, &ordered);
-    let flow_phases = flow_phases(&ordered, &declared)?;
+    let flow_phases = flow_phases(&ordered, &declared);
     let flow = board_flow(&flow_phases);
     let closed = source == CatalogSource::Work
         && [WORK_COMPLETED, WORK_CANCELED].iter().all(|key| {
@@ -422,7 +544,7 @@ fn catalog_entry(
         .iter()
         .zip(&flow_phases)
         .map(|(phase, flow_phase)| phase_entry(phase, flow_phase, &board.phases))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
 
     let mut entry = Map::new();
     entry.insert("id".to_owned(), json!(board.key));
@@ -453,14 +575,14 @@ fn catalog_entry(
     if let Some(description) = &board.description {
         entry.insert("description".to_owned(), json!(description));
     }
-    entry.insert("initialPhase".to_owned(), json!(initial.key));
+    entry.insert("initialPhase".to_owned(), json!(initial));
     entry.insert("flow".to_owned(), flow_json);
     entry.insert("phases".to_owned(), Value::Array(phase_entries));
-    Ok(Value::Object(entry))
+    Value::Object(entry)
 }
 
 pub(super) fn work_starter_counts(
-    stored: StoredBoard,
+    stored: &StoredBoard,
     cards: &[Value],
     failed_cards: &HashSet<String>,
     now_ms: i64,
@@ -469,7 +591,7 @@ pub(super) fn work_starter_counts(
     let initial = &board.phases.first()?.key;
     let ordered = ordered_phases(&board);
     let declared = declared_moves(&board, &ordered);
-    let flow_phases = flow_phases(&ordered, &declared).ok()?;
+    let flow_phases = flow_phases(&ordered, &declared);
     let flow = board_flow(&flow_phases);
     let phases = ordered
         .iter()
@@ -519,7 +641,7 @@ fn declared_moves<'a>(
 fn flow_phases<'a>(
     ordered: &[&'a PhaseProjection],
     declared: &'a [Vec<&'a str>],
-) -> Result<Vec<FlowPhase<'a>>, DelegateReason> {
+) -> Vec<FlowPhase<'a>> {
     ordered
         .iter()
         .zip(declared)
@@ -538,7 +660,7 @@ struct FlowPhase<'a> {
 }
 
 impl<'a> FlowPhase<'a> {
-    fn new(phase: &'a PhaseProjection, next: &'a [&'a str]) -> Result<Self, DelegateReason> {
+    fn new(phase: &'a PhaseProjection, next: &'a [&'a str]) -> Self {
         let working = phase.kind == "working";
         let context = if working {
             phase
@@ -549,32 +671,19 @@ impl<'a> FlowPhase<'a> {
         } else {
             ""
         };
-        let mut tools = match &phase.tools {
-            Value::Null => Vec::new(),
-            Value::Array(items) => items
-                .iter()
-                .map(|tool| {
-                    tool.as_str().ok_or_else(|| {
-                        unsupported(format!("phase `{}` has a non-string tool", phase.key))
-                    })
-                })
-                .collect::<Result<_, _>>()?,
-            _ => {
-                return Err(unsupported(format!(
-                    "phase `{}` tools are not a list",
-                    phase.key
-                )));
-            }
+        let mut tools: Vec<&'a str> = match &phase.tools {
+            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
         };
         let mut seen = BTreeSet::new();
         tools.retain(|tool| seen.insert(*tool));
-        Ok(Self {
+        Self {
             key: phase.key.as_str(),
             working,
             context,
             tools,
             next,
-        })
+        }
     }
 
     /// The vendor's `grants`: a working review phase that holds `tool`.
@@ -666,11 +775,7 @@ fn flow_json(phases: &[&PhaseProjection], flow: &Flow, closed: bool) -> Value {
     Value::Object(out)
 }
 
-fn phase_entry(
-    phase: &PhaseProjection,
-    flow: &FlowPhase<'_>,
-    phases: &[PhaseProjection],
-) -> Result<Value, DelegateReason> {
+fn phase_entry(phase: &PhaseProjection, flow: &FlowPhase<'_>, phases: &[PhaseProjection]) -> Value {
     let mut entry = Map::new();
     entry.insert("id".to_owned(), json!(phase.key));
     entry.insert("name".to_owned(), json!(phase.name));
@@ -681,10 +786,10 @@ fn phase_entry(
     entry.insert("kind".to_owned(), json!(phase.kind));
     entry.insert("nextPhases".to_owned(), json!(flow.next));
     if flow.working {
-        working_fields(phase, flow, phases, &mut entry)?;
+        working_fields(phase, flow, phases, &mut entry);
     }
     entry.insert("transitions".to_owned(), transitions(flow.next));
-    Ok(Value::Object(entry))
+    Value::Object(entry)
 }
 
 /// The fields the vendor adds only to working phases. Each is emitted when its stored value is
@@ -695,57 +800,27 @@ fn working_fields(
     flow: &FlowPhase<'_>,
     phases: &[PhaseProjection],
     entry: &mut Map<String, Value>,
-) -> Result<(), DelegateReason> {
+) {
     entry.insert("role".to_owned(), json!(flow.context));
     entry.insert("context".to_owned(), json!(flow.context));
     let runner = &phase.runner;
-    let agent_id = match runner.get("agentId") {
-        None | Some(Value::Null) => json!(CODE_AGENT_ID),
-        Some(agent @ Value::String(_)) => agent.clone(),
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` agentId is not a string",
-                phase.key
-            )));
-        }
-    };
+    let agent_id = runner
+        .get("agentId")
+        .filter(|agent| !agent.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!(CODE_AGENT_ID));
     entry.insert("agentId".to_owned(), agent_id);
-    match runner.get("skill") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(skill)) if skill.is_empty() => {}
-        Some(skill @ Value::String(_)) => {
-            entry.insert("skill".to_owned(), skill.clone());
-        }
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` skill is not a string",
-                phase.key
-            )));
-        }
+    if let Some(skill) = runner.get("skill") {
+        entry.insert("skill".to_owned(), skill.clone());
     }
-    match runner.get("goal") {
-        None | Some(Value::Null) => {}
-        Some(Value::Object(goal)) => {
-            // The compiler rebuilds this object in declaration order, unlike PostgreSQL jsonb.
-            let Some(objective) = goal.get("objective").and_then(Value::as_str) else {
-                return Err(unsupported(format!(
-                    "phase `{}` goal has no objective",
-                    phase.key
-                )));
-            };
-            let mut compiled = Map::new();
-            compiled.insert("objective".to_owned(), json!(objective));
-            if let Some(max_runs) = goal.get("maxRuns") {
-                compiled.insert("maxRuns".to_owned(), max_runs.clone());
-            }
-            entry.insert("goal".to_owned(), Value::Object(compiled));
+    if let Some(goal) = runner.get("goal") {
+        // The compiler rebuilds this object in declaration order, unlike PostgreSQL jsonb.
+        let mut compiled = Map::new();
+        compiled.insert("objective".to_owned(), goal["objective"].clone());
+        if let Some(max_runs) = goal.get("maxRuns") {
+            compiled.insert("maxRuns".to_owned(), max_runs.clone());
         }
-        Some(_) => {
-            return Err(unsupported(format!(
-                "phase `{}` goal is not an object",
-                phase.key
-            )));
-        }
+        entry.insert("goal".to_owned(), Value::Object(compiled));
     }
     entry.insert("autoStart".to_owned(), json!(phase.auto_start));
     if !phase.auto_start_when.is_null() {
@@ -774,22 +849,14 @@ fn working_fields(
             }
             entry.insert("exitTool".to_owned(), Value::Object(exit));
         }
-        _ => {
-            return Err(unsupported(format!(
-                "phase `{}` exit tool is not an object",
-                phase.key
-            )));
-        }
+        _ => {}
     }
     if !flow.tools.is_empty() {
         entry.insert("tools".to_owned(), json!(flow.tools));
     }
-    let outcomes = match &phase.outcomes {
-        Value::Array(items) if !items.is_empty() => items
-            .iter()
-            .map(stored_outcome)
-            .collect::<Result<Vec<_>, _>>()?,
-        Value::Null | Value::Array(_) => flow
+    let outcomes: Vec<Value> = match &phase.outcomes {
+        Value::Array(items) if !items.is_empty() => items.iter().map(stored_outcome).collect(),
+        _ => flow
             .next
             .iter()
             .filter(|to| **to != flow.key)
@@ -801,15 +868,8 @@ fn working_fields(
                 json!({ "key": to, "label": label, "to": to })
             })
             .collect(),
-        _ => {
-            return Err(unsupported(format!(
-                "phase `{}` outcomes are not a list",
-                phase.key
-            )));
-        }
     };
     entry.insert("outcomes".to_owned(), Value::Array(outcomes));
-    Ok(())
 }
 
 /// The catalog emits compiled rules in schema order; detail keeps the stored JSON order.
@@ -828,15 +888,8 @@ fn compiled_rule_json(rule: &Value) -> Value {
 }
 
 /// A stored outcome, projected to the three fields the vendor returns.
-fn stored_outcome(item: &Value) -> Result<Value, DelegateReason> {
-    let (Some(key), Some(label), Some(to)) = (
-        item.get("key").and_then(Value::as_str),
-        item.get("label").and_then(Value::as_str),
-        item.get("to").and_then(Value::as_str),
-    ) else {
-        return Err(unsupported("a stored outcome is missing key, label or to"));
-    };
-    Ok(json!({ "key": key, "label": label, "to": to }))
+fn stored_outcome(item: &Value) -> Value {
+    json!({ "key": item["key"], "label": item["label"], "to": item["to"] })
 }
 
 /// Moves are already deduplicated when the declared phase list is built.

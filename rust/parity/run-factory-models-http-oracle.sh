@@ -78,7 +78,7 @@ run_inner() {
         --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
         {
           $stage, $name, $status,
-          body: (if $body == "" then null else ($body | fromjson) end),
+          body: (if $body == "" then null else ($body | try fromjson catch $body) end),
           headers: ($headers | split("\n") | map(
             sub("\r$"; "") | capture("^(?<key>[^:]+): *(?<value>.*)$")
             | .key |= ascii_downcase
@@ -113,6 +113,9 @@ run_inner() {
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
       [[ $1 == cold ]] && return
+      # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
+      start_app "bootstrap-$1"
+      stop_app
       psql -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
@@ -201,7 +204,9 @@ run_inner() {
           '{"name":"models-scope-precedes-project","method":"GET","path":"/web/config/models?scope=user&factoryId=00000000-0000-4000-8000-000000000000","headers":{"Origin":"http://localhost:4173"}}' \
           '{"name":"models-invalid-scope","method":"GET","path":"/web/config/models?scope=bogus","headers":{"Origin":"http://localhost:4173"}}' \
           '{"name":"models-missing-project","method":"GET","path":"/web/config/models?factoryId=00000000-0000-4000-8000-000000000000","headers":{"Origin":"http://localhost:4173"}}' \
-          '{"name":"models-untrusted-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"https://untrusted.invalid"}}'
+          '{"name":"models-untrusted-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"https://untrusted.invalid"}}' \
+          '{"name":"models-post-method","method":"POST","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}' \
+          '{"name":"models-foreign-host","method":"GET","path":"/web/config/models","headers":{"Host":"factory.example.test:4127"}}'
         jq -nc --arg id "$user_project" \
           '{name:"models-project-user",method:"GET",path:("/web/config/models?factoryId="+$id),headers:{Origin:"http://localhost:4173"}}'
         jq -nc --arg id "$org_project" \

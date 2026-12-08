@@ -19,7 +19,7 @@ use super::{
     factory_pg_collection::{
         self as collection, CollectionSchema, Column, ColumnType, Index, Partial,
     },
-    local_auth_host, native_json, original,
+    local_auth_host, native_json,
 };
 
 const BODY_LIMIT: usize = 4_718_592;
@@ -96,7 +96,10 @@ pub(super) async fn handle(
         || (path == "/web/config/model-packs" && *request.method() == Method::PUT)
         || (path == "/web/config/session-model" && *request.method() == Method::PUT);
     if !supported {
-        return original::proxy(State(original), request).await;
+        if *request.method() == Method::GET {
+            return super::factory_route_registry::fallback(State(original), request).await;
+        }
+        return super::factory_route_registry::not_found(request.headers());
     }
     if path == "/web/config/session-model" && !session_model_host(&request) {
         return native_json(
@@ -106,7 +109,11 @@ pub(super) async fn handle(
         );
     }
     if path != "/web/config/session-model" && !local_auth_host(&request) {
-        return original::proxy(State(original), request).await;
+        return native_json(
+            StatusCode::UNAUTHORIZED,
+            json!({"error":"unauthorized"}),
+            request.headers(),
+        );
     }
     if !super::factory_catalog_routes::local_origin(request.headers()) {
         return native_json(

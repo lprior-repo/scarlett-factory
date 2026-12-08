@@ -125,7 +125,7 @@ pub(super) async fn handle(
     };
     // board-work-items.js:318 ensures WorkItemsStorage before asking the board engine to move.
     // The ensuing lookup lazily copies this legacy card (base.js:1005-1017, 1598-1603).
-    if let Err(failure) = copy_legacy_card(pool, LOCAL, &card).await {
+    if let Err(failure) = copy_legacy_card(pool, &storage.split_window, LOCAL, &card).await {
         return internal(failure, headers);
     }
     let identity = format!("human:{LOCAL}:{}", input.request_id);

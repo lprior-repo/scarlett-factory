@@ -1,6 +1,7 @@
 //! Executable entry point for the disposable Rust Anything experiment only.
 
 mod catalog_environment;
+mod launch_environment;
 
 #[path = "../../parity/factory-spa.rs"]
 mod factory_spa;
@@ -16,7 +17,6 @@ mod mastra_schemas;
 
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -87,12 +87,22 @@ fn lab_integrations() -> Result<&'static [&'static str], Box<dyn Error>> {
     }
 }
 
+/// Mirrors `surface.js` registering `sessionRepository` only with a source-control
+/// registration. A parity fixture (`SCARLETT_PARITY_SOURCE_CONTROL`) supplies those
+/// registrations itself; otherwise they come from the real configuration.
+fn session_repository_registered(config: &environment::SourceControlConfig) -> bool {
+    match std::env::var("SCARLETT_PARITY_SOURCE_CONTROL") {
+        Err(std::env::VarError::NotPresent) => config.github.is_some() || config.gitlab.is_some(),
+        _ => true,
+    }
+}
+
 /// Builds the source-control configuration once from the real environment.
 /// Mirrors `src/mastra/index.ts` `sourceControlIntegrations()`; a `requiredEnv`
 /// failure stops startup.
 fn build_source_control_config() -> Result<environment::SourceControlConfig, String> {
     environment::build_source_control_config(
-        |name| std::env::var(name).ok(),
+        launch_environment::var,
         environment::gh_cli_auth_token,
     )
 }
@@ -130,20 +140,37 @@ fn local_ui_request(request: &Request) -> bool {
     })
 }
 
-async fn serve_ui(State(dist): State<UiDist>, request: Request, next: Next) -> Response {
+async fn serve_ui(
+    State((dist, mcp_discovery_mounted, mcp_enabled)): State<(UiDist, bool, bool)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Some(response) = units::login_redirect(&request) {
+        return response;
+    }
     let allow_spa_fallback =
         units::should_serve_spa_fallback(request.method(), request.uri().path(), request.headers());
-    let allow_vite_html_fallback = units::should_serve_vite_html_fallback(
-        request.method(),
-        request.uri().path(),
-        request.headers(),
-    );
+    let allow_vite_html_fallback = if mcp_enabled {
+        units::should_serve_vite_html_fallback(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        )
+    } else {
+        units::should_serve_vite_html_fallback_mcp_disabled(
+            request.method(),
+            request.uri().path(),
+            request.headers(),
+        )
+    };
     let served = dist
         .serve(
             request.method(),
             request.uri(),
             request.headers(),
             allow_vite_html_fallback,
+            mcp_discovery_mounted,
+            mcp_enabled,
         )
         .await;
     let spa_fallback = matches!(&served, Ok(None)) && allow_spa_fallback;
@@ -178,11 +205,22 @@ fn is_js_whitespace(character: char) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    launch_environment::load(generated_original::root())?;
     let database_url = disposable_database_url()?;
-    let port = match std::env::var("PORT") {
-        Ok(port) => port.parse()?,
-        Err(std::env::VarError::NotPresent) => 8080,
-        Err(error) => return Err(error.into()),
+    let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
+        Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
+        _ => {
+            eprintln!("Error: FACTORY_CREDENTIAL_ENCRYPTION_KEY is required. See .env.example.");
+            std::process::exit(1);
+        }
+    };
+    let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
+        eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
+        std::process::exit(1);
+    };
+    let port = match launch_environment::var("PORT") {
+        Some(port) => port.parse()?,
+        None => 8080,
     };
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
@@ -195,7 +233,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 &["github"][..]
             }
         });
-    let ui_dist = match std::env::var_os("MASTRACODE_UI_DIST") {
+    let ui_dist = match launch_environment::var("MASTRACODE_UI_DIST") {
         Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
         _ => None,
     };
@@ -215,7 +253,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
     eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
     // Node defaults to split mode; dry-run keeps legacy rows and refuses any migrated board cards (base.js:905-922).
-    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run") {
+    if launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Some("dry-run") {
         let migrated: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM factory_board_items)")
                 .fetch_one(&mut *connection)
@@ -227,7 +265,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
             );
         }
     }
+    units::preload_boards(&pool).await;
     drop(connection);
+    let split_window = units::SplitWindow::default();
+    if std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run") {
+        units::begin_split_window(&pool, &split_window).await?;
+        let opened = units::migrate_open_legacy_cards(&pool, &split_window).await?;
+        eprintln!("work item split open pass copied {opened} legacy card(s)");
+    }
+    units::run_boot_source_migrations(&pool).await;
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .await?
         .tap_io(|connection| {
@@ -236,33 +282,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
         });
     original::report_fallbacks();
-    let sandbox_env_key = match std::env::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
-        Ok(raw) => Some(units::SandboxEnvKey::from_config(&raw).ok_or(
-            "the disposable Factory credential encryption key must contain 32 base64 bytes",
-        )?),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
-        std::env::var("MASTRA_DEPLOYMENT_ID")
-            .is_ok_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
+        launch_environment::var("MASTRA_DEPLOYMENT_ID")
+            .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
-    let native_only = std::env::var("SCARLETT_PARITY_NATIVE_ONLY").as_deref() == Ok("yes");
-    let mcp_configuration =
-        units::mcp_metadata::discover(Path::new(generated_original::ROOT)).await;
-    let native_features = std::env::var_os("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
-    let default_model_catalog = if native_features {
-        catalog_environment::DefaultCatalog::discover(Path::new(generated_original::ROOT))
-            .await
-            .map(Arc::new)
+    let native_only = generated_original::native_only();
+    let mcp_configuration = units::mcp_metadata::discover();
+    let native_features =
+        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").is_none();
+    let catalog_state = if native_features {
+        catalog_environment::catalog_state()
     } else {
-        None
+        catalog_environment::CatalogState::Unavailable
     };
     let gitlab = (native_only
         && native_features
-        && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
+        && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
         && std::env::var("SCARLETT_PARITY_LOCAL_GITLAB_STATUS").as_deref() == Ok("yes"))
     .then(|| {
         let gitlab_auth = source_control_config
@@ -288,6 +325,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let route_again_wake = units::RouteAgainWake::default();
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();
+    let backfill = (std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run"))
+        .then(|| {
+            let (pool, window, stop) = (pool.clone(), split_window.clone(), stop.subscribe());
+            tokio::spawn(async move { units::run_split_backfill(&pool, &window, stop).await })
+        });
     // A signal stops HTTP intake and prevents the worker from taking another claim.
     let signal = async {
         shutdown_signal().await;
@@ -296,7 +338,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::pin!(signal);
     let dispatch_enabled = native_only
         && native_features
-        && std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Ok("dry-run");
+        && launch_environment::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() != Some("dry-run");
     let stage_messages = dispatch_enabled.then(|| {
         let (pool, feed, wake) = (pool.clone(), Arc::clone(&feed), Arc::clone(&stage_wake));
         let worker_shutdown = worker_shutdown.clone();
@@ -313,7 +355,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let app = units::router(
         units::ProjectReads {
             pool,
+            split_window,
             integrations,
+            session_repository_registered: session_repository_registered(&source_control_config),
             native_features,
             mcp_configuration: mcp_configuration.clone(),
             absent_integration_status: std::env::var("SCARLETT_PARITY_ABSENT_INTEGRATION_STATUS")
@@ -325,24 +369,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
             sandbox_env_key,
             cold_model_catalog: native_features
                 && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
-                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
-                && std::env::var_os("MASTRA_GATEWAY_API_KEY").is_none()
-                && std::env::var("MASTRA_GATEWAY_VERSION").as_deref() != Ok("v2"),
-            default_model_catalog,
+                && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
+                && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
+                && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
+            catalog_state,
             gitlab,
-            provider_check_client: (native_only
-                && native_features
-                && std::env::var_os("MASTRA_DEPLOYMENT_ID").is_none()
-                && std::env::var("SCARLETT_PARITY_LOCAL_PROVIDER_CHECKS").as_deref() == Ok("yes"))
-            .then(|| {
-                reqwest::Client::builder()
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .retry(reqwest::retry::never())
-                    .build()
-            })
-            .transpose()?,
-            local_factory_settings: std::env::var_os("MASTRA_DEPLOYMENT_ID")
+            provider_check_client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .build()?,
+            local_factory_settings: launch_environment::var("MASTRA_DEPLOYMENT_ID")
                 .is_none_or(|id| id.is_empty()),
         },
         feed,
@@ -351,9 +388,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .layer(axum::Extension(route_again_wake))
     .layer(axum::Extension(Arc::clone(&custom_providers)));
+    let mcp_discovery_mounted =
+        units::mcp_metadata::discovery_mounted(mcp_configuration.as_deref());
+    let mcp_enabled = units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let app = units::mcp_metadata::mount(app, mcp_configuration, original.clone());
     let app = match ui_dist {
-        Some(dist) => app.layer(middleware::from_fn_with_state(dist, serve_ui)),
+        Some(dist) => app.layer(middleware::from_fn_with_state(
+            (dist, mcp_discovery_mounted, mcp_enabled),
+            serve_ui,
+        )),
         None => app,
     };
     let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
@@ -374,6 +417,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         drain_dispatch_worker("route-again", route_again),
         tokio::time::timeout(Duration::from_secs(5), custom_providers.drain()),
     );
+    // factory.js:1885 aborts the backfill and :1891 awaits it; here `stop` (set above) ends it, with no timeout as in the original.
+    if let Some(backfill) = backfill {
+        drop(backfill.await);
+    }
     if let original::Original::Comparison(process) = original {
         process.stop();
     }

@@ -143,10 +143,7 @@ pub fn program(o: &Options) -> Block {
                         .or(collections.method("new", vec![pos(s(col))])),
                 );
                 f.if_(
-                    name("_col")
-                        .attr("name")
-                        .is_in(scene_children.clone())
-                        .not(),
+                    name("_col").attr("name").in_(scene_children.clone()).not(),
                     |t| {
                         t.expr(scene_children.method("link", vec![pos(name("_col"))]));
                     },

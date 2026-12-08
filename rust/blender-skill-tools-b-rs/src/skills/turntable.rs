@@ -161,7 +161,7 @@ fn def_clear(b: &mut Block) {
             );
             f.if_(
                 name("data")
-                    .is_not_none()
+                    .not_identical_none()
                     .and(name("data").attr("users").eq(int(0))),
                 |g| {
                     let colls = tuple(vec![
@@ -173,7 +173,7 @@ fn def_clear(b: &mut Block) {
                         h.if_(
                             name("data")
                                 .attr("name")
-                                .is_in(name("coll"))
+                                .in_(name("coll"))
                                 .and(name("coll").at(name("data").attr("name")).eq(name("data"))),
                             |k| {
                                 k.expr(name("coll").method("remove", vec![pos(name("data"))]));
@@ -427,7 +427,7 @@ pub fn program(o: &Options) -> Block {
     b.if_(
         name("col")
             .attr("name")
-            .is_in(name("sc").attr("collection").attr("children"))
+            .in_(name("sc").attr("collection").attr("children"))
             .not(),
         |f| {
             f.expr(
@@ -614,7 +614,7 @@ pub fn program(o: &Options) -> Block {
             "env",
             ternary(name("_envs"), name("_envs").at(int(0)), none()),
         );
-        b.if_(name("env").is_none(), |f| {
+        b.if_(name("env").identical_none(), |f| {
             f.assign(
                 name("env"),
                 name("wt")
@@ -680,7 +680,7 @@ pub fn program(o: &Options) -> Block {
         );
     }
     b.if_(
-        name("out_n").is_not_none().and(
+        name("out_n").not_identical_none().and(
             name("out_n")
                 .attr("inputs")
                 .at(s("Surface"))

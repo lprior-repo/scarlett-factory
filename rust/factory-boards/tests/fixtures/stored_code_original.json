@@ -1,0 +1,853 @@
+{
+  "merges": [
+    {
+      "label": "full_row",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan",
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "done"
+              ],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        },
+        "problems": []
+      }
+    },
+    {
+      "label": "plan_missing",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [],
+          "transitionPolicy": false,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        },
+        "problems": [
+          "Board \"code-board\" keeps its code tool rules (record_note), but can't move cards where they lead: phase \"plan\" isn't stored.",
+          "Board \"code-board\" runs without its code event rules (github): phase \"plan\" isn't stored.",
+          "Board \"code-board\" runs without its code transition policy: phase \"plan\" isn't stored."
+        ]
+      }
+    },
+    {
+      "label": "move_dropped",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": []
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan",
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        },
+        "problems": [
+          "Board \"code-board\" doesn't let phase \"plan\" move cards to \"done\", so Factory's code can't make that move."
+        ]
+      }
+    },
+    {
+      "label": "canceled_not_terminal",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "resting",
+            "nextPhases": [
+              "intake"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan",
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "done"
+              ],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "resting",
+              "nextPhases": [
+                "intake"
+              ],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": null
+        },
+        "problems": [
+          "Board \"code-board\" doesn't move cards when their source closes: phase \"canceled\" isn't terminal."
+        ]
+      }
+    },
+    {
+      "label": "closed_both_missing",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "intake"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "intake"
+              ],
+              "role": "plan",
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [],
+          "transitionPolicy": false,
+          "sourceClosed": null
+        },
+        "problems": [
+          "Board \"code-board\" keeps its code tool rules (record_note), but can't move cards where they lead: phases \"done\", \"canceled\" aren't stored.",
+          "Board \"code-board\" runs without its code event rules (github): phases \"done\", \"canceled\" aren't stored.",
+          "Board \"code-board\" runs without its code transition policy: phases \"done\", \"canceled\" aren't stored.",
+          "Board \"code-board\" doesn't move cards when their source closes: phases \"done\", \"canceled\" aren't stored."
+        ]
+      }
+    },
+    {
+      "label": "duplicate_phase",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting"
+          },
+          {
+            "key": "intake",
+            "name": "Again",
+            "kind": "resting"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Board \"code-board\" declares phase \"intake\" more than once.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "no_phases",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": []
+      },
+      "expected": {
+        "err": "A board must define at least one phase.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "custom_next_extra_target",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done",
+              "canceled",
+              "extra"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done",
+              "intake"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          },
+          {
+            "key": "extra",
+            "name": "Extra",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan",
+                "done",
+                "canceled",
+                "extra"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "done",
+                "intake"
+              ],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "extra",
+              "name": "Extra",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        },
+        "problems": []
+      }
+    },
+    {
+      "label": "closed_terminal_but_plan_move_gone",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "intake"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "intake"
+              ],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        },
+        "problems": [
+          "Board \"code-board\" doesn't let phase \"intake\" move cards to \"plan\", so Factory's code can't make that move.",
+          "Board \"code-board\" doesn't let phase \"plan\" move cards to \"done\", so Factory's code can't make that move."
+        ]
+      }
+    }
+  ],
+  "compiles": [
+    {
+      "label": "compile_full",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "plan",
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "ok": {
+          "id": "code-board",
+          "name": "Edited",
+          "initialPhase": "intake",
+          "phases": [
+            {
+              "key": "intake",
+              "name": "Intake",
+              "kind": "resting",
+              "nextPhases": [
+                "plan",
+                "done",
+                "canceled"
+              ],
+              "autoStart": false
+            },
+            {
+              "key": "plan",
+              "name": "Plan",
+              "kind": "working",
+              "nextPhases": [
+                "done"
+              ],
+              "role": "plan",
+              "autoStart": false
+            },
+            {
+              "key": "done",
+              "name": "Done",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            },
+            {
+              "key": "canceled",
+              "name": "Canceled",
+              "kind": "terminal",
+              "nextPhases": [],
+              "autoStart": false
+            }
+          ],
+          "tools": [
+            "record_note"
+          ],
+          "events": [
+            "github"
+          ],
+          "transitionPolicy": true,
+          "sourceClosed": {
+            "completed": "done",
+            "canceled": "canceled"
+          }
+        }
+      }
+    },
+    {
+      "label": "compile_plan_removed",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Phase \"intake\": Factory's code moves cards from it to \"plan\"; keep it in nextPhases. Phase \"plan\" has code behaviour on board \"code-board\"; it can't be removed.",
+        "name": "BoardDefinitionError"
+      }
+    },
+    {
+      "label": "compile_move_added_missing",
+      "row": {
+        "key": "code-board",
+        "name": "Edited",
+        "phases": [
+          {
+            "key": "intake",
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "done",
+              "canceled"
+            ]
+          },
+          {
+            "key": "plan",
+            "name": "Plan",
+            "kind": "working",
+            "runner": {
+              "context": "plan"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          {
+            "key": "done",
+            "name": "Done",
+            "kind": "terminal"
+          },
+          {
+            "key": "canceled",
+            "name": "Canceled",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "expected": {
+        "err": "Phase \"intake\": Factory's code moves cards from it to \"plan\"; keep it in nextPhases.",
+        "name": "BoardDefinitionError"
+      }
+    }
+  ]
+}

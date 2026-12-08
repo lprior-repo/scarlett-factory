@@ -14,6 +14,8 @@ if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expect
     printf 'Use the disposable Scarlett database with synthetic GitHub and GitLab integrations.\n' >&2
     exit 2
 fi
+# The GitLab-linked rows need the synthetic token, or the original never registers GitLab.
+export GITLAB_ACCESS_TOKEN=scarlett-parity-synthetic-gitlab-token
 while IFS=: read -r interface _; do
     [[ $interface != *'|'* ]] || continue
     if [[ ${interface//[[:space:]]/} != lo ]]; then
@@ -133,9 +135,7 @@ report=$recording/replay.json
     cat -- "$report"
     exit 1
 }
-jq -e '.passed == 40 and .total == 40 and (.fallback.names | sort) == ([
-    "rows-children-true-attached-project", "rows-attached-project-default",
-    "rows-attached-project-status-idle-children", "rows-uppercase-project-delegated"] | sort)' "$report" || {
+jq -e '.passed == 42 and .total == 42 and (.fallback.names | length) == 0' "$report" || {
     cat -- "$report"
     cat -- "$recording"/replay*.log 2>/dev/null || true
     exit 1
@@ -176,6 +176,6 @@ stop_server
 unset SCARLETT_PARITY_COLD_SESSIONS
 start_server default 4128 "$candidate"
 curl -fsS --max-time 10 "$base$cold" | cmp -- "$recording/original-github.json" -
-[[ -s $recording/default.journal ]]
+[[ ! -s $recording/default.journal ]]
 stop_server
 printf 'Session snapshot bytes, validators, limits, and cold opt-in matched.\n'

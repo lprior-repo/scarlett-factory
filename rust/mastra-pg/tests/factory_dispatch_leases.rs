@@ -3,10 +3,13 @@
 //! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
 //! Each test creates its own schema, so tests can share one disposable database.
 
+use mastra_contracts::factory_dispatch_cycle::Slot;
 use mastra_contracts::factory_dispatch_errors::FailureCode;
 use mastra_contracts::factory_dispatch_policy::{
     DecisionLane, DecisionProvenance, POSTPONE_MS, decision_lane,
 };
+use mastra_contracts::factory_dispatch_policy::{IDLE_RECHECK_MS, POLL_MS, SlotsInUse};
+use mastra_pg::factory_dispatch_cycle::{ClaimedDecision, CycleLease, claim_cycle, cycle_delay_ms};
 use mastra_pg::factory_dispatch_leases::{
     DecisionClaim, DecisionFailure, DeferredDecisionRow, LeaseClaim, LeaseIdentity,
     PendingStartFailure, claim_deferred_decisions, claim_pending_starts,
@@ -698,5 +701,305 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
             .await?
             .is_empty()
     );
+    drop_schema(pool, &schema).await
+}
+
+async fn seed_pending_start(pool: &PgPool, n: u64, available_ms: i64) -> TestResult {
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (
+            id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts,
+            available_at, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, 'binding-1', $4, 'hello', 'pending', 0,
+                 to_timestamp($5::float8 / 1000::float8), to_timestamp($6::float8 / 1000::float8),
+                 to_timestamp($6::float8 / 1000::float8))",
+    )
+    .bind(uuid(n))
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(format!("kick-{n}"))
+    .bind(available_ms as f64)
+    .bind((T0 + n as i64) as f64)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn cycle_lease(owner: &str, now_ms: i64) -> CycleLease<'_> {
+    CycleLease {
+        owner_id: owner,
+        now_ms,
+        lease_expires_at_ms: now_ms + LEASE,
+    }
+}
+
+fn slotted(decisions: &[ClaimedDecision]) -> Vec<(Slot, String)> {
+    decisions
+        .iter()
+        .map(|claimed| (claimed.slot, claimed.row.id.clone()))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn cycle_claims_each_lane_in_contract_order() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("cycle-order").await? else {
+        return Ok(());
+    };
+    seed_pending_start(&pool, 1, T0).await?;
+    seed_decision(
+        &pool,
+        Seed {
+            n: 2,
+            decision: json!({"type": "sendMessage"}),
+            causal_chain: json!([]),
+            actor: Some(root_actor()),
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+    seed_decision(
+        &pool,
+        Seed {
+            n: 3,
+            decision: json!({"type": "invokeSkill"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+    seed_decision(
+        &pool,
+        Seed {
+            n: 4,
+            decision: json!({"type": "transition"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+
+    let claims = claim_cycle(&pool, cycle_lease("owner-a", T0), SlotsInUse::default()).await?;
+
+    let starts: Vec<String> = claims
+        .pending_starts
+        .iter()
+        .map(|row| row.id.clone())
+        .collect();
+    assert_eq!(starts, vec![uuid(1)]);
+    assert_eq!(
+        slotted(&claims.decisions),
+        vec![
+            (Slot::Interactive, uuid(2)),
+            (Slot::Run, uuid(3)),
+            (Slot::Bookkeeping, uuid(4)),
+        ]
+    );
+    assert_eq!(
+        claims.slots,
+        SlotsInUse {
+            run: 2,
+            interactive: 1,
+            bookkeeping: 1,
+        }
+    );
+    assert!(claims.busy);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn interactive_reserve_is_taken_before_run_slots() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("cycle-reserve").await? else {
+        return Ok(());
+    };
+    for n in 1..=3 {
+        seed_decision(
+            &pool,
+            Seed {
+                n,
+                decision: json!({"type": "sendMessage"}),
+                causal_chain: json!([]),
+                actor: Some(root_actor()),
+                status: "pending",
+                available_ms: T0,
+            },
+        )
+        .await?;
+    }
+
+    let claims = claim_cycle(&pool, cycle_lease("owner-a", T0), SlotsInUse::default()).await?;
+
+    assert_eq!(
+        slotted(&claims.decisions),
+        vec![
+            (Slot::Interactive, uuid(1)),
+            (Slot::Interactive, uuid(2)),
+            (Slot::Run, uuid(3)),
+        ]
+    );
+    assert_eq!(
+        claims.slots,
+        SlotsInUse {
+            run: 1,
+            interactive: 2,
+            bookkeeping: 0,
+        }
+    );
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn run_capacity_holds_across_cycles_without_double_claims() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("cycle-capacity").await? else {
+        return Ok(());
+    };
+    for n in 1..=12 {
+        seed_decision(
+            &pool,
+            Seed {
+                n,
+                decision: json!({"type": "invokeSkill"}),
+                causal_chain: json!(["x"]),
+                actor: None,
+                status: "pending",
+                available_ms: T0,
+            },
+        )
+        .await?;
+    }
+
+    let first = claim_cycle(&pool, cycle_lease("owner-a", T0), SlotsInUse::default()).await?;
+    assert_eq!(first.decisions.len(), 10);
+    assert!(
+        first
+            .decisions
+            .iter()
+            .all(|claimed| claimed.slot == Slot::Run)
+    );
+    assert_eq!(
+        first.slots,
+        SlotsInUse {
+            run: 10,
+            interactive: 0,
+            bookkeeping: 0
+        }
+    );
+
+    let full = claim_cycle(&pool, cycle_lease("owner-b", T0), first.slots).await?;
+    assert!(full.decisions.is_empty());
+    assert_eq!(full.slots, first.slots);
+
+    let rest = claim_cycle(&pool, cycle_lease("owner-c", T0), SlotsInUse::default()).await?;
+    let mut rest_ids: Vec<String> = rest.decisions.iter().map(|c| c.row.id.clone()).collect();
+    rest_ids.sort();
+    assert_eq!(rest_ids, vec![uuid(11), uuid(12)]);
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("cycle-delay").await? else {
+        return Ok(());
+    };
+    assert_eq!(cycle_delay_ms(&pool, T0, true, None).await?, POLL_MS);
+    assert_eq!(
+        cycle_delay_ms(&pool, T0, false, None).await?,
+        IDLE_RECHECK_MS
+    );
+    // An owed tool-result reconcile due 30 s after the last reconcile start (T0) bounds the delay
+    // before the idle recheck: 5 s elapsed leaves 25 s, matching the captured dispatcher.
+    assert_eq!(
+        cycle_delay_ms(&pool, T0 + 5_000, false, Some(T0 + 30_000)).await?,
+        25_000
+    );
+
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"type": "transition"}),
+            causal_chain: json!(["x"]),
+            actor: None,
+            status: "pending",
+            available_ms: T0 + 5_000,
+        },
+    )
+    .await?;
+    assert_eq!(cycle_delay_ms(&pool, T0, false, None).await?, 5_000);
+    drop_schema(pool, &schema).await
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("with-lease-renews").await? else {
+        return Ok(());
+    };
+    // `with_lease` reads the wall clock itself, so this test runs on real time.
+    let now = wall_clock_ms();
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"kind": "start"}),
+            causal_chain: json!([]),
+            actor: Some(root_actor()),
+            status: "pending",
+            available_ms: now - 1_000,
+        },
+    )
+    .await?;
+    let claimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", now, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    let id = uuid(1);
+    assert_eq!(ids(&claimed), vec![id.clone()]);
+
+    let renewed = std::sync::atomic::AtomicU32::new(0);
+    let renew = |expires: i64| {
+        let pool = pool.clone();
+        let id = id.clone();
+        let renewed = &renewed;
+        async move {
+            let ok =
+                renew_deferred_decision(&pool, identity(&id, "owner-a"), expires, wall_clock_ms())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            renewed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok::<bool, String>(ok)
+        }
+    };
+    // Lease of 60 ms renews every 20 ms; the effect runs 150 ms.
+    mastra_pg::factory_dispatch_lease_renewal::with_lease(60, renew, async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("{e:?}"))?;
+    assert!(renewed.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+
+    let done = complete_deferred_decision(&pool, identity(&id, "owner-a"), wall_clock_ms())
+        .await?
+        .is_some();
+    assert!(done, "owner must still hold the lease after renewals");
     drop_schema(pool, &schema).await
 }

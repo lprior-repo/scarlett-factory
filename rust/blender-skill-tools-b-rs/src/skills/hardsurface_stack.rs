@@ -177,7 +177,7 @@ pub fn program(o: &Options) -> Block {
     });
     b.set("_report", dict(vec![]));
     b.for_(name("_ob"), name("_obs"), |f| {
-        f.if_(name("_ob").is_in(name("_cuts")).not(), |g| {
+        f.if_(name("_ob").in_(name("_cuts")).not(), |g| {
             // Remove our previous modifiers (names listed first: the list is built before removal).
             g.for_(name("_m"), own_modifiers(name("m")), |h| {
                 h.expr(
@@ -194,7 +194,7 @@ pub fn program(o: &Options) -> Block {
                     .attr("attributes")
                     .method("get", vec![pos(s("sharp_face"))]),
             );
-            g.if_(name("_sharp").is_not_none(), |h| {
+            g.if_(name("_sharp").not_identical_none(), |h| {
                 h.expr(
                     name("_ob")
                         .attr("data")

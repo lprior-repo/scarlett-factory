@@ -3,19 +3,19 @@
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
-use axum::http::{Method, StatusCode};
-use axum::response::Response;
+use axum::extract::{Path, Request};
+use axum::http::{Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{Original, ProjectReads, local_mutation_request, native_json};
+use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const SESSION: &str = "SELECT s.org_id, s.user_id, s.factory_project_id, s.branch, \
     s.origin_session_id, CASE WHEN s.visibility = 'private' THEN 'private' ELSE 'org' END AS visibility, \
-    jsonb_build_object( \
+    json_build_object( \
       'id', s.id, 'sessionId', s.session_id, 'projectRepositoryId', s.project_repository_id, \
       'factoryProjectId', s.factory_project_id, 'orgId', s.org_id, 'userId', s.user_id, \
       'branch', s.branch, 'title', s.title, \
@@ -172,7 +172,6 @@ async fn record_owner_transfer_audit(
 
 #[derive(Clone, Copy)]
 enum LiveDependencyBlocker {
-    SessionRetirement,
     ThreadMovement,
     OwnerSignal,
 }
@@ -180,7 +179,6 @@ enum LiveDependencyBlocker {
 impl LiveDependencyBlocker {
     const fn as_str(self) -> &'static str {
         match self {
-            Self::SessionRetirement => "session_retirement",
             Self::ThreadMovement => "thread_movement",
             Self::OwnerSignal => "owner_change_signal",
         }
@@ -201,6 +199,15 @@ fn not_found(headers: &axum::http::HeaderMap) -> Response {
         json!({"error": "Session not found"}),
         headers,
     )
+}
+
+fn method_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+        "404 Not Found",
+    )
+        .into_response()
 }
 
 fn error_response(headers: &axum::http::HeaderMap, message: &str, status: StatusCode) -> Response {
@@ -286,27 +293,56 @@ async fn read_json(
     Ok((parts, value))
 }
 
+// Retirement of a local session: clear the board cards' references (revision bumped, as the
+// original's clearSessionReferences does) and delete the session row, in one transaction.
+// No sandbox is torn down here. Warm sandboxes (spawned processes, mounts) are created only by
+// the sandbox start and conversation-open paths, which the original still serves (see
+// `sandbox/start` in the route registry). Native-only mode has no original, so no warm sandbox
+// can exist there and this retirement is complete. Once sandbox start is ported natively, this
+// path must also destroy the session's tracked process group and directories, as the original's
+// reclaimDeletedSessionSandbox does; until then, comparison mode can leave an original-held VM.
+async fn retire_local_session(
+    pool: &PgPool,
+    session_id: &str,
+    session: &Session,
+) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET \
+         sessions = (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) \
+         FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' <> $2), \
+         revision = revision + 1, updated_at = now() \
+         WHERE org_id = $1 AND EXISTS \
+         (SELECT 1 FROM jsonb_each(sessions) AS e WHERE e.value->>'sessionId' = $2)",
+    )
+    .bind(&session.org_id)
+    .bind(session_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query("DELETE FROM source_control_sessions WHERE session_id = $1 AND org_id = $2")
+        .bind(session_id)
+        .bind(&session.org_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await
+}
+
 async fn delete_preflight(
-    original: Original,
     storage: ProjectReads,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::DELETE
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return super::original::proxy(State(original), request).await;
-    }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
-        return super::original::proxy(State(original), request).await;
+    let Ok(Path(session_id)) = path else {
+        return not_found(request.headers());
     };
-    match find_session(&storage.pool, integrations, &session_id).await {
+    match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
-            // Retirement also tears down/releases the session sandbox and unloads live
-            // controller state; native-only mode has neither provider nor controller handle.
-            unavailable(request.headers(), LiveDependencyBlocker::SessionRetirement)
+            match retire_local_session(&storage.pool, &session_id, &session).await {
+                Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
+                Err(error) => {
+                    internal_error(request.headers(), "Native session deletion failed", &error)
+                }
+            }
         }
         Ok(_) => not_found(request.headers()),
         Err(error) => internal_error(
@@ -318,30 +354,25 @@ async fn delete_preflight(
 }
 
 pub(super) async fn delete(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    delete_preflight(original, storage, path, request).await
+    delete_preflight(storage, path, request).await
 }
 
 pub(super) async fn owner(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::POST
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return super::original::proxy(State(original), request).await;
+    if request.method() != Method::POST {
+        return method_not_found();
     }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
-        return super::original::proxy(State(original), request).await;
+    let Ok(Path(session_id)) = path else {
+        return not_found(request.headers());
     };
+    let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, StatusCode::PAYLOAD_TOO_LARGE)) => {
@@ -659,21 +690,17 @@ async fn mutate_visibility(
 }
 
 pub(super) async fn visibility(
-    State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    if request.method() != Method::PUT
-        || !matches!(original, Original::Disabled)
-        || !local_mutation_request(&request)
-    {
-        return super::original::proxy(State(original), request).await;
+    if request.method() != Method::PUT {
+        return method_not_found();
     }
-    let (Some(integrations), Ok(Path(session_id))) = (storage.cold_session_integrations, path)
-    else {
-        return super::original::proxy(State(original), request).await;
+    let Ok(Path(session_id)) = path else {
+        return not_found(request.headers());
     };
+    let integrations = storage.integrations;
     let (parts, body) = match read_json(request).await {
         Ok(parsed) => parsed,
         Err((parts, _)) => {
@@ -731,4 +758,43 @@ pub(super) async fn visibility(
             &error,
         ),
     }
+}
+
+const RECREATE_UNAVAILABLE: &str = "Recreating sandboxes is not available on this server.";
+
+/// source-control-sessions.js (`POST .../sandbox/recreate`). `sessionManagePermission` answers
+/// 404 across organizations and for another user's private session. Everything else is allowed:
+/// the owner, or an organization admin, and `LocalFactoryAuth.isOrganizationAdmin` is true for
+/// the local user in the local organization. Scarlett's sandbox provider is `local`, so
+/// `sandboxRecreateSupported` is false and the original then answers 503 without changing state.
+pub(super) async fn sandbox_recreate(
+    Extension(storage): Extension<ProjectReads>,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Response {
+    if request.method() != Method::POST {
+        return method_not_found();
+    }
+    let Ok(Path(session_id)) = path else {
+        return not_found(request.headers());
+    };
+    let session = match find_session(&storage.pool, storage.integrations, &session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return not_found(request.headers()),
+        Err(error) => {
+            return internal_error(
+                request.headers(),
+                "Native sandbox recreate preflight failed",
+                &error,
+            );
+        }
+    };
+    if session.org_id != LOCAL || (session.user_id != LOCAL && session.visibility == "private") {
+        return not_found(request.headers());
+    }
+    error_response(
+        request.headers(),
+        RECREATE_UNAVAILABLE,
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
 }

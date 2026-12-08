@@ -63,8 +63,8 @@ fn def_clear(b: &mut Block) {
                 |g| {
                     g.if_(
                         name("data")
-                            .is_not_none()
-                            .and(name("data").attr("name").is_in(name("coll")))
+                            .not_identical_none()
+                            .and(name("data").attr("name").in_(name("coll")))
                             .and(
                                 name("coll")
                                     .at(name("data").attr("name"))
@@ -406,7 +406,7 @@ pub fn program(o: &Options) -> Block {
     b.if_(
         name("col")
             .attr("name")
-            .is_in(name("sc").attr("collection").attr("children"))
+            .in_(name("sc").attr("collection").attr("children"))
             .not(),
         |f| {
             f.expr(
@@ -497,7 +497,7 @@ pub fn program(o: &Options) -> Block {
             Some(
                 name("o")
                     .attr("name")
-                    .is_in(tuple(vec![s("ENV_Mood_Sun"), s("ENV_Mood_Moon")])),
+                    .in_(tuple(vec![s("ENV_Mood_Sun"), s("ENV_Mood_Moon")])),
             ),
         )),
     );
@@ -769,7 +769,7 @@ fn emit_sky(b: &mut Block) {
             )),
         );
         t.if_(
-            name("bg").is_not_none().and(
+            name("bg").not_identical_none().and(
                 name("bg")
                     .attr("inputs")
                     .at(s("Strength"))

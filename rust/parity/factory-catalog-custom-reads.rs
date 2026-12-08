@@ -114,7 +114,7 @@ pub(super) async fn list_settings(
     org_id: &str,
     user_id: &str,
     hosted: bool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<Vec<ProviderInfo>, ReadError> {
     list_initialized(pool, ReadScope::Both { org_id, user_id }, hosted, key).await
 }
@@ -125,7 +125,7 @@ async fn list_initialized(
     pool: &PgPool,
     scope: ReadScope<'_>,
     hosted: bool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<Vec<ProviderInfo>, ReadError> {
     let (user, org, org_scope) = match scope {
         #[cfg(test)]
@@ -174,7 +174,7 @@ fn public_info(
     row: StoredProvider,
     scope: Scope,
     hosted: bool,
-    key: Option<&SecretKey>,
+    key: &SecretKey,
 ) -> Result<ProviderInfo, ReadError> {
     let has_api_key = match row.api_key {
         Some(stored) => {
@@ -255,7 +255,7 @@ fn read_last_check(value: Option<Value>) -> Option<Value> {
 /// Mirrors `customEndpointUrlProblem`: local mode does not parse URLs at all.
 /// Hosted mode uses WHATWG-compatible URL parsing, HTTPS-only policy and
 /// precisely the address blocks in `routes/custom-endpoint-url.js`.
-fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
+pub(super) fn url_problem(url: &str, hosted: bool) -> Option<&'static str> {
     if !hosted {
         return None;
     }
@@ -468,7 +468,7 @@ mod tests {
                 &[],
             ),
         ] {
-            let actual = list_initialized(&pool, scope, false, Some(&key))
+            let actual = list_initialized(&pool, scope, false, &key)
                 .await
                 .expect("seeded catalog reads");
             assert_eq!(
@@ -477,7 +477,7 @@ mod tests {
                 "{scope:?}"
             );
         }
-        let local = list_initialized(&pool, ReadScope::Local, false, Some(&key))
+        let local = list_initialized(&pool, ReadScope::Local, false, &key)
             .await
             .expect("local sentinel scope");
         let mut expected_local = expected[1].clone();
@@ -489,7 +489,7 @@ mod tests {
         let wrong_key = SecretKey::from_config("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
             .expect("second synthetic key");
         assert!(matches!(
-            list_initialized(&pool, both, false, Some(&wrong_key)).await,
+            list_initialized(&pool, both, false, &wrong_key).await,
             Err(ReadError::Secret(SecretReadError::WrongKey))
         ));
     }

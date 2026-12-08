@@ -146,16 +146,13 @@ impl Expr {
     pub fn ge(self, rhs: Expr) -> Expr {
         self.bin(">=", rhs)
     }
-    pub fn le(self, rhs: Expr) -> Expr {
-        self.bin("<=", rhs)
-    }
-    pub fn is_in(self, rhs: Expr) -> Expr {
+    pub fn in_(self, rhs: Expr) -> Expr {
         self.bin("in", rhs)
     }
-    pub fn is_none(self) -> Expr {
+    pub fn identical_none(self) -> Expr {
         self.bin("is", Expr::None)
     }
-    pub fn is_not_none(self) -> Expr {
+    pub fn not_identical_none(self) -> Expr {
         self.bin("is not", Expr::None)
     }
     pub fn and(self, rhs: Expr) -> Expr {
@@ -354,7 +351,6 @@ pub enum Stmt {
     Return(Expr),
     Break,
     Continue,
-    Pass,
     Comment(String),
 }
 
@@ -384,9 +380,6 @@ impl Block {
     }
     pub fn comment(&mut self, text: &str) -> &mut Self {
         self.push(Stmt::Comment(text.to_owned()))
-    }
-    pub fn pass(&mut self) -> &mut Self {
-        self.push(Stmt::Pass)
     }
     pub fn brk(&mut self) -> &mut Self {
         self.push(Stmt::Break)
@@ -594,7 +587,6 @@ fn render_stmt(out: &mut String, st: &Stmt, d: usize) {
         Stmt::Return(e) => line(out, d, &format!("return {}", render_expr(e))),
         Stmt::Break => line(out, d, "break"),
         Stmt::Continue => line(out, d, "continue"),
-        Stmt::Pass => line(out, d, "pass"),
         Stmt::Comment(text) => {
             for part in text.lines() {
                 line(out, d, &format!("# {part}"));

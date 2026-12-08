@@ -41,7 +41,7 @@ pub fn classify(file_name: &str) -> Option<&'static str> {
         .map_or(file_name, |(stem, _)| stem);
     let stem = stem.to_lowercase();
     let toks: Vec<&str> = stem
-        .split(|c: char| c == '_' || c == '-' || c == '.' || c == ' ')
+        .split(['_', '-', '.', ' '])
         .filter(|t| !t.is_empty())
         .collect();
     for i in (0..toks.len()).rev() {
@@ -50,10 +50,8 @@ pub fn classify(file_name: &str) -> Option<&'static str> {
         if let Some(p) = pair.as_deref().and_then(token_map) {
             return Some(p);
         }
-        if !single_excluded {
-            if let Some(k) = token_map(toks[i]) {
-                return Some(k);
-            }
+        if !single_excluded && let Some(k) = token_map(toks[i]) {
+            return Some(k);
         }
     }
     None
@@ -96,11 +94,11 @@ pub fn find_textures(textures: &[String], blend: Option<&Path>) -> Result<Maps> 
             maps.files.entry(k).or_insert(f);
         }
     }
-    if let Some(dx) = maps.files.remove("normal_dx") {
-        if !maps.files.contains_key("normal") {
-            maps.files.insert("normal", dx);
-            maps.dx = true;
-        }
+    if let Some(dx) = maps.files.remove("normal_dx")
+        && !maps.files.contains_key("normal")
+    {
+        maps.files.insert("normal", dx);
+        maps.dx = true;
     }
     Ok(maps)
 }
@@ -271,7 +269,7 @@ fn def_gltf_group(b: &mut Block) {
                 .attr("node_groups")
                 .method("get", vec![pos(s("glTF Material Output"))]),
         );
-        d.if_(name("g").is_none(), |t| {
+        d.if_(name("g").identical_none(), |t| {
             t.set(
                 "g",
                 name("bpy").attr("data").attr("node_groups").method(

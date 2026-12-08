@@ -12,11 +12,13 @@ use sqlx::{PgConnection, PgPool};
 use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
+use super::factory_board_create::{open_review_cards, release_review_rows, review_in_use_body};
 use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
 use super::factory_boards::{
     BoardDefinition, PhaseProjection, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
     stored_next_phases, valid_board_key,
 };
+use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{compile, phase_order_key, valid_create_input};
 use super::factory_intake_board_migrations::{
     NEW_PROJECT_SEED_ACTOR, new_project_work_seed, work_seed,
@@ -63,10 +65,7 @@ pub(super) async fn handle(
         Err(error) => return internal(&error, headers),
     }
     let reset = request.method() == Method::POST;
-    if project.bytes().any(|byte| byte.is_ascii_uppercase())
-        || key == "review"
-        || (!reset && key == WORK_BOARD_KEY)
-    {
+    if (key == "review" && reset) || (!reset && key == WORK_BOARD_KEY) {
         return original::proxy(State(original), request).await;
     }
     if !valid_board_key(&key) {
@@ -134,10 +133,8 @@ pub(super) async fn handle(
             }
         }
     };
-    match split_requires_original(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return fallback(parts, bytes).await,
-        Err(error) => return internal(&error, headers),
+    if split_requires_original() {
+        return fallback(parts, bytes).await;
     }
     match replace(pool, &project, &key, edit).await {
         Ok(Replacement::Delegate) => return fallback(parts, bytes).await,
@@ -324,6 +321,7 @@ async fn replace(
             ));
         }
     };
+    let review_seed = stored.untouched_review();
     let revision = i64::from(stored.revision);
     if !reset && revision == expected && compile(&stored.definition).is_none() {
         return Ok(Replacement::Delegate);
@@ -334,7 +332,13 @@ async fn replace(
     if !reset && revision == expected && same_definition(&current, &board) {
         return Ok(Replacement::Unchanged);
     }
-    if let Some(refusal) = phases_in_use(&mut tx, project, &current, &board).await? {
+    let takes_review_key = key == "review";
+    if takes_review_key && !review_seed {
+        return Ok(Replacement::Delegate);
+    }
+    if !takes_review_key
+        && let Some(refusal) = phases_in_use(&mut tx, project, &current, &board).await?
+    {
         return Ok(refusal);
     }
     if revision != expected {
@@ -342,6 +346,20 @@ async fn replace(
             StatusCode::CONFLICT,
             json!({"error":"revision_mismatch","message":format!("Board \"{}\" is at revision {revision}, not {expected}; reload it and try again.", board.key)}),
         ));
+    }
+    if takes_review_key {
+        // takeReviewKey runs after checkRevision in storage.replace (base.js:184-192): open cards
+        // refuse, then the retired Review placements are released (board-writes.js:240-242).
+        let locked = open_review_cards(&mut tx, LOCAL, project).await?;
+        if locked.open > 0 {
+            return Ok(Replacement::Refuse(
+                StatusCode::CONFLICT,
+                review_in_use_body(locked.open),
+            ));
+        }
+        if release_review_rows(&mut tx, LOCAL, project, &locked.ids).await? > 0 {
+            bump_board_version(&mut *tx, LOCAL, project).await?;
+        }
     }
     replace_locked_board(&mut tx, LOCAL, project, LOCAL, &board).await?;
     tx.commit().await?;

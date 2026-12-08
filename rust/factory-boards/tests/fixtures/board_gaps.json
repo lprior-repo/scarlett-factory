@@ -1,0 +1,1582 @@
+{
+  "factoryPhaseTools": [
+    "factory_record_review_verdict",
+    "factory_review_source"
+  ],
+  "triageTypes": [
+    "bug",
+    "feature request",
+    "docs",
+    "question/support",
+    "maintenance",
+    "duplicate",
+    "resolved",
+    "invalid",
+    "spam",
+    "out-of-scope",
+    "other"
+  ],
+  "cases": [
+    {
+      "label": "exit_string_ok",
+      "input": {
+        "id": "exit-string",
+        "name": "exit-string",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": "factory_review_source"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "factory_review_source",
+              "autoApprove": false
+            }
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "exit_obj_auto_ok",
+      "input": {
+        "id": "exit-obj",
+        "name": "exit-obj",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": {
+              "id": "t_x",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.labels",
+                    "operator": "contains",
+                    "value": "ready"
+                  }
+                ]
+              }
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work",
+            "exitTool": {
+              "id": "t_x",
+              "autoApprove": true,
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.labels",
+                    "operator": "contains",
+                    "value": "ready"
+                  }
+                ]
+              }
+            }
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "exit_when_needs_auto",
+      "input": {
+        "id": "exit-when-noauto",
+        "name": "exit-when-noauto",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": {
+              "id": "t_x",
+              "autoApproveWhen": {
+                "operator": "AND",
+                "conditions": [
+                  {
+                    "field": "item.labels",
+                    "operator": "contains",
+                    "value": "ready"
+                  }
+                ]
+              }
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" exitTool.autoApproveWhen needs autoApprove."
+      }
+    },
+    {
+      "label": "exit_move_tool",
+      "input": {
+        "id": "exit-move",
+        "name": "exit-move",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": "factory_transition_work_item"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" cannot end with factory_transition_work_item: that tool already ends the phase."
+      }
+    },
+    {
+      "label": "exit_no_next",
+      "input": {
+        "id": "exit-no-next",
+        "name": "x",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "work"
+            ]
+          },
+          "work": {
+            "name": "W",
+            "kind": "working",
+            "runner": {
+              "skill": "s"
+            },
+            "exitTool": "t_x"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" exit tool needs a next phase to move the card to."
+      }
+    },
+    {
+      "label": "exit_bad_key",
+      "input": {
+        "id": "exit-badkey",
+        "name": "exit-badkey",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": {
+              "id": "t_x",
+              "foo": 1
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" exitTool must be a tool name or { id, autoApprove, autoApproveWhen }."
+      }
+    },
+    {
+      "label": "exit_bad_id",
+      "input": {
+        "id": "exit-badid",
+        "name": "exit-badid",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": "bad id!"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" exitTool has an invalid tool name."
+      }
+    },
+    {
+      "label": "exit_auto_not_bool",
+      "input": {
+        "id": "exit-autobool",
+        "name": "exit-autobool",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": {
+              "id": "t_x",
+              "autoApprove": "yes"
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" exitTool.autoApprove must be a boolean."
+      }
+    },
+    {
+      "label": "exit_on_resting",
+      "input": {
+        "id": "exit-resting",
+        "name": "x",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ],
+            "exitTool": "t_x"
+          },
+          "done": {
+            "name": "D",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"intake\" is resting and cannot declare exitTool."
+      }
+    },
+    {
+      "label": "start_when_ok",
+      "input": {
+        "id": "start-when",
+        "name": "start-when",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "ready"
+                }
+              ]
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work",
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "ready"
+                }
+              ]
+            }
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            true,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "start_when_no_autostart",
+      "input": {
+        "id": "start-when-noauto",
+        "name": "start-when-noauto",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "item.labels",
+                  "operator": "contains",
+                  "value": "ready"
+                }
+              ]
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" autoStartWhen needs autoStart."
+      }
+    },
+    {
+      "label": "start_when_bad_field",
+      "input": {
+        "id": "start-when-bad",
+        "name": "start-when-bad",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "autoStart": true,
+            "autoStartWhen": {
+              "operator": "AND",
+              "conditions": [
+                {
+                  "field": "nope",
+                  "operator": "exists"
+                }
+              ]
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" autoStartWhen is not a valid condition: Invalid input"
+      }
+    },
+    {
+      "label": "autostart_not_bool",
+      "input": {
+        "id": "autostart-bool",
+        "name": "autostart-bool",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "autoStart": "yes"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" autoStart must be a boolean."
+      }
+    },
+    {
+      "label": "next_alias_warn",
+      "input": {
+        "id": "next-alias",
+        "name": "x",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "I",
+            "kind": "resting",
+            "next": "work"
+          },
+          "work": {
+            "name": "W",
+            "kind": "working",
+            "runner": {
+              "skill": "s"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "D",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [
+        "[Mastra Factory] Board \"next-alias\" uses deprecated fields: phases.intake.next → nextPhases. They still work but will be removed in a future release."
+      ],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "I",
+            "title": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "work"
+            ],
+            "next": "work"
+          },
+          "work": {
+            "name": "W",
+            "title": "W",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work"
+          },
+          "done": {
+            "name": "D",
+            "title": "D",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "D"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "D"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "title_warn",
+      "input": {
+        "id": "title-warn",
+        "title": "Board T",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "title": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "D",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [
+        "[Mastra Factory] Board \"title-warn\" uses deprecated fields: title → name, phases.intake.title → name. They still work but will be removed in a future release."
+      ],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "I",
+            "title": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "D",
+            "title": "D",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "D"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "D"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "title_name_conflict",
+      "input": {
+        "id": "title-conflict",
+        "name": "A",
+        "title": "B",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "I",
+            "kind": "resting",
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "D",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Board \"title-conflict\" sets both name and title; drop the deprecated title."
+      }
+    },
+    {
+      "label": "role_warn",
+      "input": {
+        "id": "role-warn",
+        "name": "role-warn",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "role": "work"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "role_conflict",
+      "input": {
+        "id": "role-conflict",
+        "name": "role-conflict",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "role": "review"
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" sets both role and runner.context; drop the deprecated role."
+      }
+    },
+    {
+      "label": "on_enter_ignored",
+      "input": {
+        "id": "on-enter",
+        "name": "on-enter",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "onEnter": {
+              "__function": true
+            }
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [
+        "[Mastra Factory] Board \"on-enter\" declares phases.work.onEnter, which are ignored; use runner.skill to start a phase's run."
+      ],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "transition_policy_fn",
+      "input": {
+        "id": "policy-fn",
+        "name": "policy-fn",
+        "initialPhase": "intake",
+        "transitionPolicy": {
+          "__function": true
+        },
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [
+        "[Mastra Factory] Board \"policy-fn\" uses deprecated fields: transitionPolicy → phases.*.nextPhases and exitTool. They still work but will be removed in a future release."
+      ],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work"
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "transition_policy_bad",
+      "input": {
+        "id": "policy-bad",
+        "name": "policy-bad",
+        "initialPhase": "intake",
+        "transitionPolicy": 5,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ]
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Board transitionPolicy must be a function."
+      }
+    },
+    {
+      "label": "tools_unknown",
+      "input": {
+        "id": "tools-unknown",
+        "name": "tools-unknown",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "tools": [
+              "factory_nope"
+            ]
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Phase \"work\" tools: factory_nope is not a Factory phase tool."
+      }
+    },
+    {
+      "label": "tools_ok",
+      "input": {
+        "id": "tools-ok",
+        "name": "tools-ok",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "kind": "working",
+            "runner": {
+              "skill": "s",
+              "context": "work"
+            },
+            "nextPhases": [
+              "done"
+            ],
+            "tools": [
+              "factory_review_source",
+              "factory_review_source"
+            ]
+          },
+          "done": {
+            "name": "Done",
+            "kind": "terminal"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": true,
+        "phases": {
+          "intake": {
+            "name": "Intake",
+            "title": "Intake",
+            "kind": "resting",
+            "nextPhases": [
+              "work",
+              "done"
+            ]
+          },
+          "work": {
+            "name": "Work",
+            "title": "Work",
+            "kind": "working",
+            "nextPhases": [
+              "done"
+            ],
+            "runner": {
+              "agentId": "code-agent",
+              "context": "work",
+              "skill": "s"
+            },
+            "role": "work",
+            "tools": [
+              "factory_review_source"
+            ]
+          },
+          "done": {
+            "name": "Done",
+            "title": "Done",
+            "kind": "terminal",
+            "nextPhases": []
+          }
+        },
+        "flow": {
+          "initialPhase": "intake",
+          "completed": {
+            "phase": "done",
+            "title": "Done"
+          },
+          "canceled": {
+            "phase": "done",
+            "title": "Done"
+          }
+        },
+        "starts": {
+          "intake": [
+            false,
+            false,
+            false
+          ],
+          "work": [
+            false,
+            false,
+            false
+          ],
+          "done": [
+            false,
+            false,
+            false
+          ]
+        },
+        "startsNoFacts": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    {
+      "label": "name_missing",
+      "input": {
+        "id": "no-name",
+        "initialPhase": "intake",
+        "phases": {
+          "intake": {
+            "name": "I",
+            "kind": "resting"
+          }
+        }
+      },
+      "warnings": [],
+      "result": {
+        "ok": false,
+        "error": "BoardDefinitionError",
+        "message": "Board \"no-name\" must declare a name."
+      }
+    }
+  ],
+  "ruleGroup": {
+    "group": {
+      "operator": "AND",
+      "conditions": [
+        {
+          "field": "item.labels",
+          "operator": "contains",
+          "value": "ready"
+        }
+      ]
+    },
+    "facts": [
+      {
+        "item.labels": [
+          "Ready"
+        ]
+      },
+      {
+        "item.labels": []
+      },
+      {}
+    ],
+    "verdicts": [
+      true,
+      false,
+      false
+    ]
+  }
+}

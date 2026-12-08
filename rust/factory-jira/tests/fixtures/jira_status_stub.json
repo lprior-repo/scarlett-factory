@@ -1,0 +1,100 @@
+{
+  "source": "routes/surface.js assembleFactoryApiRoutes",
+  "cases": [
+    {
+      "name": "absent_auth_on_storage_present",
+      "route": {
+        "path": "/web/jira/status",
+        "method": "GET",
+        "requiresAuth": false
+      },
+      "body": {
+        "enabled": false,
+        "configured": false,
+        "site": null,
+        "reason": "missing_config",
+        "diagnostics": {
+          "jiraConfigured": false,
+          "factoryAuthEnabled": true,
+          "appDbConfigured": true
+        }
+      }
+    },
+    {
+      "name": "absent_auth_off_storage_absent",
+      "route": {
+        "path": "/web/jira/status",
+        "method": "GET",
+        "requiresAuth": false
+      },
+      "body": {
+        "enabled": false,
+        "configured": false,
+        "site": null,
+        "reason": "missing_config",
+        "diagnostics": {
+          "jiraConfigured": false,
+          "factoryAuthEnabled": false,
+          "appDbConfigured": false
+        }
+      }
+    },
+    {
+      "name": "absent_auth_on_storage_absent",
+      "route": {
+        "path": "/web/jira/status",
+        "method": "GET",
+        "requiresAuth": false
+      },
+      "body": {
+        "enabled": false,
+        "configured": false,
+        "site": null,
+        "reason": "missing_config",
+        "diagnostics": {
+          "jiraConfigured": false,
+          "factoryAuthEnabled": true,
+          "appDbConfigured": false
+        }
+      }
+    },
+    {
+      "name": "registered_unsigned_auth_on_storage_present",
+      "route": {
+        "path": "/web/jira/status",
+        "method": "GET",
+        "requiresAuth": false
+      },
+      "body": {
+        "enabled": false,
+        "configured": true,
+        "site": null,
+        "reason": "missing_config",
+        "diagnostics": {
+          "jiraConfigured": true,
+          "factoryAuthEnabled": true,
+          "appDbConfigured": true
+        }
+      }
+    },
+    {
+      "name": "registered_unsigned_auth_off_storage_absent",
+      "route": {
+        "path": "/web/jira/status",
+        "method": "GET",
+        "requiresAuth": false
+      },
+      "body": {
+        "enabled": false,
+        "configured": true,
+        "site": null,
+        "reason": "missing_config",
+        "diagnostics": {
+          "jiraConfigured": true,
+          "factoryAuthEnabled": false,
+          "appDbConfigured": false
+        }
+      }
+    }
+  ]
+}

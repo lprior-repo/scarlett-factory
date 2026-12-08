@@ -8,10 +8,21 @@ pub const LEASE_MS: i64 = 30_000;
 pub const POLL_MS: i64 = 1_000;
 pub const IDLE_RECHECK_MS: i64 = 3_600_000;
 pub const BATCH_SIZE: usize = 10;
-pub const MAX_IN_FLIGHT: usize = 10;
+/// `MAX_IN_FLIGHT` in `dist/rules/dispatcher.js` L44: the default run-slot cap.
+pub const DEFAULT_MAX_IN_FLIGHT: usize = 10;
 pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
 pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
 pub const POSTPONE_MS: i64 = 10_000;
+
+/// `options.maxInFlight` as `FactoryDecisionDispatcher` reads it (`dist/rules/dispatcher.js`
+/// L480-481): an absent, non-finite, or non-positive value falls back to the default; otherwise
+/// the value is floored. `Some(0.5)` floors to `0`, as in the original.
+pub fn max_in_flight(requested: Option<f64>) -> usize {
+    match requested {
+        Some(value) if value.is_finite() && value > 0.0 => value.floor() as usize,
+        _ => DEFAULT_MAX_IN_FLIGHT,
+    }
+}
 
 /// `isRunBearingDecision`: decisions that start or wait on an agent run and so hold a run slot.
 pub fn is_run_bearing(decision_type: &str) -> bool {
@@ -98,8 +109,8 @@ pub struct ClaimPlan {
 }
 
 /// Computes the claim limits from the slots in use (`#claimAndStart` capacity arithmetic).
-pub fn plan_claims(in_use: SlotsInUse) -> ClaimPlan {
-    let run_free = MAX_IN_FLIGHT.saturating_sub(in_use.run);
+pub fn plan_claims(in_use: SlotsInUse, max_in_flight: usize) -> ClaimPlan {
+    let run_free = max_in_flight.saturating_sub(in_use.run);
     let reserve = MAX_INTERACTIVE_IN_FLIGHT.saturating_sub(in_use.interactive);
     let bookkeeping_free = BOOKKEEPING_MAX_IN_FLIGHT.saturating_sub(in_use.bookkeeping);
     let limit = |capacity: usize| (capacity > 0).then(|| capacity.min(BATCH_SIZE));
@@ -173,9 +184,15 @@ pub fn settle(outcome: DispatchOutcome, attempts: i64) -> Settlement {
             code,
             rule_rejected_settled,
         } => Settlement::Failed {
-            terminal: rule_rejected_settled || is_terminal_failure(attempts, code),
+            terminal: failure_is_terminal(code, rule_rejected_settled, attempts),
         },
     }
+}
+
+/// A failure settles for good when a board rule already rejected the decision, or when its code and
+/// attempt count leave no retry.
+pub fn failure_is_terminal(code: FailureCode, rule_rejected_settled: bool, attempts: i64) -> bool {
+    rule_rejected_settled || is_terminal_failure(attempts, code)
 }
 
 /// Whether a failed attempt advances the decision's delivery generation (`!executionCompleted`).
@@ -232,26 +249,32 @@ mod tests {
 
     #[test]
     fn claim_plan_reserves_interactive_slots_and_caps_batches() {
-        let idle = plan_claims(SlotsInUse::default());
+        let idle = plan_claims(SlotsInUse::default(), DEFAULT_MAX_IN_FLIGHT);
         assert_eq!(idle.pending_starts, Some(BATCH_SIZE));
         assert_eq!(idle.interactive, Some(BATCH_SIZE));
         assert_eq!(idle.interactive_reserve, 2);
         assert_eq!(idle.bookkeeping, Some(BOOKKEEPING_MAX_IN_FLIGHT));
 
-        let full_run = plan_claims(SlotsInUse {
-            run: MAX_IN_FLIGHT,
-            interactive: 0,
-            bookkeeping: 0,
-        });
+        let full_run = plan_claims(
+            SlotsInUse {
+                run: DEFAULT_MAX_IN_FLIGHT,
+                interactive: 0,
+                bookkeeping: 0,
+            },
+            DEFAULT_MAX_IN_FLIGHT,
+        );
         assert_eq!(full_run.pending_starts, None);
         assert_eq!(full_run.automated, None);
         assert_eq!(full_run.interactive, Some(2));
 
-        let reserve_busy = plan_claims(SlotsInUse {
-            run: 3,
-            interactive: 2,
-            bookkeeping: 4,
-        });
+        let reserve_busy = plan_claims(
+            SlotsInUse {
+                run: 3,
+                interactive: 2,
+                bookkeeping: 4,
+            },
+            DEFAULT_MAX_IN_FLIGHT,
+        );
         assert_eq!(reserve_busy.interactive_reserve, 0);
         assert_eq!(reserve_busy.interactive, Some(7));
         assert_eq!(reserve_busy.bookkeeping, None);
@@ -263,14 +286,43 @@ mod tests {
 
     #[test]
     fn first_claims_fill_the_interactive_reserve() {
-        let plan = plan_claims(SlotsInUse {
-            run: 0,
-            interactive: 1,
-            bookkeeping: 0,
-        });
+        let plan = plan_claims(
+            SlotsInUse {
+                run: 0,
+                interactive: 1,
+                bookkeeping: 0,
+            },
+            DEFAULT_MAX_IN_FLIGHT,
+        );
         assert_eq!(plan.interactive_reserve, 1);
         assert_eq!(interactive_claim_lane(0, &plan), DecisionLane::Interactive);
         assert_eq!(interactive_claim_lane(1, &plan), DecisionLane::Automated);
+    }
+
+    #[test]
+    fn configured_max_in_flight_caps_run_slots() {
+        let plan = plan_claims(
+            SlotsInUse {
+                run: 6,
+                interactive: 0,
+                bookkeeping: 0,
+            },
+            8,
+        );
+        assert_eq!(plan.pending_starts, Some(2));
+        assert_eq!(plan.automated, Some(2));
+        assert_eq!(plan.interactive, Some(4));
+    }
+
+    #[test]
+    fn max_in_flight_uses_default_for_absent_or_unusable_values() {
+        assert_eq!(max_in_flight(None), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(f64::NAN)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(f64::INFINITY)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(0.0)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(-3.0)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(8.9)), 8);
+        assert_eq!(max_in_flight(Some(0.5)), 0);
     }
 
     #[test]

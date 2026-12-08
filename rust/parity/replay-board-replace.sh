@@ -181,11 +181,51 @@ for kind in create no-op changed detail catalog stale occupied race-success race
 done
 cmp "$root/original/normalized.json" "$root/native-live/normalized.json"
 
+# Shipped PATCH on an untouched factory-seeded Review board replaces it in place (board-writes.js:154-181, 241).
+review_path=$collection/review
+jq -cn '{name:"Review",description:null,expectedRevision:1,phases:[{key:"todo",name:"Todo",kind:"resting"}]}' > "$root/review.json"
+review_seed() {
+    pg <<SQL
+DELETE FROM factory_board_phases WHERE org_id='local' AND factory_project_id='$project' AND board_key='review';
+DELETE FROM factory_boards WHERE org_id='local' AND factory_project_id='$project' AND board_key='review';
+INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
+VALUES ('75000000-0000-4000-8000-0000000001a1', 'local', '$project', 'review', 'Review', 0, 1,
+        'factory', '2026-02-01T00:00:00Z', 'factory', '2026-02-01T00:00:00Z');
+INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, runner, next_phases, auto_start, tools)
+VALUES ('75000000-0000-4000-8000-0000000001b0', 'local', '$project', 'review', 'intake', 0, 'Intake', 'resting', NULL, '["review","done","canceled"]', false, NULL),
+       ('75000000-0000-4000-8000-0000000001b1', 'local', '$project', 'review', 'review', 1, 'Reviewing', 'working', NULL, '["intake","done","canceled"]', false, NULL),
+       ('75000000-0000-4000-8000-0000000001b2', 'local', '$project', 'review', 'done', 2, 'Done', 'terminal', NULL, '[]', false, NULL),
+       ('75000000-0000-4000-8000-0000000001b3', 'local', '$project', 'review', 'canceled', 3, 'Canceled', 'terminal', NULL, '[]', false, NULL);
+SQL
+}
+exercise_review_seed() {
+    local dir=$1
+    mkdir -p "$dir"
+    [[ $(request PATCH "$review_path" "$root/review.json" "$dir/review.body") == 200 ]]
+    jq -e '.board.key=="review" and .board.revision==2 and [.board.phases[].key]==["todo"]' "$dir/review.body" >/dev/null
+    pg -c "SELECT id||','||revision||','||created_by FROM factory_boards WHERE org_id='local' AND factory_project_id='$project' AND board_key='review'" > "$dir/review-row.txt"
+    [[ $(<"$dir/review-row.txt") == 75000000-0000-4000-8000-0000000001a1,2,factory ]]
+}
+reset_state
+serve "$root/original-review.log" env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+review_seed
+exercise_review_seed "$root/original-review"
+stop_server
+reset_state
+serve "$root/native-review.log" "$wrapper"
+review_seed
+exercise_review_seed "$root/native-review"
+stop_server
+for kind in review.body review-row.txt; do
+    cmp "$root/original-review/$kind" "$root/native-review/$kind"
+done
+
 # Record non-mutating branches against the final shared fixture and prove they do not change it.
 jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --slurpfile changed "$root/changed.json" '
     def patch($name; $path; $body): {name:$name,method:"PATCH",path:$path,body:$body};
     def target($id): $path|sub($project;$id);
     patch("bad-project-before-json";target("bad-project");"{"),
+    patch("uppercase-project-before-json";target($project|ascii_upcase);"{"),
     patch("foreign-project-before-json";target($foreign);"{"),
     patch("invalid-json";$path;"{"),
     patch("empty-definition";$path;"{}"),
@@ -199,12 +239,12 @@ jq -cn --arg path "$path" --arg project "$project" --arg foreign "$foreign" --sl
 ' > "$root/inputs.jsonl"
 snapshot > "$root/before-record.json"
 "$recorder" app record "$root" --name board-replace --http --no-traps \
-    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+    --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$wrapper" --json > "$root/replay.json" || {
     cat "$root/replay.json" >&2
     exit 1
 }
-jq -e '.passed == 11 and .total == 11 and .fallback.names == []' "$root/replay.json"
+jq -e '.passed == 12 and .total == 12 and .fallback.names == []' "$root/replay.json"
 snapshot > "$root/after-record.json"
 cmp "$root/before-record.json" "$root/after-record.json"
 printf 'PASS ordinary board edit: exact HTTP and PostgreSQL, equivalent no-op, occupancy ordering, concurrent edit and late rollback.\n'

@@ -13,7 +13,7 @@ use crate::blender;
 use crate::helpers;
 use crate::py::{
     Arg, Block, Expr, boolean, call, comp, dict, dstar, float, int, kw, list, name, none, pos, s,
-    ternary, tuple,
+    tuple,
 };
 
 /// Triangle budget of quadriflow's voxel grid: target faces are `tris / 2` (quads).
@@ -433,7 +433,7 @@ fn def_islands(b: &mut Block) {
         d.set("seen", call("set", vec![]));
         d.set("out", list(vec![]));
         d.for_(name("f"), name("bm").attr("faces"), |f| {
-            f.if_(name("f").attr("index").is_in(name("seen")), |t| {
+            f.if_(name("f").attr("index").in_(name("seen")), |t| {
                 t.cont();
             });
             f.expr(name("seen").method("add", vec![pos(name("f").attr("index"))]));
@@ -448,7 +448,7 @@ fn def_islands(b: &mut Block) {
                     lp.if_(
                         name("nf")
                             .attr("index")
-                            .is_in(name("seen"))
+                            .in_(name("seen"))
                             .or(name("rad").eq(name("l"))),
                         |t| {
                             t.cont();
@@ -503,7 +503,7 @@ fn def_measure(b: &mut Block) {
                 .attr("uv")
                 .attr("active"),
         );
-        d.if_(name("uv").is_none(), |t| {
+        d.if_(name("uv").identical_none(), |t| {
             t.expr(name("bm").method("free", vec![]));
             t.ret(tuple(vec![none(), none()]));
         });
@@ -575,7 +575,7 @@ pub fn texel_program(o: &TexelOptions) -> Block {
             tuple(vec![name("_mean"), name("_isl")]),
             call("_measure", vec![pos(name("_ob")), pos(int(o.res))]),
         );
-        f.if_(name("_isl").is_none(), |t| {
+        f.if_(name("_isl").identical_none(), |t| {
             t.assign(
                 name("_out").at(name("_ob").attr("name")),
                 dict(vec![(s("error"), s("no UV map"))]),

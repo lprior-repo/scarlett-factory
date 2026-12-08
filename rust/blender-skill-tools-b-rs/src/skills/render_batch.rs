@@ -360,7 +360,7 @@ pub fn program(o: &Options) -> Result<Block> {
             ),
         );
     }
-    b.if_(name("cams").at(int(0)).is_none(), |t| {
+    b.if_(name("cams").at(int(0)).identical_none(), |t| {
         t.raise(call(
             "ValueError",
             vec![pos(s("scene has no camera (see blender-lighting-lookdev)"))],
@@ -505,36 +505,40 @@ mod tests {
     }
 
     #[test]
-    fn frame_spec_expands_ranges_and_lists() {
-        assert_eq!(parse_frames("1-3,7").unwrap(), vec![1, 2, 3, 7]);
-        assert_eq!(parse_frames("12").unwrap(), vec![12]);
+    fn frame_spec_expands_ranges_and_lists() -> anyhow::Result<()> {
+        assert_eq!(parse_frames("1-3,7")?, vec![1, 2, 3, 7]);
+        assert_eq!(parse_frames("12")?, vec![12]);
         assert!(parse_frames("5-3").is_err());
+        Ok(())
     }
 
     #[test]
-    fn gpu_backend_probe_continues_past_unsupported_backends() {
-        let src = render(&program(&base()).unwrap());
+    fn gpu_backend_probe_continues_past_unsupported_backends() -> anyhow::Result<()> {
+        let src = render(&program(&base())?);
         assert!(src.contains("except TypeError as _e:\n            continue"));
         assert!(!src.contains("break"));
+        Ok(())
     }
 
     #[test]
-    fn video_format_renders_an_animation_not_stills() {
+    fn video_format_renders_an_animation_not_stills() -> anyhow::Result<()> {
         let mut o = base();
         o.format = Format::Mp4;
         o.frames = Some("1-10".into());
-        let src = render(&program(&o).unwrap());
+        let src = render(&program(&o)?);
         assert!(src.contains("bpy.ops.render.render(animation=True)"));
         assert!(!src.contains("write_still"));
         assert!(src.contains("'MPEG4'"));
+        Ok(())
     }
 
     #[test]
-    fn still_format_writes_each_frame_with_zero_padded_name() {
+    fn still_format_writes_each_frame_with_zero_padded_name() -> anyhow::Result<()> {
         let mut o = base();
         o.frames = Some("1,3".into());
-        let src = render(&program(&o).unwrap());
+        let src = render(&program(&o)?);
         assert!(src.contains("write_still=True"));
         assert!(src.contains("'%s%04d%s'"));
+        Ok(())
     }
 }

@@ -65,7 +65,13 @@ impl LoopArgs {
     }
 
     /// The JSON the Blender-side program reads as `A`, for one pass.
-    fn pass(&self, fix: bool, sample: bool, frames: Option<(i64, i64)>, save: Option<&str>) -> Value {
+    fn pass(
+        &self,
+        fix: bool,
+        sample: bool,
+        frames: Option<(i64, i64)>,
+        save: Option<&str>,
+    ) -> Value {
         json!({
             "object": self.object,
             "action": self.action,
@@ -160,7 +166,11 @@ fn angular_velocity(a: &Pose, b: &Pose) -> V3 {
     }
     let v = [d[1], d[2], d[3]];
     let s = vlen(v);
-    let k = if s < 1e-12 { 2.0 } else { 2.0 * s.atan2(d[0]) / s };
+    let k = if s < 1e-12 {
+        2.0
+    } else {
+        2.0 * s.atan2(d[0]) / s
+    };
     vscale(v, k.to_degrees())
 }
 
@@ -173,7 +183,9 @@ pub fn seam_frames(f0: i64, f1: i64) -> [i64; 6] {
 /// Frames where the root is absent are left unchanged.
 pub fn remove_root_travel(samples: &mut BTreeMap<i64, Bones>, root: &str, moved: &[String]) {
     for bones in samples.values_mut() {
-        let Some(r) = bones.get(root).copied() else { continue };
+        let Some(r) = bones.get(root).copied() else {
+            continue;
+        };
         let shift = [r.t[0], r.t[1], 0.0];
         for name in moved {
             if let Some(p) = bones.get_mut(name) {
@@ -184,20 +196,51 @@ pub fn remove_root_travel(samples: &mut BTreeMap<i64, Bones>, root: &str, moved:
 }
 
 /// Judges the cycle from samples at the frames of [`seam_frames`].
-pub fn judge(samples: &BTreeMap<i64, Bones>, f0: i64, f1: i64, tol_deg: f64, tol_m: f64) -> Result<Judgement> {
-    let at = |f: i64| samples.get(&f).with_context(|| format!("missing sample at frame {f}"));
-    let (p0, p1, n0, n1, m0, m1) = (at(f0)?, at(f1)?, at(f0 + 1)?, at(f1 - 1)?, at(f0 + 2)?, at(f1 - 2)?);
-    let get = |m: &Bones, k: &str| m.get(k).copied().with_context(|| format!("bone {k:?} missing from a sample"));
+pub fn judge(
+    samples: &BTreeMap<i64, Bones>,
+    f0: i64,
+    f1: i64,
+    tol_deg: f64,
+    tol_m: f64,
+) -> Result<Judgement> {
+    let at = |f: i64| {
+        samples
+            .get(&f)
+            .with_context(|| format!("missing sample at frame {f}"))
+    };
+    let (p0, p1, n0, n1, m0, m1) = (
+        at(f0)?,
+        at(f1)?,
+        at(f0 + 1)?,
+        at(f1 - 1)?,
+        at(f0 + 2)?,
+        at(f1 - 2)?,
+    );
+    let get = |m: &Bones, k: &str| {
+        m.get(k)
+            .copied()
+            .with_context(|| format!("bone {k:?} missing from a sample"))
+    };
     let mut out = Judgement::default();
     for (bone, a0) in p0 {
         let a1 = get(p1, bone)?;
         let (rot, t) = (angle_deg(a0, &a1), vlen(vsub(a0.t, a1.t)));
         if rot > tol_deg || t > tol_m {
-            out.pops.push(Pop { bone: bone.clone(), rot_deg: round_to(rot, 3), loc_m: round_to(t, 5) });
+            out.pops.push(Pop {
+                bone: bone.clone(),
+                rot_deg: round_to(rot, 3),
+                loc_m: round_to(t, 5),
+            });
         }
         // signed velocities over the four frame steps around the seam (f1-2 .. f1 == f0 .. f0+2)
-        let (v1, v2) = (angular_velocity(&get(m1, bone)?, &get(n1, bone)?), angular_velocity(&get(n1, bone)?, &a1));
-        let (v3, v4) = (angular_velocity(a0, &get(n0, bone)?), angular_velocity(&get(n0, bone)?, &get(m0, bone)?));
+        let (v1, v2) = (
+            angular_velocity(&get(m1, bone)?, &get(n1, bone)?),
+            angular_velocity(&get(n1, bone)?, &a1),
+        );
+        let (v3, v4) = (
+            angular_velocity(a0, &get(n0, bone)?),
+            angular_velocity(&get(n0, bone)?, &get(m0, bone)?),
+        );
         let (a_before, a_seam, a_after) = (vsub(v2, v1), vsub(v3, v2), vsub(v4, v3));
         let jerk = vlen(vsub(a_seam, vscale(vadd(a_before, a_after), 0.5)));
         let kink = jerk > tol_deg && jerk > vlen(a_before).max(vlen(a_after));
@@ -214,7 +257,8 @@ pub fn judge(samples: &BTreeMap<i64, Bones>, f0: i64, f1: i64, tol_deg: f64, tol
             });
         }
     }
-    out.pops.sort_by(|a, b| (b.rot_deg + 100.0 * b.loc_m).total_cmp(&(a.rot_deg + 100.0 * a.loc_m)));
+    out.pops
+        .sort_by(|a, b| (b.rot_deg + 100.0 * b.loc_m).total_cmp(&(a.rot_deg + 100.0 * a.loc_m)));
     out.hitches.sort_by(|a, b| {
         let da = (a.deg_per_frame_in - a.deg_per_frame_out).abs();
         let db = (b.deg_per_frame_in - b.deg_per_frame_out).abs();
@@ -228,7 +272,12 @@ pub fn judge(samples: &BTreeMap<i64, Bones>, f0: i64, f1: i64, tol_deg: f64, tol
 pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &LoopArgs) -> Result<Value> {
     args.validate()?;
     let go = |pass: Value| -> Result<Value> {
-        expect_ok(run_program(exe, blend, user_prefs, &bpy::program(&pass, MAIN))?)
+        expect_ok(run_program(
+            exe,
+            blend,
+            user_prefs,
+            &bpy::program(&pass, MAIN),
+        )?)
     };
     let first_save = if args.fix { None } else { args.save.as_deref() };
     let first = go(args.pass(false, true, args.frame_pair(), first_save))?;
@@ -240,10 +289,8 @@ pub fn run(exe: &Path, blend: Option<&Path>, user_prefs: bool, args: &LoopArgs) 
         let second = go(args.pass(true, true, Some((f0, f1)), args.save.as_deref()))?;
         fixed_curves = second.get("fixed_curves").and_then(Value::as_u64);
         judged = judge_pass(&second, f0, f1, args)?;
-    } else if args.fix {
-        if let Some(path) = args.save.as_deref() {
-            go(args.pass(false, false, Some((f0, f1)), Some(path)))?;
-        }
+    } else if let (true, Some(path)) = (args.fix, args.save.as_deref()) {
+        go(args.pass(false, false, Some((f0, f1)), Some(path)))?;
     }
     let mut out = report(&object, &action, (f0, f1), &judged);
     if let Some(n) = fixed_curves {
@@ -262,7 +309,12 @@ fn judge_pass(facts: &Value, f0: i64, f1: i64, args: &LoopArgs) -> Result<Judgem
         let moved: Vec<String> = facts
             .get("moved")
             .and_then(Value::as_array)
-            .map(|names| names.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect())
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|n| n.as_str().map(str::to_owned))
+                    .collect()
+            })
             .unwrap_or_default();
         remove_root_travel(&mut samples, root, &moved);
     }
@@ -292,7 +344,9 @@ fn report(object: &str, action: &str, frames: (i64, i64), j: &Judgement) -> Valu
         "hitches": hitches,
     });
     if !j.hitches.is_empty() {
-        out["note"] = json!("speed changes across the seam: match the tangents (Graph Editor, auto-clamped/cyclic) or re-pose frame 2/N-1");
+        out["note"] = json!(
+            "speed changes across the seam: match the tangents (Graph Editor, auto-clamped/cyclic) or re-pose frame 2/N-1"
+        );
     }
     out
 }
@@ -301,37 +355,63 @@ fn expect_ok(v: Value) -> Result<Value> {
     if v.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(v);
     }
-    let msg = v.get("error").and_then(Value::as_str).unwrap_or("loop-check failed in Blender");
+    let msg = v
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("loop-check failed in Blender");
     bail!("{msg}")
 }
 
 fn text(v: &Value, key: &str) -> Result<String> {
-    v.get(key).and_then(Value::as_str).map(str::to_owned).with_context(|| format!("pass returned no {key}"))
+    v.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .with_context(|| format!("pass returned no {key}"))
 }
 
 fn frame_pair(v: &Value) -> Result<(i64, i64)> {
-    let f = v.get("frames").and_then(Value::as_array).context("pass returned no frames")?;
-    match (f.first().and_then(Value::as_i64), f.get(1).and_then(Value::as_i64)) {
+    let f = v
+        .get("frames")
+        .and_then(Value::as_array)
+        .context("pass returned no frames")?;
+    match (
+        f.first().and_then(Value::as_i64),
+        f.get(1).and_then(Value::as_i64),
+    ) {
         (Some(a), Some(b)) => Ok((a, b)),
         _ => Err(anyhow!("pass returned malformed frames")),
     }
 }
 
 fn nums<const N: usize>(v: Option<&Value>) -> Result<[f64; N]> {
-    let items = v.and_then(Value::as_array).context("expected a number array")?;
-    let vals: Vec<f64> = items.iter().map(|x| x.as_f64().context("expected a number")).collect::<Result<_>>()?;
-    vals.try_into().map_err(|v: Vec<f64>| anyhow!("expected {N} numbers, got {}", v.len()))
+    let items = v
+        .and_then(Value::as_array)
+        .context("expected a number array")?;
+    let vals: Vec<f64> = items
+        .iter()
+        .map(|x| x.as_f64().context("expected a number"))
+        .collect::<Result<_>>()?;
+    vals.try_into()
+        .map_err(|v: Vec<f64>| anyhow!("expected {N} numbers, got {}", v.len()))
 }
 
 fn parse_samples(v: &Value) -> Result<BTreeMap<i64, Bones>> {
     let frames = v.as_object().context("samples must be an object")?;
     let mut out = BTreeMap::new();
     for (key, bones) in frames {
-        let frame: i64 = key.parse().with_context(|| format!("bad frame key {key:?}"))?;
+        let frame: i64 = key
+            .parse()
+            .with_context(|| format!("bad frame key {key:?}"))?;
         let bones = bones.as_object().context("bones must be an object")?;
         let mut map = Bones::new();
         for (name, p) in bones {
-            map.insert(name.clone(), Pose { q: nums(p.get("q"))?, t: nums(p.get("t"))? });
+            map.insert(
+                name.clone(),
+                Pose {
+                    q: nums(p.get("q"))?,
+                    t: nums(p.get("t"))?,
+                },
+            );
         }
         out.insert(frame, map);
     }
@@ -417,12 +497,18 @@ mod tests {
     /// Rotation of `deg` about Z, no translation.
     fn zrot(deg: f64) -> Pose {
         let h = deg.to_radians() / 2.0;
-        Pose { q: [h.cos(), 0.0, 0.0, h.sin()], t: [0.0; 3] }
+        Pose {
+            q: [h.cos(), 0.0, 0.0, h.sin()],
+            t: [0.0; 3],
+        }
     }
 
     /// Single bone `B` at the given Z angles (degrees), keyed by frame.
     fn bone_samples(angles: &[(i64, f64)]) -> BTreeMap<i64, Bones> {
-        angles.iter().map(|&(f, d)| (f, Bones::from([("B".to_string(), zrot(d))]))).collect()
+        angles
+            .iter()
+            .map(|&(f, d)| (f, Bones::from([("B".to_string(), zrot(d))])))
+            .collect()
     }
 
     #[test]
@@ -443,7 +529,11 @@ mod tests {
         let j = judge(&s, 0, 10, 0.5, 0.001)?;
         assert_eq!(j.pops.len(), 1);
         assert_eq!(j.pops[0].bone, "B");
-        assert!((j.pops[0].rot_deg - 5.0).abs() < 1e-3, "{}", j.pops[0].rot_deg);
+        assert!(
+            (j.pops[0].rot_deg - 5.0).abs() < 1e-3,
+            "{}",
+            j.pops[0].rot_deg
+        );
         Ok(())
     }
 
@@ -464,7 +554,14 @@ mod tests {
     #[test]
     fn slowing_into_the_seam_is_a_dip() -> Result<()> {
         // speed 4 -> 1 -> [seam] -> 1 -> 4 deg/frame, same direction, ends equal
-        let s = bone_samples(&[(0, 0.0), (1, 1.0), (2, 5.0), (8, -5.0), (9, -1.0), (10, 0.0)]);
+        let s = bone_samples(&[
+            (0, 0.0),
+            (1, 1.0),
+            (2, 5.0),
+            (8, -5.0),
+            (9, -1.0),
+            (10, 0.0),
+        ]);
         let j = judge(&s, 0, 10, 0.5, 0.001)?;
         assert!(j.pops.is_empty());
         assert_eq!(j.hitches.len(), 1);
@@ -476,8 +573,20 @@ mod tests {
     fn root_travel_removal_clears_pops_for_root_motion() -> Result<()> {
         let pose = |x: f64| {
             Bones::from([
-                ("R".to_string(), Pose { q: [1.0, 0.0, 0.0, 0.0], t: [x, 0.0, 0.0] }),
-                ("H".to_string(), Pose { q: [1.0, 0.0, 0.0, 0.0], t: [0.2 + x, 0.0, 0.0] }),
+                (
+                    "R".to_string(),
+                    Pose {
+                        q: [1.0, 0.0, 0.0, 0.0],
+                        t: [x, 0.0, 0.0],
+                    },
+                ),
+                (
+                    "H".to_string(),
+                    Pose {
+                        q: [1.0, 0.0, 0.0, 0.0],
+                        t: [0.2 + x, 0.0, 0.0],
+                    },
+                ),
             ])
         };
         let mut s: BTreeMap<i64, Bones> = [0, 1, 2].into_iter().map(|f| (f, pose(0.0))).collect();
@@ -507,8 +616,22 @@ mod tests {
             save: None,
         };
         assert!(base.validate().is_ok());
-        assert!(LoopArgs { frames: Some(vec![10, 1]), ..base.clone() }.validate().is_err());
-        assert!(LoopArgs { tol_deg: -1.0, ..base }.validate().is_err());
+        assert!(
+            LoopArgs {
+                frames: Some(vec![10, 1]),
+                ..base.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            LoopArgs {
+                tol_deg: -1.0,
+                ..base
+            }
+            .validate()
+            .is_err()
+        );
     }
 
     #[test]

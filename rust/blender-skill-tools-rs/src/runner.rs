@@ -39,16 +39,27 @@ pub fn version_key(s: &str) -> (u32, u32) {
 }
 
 /// Blender executable: `$BLENDER_EXE`, then `PATH`, then the newest `blender*` install under `roots`.
-pub fn find_blender_in(env_exe: Option<&str>, path_var: Option<&str>, roots: &[PathBuf]) -> Option<PathBuf> {
+pub fn find_blender_in(
+    env_exe: Option<&str>,
+    path_var: Option<&str>,
+    roots: &[PathBuf],
+) -> Option<PathBuf> {
     if let Some(p) = env_exe.map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    if let Some(hit) = path_var.into_iter().flat_map(|v| std::env::split_paths(v)).map(|d| d.join("blender")).find(|p| p.is_file()) {
+    if let Some(hit) = path_var
+        .into_iter()
+        .flat_map(|v| std::env::split_paths(v))
+        .map(|d| d.join("blender"))
+        .find(|p| p.is_file())
+    {
         return Some(hit);
     }
     let mut found: Vec<PathBuf> = Vec::new();
     for root in roots {
-        let Ok(rd) = std::fs::read_dir(root) else { continue };
+        let Ok(rd) = std::fs::read_dir(root) else {
+            continue;
+        };
         for entry in rd.flatten() {
             let name = entry.file_name();
             if !name.to_string_lossy().starts_with("blender") {
@@ -60,7 +71,9 @@ pub fn find_blender_in(env_exe: Option<&str>, path_var: Option<&str>, roots: &[P
             }
         }
     }
-    found.into_iter().max_by_key(|p| version_key(&p.to_string_lossy()))
+    found
+        .into_iter()
+        .max_by_key(|p| version_key(&p.to_string_lossy()))
 }
 
 /// Standard install roots probed after `PATH`.
@@ -106,11 +119,18 @@ pub fn bootstrap(program: &str) -> String {
 
 /// JSON lines Blender printed with the marker, in order.
 pub fn marked_lines(stdout: &str) -> Vec<&str> {
-    stdout.lines().filter_map(|l| l.strip_prefix(MARK)).collect()
+    stdout
+        .lines()
+        .filter_map(|l| l.strip_prefix(MARK))
+        .collect()
 }
 
 fn log_tail(stderr: &str, stdout: &str) -> String {
-    let src = if stderr.trim().is_empty() { stdout } else { stderr };
+    let src = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
     let lines: Vec<&str> = src.trim().lines().collect();
     lines[lines.len().saturating_sub(15)..].join("\n")
 }
@@ -131,7 +151,12 @@ impl std::fmt::Display for ProgramPrinted {
 impl std::error::Error for ProgramPrinted {}
 
 /// Run a generated program; returns the JSON it emitted (last marked line).
-pub fn run_program(exe: &Path, blend: Option<&Path>, user_prefs: bool, program: &str) -> Result<Value> {
+pub fn run_program(
+    exe: &Path,
+    blend: Option<&Path>,
+    user_prefs: bool,
+    program: &str,
+) -> Result<Value> {
     if PRINT_PROGRAM.load(Ordering::Relaxed) {
         println!("{program}");
         return Err(ProgramPrinted.into());
@@ -145,7 +170,11 @@ pub fn run_program(exe: &Path, blend: Option<&Path>, user_prefs: bool, program: 
     if let Some(last) = marked_lines(&stdout).last() {
         return serde_json::from_str(last).context("parsing Blender result JSON");
     }
-    bail!("Blender exited with {} and produced no result:\n{}", out.status, log_tail(&stderr, &stdout))
+    bail!(
+        "Blender exited with {} and produced no result:\n{}",
+        out.status,
+        log_tail(&stderr, &stdout)
+    )
 }
 
 /// Run a raw Python expression; returns stdout minus Blender's startup banner.
@@ -157,14 +186,36 @@ pub fn run_expr(exe: &Path, blend: Option<&Path>, user_prefs: bool, code: &str) 
     if !user_prefs {
         a.push("--factory-startup".into());
     }
-    a.extend(["--python-exit-code".into(), "1".into(), "--python-expr".into(), code.into()]);
-    let out = Command::new(exe).args(a).output().with_context(|| format!("launching {}", exe.display()))?;
+    a.extend([
+        "--python-exit-code".into(),
+        "1".into(),
+        "--python-expr".into(),
+        code.into(),
+    ]);
+    let out = Command::new(exe)
+        .args(a)
+        .output()
+        .with_context(|| format!("launching {}", exe.display()))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        bail!("Blender exited with {}:\n{}", out.status, log_tail(&String::from_utf8_lossy(&out.stderr), &stdout));
+        bail!(
+            "Blender exited with {}:\n{}",
+            out.status,
+            log_tail(&String::from_utf8_lossy(&out.stderr), &stdout)
+        );
     }
-    const NOISE: [&str; 5] = ["Blender ", "Read prefs", "Read blend", "Blender quit", "Color management"];
-    Ok(stdout.lines().filter(|l| !l.is_empty() && !NOISE.iter().any(|n| l.starts_with(n))).collect::<Vec<_>>().join("\n"))
+    const NOISE: [&str; 5] = [
+        "Blender ",
+        "Read prefs",
+        "Read blend",
+        "Blender quit",
+        "Color management",
+    ];
+    Ok(stdout
+        .lines()
+        .filter(|l| !l.is_empty() && !NOISE.iter().any(|n| l.starts_with(n)))
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 #[cfg(test)]
@@ -217,7 +268,9 @@ mod tests {
         let prog = "emit({'a': 1})\n";
         let boot = bootstrap(prog);
         let b64 = boot.split('\'').nth(3).unwrap_or_default();
-        let back = base64::engine::general_purpose::STANDARD.decode(b64).unwrap_or_default();
+        let back = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap_or_default();
         assert_eq!(String::from_utf8(back).unwrap_or_default(), prog);
     }
 

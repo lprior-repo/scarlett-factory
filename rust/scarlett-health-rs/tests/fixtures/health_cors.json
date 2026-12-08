@@ -1,0 +1,82 @@
+{
+  "cases": [
+    {
+      "name": "get_no_origin",
+      "method": "GET",
+      "headers": {},
+      "status": 200,
+      "headers_out": {
+        "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": "{\"success\":true}"
+    },
+    {
+      "name": "get_origin",
+      "method": "GET",
+      "headers": {
+        "origin": "http://localhost:3000"
+      },
+      "status": 200,
+      "headers_out": {
+        "access-control-allow-origin": "http://localhost:3000",
+        "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
+        "content-type": "application/json",
+        "vary": "Origin"
+      },
+      "body": "{\"success\":true}"
+    },
+    {
+      "name": "options_no_origin",
+      "method": "OPTIONS",
+      "headers": {},
+      "status": 204,
+      "headers_out": {
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+        "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
+        "access-control-max-age": "3600",
+        "vary": "Origin, Access-Control-Request-Headers"
+      },
+      "body": ""
+    },
+    {
+      "name": "options_origin",
+      "method": "OPTIONS",
+      "headers": {
+        "origin": "http://localhost:3000",
+        "access-control-request-method": "GET"
+      },
+      "status": 204,
+      "headers_out": {
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+        "access-control-allow-origin": "http://localhost:3000",
+        "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
+        "access-control-max-age": "3600",
+        "vary": "Origin, Access-Control-Request-Headers"
+      },
+      "body": ""
+    },
+    {
+      "name": "options_origin_headers",
+      "method": "OPTIONS",
+      "headers": {
+        "origin": "http://localhost:3000",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "mcp-method"
+      },
+      "status": 204,
+      "headers_out": {
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+        "access-control-allow-origin": "http://localhost:3000",
+        "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
+        "access-control-max-age": "3600",
+        "vary": "Origin, Access-Control-Request-Headers"
+      },
+      "body": ""
+    }
+  ]
+}

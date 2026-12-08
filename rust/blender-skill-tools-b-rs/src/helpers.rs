@@ -59,7 +59,7 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
     let type_cond = (!types.is_empty()).then(|| {
         name("o")
             .attr("type")
-            .is_in(tuple(types.iter().map(|t| s(t)).collect()))
+            .in_(tuple(types.iter().map(|t| s(t)).collect()))
     });
     if names.is_empty() {
         b.set(
@@ -99,7 +99,7 @@ pub fn select_objects(b: &mut Block, var: &str, names: &[String], types: &[&str]
                 wanted.clone(),
                 Some(
                     name("n")
-                        .is_in(name("bpy").attr("data").attr("objects"))
+                        .in_(name("bpy").attr("data").attr("objects"))
                         .not(),
                 ),
             ),

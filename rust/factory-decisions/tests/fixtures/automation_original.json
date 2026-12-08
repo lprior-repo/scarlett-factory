@@ -1,0 +1,1430 @@
+{
+  "replayMatchesRequest": [
+    {
+      "name": "same item and request",
+      "input": {
+        "name": "same item and request",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "different item",
+      "input": {
+        "name": "different item",
+        "result": {
+          "itemId": "w2",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "item unknown in result",
+      "input": {
+        "name": "item unknown in result",
+        "result": {
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "null item in result",
+      "input": {
+        "name": "null item in result",
+        "result": {
+          "itemId": null,
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "different role",
+      "input": {
+        "name": "different role",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "review",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "different skill",
+      "input": {
+        "name": "different skill",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-plan",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "different arguments",
+      "input": {
+        "name": "different arguments",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "y"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "no arguments on either side",
+      "input": {
+        "name": "no arguments on either side",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "no matching idempotency key",
+      "input": {
+        "name": "no matching idempotency key",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "other",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "decisions not an array",
+      "input": {
+        "name": "decisions not an array",
+        "result": {
+          "itemId": "w1",
+          "decisions": null
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "non-object entries skipped",
+      "input": {
+        "name": "non-object entries skipped",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            null,
+            "x",
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "other decision type ignored",
+      "input": {
+        "name": "other decision type ignored",
+        "result": {
+          "itemId": "w1",
+          "decisions": [
+            {
+              "type": "transition",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        },
+        "itemId": "w1",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored number, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": 7
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored zero, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": 0
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored false, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": false
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored empty string, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": ""
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored object, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": {}
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored array, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": []
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored null, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": null
+            }
+          ]
+        }
+      },
+      "result": true
+    },
+    {
+      "name": "stored number, request string",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": 7
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored string, request absent",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored object, request string",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": {
+                "a": 1
+              }
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored null, request string",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": null
+            }
+          ]
+        }
+      },
+      "result": false
+    },
+    {
+      "name": "stored string equal, request string",
+      "input": {
+        "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+        "request": {
+          "idempotencyKey": "external-orchestrator:r1",
+          "role": "work",
+          "skillName": "factory-build",
+          "arguments": "x"
+        },
+        "result": {
+          "itemId": "3f2a1b4c-0000-4000-8000-0000000000bb",
+          "decisions": [
+            {
+              "type": "invokeSkill",
+              "idempotencyKey": "external-orchestrator:r1",
+              "role": "work",
+              "skillName": "factory-build",
+              "arguments": "x"
+            }
+          ]
+        }
+      },
+      "result": true
+    }
+  ],
+  "boardSeatsRole": [
+    {
+      "name": "work board, role work",
+      "input": {
+        "boardId": "work",
+        "role": "work"
+      },
+      "facts": {
+        "hasWorkLane": true,
+        "workingContexts": [
+          "work",
+          "work",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "work board, role plan",
+      "input": {
+        "boardId": "work",
+        "role": "plan"
+      },
+      "facts": {
+        "hasWorkLane": true,
+        "workingContexts": [
+          "work",
+          "work",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "work board, role review",
+      "input": {
+        "boardId": "work",
+        "role": "review"
+      },
+      "facts": {
+        "hasWorkLane": true,
+        "workingContexts": [
+          "work",
+          "work",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "work board, role triage",
+      "input": {
+        "boardId": "work",
+        "role": "triage"
+      },
+      "facts": {
+        "hasWorkLane": true,
+        "workingContexts": [
+          "work",
+          "work",
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "work board, role nobody",
+      "input": {
+        "boardId": "work",
+        "role": "nobody"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": [
+          "work",
+          "work",
+          "review"
+        ]
+      },
+      "result": false
+    },
+    {
+      "name": "custom board, role review",
+      "input": {
+        "boardId": "custom",
+        "role": "review"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": [
+          "review"
+        ]
+      },
+      "result": true
+    },
+    {
+      "name": "custom board, role work",
+      "input": {
+        "boardId": "custom",
+        "role": "work"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": [
+          "review"
+        ]
+      },
+      "result": false
+    },
+    {
+      "name": "idle board, role work",
+      "input": {
+        "boardId": "idle",
+        "role": "work"
+      },
+      "facts": {
+        "hasWorkLane": false,
+        "workingContexts": []
+      },
+      "result": false
+    },
+    {
+      "name": "nope board, role work",
+      "input": {
+        "boardId": "nope",
+        "role": "work"
+      },
+      "facts": null,
+      "result": false
+    }
+  ],
+  "decisionQuery": [
+    {
+      "name": "empty",
+      "input": {},
+      "success": true,
+      "data": {
+        "limit": 25
+      }
+    },
+    {
+      "name": "statuses filtered and deduped",
+      "input": {
+        "statuses": " failed, pending ,failed,bogus",
+        "limit": "10"
+      },
+      "success": true,
+      "data": {
+        "statuses": [
+          "failed",
+          "pending"
+        ],
+        "limit": 10
+      }
+    },
+    {
+      "name": "only unknown statuses",
+      "input": {
+        "statuses": "bogus,nope"
+      },
+      "success": true,
+      "data": {
+        "limit": 25
+      }
+    },
+    {
+      "name": "limit clamped high",
+      "input": {
+        "limit": "999"
+      },
+      "success": true,
+      "data": {
+        "limit": 50
+      }
+    },
+    {
+      "name": "limit zero clamped to 1",
+      "input": {
+        "limit": "0"
+      },
+      "success": true,
+      "data": {
+        "limit": 1
+      }
+    },
+    {
+      "name": "limit non-numeric default",
+      "input": {
+        "limit": "abc"
+      },
+      "success": true,
+      "data": {
+        "limit": 25
+      }
+    },
+    {
+      "name": "valid cursor",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor bad uuid",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCJub3QtYS11dWlkIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor bad date",
+      "input": {
+        "before": "WyJub3QgYSBkYXRlIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor wrong shape",
+      "input": {
+        "before": "WyIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor not json",
+      "input": {
+        "before": "!!!"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor std base64 padded",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ=="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor url base64 padded",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ=="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor padding more than needed",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ==="
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor '=' mid ends input",
+      "input": {
+        "before": "WyIyMDI2=LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor invalid char skipped",
+      "input": {
+        "before": "WyIyMDI2*LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor date only",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor year-month",
+      "input": {
+        "before": "WyIyMDI2LTAxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor year only",
+      "input": {
+        "before": "WyIyMDI2IiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor no seconds Z",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0WiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor offset",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OC0wNTowMCIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T08:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor space separator",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyIDAzOjA0OjA1WiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor lower t and z",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAydDAzOjA0OjA1LjY3OHoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiXQ"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor 4-digit fraction",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3ODlaIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-02T03:04:05.678Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor hour 24 rolls over",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDI0OjAwOjAwWiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-01-03T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor hour 24 with minutes rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDI0OjAxOjAwWiIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor day 31 rolls over",
+      "input": {
+        "before": "WyIyMDI2LTA0LTMxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": true,
+      "data": {
+        "before": {
+          "createdAt": "2026-05-01T00:00:00.000Z",
+          "id": "3f2a1b4c-0000-4000-8000-0000000000aa"
+        },
+        "limit": 25
+      }
+    },
+    {
+      "name": "cursor month 13 rejected",
+      "input": {
+        "before": "WyIyMDI2LTEzLTAxIiwiM2YyYTFiNGMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor surrounding whitespace rejected",
+      "input": {
+        "before": "WyIgMjAyNi0wMS0wMlQwMzowNDowNS42NzhaICIsIjNmMmExYjRjLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSJd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor bad uuid rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCJub3QtYS11dWlkIl0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor numeric id rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLDVd"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "cursor extra element rejected",
+      "input": {
+        "before": "WyIyMDI2LTAxLTAyVDAzOjA0OjA1LjY3OFoiLCIzZjJhMWI0Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYWEiLCJ4Il0"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "limit with BOM",
+      "input": {
+        "limit": "﻿7"
+      },
+      "success": true,
+      "data": {
+        "limit": 7
+      }
+    },
+    {
+      "name": "limit with NBSP",
+      "input": {
+        "limit": "  5"
+      },
+      "success": true,
+      "data": {
+        "limit": 5
+      }
+    },
+    {
+      "name": "limit with U+0085 not trimmed",
+      "input": {
+        "limit": "7"
+      },
+      "success": true,
+      "data": {
+        "limit": 25
+      }
+    },
+    {
+      "name": "statuses with BOM trimmed",
+      "input": {
+        "statuses": "﻿failed"
+      },
+      "success": true,
+      "data": {
+        "statuses": [
+          "failed"
+        ],
+        "limit": 25
+      }
+    }
+  ],
+  "automationRunBody": [
+    {
+      "name": "minimal",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 2,
+        "role": "work",
+        "skillName": "factory-build"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 2,
+        "role": "work",
+        "skillName": "factory-build"
+      }
+    },
+    {
+      "name": "padded uuid trimmed",
+      "body": {
+        "requestId": "  3f2a1b4c-0000-4000-8000-000000000001 ",
+        "expectedRevision": 2,
+        "role": " work ",
+        "skillName": "factory-build",
+        "arguments": "a"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 2,
+        "role": "work",
+        "skillName": "factory-build",
+        "arguments": "a"
+      }
+    },
+    {
+      "name": "extra key rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 2,
+        "role": "work",
+        "skillName": "s",
+        "extra": 1
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision zero rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 0,
+        "role": "work",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "blank role rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 1,
+        "role": "   ",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments over 4096 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-000000000001",
+        "expectedRevision": 1,
+        "role": "work",
+        "skillName": "s",
+        "arguments": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "non-uuid requestId rejected",
+      "body": {
+        "requestId": "abc",
+        "expectedRevision": 1,
+        "role": "work",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision 2^53-1 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740991,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740991,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 2^53 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 9007199254740992,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision 2^64 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 18446744073709552000,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "revision 1e3 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1000,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1000,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 2.0 accepted",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 2,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 2,
+        "role": "r",
+        "skillName": "s"
+      }
+    },
+    {
+      "name": "revision 1.5 rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1.5,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments false rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": false
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments empty rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": ""
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments null rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": null
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments 2049 emoji accepted by code points",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+    },
+    {
+      "name": "arguments 4097 ascii rejected",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "success": false,
+      "data": null
+    },
+    {
+      "name": "arguments BOM trimmed",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "﻿x﻿"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      }
+    },
+    {
+      "name": "arguments U+0085 kept",
+      "body": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s",
+        "arguments": "x"
+      }
+    },
+    {
+      "name": "request id with BOM trimmed",
+      "body": {
+        "requestId": "﻿3f2a1b4c-0000-4000-8000-0000000000aa﻿",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s"
+      },
+      "success": true,
+      "data": {
+        "requestId": "3f2a1b4c-0000-4000-8000-0000000000aa",
+        "expectedRevision": 1,
+        "role": "r",
+        "skillName": "s"
+      }
+    }
+  ]
+}

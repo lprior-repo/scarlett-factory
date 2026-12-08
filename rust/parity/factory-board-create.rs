@@ -12,11 +12,16 @@ use crate::original::{self, Original};
 
 use super::factory_audit_write::{self, Event};
 use super::factory_board_reads::{self, BoardRead, split_requires_original, stored_skill_problems};
+use super::factory_board_shape_issues::{self, Shape};
 use super::factory_boards::{
     BoardDefinition, WORK_BOARD_KEY, current_exit_tool, current_rule_group,
 };
+use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::valid_create_input;
-use super::factory_intake_registry::{create_custom_board, registry_snapshot};
+use super::factory_intake_registry::{
+    RegistryError, create_custom_board, insert_custom_board, lock_board_definition,
+    registry_snapshot, replace_locked_board,
+};
 use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::{ProjectReads, local_mutation_request, native_json};
@@ -49,9 +54,6 @@ pub(super) async fn handle(
     };
     if !is_uuid(&project) {
         return missing(request.headers());
-    }
-    if project.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return original::proxy(State(original), request).await;
     }
     match project_exists(pool, LOCAL, &project).await {
         Ok(true) => {}
@@ -94,7 +96,19 @@ pub(super) async fn handle(
             Request::from_parts(parts, Body::from(bytes)),
         )
     };
-    if input["key"] == "review" || !valid_create_input(&input) {
+    match factory_board_shape_issues::check(&input) {
+        Shape::Clean => {}
+        Shape::Refused(message) => {
+            return refusal(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_board",
+                message,
+                headers,
+            );
+        }
+        Shape::Unported => return fallback(parts, bytes).await,
+    }
+    if !valid_create_input(&input) {
         return fallback(parts, bytes).await;
     }
     let Ok(mut board) = serde_json::from_value::<BoardDefinition>(input) else {
@@ -127,28 +141,47 @@ pub(super) async fn handle(
             headers,
         );
     }
-    match split_requires_original(pool, LOCAL, &project).await {
-        Ok(false) => {}
-        Ok(true) => return fallback(parts, bytes).await,
-        Err(error) => return internal(error, headers),
+    if split_requires_original() {
+        return fallback(parts, bytes).await;
     }
-    match registry_snapshot(pool, LOCAL, &project).await {
-        Ok(snapshot) if snapshot.prepared => {}
+    let snapshot = match registry_snapshot(pool, LOCAL, &project).await {
+        Ok(snapshot) if snapshot.prepared => snapshot,
         Ok(_) => return fallback(parts, bytes).await,
         Err(error) => return internal(error, headers),
-    }
-    // After this point, a storage failure may have occurred after the COMMIT reached Postgres.
-    match create_custom_board(pool, LOCAL, &project, LOCAL, &board).await {
-        Ok(true) => {}
-        Ok(false) => {
-            return refusal(
-                StatusCode::CONFLICT,
-                "board_exists",
-                format!("Board \"{}\" already exists in this project.", board.key),
-                headers,
-            );
+    };
+    let created = if board.key == "review" {
+        // takeReviewKey (board-writes.js:240-242) runs unless a board of the project's own holds
+        // the key; the factory's untouched seed under it is replaced in place, the vendor's
+        // `over` predicate (board-writes.js:113).
+        if snapshot
+            .stored
+            .iter()
+            .any(|stored| stored.key == "review" && !stored.untouched_review())
+        {
+            return fallback(parts, bytes).await;
         }
-        Err(error) => return internal(error, headers),
+        match take_review_key(pool, LOCAL, &project, LOCAL, &board).await {
+            Ok(ReviewTake::Written) => true,
+            Ok(ReviewTake::Exists) => false,
+            Ok(ReviewTake::InUse(cards)) => {
+                return native_json(StatusCode::CONFLICT, review_in_use_body(cards), headers);
+            }
+            Err(error) => return internal(error, headers),
+        }
+    } else {
+        // After this point, a storage failure may have occurred after the COMMIT reached Postgres.
+        match create_custom_board(pool, LOCAL, &project, LOCAL, &board).await {
+            Ok(created) => created,
+            Err(error) => return internal(error, headers),
+        }
+    };
+    if !created {
+        return refusal(
+            StatusCode::CONFLICT,
+            "board_exists",
+            format!("Board \"{}\" already exists in this project.", board.key),
+            headers,
+        );
     }
     let event = Event {
         org: LOCAL,
@@ -192,4 +225,119 @@ fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
         json!({"error":"Internal server error"}),
         headers,
     )
+}
+
+const OPEN_REVIEW_CARDS_SQL: &str = "WITH review_rows AS (SELECT b.id, b.stages FROM factory_board_items b \
+     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' FOR UPDATE) \
+     SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
+                 WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)), \
+     COALESCE(array_agg(b.id::text), ARRAY[]::text[]) FROM review_rows b";
+
+/// The Review rows one transaction locked, and how many of them still hold open cards.
+pub(super) struct LockedReviewRows {
+    pub(super) open: i64,
+    pub(super) ids: Vec<String>,
+}
+
+/// Open cards left on the retired Review board: the vendor counts placements whose stage is
+/// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The statement locks
+/// every Review row it sees and returns their ids, so the release that follows in the same
+/// transaction acts only on the rows checked, as legacy-review.js's snapshot-and-update does.
+pub(super) async fn open_review_cards(
+    connection: &mut sqlx::PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<LockedReviewRows, sqlx::Error> {
+    let (open, ids): (i64, Vec<String>) = sqlx::query_as(OPEN_REVIEW_CARDS_SQL)
+        .bind(org)
+        .bind(project)
+        .fetch_one(connection)
+        .await?;
+    Ok(LockedReviewRows { open, ids })
+}
+
+/// Stores the Work placement of every card on the retired Review board, the way
+/// releaseLegacyReviewCards does (legacy-review.js:63-90, after its open check): `board` becomes
+/// `work`, and `review` stages and history entries read as `pr-review`. Returns the rows rewritten.
+const RELEASE_REVIEW_ROWS_SQL: &str = "UPDATE factory_board_items SET board = 'work', \
+     stages = COALESCE((SELECT jsonb_agg(CASE WHEN s.stage = to_jsonb('review'::text) \
+         THEN to_jsonb('pr-review'::text) ELSE s.stage END ORDER BY s.ord) \
+       FROM jsonb_array_elements(stages) WITH ORDINALITY AS s(stage, ord)), '[]'::jsonb), \
+     stage_history = COALESCE((SELECT jsonb_agg(CASE WHEN h.entry->>'stage' = 'review' \
+         THEN jsonb_set(h.entry, '{stage}', to_jsonb('pr-review'::text)) ELSE h.entry END \
+         ORDER BY h.ord) \
+       FROM jsonb_array_elements(stage_history) WITH ORDINALITY AS h(entry, ord)), '[]'::jsonb) \
+     WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' AND id::text = ANY($3)";
+
+pub(super) async fn release_review_rows(
+    connection: &mut sqlx::PgConnection,
+    org: &str,
+    project: &str,
+    locked: &[String],
+) -> Result<u64, sqlx::Error> {
+    let released = sqlx::query(RELEASE_REVIEW_ROWS_SQL)
+        .bind(org)
+        .bind(project)
+        .bind(locked)
+        .execute(connection)
+        .await?;
+    Ok(released.rows_affected())
+}
+
+enum ReviewTake {
+    /// The board was inserted, or replaced the factory's untouched seed under the key.
+    Written,
+    /// A board of the project's own is stored under the key: board_exists.
+    Exists,
+    /// The retired Review board still holds this many open cards.
+    InUse(i64),
+}
+
+/// The vendor's `create` with takeReviewKey as its `before` (board-writes.js:113, :240-242): one
+/// transaction that refuses a project's own board under the key, refuses while the retired Review
+/// board holds open cards, releases its placements, then writes the board.
+async fn take_review_key(
+    pool: &sqlx::PgPool,
+    org: &str,
+    project: &str,
+    actor: &str,
+    board: &BoardDefinition,
+) -> Result<ReviewTake, RegistryError> {
+    let mut tx = pool.begin().await?;
+    let outcome = match lock_board_definition(&mut tx, org, project, &board.key).await? {
+        Some(stored) if !stored.untouched_review() => return Ok(ReviewTake::Exists),
+        stored => stored,
+    };
+    let locked = open_review_cards(&mut tx, org, project).await?;
+    if locked.open > 0 {
+        return Ok(ReviewTake::InUse(locked.open));
+    }
+    if release_review_rows(&mut tx, org, project, &locked.ids).await? > 0 {
+        bump_board_version(&mut *tx, org, project).await?;
+    }
+    let written = match outcome {
+        None => insert_custom_board(&mut tx, org, project, actor, board).await?,
+        Some(_) => {
+            replace_locked_board(&mut tx, org, project, actor, board).await?;
+            true
+        }
+    };
+    tx.commit().await?;
+    Ok(if written {
+        ReviewTake::Written
+    } else {
+        ReviewTake::Exists
+    })
+}
+
+pub(super) fn review_in_use_body(cards: i64) -> Value {
+    let (count, verb) = if cards == 1 {
+        ("card", "it")
+    } else {
+        ("cards", "them")
+    };
+    let message = format!(
+        "The retired Review board still has {cards} open {count}; move or finish {verb} before a board takes the key \"review\"."
+    );
+    json!({"error":"board_in_use","message":message,"cards":cards})
 }

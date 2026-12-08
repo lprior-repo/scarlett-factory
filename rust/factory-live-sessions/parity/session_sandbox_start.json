@@ -1,0 +1,432 @@
+{
+  "source": "routes/source-control-sessions.js POST /web/user-sessions/:sessionId/sandbox/start (startUserSessionConversation inline)",
+  "scenarios": [
+    {
+      "name": "existing_started",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "workspace": "sandbox"
+      },
+      "calls": [
+        "getSession:sess-1",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "existing_no_workspace",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "workspace": "none"
+      },
+      "calls": [
+        "getSession:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 409,
+        "body": {
+          "error": "This session has no sandbox to start."
+        }
+      }
+    },
+    {
+      "name": "existing_no_start_method",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "workspace": "no-start"
+      },
+      "calls": [
+        "getSession:sess-1"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 409,
+        "body": {
+          "error": "This session has no sandbox to start."
+        }
+      }
+    },
+    {
+      "name": "existing_start_error",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "workspace": "sandbox",
+        "startError": {
+          "kind": "error",
+          "message": "provider down"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "provider down"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "provider down"
+        }
+      }
+    },
+    {
+      "name": "existing_start_string_error",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "workspace": "sandbox",
+        "startError": {
+          "kind": "string",
+          "message": "plain failure"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "plain failure"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "plain failure"
+        }
+      }
+    },
+    {
+      "name": "existing_get_error",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": true,
+        "getError": "store down"
+      },
+      "calls": [
+        "getSession:sess-1"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "store down"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "store down"
+        }
+      }
+    },
+    {
+      "name": "created_with_project",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "sandbox"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "created_without_project",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "sandbox"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "created_project_without_repo",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "sandbox"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "state.set:{\"factoryProjectId\":\"proj-1\"}",
+        "sandbox.start"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "created_no_sandbox",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "none"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}"
+      ],
+      "warnings": [],
+      "errors": [],
+      "response": {
+        "status": 409,
+        "body": {
+          "error": "This session has no sandbox to start."
+        }
+      }
+    },
+    {
+      "name": "created_org_seed_fails",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "sandbox",
+          "setFailsOn": "factoryOrgId"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}",
+        "sandbox.start"
+      ],
+      "warnings": [
+        "[Factory org seed] Unable to record the session organization.|state store down"
+      ],
+      "errors": [],
+      "response": {
+        "status": 200,
+        "body": {
+          "started": true
+        }
+      }
+    },
+    {
+      "name": "created_project_set_fails",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": false,
+        "created": {
+          "workspace": "sandbox",
+          "setFailsOn": "factoryProjectId"
+        }
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}",
+        "state.get",
+        "state.set:{\"factoryOrgId\":\"org-1\"}",
+        "state.set:{\"factoryProjectId\":\"proj-1\",\"projectRepositoryId\":\"repo-1\"}"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "state store down"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "state store down"
+        }
+      }
+    },
+    {
+      "name": "created_create_error",
+      "session": {
+        "sessionId": "sess-1",
+        "orgId": "org-1",
+        "userId": "user-1",
+        "visibility": "private",
+        "factoryProjectId": "proj-1",
+        "projectRepositoryId": "repo-1"
+      },
+      "setup": {
+        "exists": false,
+        "createError": "thread store down"
+      },
+      "calls": [
+        "getSession:sess-1",
+        "queryThreadById:sess-1",
+        "createSession:{\"id\":\"sess-1\",\"resourceId\":\"user-1\",\"threadId\":\"sess-1\",\"ownerId\":\"user-1\",\"user\":{\"workosId\":\"user-1\",\"organizationId\":\"org-1\"}}"
+      ],
+      "warnings": [],
+      "errors": [
+        {
+          "message": "[Factory Sessions] Failed to start session sandbox",
+          "sessionId": "sess-1",
+          "error": "thread store down"
+        }
+      ],
+      "response": {
+        "status": 500,
+        "body": {
+          "error": "thread store down"
+        }
+      }
+    }
+  ]
+}
