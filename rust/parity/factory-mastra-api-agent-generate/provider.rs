@@ -29,11 +29,9 @@ impl Provider {
     }
 }
 
-/// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
-pub(in super::super) async fn post_responses(
-    provider_body: Value,
-) -> Option<Result<RawReply, FactoryError>> {
-    let mut wire = WireRequest {
+/// The OpenAI Responses request for `body`, carrying OpenAI's auth headers.
+pub(super) fn openai_responses_wire(body: Value) -> WireRequest {
+    WireRequest {
         path: "/v1/responses".to_owned(),
         headers: BTreeMap::from([
             (
@@ -42,8 +40,15 @@ pub(in super::super) async fn post_responses(
             ),
             ("content-type".to_owned(), "application/json".to_owned()),
         ]),
-        body: provider_body,
-    };
+        body,
+    }
+}
+
+/// POSTs a Responses body built by the structured-output path, with OpenAI's auth headers.
+pub(in super::super) async fn post_responses(
+    provider_body: Value,
+) -> Option<Result<RawReply, FactoryError>> {
+    let mut wire = openai_responses_wire(provider_body);
     post_provider(Provider::OpenAi, &mut wire).await
 }
 
