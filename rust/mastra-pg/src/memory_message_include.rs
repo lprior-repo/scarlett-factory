@@ -1,11 +1,13 @@
 //! Include windows: for each requested id, its neighbours inside the target's own thread.
-//! Neighbours are ordered by `(createdAt, id)`; the target itself counts as one of the
-//! previous rows, so a window of N previous rows fetches N+1. The list's `resourceId`
-//! scopes both the target lookup and the neighbour rows, as Mastra's PG store does.
+//! Neighbours are chosen by the raw `createdAt` column alone, as Mastra's PG store does: the
+//! previous side is `createdAt <= target` and the next side `createdAt > target`, each cut to
+//! the nearest rows by `(createdAt, id)`. The target itself counts as one previous row, so a
+//! window of N previous rows fetches N+1. The list's `resourceId` scopes both the target
+//! lookup and the neighbour rows.
 
 use sqlx::{PgPool, QueryBuilder};
 
-use crate::memory_messages::{MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, message_from_row};
+use crate::memory_messages::{MESSAGE_COLUMNS, MemoryMessage, RAW_CREATED_AT, message_from_row};
 use crate::memory_threads::{MESSAGES, MemoryThreadError};
 
 /// One `include` entry of a list request.
@@ -53,14 +55,7 @@ async fn window_around(
     spec: &IncludeSpec<'_>,
     resource_id: Option<&str>,
 ) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
-    let mut out = neighbours(
-        pool,
-        target,
-        spec.with_previous.max(0) + 1,
-        false,
-        resource_id,
-    )
-    .await?;
+    let mut out = neighbours(pool, target, spec.with_previous + 1, false, resource_id).await?;
     if spec.with_next > 0 {
         out.extend(neighbours(pool, target, spec.with_next, true, resource_id).await?);
     }
@@ -80,8 +75,8 @@ async fn neighbours(
         r#"SELECT {MESSAGE_COLUMNS} FROM {MESSAGES}
            WHERE thread_id = $1
              AND ($4::text IS NULL OR "resourceId" = $4)
-             AND ({ORDER_KEY}, id) {cmp} (SELECT {ORDER_KEY}, id FROM {MESSAGES} WHERE id = $2)
-           ORDER BY {ORDER_KEY} {order}, id {order} LIMIT $3"#
+             AND {RAW_CREATED_AT} {cmp} (SELECT {RAW_CREATED_AT} FROM {MESSAGES} WHERE id = $2)
+           ORDER BY {RAW_CREATED_AT} {order}, id {order} LIMIT $3"#
     );
     let rows = sqlx::query(&sql)
         .bind(&target.thread_id)

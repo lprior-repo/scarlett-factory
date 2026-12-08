@@ -2,9 +2,11 @@
 //! Metadata filters are applied in Rust after fetching, as the list contract requires.
 
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
-use crate::memory_messages::{MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, message_from_row};
+use crate::memory_messages::{
+    MESSAGE_COLUMNS, MemoryMessage, ORDER_KEY, RAW_CREATED_AT, message_from_row,
+};
 use crate::memory_threads::{MESSAGES, MemoryThreadError};
 
 /// Inclusive or exclusive bounds on `createdAt`; each bound is optional.
@@ -25,17 +27,26 @@ pub struct MessageFilter<'a> {
     pub desc: bool,
 }
 
-/// Ordered rows matching `filter`; `limit`/`offset` page them in SQL when given.
-pub(crate) async fn fetch_rows(
+/// One ordered page of `filter`. With `with_total`, the filter's row count rides on the same
+/// statement as a scalar subquery, so page and total share one snapshot; it is `None` when
+/// the page is empty and the caller must count separately.
+pub(crate) async fn fetch_page(
     pool: &PgPool,
     filter: &MessageFilter<'_>,
     limit: Option<i64>,
     offset: i64,
-) -> Result<Vec<MemoryMessage>, MemoryThreadError> {
+    with_total: bool,
+) -> Result<(Vec<MemoryMessage>, Option<i64>), MemoryThreadError> {
     let dir = if filter.desc { "DESC" } else { "ASC" };
-    let mut qb = QueryBuilder::new(format!("SELECT {MESSAGE_COLUMNS} FROM {MESSAGES} WHERE "));
+    let mut qb = QueryBuilder::new(format!("SELECT {MESSAGE_COLUMNS}"));
+    if with_total {
+        qb.push(format!(", (SELECT COUNT(*) FROM {MESSAGES} WHERE "));
+        push_filter(&mut qb, filter);
+        qb.push(r#") AS "__total""#);
+    }
+    qb.push(format!(" FROM {MESSAGES} WHERE "));
     push_filter(&mut qb, filter);
-    qb.push(format!(" ORDER BY {ORDER_KEY} {dir}, id {dir}"));
+    qb.push(format!(" ORDER BY {RAW_CREATED_AT} {dir}, id {dir}"));
     if let Some(limit) = limit {
         qb.push(" LIMIT ").push_bind(limit);
     }
@@ -43,7 +54,15 @@ pub(crate) async fn fetch_rows(
         qb.push(" OFFSET ").push_bind(offset);
     }
     let rows = qb.build().fetch_all(pool).await?;
-    rows.iter().map(message_from_row).collect()
+    let total = match rows.first() {
+        Some(row) if with_total => Some(row.try_get::<i64, _>("__total")?),
+        _ => None,
+    };
+    let messages = rows
+        .iter()
+        .map(message_from_row)
+        .collect::<Result<_, _>>()?;
+    Ok((messages, total))
 }
 
 /// Number of rows matching `filter`, ignoring paging.
@@ -86,7 +105,17 @@ pub(crate) fn matches_metadata(message: &MemoryMessage, filter: &Map<String, Val
     let Some(metadata) = message.content.get("metadata").and_then(Value::as_object) else {
         return false;
     };
-    filter
-        .iter()
-        .all(|(key, value)| metadata.get(key) == Some(value))
+    filter.iter().all(|(key, value)| {
+        metadata
+            .get(key)
+            .is_some_and(|actual| same_value(actual, value))
+    })
+}
+
+/// Equality as JS `===` sees it: numbers compare by value, whatever their JSON encoding.
+fn same_value(actual: &Value, expected: &Value) -> bool {
+    match (actual.as_f64(), expected.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => actual == expected,
+    }
 }
