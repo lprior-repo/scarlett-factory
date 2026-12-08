@@ -36,22 +36,22 @@ JOIN source_control_installations i ON i.id::text = c.installation_id \
 JOIN source_control_repositories r ON r.id::text = pr.repository_id AND r.installation_id = c.installation_id \
 WHERE pr.id = $2::uuid AND i.org_id = $1 AND i.integration_id = c.integration_id AND c.integration_id = ANY($3) \
 AND EXISTS (SELECT 1 FROM factory_projects p WHERE p.id::text = c.factory_project_id AND p.org_id = $1)";
+// Session columns shared by the list read and the POST create read-back (`factory-source-control-session-create.rs`).
 // `sessions.list` filters by project repository only (base.js:1145-1148); order is storage insertion order.
-const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, \
+pub(super) const SESSION_COLUMNS: &str = "s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, \
 s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, \
 s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, \
-s.first_meaningful_exec_at, s.created_at, s.updated_at \
-FROM source_control_sessions s WHERE s.project_repository_id = $1";
+s.first_meaningful_exec_at, s.created_at, s.updated_at";
 
 #[derive(FromRow)]
-struct Session {
+pub(super) struct Session {
     id: String,
-    session_id: String,
-    project_repository_id: Option<String>,
-    factory_project_id: Option<String>,
-    org_id: String,
-    user_id: String,
-    branch: String,
+    pub(super) session_id: String,
+    pub(super) project_repository_id: Option<String>,
+    pub(super) factory_project_id: Option<String>,
+    pub(super) org_id: String,
+    pub(super) user_id: String,
+    pub(super) branch: String,
     title: Option<String>,
     // Nullable in the schema; `toSession` maps anything but "private" to "org".
     visibility: Option<String>,
@@ -129,10 +129,12 @@ async fn sessions(
     let Some((repository_id,)) = repository else {
         return Ok(Lookup::Missing);
     };
-    let rows = sqlx::query_as::<_, Session>(SESSIONS)
-        .bind(&repository_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let rows = sqlx::query_as::<_, Session>(&format!(
+        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.project_repository_id = $1"
+    ))
+    .bind(&repository_id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     // `isSeenBy` (base.js:292-294) with the authenticated user as viewer.
     let listed = rows
@@ -144,7 +146,7 @@ async fn sessions(
 }
 
 // `toSession` (base.js:369-391) followed by `withOwnerProfile` (project-sessions.js:62-68).
-fn wire(session: &Session) -> Value {
+pub(super) fn wire(session: &Session) -> Value {
     let mut body = json!({
         "id": session.id,
         "sessionId": session.session_id,

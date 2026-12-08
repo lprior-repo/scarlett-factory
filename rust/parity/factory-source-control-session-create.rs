@@ -7,7 +7,10 @@
 //! `session/session-title.js:8-10` (`normalizeSessionTitle`), and
 //! `packages/_internals/factory-contract/dist/index.js:1153-1154` (the user session branch prefix).
 
+use super::factory_source_control_sessions::{SESSION_COLUMNS, Session};
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
+use sqlx::PgPool;
 
 /// `USER_BRANCH_PREFIX` + `session-`.
 pub(super) const USER_SESSION_BRANCH_PREFIX: &str = "user/session-";
@@ -140,6 +143,138 @@ pub(super) fn parse_create_body(
         visibility,
         branch,
     })
+}
+
+/// `sessions.getBySessionId` (base.js:1155-1158): matched on the session id alone; the row must still
+/// link to a project repository (`getProjectRepositoryById`, read here as `factory_project_repositories`).
+pub(super) async fn by_session_id(
+    pool: &PgPool,
+    session_id: &str,
+) -> sqlx::Result<Option<Session>> {
+    sqlx::query_as::<_, Session>(&format!(
+        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s WHERE s.session_id = $1 \
+         AND EXISTS (SELECT 1 FROM factory_project_repositories pr WHERE pr.id::text = s.project_repository_id)"
+    ))
+    .bind(session_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// `findExisting` (base.js:1205-1208): the caller's session on this repository branch.
+async fn by_branch(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<Option<Session>> {
+    sqlx::query_as::<_, Session>(&format!(
+        "SELECT {SESSION_COLUMNS} FROM source_control_sessions s \
+         WHERE s.project_repository_id = $1 AND s.user_id = $2 AND s.branch = $3"
+    ))
+    .bind(new.project_repository_id)
+    .bind(new.user_id)
+    .bind(new.branch)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The held-branch probe in `create`'s unique-violation catch (base.js:1197-1265): any session of
+/// this user on the branch inside the factory.
+async fn branch_held(pool: &PgPool, new: &NewSession<'_>) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
+         WHERE factory_project_id = $1 AND user_id = $2 AND branch = $3)",
+    )
+    .bind(new.factory_project_id)
+    .bind(new.user_id)
+    .bind(new.branch)
+    .fetch_one(pool)
+    .await
+}
+
+/// Failures of `sessions.create` that the route does not answer with a row.
+pub(super) enum CreateError {
+    /// The unhandled unique violation; the route may still answer a requested session id from its row.
+    UniqueViolation,
+    /// `SessionBranchHeldError`: another session holds the branch in this factory.
+    BranchHeld,
+    /// `SessionOwnershipMismatchError`: the branch row predates factory ownership.
+    OwnershipMismatch,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for CreateError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+fn is_unique_violation(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|database| database.code())
+        .is_some_and(|code| code == "23505")
+}
+
+/// Input to `sessions.create` once the route resolved the repository, factory and tenant.
+pub(super) struct NewSession<'a> {
+    pub(super) session_id: &'a str,
+    pub(super) project_repository_id: &'a str,
+    pub(super) factory_project_id: &'a str,
+    pub(super) org_id: &'a str,
+    pub(super) user_id: &'a str,
+    pub(super) branch: &'a str,
+    pub(super) base_branch: &'a str,
+    pub(super) title: Option<&'a str>,
+    pub(super) visibility: &'a str,
+}
+
+/// `sessions.create` (base.js:1197-1265): reuse the caller's branch session, else insert it.
+pub(super) async fn create(
+    pool: &PgPool,
+    new: &NewSession<'_>,
+    now: DateTime<Utc>,
+) -> Result<Session, CreateError> {
+    if let Some(existing) = by_branch(pool, new).await? {
+        return reuse(existing, new.factory_project_id);
+    }
+    match insert(pool, new, now).await {
+        Ok(row) => Ok(row),
+        Err(error) if is_unique_violation(&error) => {
+            if let Some(existing) = by_branch(pool, new).await? {
+                return reuse(existing, new.factory_project_id);
+            }
+            if branch_held(pool, new).await? {
+                return Err(CreateError::BranchHeld);
+            }
+            Err(CreateError::UniqueViolation)
+        }
+        Err(error) => Err(CreateError::Database(error)),
+    }
+}
+
+fn reuse(existing: Session, factory_project_id: &str) -> Result<Session, CreateError> {
+    if existing.factory_project_id.as_deref() != Some(factory_project_id) {
+        return Err(CreateError::OwnershipMismatch);
+    }
+    Ok(existing)
+}
+
+async fn insert(pool: &PgPool, new: &NewSession<'_>, now: DateTime<Utc>) -> sqlx::Result<Session> {
+    sqlx::query_as::<_, Session>(&format!(
+        "WITH inserted AS (INSERT INTO source_control_sessions (id, session_id, project_repository_id, \
+         factory_project_id, org_id, user_id, branch, title, visibility, base_branch, \
+         resources_migrated_at, visibility_checked_at, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $10, $10) RETURNING *) \
+         SELECT {SESSION_COLUMNS} FROM inserted s"
+    ))
+    .bind(new.session_id)
+    .bind(new.project_repository_id)
+    .bind(new.factory_project_id)
+    .bind(new.org_id)
+    .bind(new.user_id)
+    .bind(new.branch)
+    .bind(new.title)
+    .bind(new.visibility)
+    .bind(new.base_branch)
+    .bind(now)
+    .fetch_one(pool)
+    .await
 }
 
 #[cfg(test)]
