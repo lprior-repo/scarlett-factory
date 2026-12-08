@@ -1054,6 +1054,14 @@ pub fn router(
         .route("/web/github/webhook", post(factory_webhooks::github))
         .route("/web/gitlab/webhook", post(factory_webhooks::gitlab))
         .route("/web/gitlab/status", any(gitlab::handle))
+        .route(
+            "/web/integrations/platform/connect-tools",
+            any(factory_platform_connect::handle),
+        )
+        .route(
+            "/web/integrations/platform/connect-tools/tools",
+            any(factory_platform_connect::handle),
+        )
         .route("/web/gitlab/projects", any(gitlab::handle_projects))
         .route(
             "/web/gitlab/projects/registration",
