@@ -130,7 +130,7 @@ The wired health unit handles `GET` and `OPTIONS` only. Set `RUST_ANYTHING_UNIT_
 
 ### Direct GitLab reads and registration
 
-For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes` and `SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
+For the isolated direct GitLab profile, the native server handles issue and merge-request detail, merge-request subscriptions, and project registration with the original local tenant and repository boundaries. Set `SCARLETT_PARITY_NATIVE_ONLY=yes`; supply a synthetic `GITLAB_ACCESS_TOKEN` and a `GITLAB_BASE_URL` on `127.0.0.1` in the lab. This profile does not connect to real GitLab instances, start polling, or process webhooks.
 
 The native server matched 20 recorded HTTP responses: five each for issues, merge requests, subscriptions, and registration. The read cases covered validation, tenant boundaries, missing upstream records, and subscription target precedence. Registration reused the recorded installation ID on repeat; a separate first-registration check generated a fresh UUID and verified the stored org, user, host, and connection type.
 

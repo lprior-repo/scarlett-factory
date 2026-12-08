@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 
 use super::super::{
     Original, ProjectReads, factory_audit_write, factory_gitlab_identity_store, native_json,
-    original, plain_loopback_request,
+    original,
 };
-use super::LoopbackGitLab;
 use super::result::{
     StatusResponse, TransportOutcome, fetch_failure, fetch_json_text, map_status, redact,
 };
+use super::{DirectGitLab, respond, tenant_refusal};
 use list::Projects;
 
 const LOCAL: &str = "local";
@@ -30,10 +30,13 @@ pub(in crate::units) async fn handle(
     let Some(gitlab) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET)
     else {
         return original::proxy(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let projects = match list_projects(gitlab).await {
         Ok(projects) => projects,
         Err(error) => return native_json(error.status, error.body, request.headers()),
@@ -92,7 +95,7 @@ pub(in crate::units) async fn handle(
     native_json(StatusCode::OK, projects.into_json(), request.headers())
 }
 
-pub(super) async fn list_projects(gitlab: &LoopbackGitLab) -> Result<Projects, StatusResponse> {
+pub(super) async fn list_projects(gitlab: &DirectGitLab) -> Result<Projects, StatusResponse> {
     let mut projects = Projects::default();
     let token = String::from_utf8_lossy(gitlab.token.as_bytes());
     for page in 1..=u64::MAX {

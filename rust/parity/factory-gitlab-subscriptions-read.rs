@@ -8,6 +8,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
+use super::super::factory_request_auth::resolve_request_auth;
 use super::super::{Original, ProjectReads, original};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
@@ -50,6 +51,15 @@ pub(in crate::units) async fn handle(
     else {
         return original::proxy(State(original), request).await;
     };
+    if resolve_request_auth(&request).is_err() {
+        return respond(
+            StatusResponse {
+                status: StatusCode::UNAUTHORIZED,
+                body: json!({"error": "unauthorized"}),
+            },
+            request.headers(),
+        );
+    }
     let Some((target, thread_id)) = subscription_query(&request) else {
         return respond(
             error(

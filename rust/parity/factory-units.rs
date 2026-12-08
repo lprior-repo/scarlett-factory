@@ -259,6 +259,8 @@ mod factory_projects;
 mod factory_provider_config;
 #[path = "factory-queue-health.rs"]
 mod factory_queue_health;
+#[path = "factory-request-auth.rs"]
+mod factory_request_auth;
 #[path = "factory-request-gate.rs"]
 mod factory_request_gate;
 #[path = "factory-route-dispatch-supervisor.rs"]
@@ -456,7 +458,7 @@ pub struct ProjectReads {
     pub cold_model_catalog: bool,
     pub(crate) catalog_state: crate::catalog_environment::CatalogState,
     pub provider_check_client: reqwest::Client,
-    pub(crate) gitlab: Option<Arc<gitlab::LoopbackGitLab>>,
+    pub(crate) gitlab: Option<Arc<gitlab::DirectGitLab>>,
     pub github_webhook_secret: String,
     pub(crate) github_app: Option<Arc<github_collaborator::GithubAppAuth>>,
     pub gitlab_webhook_secret: String,

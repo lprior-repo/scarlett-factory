@@ -1,6 +1,6 @@
 //! Native direct GitLab transport and routes for the disposable loopback profile.
 
-#[path = "factory-gitlab-loopback-config.rs"]
+#[path = "factory-gitlab-config.rs"]
 mod configuration;
 #[path = "factory-gitlab-installation-store.rs"]
 mod installation_store;
@@ -100,14 +100,15 @@ use sqlx::PgPool;
 
 use mastra_contracts::{js_json::write_js_value, v8_json_diagnostic::json_parse_error};
 
-use self::configuration::parse_gitlab_loopback_config;
+use self::configuration::parse_gitlab_config;
 use self::result::{
     StatusResponse, TransportOutcome, extract_error, fetch_failure, fetch_json_text, map_status,
     redact,
 };
+use super::factory_request_auth::{RequestAuthError, resolve_request_auth};
 use super::{
     Original, ProjectReads, factory_js_text, factory_projects, native_json, native_raw_json,
-    original, plain_loopback_request,
+    original,
 };
 
 const RESPONSE_BYTES: usize = 64 * 1024;
@@ -115,7 +116,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const LOCAL: &str = "local";
 type ReadResult = Result<Option<Value>, StatusResponse>;
 
-pub(crate) struct LoopbackGitLab {
+pub(crate) struct DirectGitLab {
     client: Client,
     user_url: Url,
     projects_url: Url,
@@ -123,9 +124,9 @@ pub(crate) struct LoopbackGitLab {
     token: HeaderValue,
 }
 
-impl LoopbackGitLab {
+impl DirectGitLab {
     pub(crate) fn new(base_url: &str, access_token: &str) -> Result<Self, Box<dyn Error>> {
-        let config = parse_gitlab_loopback_config(base_url)
+        let config = parse_gitlab_config(base_url)
             .ok_or("GitLab parity requires a plain HTTP 127.0.0.1 URL")?;
         let access_token = access_token.trim_matches(factory_js_text::is_whitespace);
         if access_token.is_empty()
@@ -332,6 +333,24 @@ fn auth_failure(message: &str) -> StatusResponse {
     }
 }
 
+/// `resolveOrgTenant` (`routes.js:8-22`) through the shared Factory auth resolver.
+fn tenant_refusal(request: &Request) -> Option<StatusResponse> {
+    match resolve_request_auth(request) {
+        Ok(_) => None,
+        Err(RequestAuthError::AuthRequired) => Some(StatusResponse {
+            status: StatusCode::UNAUTHORIZED,
+            body: json!({"error": "unauthorized", "reason": "auth_required"}),
+        }),
+        Err(RequestAuthError::OrgRequired) => Some(StatusResponse {
+            status: StatusCode::FORBIDDEN,
+            body: json!({
+                "error": "organization_required",
+                "message": "GitLab intake requires an organization. Personal accounts cannot use GitLab intake."
+            }),
+        }),
+    }
+}
+
 /// Percent-decodes one route segment like Hono's `tryDecodeURIComponent`: each maximal run of
 /// `%XX` escapes decodes on its own, and a run whose bytes are not UTF-8 stays raw.
 fn path_segment(raw: &str) -> String {
@@ -427,10 +446,13 @@ pub(super) async fn handle(
     let Some(status) = storage
         .gitlab
         .as_ref()
-        .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
+        .filter(|_| request.method() == Method::GET)
     else {
         return original::proxy(State(original), request).await;
     };
+    if let Some(refusal) = tenant_refusal(&request) {
+        return respond(refusal, request.headers());
+    }
     let result = status.request(status.user_url.clone()).await;
     let outcome = match &result {
         Ok((status, body)) => TransportOutcome::Response {
