@@ -2,9 +2,11 @@
 //! the `deleteSession` ordering of `AgentController` and `setResourceId` for the visibility
 //! route. A deleted session's thread ends its runs (`live_runs`), parked ones included.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::watch;
 
 use crate::live_runs::{LiveRunRegistry, LiveSessionController};
 use crate::live_sessions::{LiveSession, LiveSessions};
@@ -26,25 +28,34 @@ pub trait SessionHost<S>: Sync {
 
 struct Inner<S> {
     sessions: LiveSessions<S>,
-    deleting: HashSet<String>,
+    /// Deletions in progress, by session id. Each sender fires once its deletion has finished.
+    deleting: HashMap<String, watch::Sender<bool>>,
+}
+
+/// What `set_resource_id` does once the registry lock is released.
+enum ResourceStep {
+    /// A deletion is in progress: wait for it, then leave the session alone.
+    Wait(watch::Receiver<bool>),
+    /// Release the thread lock, then change the identity.
+    Release(Option<String>),
 }
 
 /// The sessions this process has materialized, with the controller operations on them.
 pub struct NativeLiveSessions<S, H> {
-    inner: Mutex<Inner<S>>,
+    inner: Arc<Mutex<Inner<S>>>,
     runs: Arc<LiveRunRegistry>,
-    host: H,
+    host: Arc<H>,
 }
 
 impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
     pub fn new(host: H, runs: Arc<LiveRunRegistry>) -> Self {
         Self {
-            inner: Mutex::new(Inner {
+            inner: Arc::new(Mutex::new(Inner {
                 sessions: LiveSessions::new(),
-                deleting: HashSet::new(),
-            }),
+                deleting: HashMap::new(),
+            })),
             runs,
-            host,
+            host: Arc::new(host),
         }
     }
 
@@ -56,64 +67,103 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
     fn lock(&self) -> MutexGuard<'_, Inner<S>> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The lock-only part of `set_resource_id`, kept sync so no guard crosses an await.
+    fn begin_resource_change(&self, session_id: &str) -> Result<ResourceStep, String> {
+        let guard = self.lock();
+        if let Some(deletion) = guard.deleting.get(session_id) {
+            return Ok(ResourceStep::Wait(deletion.subscribe()));
+        }
+        let session = guard
+            .sessions
+            .session(session_id)
+            .ok_or_else(|| format!("no live session {session_id}"))?;
+        Ok(ResourceStep::Release(session.thread_id()))
+    }
 }
 
 impl<S, H> LiveSessionController for NativeLiveSessions<S, H>
 where
-    S: LiveSession + Send,
-    H: SessionHost<S> + Send,
+    S: LiveSession + Send + 'static,
+    H: SessionHost<S> + Send + Sync + 'static,
 {
     fn live_session_exists(&self, session_id: &str) -> bool {
         self.lock().sessions.session(session_id).is_some()
     }
 
-    /// Absent sessions, and sessions already being deleted, are a no-op, as `deleteSession`
-    /// returns false for them. The lock is never held across the lock release.
+    /// The deletion runs on a spawned task, so a caller that stops waiting leaves it to finish,
+    /// as `deleteSession`'s own promise does. Absent sessions, and sessions already being
+    /// deleted, are a no-op. No lock is held across the lock release.
     async fn delete_session(&self, session_id: &str) -> Result<(), String> {
         let thread_id = {
             let mut guard = self.lock();
             let Inner { sessions, deleting } = &mut *guard;
-            if deleting.contains(session_id) {
+            if deleting.contains_key(session_id) {
                 return Ok(());
             }
             let Some(session) = sessions.session_mut(session_id) else {
                 return Ok(());
             };
             self.host.abort_local(session);
-            deleting.insert(session_id.to_owned());
-            session.thread_id()
+            let thread_id = session.thread_id();
+            deleting.insert(session_id.to_owned(), watch::channel(false).0);
+            thread_id
         };
-        let released = match &thread_id {
-            Some(thread_id) => self.host.clear_and_release_lock(thread_id).await,
-            None => Ok(()),
-        };
-        if let Some(thread_id) = &thread_id {
-            self.runs.finish_thread(thread_id);
-        }
-        let mut guard = self.lock();
-        let Inner { sessions, deleting } = &mut *guard;
-        deleting.remove(session_id);
-        if let Some(session) = sessions.untrack(session_id) {
-            self.host.session_deleted(&session);
-        }
-        released
+        let inner = Arc::clone(&self.inner);
+        let runs = Arc::clone(&self.runs);
+        let host = Arc::clone(&self.host);
+        let session_id = session_id.to_owned();
+        let deletion = tokio::spawn(async move {
+            let released = match &thread_id {
+                Some(thread_id) => host.clear_and_release_lock(thread_id).await,
+                None => Ok(()),
+            };
+            if let Some(thread_id) = &thread_id {
+                runs.finish_thread(thread_id);
+            }
+            let mut guard = inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let Inner { sessions, deleting } = &mut *guard;
+            if let Some(done) = deleting.remove(&session_id) {
+                done.send_replace(true);
+            }
+            if let Some(session) = sessions.untrack(&session_id) {
+                host.session_deleted(&session);
+            }
+            released
+        });
+        deletion.await.map_err(|error| error.to_string())?
     }
 
+    /// `setResourceId` waits out a deletion in progress and then leaves the session alone.
+    /// Otherwise the thread lock is released first (a release failure is ignored), and only
+    /// then does the identity change.
     async fn set_resource_id(&self, session_id: &str, resource_id: &str) -> Result<(), String> {
-        let mut guard = self.lock();
-        let session = guard
-            .sessions
-            .session_mut(session_id)
-            .ok_or_else(|| format!("no live session {session_id}"))?;
-        self.host.set_resource_id(session, resource_id);
-        Ok(())
+        match self.begin_resource_change(session_id)? {
+            ResourceStep::Wait(mut deletion) => {
+                // `wait_for` errs only once the sender is gone, which the deletion never does
+                // before it fires.
+                let _ = deletion.wait_for(|done| *done).await;
+                Ok(())
+            }
+            ResourceStep::Release(thread_id) => {
+                if let Some(thread_id) = &thread_id {
+                    let _ = self.host.clear_and_release_lock(thread_id).await;
+                }
+                let mut guard = self.lock();
+                let session = guard
+                    .sessions
+                    .session_mut(session_id)
+                    .ok_or_else(|| format!("no live session {session_id}"))?;
+                self.host.set_resource_id(session, resource_id);
+                Ok(())
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-    use std::task::{Context, Poll, Waker};
+    use std::time::Duration;
 
     use super::*;
     use crate::live_sessions::PendingSuspension;
@@ -176,16 +226,6 @@ mod tests {
         }
     }
 
-    fn block_on<F: Future>(future: F) -> F::Output {
-        let mut future = pin!(future);
-        let mut cx = Context::from_waker(Waker::noop());
-        loop {
-            if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
-                return output;
-            }
-        }
-    }
-
     fn controller(
         release_error: Option<&str>,
         runs: Arc<LiveRunRegistry>,
@@ -215,49 +255,61 @@ mod tests {
             .clone()
     }
 
-    #[test]
-    fn delete_aborts_releases_then_untracks_and_notifies() {
+    #[tokio::test]
+    async fn delete_aborts_releases_then_untracks_and_notifies() {
         let controller = controller(None, Arc::new(LiveRunRegistry::default()));
         assert!(controller.live_session_exists("s1"));
-        assert_eq!(block_on(controller.delete_session("s1")), Ok(()));
+        assert_eq!(controller.delete_session("s1").await, Ok(()));
         assert!(!controller.live_session_exists("s1"));
         assert_eq!(log(&controller), ["abort:s1", "release:t1", "deleted:s1"]);
     }
 
-    #[test]
-    fn failed_release_still_untracks_and_notifies() {
+    #[tokio::test]
+    async fn failed_release_still_untracks_and_notifies() {
         let controller = controller(Some("lock busy"), Arc::new(LiveRunRegistry::default()));
         assert_eq!(
-            block_on(controller.delete_session("s1")),
+            controller.delete_session("s1").await,
             Err("lock busy".to_owned())
         );
         assert!(!controller.live_session_exists("s1"));
         assert_eq!(log(&controller), ["abort:s1", "release:t1", "deleted:s1"]);
     }
 
-    #[test]
-    fn delete_ends_parked_runs_on_the_session_thread() {
+    #[tokio::test]
+    async fn a_deletion_finishes_after_its_caller_stops_waiting() {
+        let controller = controller(None, Arc::new(LiveRunRegistry::default()));
+        let _ = tokio::time::timeout(Duration::ZERO, controller.delete_session("s1")).await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!controller.live_session_exists("s1"));
+        assert_eq!(log(&controller), ["abort:s1", "release:t1", "deleted:s1"]);
+    }
+
+    #[tokio::test]
+    async fn delete_ends_parked_runs_on_the_session_thread() {
         let runs = Arc::new(LiveRunRegistry::default());
         let controller = controller(None, Arc::clone(&runs));
         let mut run = runs.begin_run("t1", "run-1", true);
         run.agent_end(true);
         drop(run);
-        assert_eq!(block_on(controller.delete_session("s1")), Ok(()));
+        assert_eq!(controller.delete_session("s1").await, Ok(()));
         assert!(!runs.any_blocking_run(&["t1".to_owned()]));
     }
 
-    #[test]
-    fn deleting_an_absent_session_touches_nothing() {
+    #[tokio::test]
+    async fn deleting_an_absent_session_touches_nothing() {
         let controller = controller(None, Arc::new(LiveRunRegistry::default()));
-        assert_eq!(block_on(controller.delete_session("missing")), Ok(()));
+        assert_eq!(controller.delete_session("missing").await, Ok(()));
         assert!(controller.live_session_exists("s1"));
         assert!(log(&controller).is_empty());
     }
 
-    #[test]
-    fn set_resource_id_updates_the_tracked_session() {
+    #[tokio::test]
+    async fn set_resource_id_updates_the_tracked_session() {
         let controller = controller(None, Arc::new(LiveRunRegistry::default()));
-        assert_eq!(block_on(controller.set_resource_id("s1", "r9")), Ok(()));
+        assert_eq!(controller.set_resource_id("s1", "r9").await, Ok(()));
+        assert_eq!(log(&controller), ["release:t1"]);
         let guard = controller.lock();
         assert_eq!(
             guard.sessions.session("s1").map(|s| s.resource.as_str()),
@@ -265,9 +317,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn set_resource_id_on_absent_session_is_an_error() {
+    #[tokio::test]
+    async fn set_resource_id_on_absent_session_is_an_error() {
         let controller = controller(None, Arc::new(LiveRunRegistry::default()));
-        assert!(block_on(controller.set_resource_id("missing", "r9")).is_err());
+        assert!(controller.set_resource_id("missing", "r9").await.is_err());
     }
 }
