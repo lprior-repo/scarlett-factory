@@ -174,11 +174,7 @@ impl ProviderAdapter for GithubAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
@@ -293,11 +289,7 @@ impl ProviderAdapter for GitlabAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
@@ -351,11 +343,7 @@ impl ProviderAdapter for JiraAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
@@ -455,11 +443,7 @@ impl ProviderAdapter for SlackAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
@@ -495,11 +479,7 @@ impl ProviderAdapter for CustomAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
@@ -539,11 +519,7 @@ impl ProviderAdapter for IncidentioAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(
-            metadata
-                .and_then(|m| m.get("author"))
-                .or_else(|| metadata.and_then(|m| m.get("creator"))),
-        )
+        string_value(metadata.and_then(|m| m.get("author")))
     }
 
     fn repository(
