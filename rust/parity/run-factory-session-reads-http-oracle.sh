@@ -84,6 +84,6 @@ printf "transcript arm originals recorded: %s\n" "$LAB/original-arms"
 start_native; replay "$inputs" "$LAB/native-seeded"; stop_server
 compare_pair "$LAB/original-seeded" "$LAB/native-seeded"
 start_native; replay "$ROOT/transcript-arm-inputs.jsonl" "$LAB/native-arms"; stop_server
-diff -u "$LAB/original-arms" "$LAB/native-arms" || printf "transcript arms differ (see diff above)\n"
+compare_pair "$LAB/original-arms" "$LAB/native-arms"
 printf "session route oracle parity passed (cold and seeded)\n"
 '
