@@ -63,6 +63,11 @@ fn stored_from_json(value: &Value) -> Result<StoredBoard, Box<dyn Error>> {
             });
             Ok::<_, Box<dyn Error>>(StoredPhase {
                 key: text_of(phase, "key")?,
+                position: phase
+                    .get("position")
+                    .and_then(Value::as_i64)
+                    .map(|v| v as i32)
+                    .unwrap_or(0),
                 name: text_of(phase, "name")?,
                 kind: text_of(phase, "kind")?,
                 next_phases,
@@ -78,6 +83,21 @@ fn stored_from_json(value: &Value) -> Result<StoredBoard, Box<dyn Error>> {
     Ok(StoredBoard {
         key: text_of(value, "key")?,
         name: text_of(value, "name")?,
+        revision: value
+            .get("revision")
+            .and_then(Value::as_i64)
+            .map(|v| v as i32)
+            .unwrap_or(1),
+        created_by: value
+            .get("createdBy")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| "factory".to_owned()),
+        updated_by: value
+            .get("updatedBy")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| "factory".to_owned()),
         description: opt_str(value, "description"),
         phases,
     })

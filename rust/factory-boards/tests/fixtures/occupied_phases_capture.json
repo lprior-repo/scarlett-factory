@@ -1,0 +1,208 @@
+{
+  "capturedFrom": {
+    "driver": "tests/capture_occupied_phases.mjs",
+    "node": "v24.14.0"
+  },
+  "cases": [
+    {
+      "name": "no-items",
+      "legacyBackfillPending": false,
+      "items": [],
+      "result": []
+    },
+    {
+      "name": "backfill-pending-hides-items",
+      "legacyBackfillPending": true,
+      "items": [
+        {
+          "board": "work",
+          "stages": [
+            "intake"
+          ]
+        }
+      ],
+      "result": null
+    },
+    {
+      "name": "one-board-phases-in-first-seen-order",
+      "legacyBackfillPending": false,
+      "items": [
+        {
+          "board": "work",
+          "stages": [
+            "intake"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "planning"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "todo"
+          ]
+        }
+      ],
+      "result": [
+        [
+          "work",
+          [
+            "intake",
+            "planning",
+            "todo"
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "repeated-phase-is-kept-once",
+      "legacyBackfillPending": false,
+      "items": [
+        {
+          "board": "work",
+          "stages": [
+            "intake"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "intake",
+            "planning"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "planning",
+            "intake"
+          ]
+        }
+      ],
+      "result": [
+        [
+          "work",
+          [
+            "intake",
+            "planning"
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "boards-in-first-seen-order",
+      "legacyBackfillPending": false,
+      "items": [
+        {
+          "board": "review",
+          "stages": [
+            "a"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "b"
+          ]
+        },
+        {
+          "board": "review",
+          "stages": [
+            "c"
+          ]
+        },
+        {
+          "board": "app",
+          "stages": [
+            "d"
+          ]
+        },
+        {
+          "board": "work",
+          "stages": [
+            "b",
+            "e"
+          ]
+        }
+      ],
+      "result": [
+        [
+          "review",
+          [
+            "a",
+            "c"
+          ]
+        ],
+        [
+          "work",
+          [
+            "b",
+            "e"
+          ]
+        ],
+        [
+          "app",
+          [
+            "d"
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "item-in-several-stages",
+      "legacyBackfillPending": false,
+      "items": [
+        {
+          "board": "work",
+          "stages": [
+            "x",
+            "y",
+            "x",
+            "z"
+          ]
+        }
+      ],
+      "result": [
+        [
+          "work",
+          [
+            "x",
+            "y",
+            "z"
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "item-without-stages-still-names-its-board",
+      "legacyBackfillPending": false,
+      "items": [
+        {
+          "board": "work",
+          "stages": []
+        },
+        {
+          "board": "app",
+          "stages": [
+            "q"
+          ]
+        }
+      ],
+      "result": [
+        [
+          "work",
+          []
+        ],
+        [
+          "app",
+          [
+            "q"
+          ]
+        ]
+      ]
+    }
+  ]
+}
