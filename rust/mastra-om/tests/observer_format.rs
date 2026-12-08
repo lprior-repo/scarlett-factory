@@ -11,6 +11,7 @@ use mastra_om::observe::observer_truncate::{
     format_tool_result_for_observer, maybe_truncate, tool_error_text_to_string,
     truncate_string_by_tokens,
 };
+use mastra_om::observe::tool_arguments::format_observer_tool_arguments;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -272,6 +273,28 @@ fn tool_error_text_matches_dist() -> TestResult {
             text(case, "expected")?,
             "toolErrorText {}",
             text(case, "name")?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tool_arguments_matches_dist() -> TestResult {
+    let vectors = vectors()?;
+    for case in cases(&vectors, "toolArguments")? {
+        let name = text(case, "name")?;
+        let args: Option<Value> = match case.get("argsJson").and_then(Value::as_str) {
+            Some(raw) => Some(serde_json::from_str(raw)?),
+            None => None,
+        };
+        let max_characters = case
+            .get("maxCharacters")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        assert_eq!(
+            format_observer_tool_arguments(args.as_ref(), max_characters),
+            text(case, "expected")?,
+            "toolArguments {name}"
         );
     }
     Ok(())

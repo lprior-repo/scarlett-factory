@@ -32,6 +32,7 @@ const ROOTS = [
   "formatObserverAttachmentPlaceholder",
   "extractToolResultAttachments",
   "toObserverInputAttachmentPart",
+  "formatObserverToolArguments",
 ];
 
 function refs(node) {
@@ -71,8 +72,9 @@ const {
   formatObserverAttachmentPlaceholder,
   extractToolResultAttachments,
   toObserverInputAttachmentPart,
+  formatObserverToolArguments,
 } = new Function(
-  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens, formatObserverAttachmentPlaceholder, extractToolResultAttachments, toObserverInputAttachmentPart };`,
+  `${closure}\nreturn { formatObserverLines, createObserverToolFormattingState, maybeTruncate, toolErrorTextToString, formatToolResultForObserver, truncateStringByTokens, formatObserverAttachmentPlaceholder, extractToolResultAttachments, toObserverInputAttachmentPart, formatObserverToolArguments };`,
 )();
 
 // ---- formatObserverLines -------------------------------------------------------------------
@@ -386,9 +388,56 @@ const attachmentsStep = {
   }),
 };
 
+// ---- formatObserverToolArguments -----------------------------------------------------------
+// `argsJson` is parsed with JSON.parse, so `-0.0` keeps its sign; an absent `argsJson` is `undefined`.
+const bigSingleKeyFields = (count, width) =>
+  JSON.stringify(Object.fromEntries(Array.from({ length: count }, (_, i) => [`field${i}`, "v".repeat(width)])));
+const TOOL_ARGUMENT_CASES = [
+  { name: "absent-args-unbounded" },
+  { name: "absent-args-limited", maxCharacters: 10 },
+  { name: "null-root", argsJson: "null" },
+  { name: "root-boolean", argsJson: "true" },
+  { name: "root-float", argsJson: "0.1" },
+  { name: "root-large-exponent", argsJson: "1e21" },
+  { name: "root-small-exponent", argsJson: "1e-7" },
+  { name: "root-negative-zero-float", argsJson: "-0.0" },
+  { name: "root-short-string", argsJson: JSON.stringify('hello "q"\n') },
+  { name: "root-long-string-unbounded", argsJson: JSON.stringify("ab".repeat(200)) },
+  { name: "root-long-string-budget", argsJson: JSON.stringify("\u00e9\u{1F600}".repeat(300)), maxCharacters: 400 },
+  { name: "flat-object", argsJson: '{"query":"rust","limit":5,"exact":true,"tags":null}' },
+  { name: "flat-object-budget", argsJson: bigSingleKeyFields(12, 40), maxCharacters: 180 },
+  { name: "array-over-twenty", argsJson: JSON.stringify(Array.from({ length: 25 }, (_, i) => i * 1.5)) },
+  { name: "empty-containers", argsJson: '{"a":{},"b":[],"c":[[]]}' },
+  { name: "object-over-twenty-keys", argsJson: JSON.stringify(Object.fromEntries(Array.from({ length: 23 }, (_, i) => [`k${i}`, i]))) },
+  { name: "numeric-keys-order", argsJson: '{"b":1,"10":2,"2":3,"a":4,"01":5}' },
+  { name: "quoted-keys", argsJson: '{"my key":1,"$ok_1":2,"1st":3,"":4,"\u00fcn\u00ef":5}' },
+  { name: "deep-nesting-max-depth", argsJson: '{"a":{"b":{"c":{"d":{"e":{"f":{"g":1}}}}}}}' },
+  { name: "long-path-truncated", argsJson: JSON.stringify({ ["k".repeat(120)]: { ["j".repeat(120)]: "v" } }) },
+  {
+    name: "outline-structure-limit",
+    argsJson: JSON.stringify(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`g${i}`, Object.fromEntries(Array.from({ length: 6 }, (_, j) => [`f${j}`, j]))]))),
+  },
+  { name: "previews-share-budget", argsJson: JSON.stringify({ first: "a".repeat(900), second: "b".repeat(700), note: "short" }), maxCharacters: 1200 },
+  { name: "previews-budget-omits", argsJson: JSON.stringify({ a: "x".repeat(3000), b: "y".repeat(3000), c: "z".repeat(3000) }), maxCharacters: 900 },
+  { name: "outline-budget-marker", argsJson: JSON.stringify(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`key${i}`, "value".repeat(3)]))), maxCharacters: 300 },
+  { name: "zero-limit-is-unbounded", argsJson: '{"a":1}', maxCharacters: 0 },
+  { name: "token-budget-only", argsJson: JSON.stringify({ text: "word ".repeat(3000) }) },
+  { name: "multiline-preview", argsJson: JSON.stringify({ body: Array.from({ length: 40 }, (_, i) => `line ${i} ${"x".repeat(10)}`).join("\n") }) },
+  { name: "emoji-preview-boundary", argsJson: JSON.stringify({ e: "\u{1F600}".repeat(200) }), maxCharacters: 300 },
+];
+const toolArgumentVectors = TOOL_ARGUMENT_CASES.map((c) => {
+  const args = c.argsJson === undefined ? undefined : JSON.parse(c.argsJson);
+  return {
+    name: c.name,
+    argsJson: c.argsJson ?? null,
+    maxCharacters: c.maxCharacters ?? null,
+    expected: formatObserverToolArguments(args, c.maxCharacters),
+  };
+});
+
 process.stdout.write(
   JSON.stringify(
-    { formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector), ...stepTwoA, attachments: attachmentsStep },
+    { formatObserverLines: lineVectors, toolFormattingState: TOOL_MESSAGE_CASES.map(toolVector), ...stepTwoA, attachments: attachmentsStep, toolArguments: toolArgumentVectors },
     null,
     1,
   ) + "\n",
