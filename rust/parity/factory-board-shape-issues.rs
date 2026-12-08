@@ -8,6 +8,7 @@
 //! board, and its message is the compiler's first error (`first_error`). Anything this module
 //! cannot reproduce is `Unported`, so the caller keeps delegating.
 
+use std::borrow::Cow;
 use std::fmt::Display;
 
 use serde_json::{Map, Value};
@@ -54,7 +55,7 @@ pub(super) fn check(input: &Value) -> Shape {
     if walk.aborting {
         return Shape::Refused(walk.message());
     }
-    match first_error(input) {
+    match first_error(&compile_input(input)) {
         Problem::Unported => Shape::Unported,
         Problem::Valid if walk.issues.is_empty() => Shape::Clean,
         Problem::Valid => Shape::Refused(walk.message()),
@@ -63,6 +64,37 @@ pub(super) fn check(input: &Value) -> Shape {
             Shape::Refused(walk.message())
         }
     }
+}
+
+/// zod's strict parse drops an unrecognized `runner.agentId` before `superRefine` compiles the
+/// board, so the compiler never sees it; the key is reported only as an unrecognized key.
+fn compile_input(input: &Value) -> Cow<'_, Value> {
+    let has_agent = input
+        .get("phases")
+        .and_then(Value::as_array)
+        .is_some_and(|phases| {
+            phases.iter().any(|phase| {
+                phase
+                    .get("runner")
+                    .and_then(Value::as_object)
+                    .is_some_and(|runner| runner.contains_key("agentId"))
+            })
+        });
+    if !has_agent {
+        return Cow::Borrowed(input);
+    }
+    let mut stripped = input.clone();
+    for phase in stripped
+        .get_mut("phases")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(runner) = phase.get_mut("runner").and_then(Value::as_object_mut) {
+            runner.remove("agentId");
+        }
+    }
+    Cow::Owned(stripped)
 }
 
 #[derive(Clone, Copy)]

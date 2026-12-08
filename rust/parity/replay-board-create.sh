@@ -58,7 +58,11 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     post("invalid-unknown-phase-key"; $settled; ({key:"invalid-phase-extra",name:"Extra",phases:[{key:"intake",name:"Intake",kind:"resting",bogus:true}]}|tojson)),
     post("invalid-tool-option"; $settled; ({key:"invalid-tool",name:"Tool",phases:[{key:"intake",name:"Intake",kind:"working",tools:["nope"]}]}|tojson)),
     post("invalid-duplicate-phase"; $settled; ({key:"invalid-dup",name:"Dup",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"intake",name:"Again",kind:"resting"}]}|tojson)),
-    post("invalid-unknown-and-duplicate"; $settled; ({key:"invalid-both",name:"Both",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"intake",name:"Again",kind:"resting"}],extra:true}|tojson))
+    post("invalid-unknown-and-duplicate"; $settled; ({key:"invalid-both",name:"Both",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"intake",name:"Again",kind:"resting"}],extra:true}|tojson)),
+    post("invalid-fractional-agent-id"; $settled; ({key:"invalid-frac",name:"Frac",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:1.5}}]}|tojson)),
+    post("invalid-array-agent-id"; $settled; ({key:"invalid-arr",name:"Arr",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:["code-agent"]}}]}|tojson)),
+    post("invalid-object-agent-id"; $settled; ({key:"invalid-obj",name:"Obj",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:{}}}]}|tojson)),
+    post("invalid-other-agent-id"; $settled; ({key:"invalid-other",name:"Other",phases:[{key:"intake",name:"Intake",kind:"resting"},{key:"run",name:"Run",kind:"working",runner:{agentId:"other"}}]}|tojson))
 ' > "$proof/inputs.jsonl"
 "$recorder" app record "$proof" --name board-create --http --no-traps \
     --inputs "$proof/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
@@ -66,7 +70,7 @@ jq -cn --arg root "$projects" --arg settled "$settled" --arg foreign "$foreign" 
     cat "$proof/replay.json" >&2
     exit 1
 }
-jq -e '.passed == 16 and .total == 16 and .fallback.names == []' "$proof/replay.json"
+jq -e '.passed == 20 and .total == 20 and .fallback.names == []' "$proof/replay.json"
 
 serve() {
     local log=$1
