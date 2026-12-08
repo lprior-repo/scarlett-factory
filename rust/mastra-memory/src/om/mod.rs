@@ -1,5 +1,8 @@
 //! Observational-memory helpers ported from `@mastra/memory`.
 pub mod buffering;
+pub mod config;
+pub mod config_routes;
+pub mod config_writes;
 pub mod degenerate;
 pub mod error;
 pub mod message;
