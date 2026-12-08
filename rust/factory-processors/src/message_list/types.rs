@@ -5,6 +5,7 @@
 //! lands with the merge and tool-update slices. Conversion is hand-written over `serde_json`,
 //! which is the crate's only serialization dependency.
 
+use super::created_at::CreatedAt;
 use serde_json::{Map, Value};
 
 /// `MessageSource` from `state/types.d.ts`. The dist's `addOne` maps `user` to `input`.
@@ -84,12 +85,12 @@ pub struct MessageContentV2 {
     pub extra: Map<String, Value>,
 }
 
-/// `MastraDBMessage`. `created_at` is the dist's ISO-8601 `Date` string.
+/// `MastraDBMessage`. `created_at` is the dist's `Date`, parsed and written as ISO-8601.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MastraDbMessage {
     pub id: String,
     pub role: Role,
-    pub created_at: String,
+    pub created_at: CreatedAt,
     pub thread_id: Option<String>,
     pub resource_id: Option<String>,
     pub message_type: Option<String>,
@@ -128,7 +129,8 @@ impl MastraDbMessage {
         Ok(Self {
             id: text("id")?,
             role,
-            created_at: text("createdAt")?,
+            created_at: CreatedAt::parse(&text("createdAt")?)
+                .ok_or("createdAt is not a valid date")?,
             thread_id: optional_text("threadId"),
             resource_id: optional_text("resourceId"),
             message_type: optional_text("type"),
@@ -146,7 +148,7 @@ impl MastraDbMessage {
         let mut record = Map::new();
         record.insert("id".into(), Value::String(self.id.clone()));
         record.insert("role".into(), Value::String(self.role.wire().into()));
-        record.insert("createdAt".into(), Value::String(self.created_at.clone()));
+        record.insert("createdAt".into(), Value::String(self.created_at.to_iso()));
         for (key, field) in [
             ("threadId", &self.thread_id),
             ("resourceId", &self.resource_id),
