@@ -235,7 +235,8 @@ pub(super) async fn handle(
         session: start.session,
         thread_title: start.thread_title,
         kickoff_key: start.kickoff_key,
-        card: start.card,
+        card: Some(start.card),
+        expected_binding: None,
         role: start.role,
         input: &start.input,
     };
@@ -254,6 +255,11 @@ pub(super) async fn handle(
         Ok(Started::Refused(message)) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"internal_error","message":message}),
+            &parts.headers,
+        ),
+        Ok(Started::Superseded) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"internal_error","message":factory_manual_run_start::SUPERSEDED_MESSAGE}),
             &parts.headers,
         ),
         Err(failure) => {

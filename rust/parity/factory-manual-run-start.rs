@@ -120,7 +120,8 @@ pub(super) struct StartRequest<'a> {
     pub(super) session: &'a str,
     pub(super) thread_title: &'a str,
     pub(super) kickoff_key: &'a str,
-    pub(super) card: &'a str,
+    pub(super) card: Option<&'a str>,
+    pub(super) expected_binding: Option<&'a str>,
     pub(super) role: &'a str,
     pub(super) input: &'a Map<String, Value>,
 }
@@ -142,6 +143,18 @@ pub(super) enum Started {
     Prepared(Value),
     /// A thrown coordinator error: the route answers 500 with its message.
     Refused(String),
+    /// The expected run binding was superseded before preparation (base.js:2716-2727).
+    Superseded,
+}
+
+/// The message of the superseded error the manual route answers with (base.js:97-101).
+pub(super) const SUPERSEDED_MESSAGE: &str =
+    "Factory run binding was superseded before preparation.";
+
+/// A prepare that wrote nothing: a coordinator refusal, or a superseded expected binding.
+enum Rejection {
+    Refused(String),
+    Superseded,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -276,7 +289,8 @@ pub(super) async fn start(
     controller.call("prepareRunStart", Vec::new()).await?;
     let prepared = match prepare_with_retry(pool, window, request, source, &resource).await? {
         Ok(prepared) => prepared,
-        Err(message) => return Ok(Started::Refused(message)),
+        Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
+        Err(Rejection::Superseded) => return Ok(Started::Superseded),
     };
     if prepared.card_written {
         bump_board_version(pool, LOCAL, request.project).await?;
@@ -360,10 +374,16 @@ async fn prepare_with_retry(
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
-) -> Result<Result<Prepared, String>, sqlx::Error> {
+) -> Result<Result<Prepared, Rejection>, sqlx::Error> {
     let mut attempt = 0;
     loop {
         let mut tx = pool.begin().await?;
+        if let Some(expected) = request.expected_binding
+            && !expected_binding_live(&mut tx, request, expected).await?
+        {
+            tx.rollback().await?;
+            return Ok(Err(Rejection::Superseded));
+        }
         match prepare(&mut tx, window, request, source, resource).await {
             Ok(Ok(prepared)) => {
                 tx.commit().await?;
@@ -371,7 +391,7 @@ async fn prepare_with_retry(
             }
             Ok(Err(message)) => {
                 tx.rollback().await?;
-                return Ok(Err(message));
+                return Ok(Err(Rejection::Refused(message)));
             }
             Err(failure) => {
                 tx.rollback().await?;
@@ -432,6 +452,66 @@ fn orphan(card: &StoredCard) -> String {
         "Board item {} has no work item {}.",
         card.id, card.work_item_id
     )
+}
+
+// base.js:2716-2727: the expected binding must still be this card's active binding for the role.
+async fn expected_binding_live(
+    tx: &mut PgConnection,
+    request: &StartRequest<'_>,
+    expected: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(card) = request.card else {
+        return Ok(false);
+    };
+    let live: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM factory_run_bindings \
+         WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3 \
+           AND work_item_id = $4 AND role = $5 AND status = 'active'",
+    )
+    .bind(expected)
+    .bind(LOCAL)
+    .bind(request.project)
+    .bind(card)
+    .bind(request.role)
+    .fetch_optional(tx)
+    .await?;
+    Ok(live.is_some())
+}
+
+const SOURCE_CARD_SQL: &str = "SELECT b.id::text FROM factory_work_item_sources s \
+    JOIN factory_board_items b ON b.work_item_id = s.work_item_id \
+        AND b.org_id = s.org_id AND b.factory_project_id = s.factory_project_id \
+    WHERE s.org_id = $1 AND s.factory_project_id = $2 AND s.source_key = $3 \
+    ORDER BY s.created_at, s.id LIMIT 1";
+
+// base.js:2765-2767: a create without a work item id finds its card by externalSourceKey.
+async fn source_card_id(
+    tx: &mut PgConnection,
+    project: &str,
+    source: Option<&Value>,
+) -> Result<Option<String>, sqlx::Error> {
+    let Some(key) = source.and_then(external_source_key) else {
+        return Ok(None);
+    };
+    sqlx::query_scalar(SOURCE_CARD_SQL)
+        .bind(LOCAL)
+        .bind(project)
+        .bind(key)
+        .fetch_optional(tx)
+        .await
+}
+
+/// base.js:1009-1011 externalSourceKey: integrationId:type:[workspaceId:]externalId.
+fn external_source_key(source: &Value) -> Option<String> {
+    let text = |key: &str| source.get(key).and_then(Value::as_str);
+    let integration = text("integrationId")?;
+    let kind = text("type")?;
+    let external = text("externalId")?;
+    let workspace = text("workspaceId")
+        .filter(|workspace| !workspace.is_empty())
+        .map(|workspace| format!("{workspace}:"))
+        .unwrap_or_default();
+    Some(format!("{integration}:{kind}:{workspace}{external}"))
 }
 
 async fn prepare(
@@ -496,7 +576,14 @@ async fn prepare(
         "threadId": request.session,
         "startedBy": LOCAL,
     });
-    let (item, revision) = match stored_card(tx, request.card, project, true).await? {
+    let existing = match request.card {
+        Some(card) => stored_card(tx, card, project, true).await?,
+        None => match source_card_id(tx, project, request.input.get("externalSource")).await? {
+            Some(card) => stored_card(tx, &card, project, true).await?,
+            None => None,
+        },
+    };
+    let (item, revision) = match existing {
         Some(card) if !card.joined => return Ok(Err(orphan(&card))),
         Some(card) => {
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
