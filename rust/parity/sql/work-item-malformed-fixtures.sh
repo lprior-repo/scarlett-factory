@@ -74,6 +74,37 @@ FROM (VALUES
 ) AS cases(p, stages, history)
 ON CONFLICT (id) DO NOTHING;
 
+-- Delegated shapes: a truthy non-string actor makes filter options refuse natively (factory-filter-options.rs
+-- human_actor -> Shape), so native forwards these to the Node fallback.
+INSERT INTO factory_projects (id, org_id, created_by, name, environment_backfilled_at, created_at, updated_at)
+SELECT ('a1000000-0000-4000-8000-0000000000' || p)::uuid, 'local', 'local', 'Malformed shape ' || p,
+       '2026-02-01', '2026-02-01', '2026-02-01'
+FROM (VALUES ('f0'), ('f1')) AS cases(p)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+SELECT ('71600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
+       'Malformed shape ' || p, '2026-02-01', '2026-02-01'
+FROM (VALUES ('f0'), ('f1')) AS cases(p)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+  stage_history, sessions, metadata, created_by, created_at, updated_at, changed_at)
+SELECT ('72600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
+       ('71600000-0000-4000-8000-0000000000' || p)::uuid, 'work', stages::json, history::json, sessions::json,
+       '{}'::json, 'local', '2026-02-01', '2026-02-01', '2026-02-01'
+FROM (VALUES
+  ('f0', '["intake"]', '[]', '{"s1":{"sessionId":"s1","startedBy":5}}'),
+  ('f1', '["intake"]', '[{"stage":"intake","by":5,"enteredAt":"2026-02-02T00:00:00Z"}]', '{}')
+) AS cases(p, stages, history, sessions)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO factory_board_versions (id, org_id, factory_project_id, version, updated_at)
+SELECT ('74600000-0000-4000-8000-0000000000' || p)::uuid, 'local', ('a1000000-0000-4000-8000-0000000000' || p)::uuid,
+       'malformed-seed', '2026-02-01'
+FROM (VALUES ('f0'), ('f1')) AS cases(p)
+ON CONFLICT (org_id, factory_project_id) DO NOTHING;
+
 COMMIT;
 SQL
 }

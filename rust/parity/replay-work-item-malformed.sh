@@ -71,8 +71,11 @@ cp -- "$source_dir/work-item-malformed-inputs.jsonl" "$recording/inputs.jsonl"
     --inputs "$recording/inputs.jsonl" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 report=$recording/replay.json
 "$recorder" app replay "$recording" --build "$candidate" --json > "$report" || true
-# 81 = the 78 malformed shapes plus the three cold-project activity reads (ed, ee, ef: no Work board pre-seed).
-jq -e '.passed == .total and .total == 81 and .fallback.names == []' "$report" >/dev/null || {
+# 83 = the 78 malformed shapes, the three cold-project activity reads (ed, ee, ef: no Work board pre-seed),
+# and two truthy non-string actors (f0, f1) that native forwards to the Node fallback.
+delegated=$(jq -sc '[.[].name | select(endswith("-delegated"))] | sort' "$recording/inputs.jsonl")
+jq -e --argjson delegated "$delegated" \
+    '.passed == .total and .total == 83 and (.fallback.names | sort) == $delegated' "$report" >/dev/null || {
     jq -c '.failures[:30][]' "$report" >&2
     exit 1
 }
