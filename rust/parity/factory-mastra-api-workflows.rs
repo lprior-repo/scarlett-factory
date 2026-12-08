@@ -730,86 +730,6 @@ fn is_processor_workflow(workflow_id: &str) -> bool {
     )
 }
 
-fn processor_message_list(messages: Value, system_messages: Vec<Value>) -> Value {
-    json!({
-        "messages": messages,
-        "systemMessages": system_messages,
-        "taggedSystemMessages": {},
-        "memoryInfo": null,
-        "stateManager": {
-            "memoryMessages": {},
-            "newUserMessages": {},
-            "newResponseMessages": {},
-            "userContextMessages": {},
-            "memoryMessagesPersisted": {},
-            "newUserMessagesPersisted": {},
-            "newResponseMessagesPersisted": {},
-            "userContextMessagesPersisted": {}
-        },
-        "assetDownloads": {},
-        "unavailableAttachmentUpdates": {},
-        "_agentNetworkAppend": false,
-        "filterIncompleteToolCalls": true,
-        "responseMessageSplits": {},
-        "isRecording": false,
-        "spanRecordings": {},
-        "recordedEvents": [],
-        "all": {"aiV5":{},"aiV6":{},"aiV7":{},"aiV4":{}},
-        "remembered": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "rememberedPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "input": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "inputPersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "response": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "responsePersisted": {"aiV5":{},"aiV6":{},"aiV4":{}},
-        "seenAsStored": {},
-        "livePlacement": {},
-        "liveArrivals": 0
-    })
-}
-
-// Matches `TaskStateProcessor.processInput`; the phase switch invokes it for `input` runs.
-// See state-processor-B9kxpM53.js:708-715 and run-registry-CCh16a_c.js:7875-7893.
-fn task_state_output(input: &Value) -> Value {
-    const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
-
-    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
-    let mut system_messages = input
-        .get("systemMessages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    system_messages.push(json!({"role":"system","content":TASK_STATE_NOTICE}));
-    let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    json!({
-        "messageList": message_list,
-        "messages": messages,
-        "phase": "input",
-        "state": {},
-        "systemMessages": system_messages
-    })
-}
-
-// These output hooks preserve an empty `outputStep`: the refusal hook sees no refusal
-// (run-registry-CCh16a_c.js:8123-8150), and credential stamping sees no response messages
-// (reply-credential-processor.js:31-41).
-fn output_step_output(input: &Value) -> Value {
-    let messages = input.get("messages").cloned().unwrap_or_else(|| json!([]));
-    let system_messages = input
-        .get("systemMessages")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let message_list = processor_message_list(messages.clone(), system_messages.clone());
-    json!({
-        "messageList": message_list,
-        "messages": messages,
-        "phase": "outputStep",
-        "state": {},
-        "stepNumber": input.get("stepNumber").cloned().unwrap_or(json!(0)),
-        "systemMessages": system_messages
-    })
-}
-
 // JS truthiness for a possibly-absent value.
 fn js_truthy(value: Option<&Value>) -> bool {
     match value {
@@ -820,10 +740,10 @@ fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
-// Per-step hook output. A step whose phase does not match returns `{}`. A matching
-// phase with `messageList` falsy and `messages` an array returns the built list. Missing
-// both fails PROCESSOR_MISSING_MESSAGE_LIST (run-registry-CCh16a_c.js:7879-7884).
-// `messages.map` runs before `makeMessageSourceChecker` (:7885-7888, :8131-8132).
+// Per-step hook output. A step whose phase does not match returns `{}`. A matching phase
+// with `messageList` falsy fails PROCESSOR_MISSING_MESSAGE_LIST (run-registry-CCh16a_c.js:7879-7884,
+// :8124-8129); `messages` plays no part in that gate. With `messageList` truthy, `messages.map`
+// runs before `makeMessageSourceChecker` (:7885-7888, :8131-8132).
 // A missing input fails destructuring before any hook runs.
 pub(super) fn processor_output(
     workflow_id: &str,
@@ -841,7 +761,7 @@ pub(super) fn processor_output(
     }
     let message_list = js_truthy(input.get("messageList"));
     let messages = input.get("messages");
-    if !message_list && !js_truthy(messages) {
+    if !message_list {
         let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
         let phase = if workflow_id == "code-agent-input-processor" {
             "processInput"
@@ -865,16 +785,10 @@ pub(super) fn processor_output(
     if let Some(message) = message {
         return Err(json!({"message": message, "name": "TypeError"}));
     }
-    if message_list {
-        return Err(json!({
-            "message": "checkedMessageList.makeMessageSourceChecker is not a function",
-            "name": "TypeError"
-        }));
-    }
-    Ok(match workflow_id {
-        "code-agent-input-processor" => task_state_output(input),
-        _ => output_step_output(input),
-    })
+    Err(json!({
+        "message": "checkedMessageList.makeMessageSourceChecker is not a function",
+        "name": "TypeError"
+    }))
 }
 
 // Each step runs its own hook, so a missing-messages failure names its processor.
