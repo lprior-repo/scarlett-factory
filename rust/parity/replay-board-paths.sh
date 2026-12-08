@@ -67,6 +67,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\ne
 chmod +x "$wrapper"
 unset SCARLETT_PARITY_NATIVE_ONLY
 export PORT=4131 HOST=127.0.0.1
+export PATH="$lab/node_modules/.bin:$PATH"
 count=$(wc -l < "$inputs")
 delegated=$(jq -sc '[.[].name | select(endswith("-delegated"))] | sort' "$inputs")
 replay "$recording" "$candidate" "$count" "$delegated"
