@@ -5,6 +5,7 @@
 //! task call answers with its no-memory result. Invalid input gets the original's validation error
 //! from `factory-mastra-tool-input.rs`, which runs before `execute` exactly as `tools-*.js` does.
 
+use super::factory_js_text::JsValue;
 use super::factory_mastra_tool_input::{Field, Js, Refine, Schema, Ty, validation_error};
 use serde_json::{Value, json};
 
@@ -136,8 +137,9 @@ impl TaskTool {
 
     /// The tool's response for `data`: the original's validation error when `data` fails the
     /// input schema, otherwise its no-memory result.
-    pub(super) fn answer(self, data: &Value) -> Value {
-        validation_error(self.id(), self.schema(), data).unwrap_or_else(|| self.no_memory())
+    pub(super) fn answer(self, data: &JsValue) -> String {
+        validation_error(self.id(), self.schema(), data)
+            .unwrap_or_else(|| self.no_memory().to_string())
     }
 
     fn no_memory(self) -> Value {
@@ -165,11 +167,15 @@ impl TaskTool {
 
 #[cfg(test)]
 mod tests {
-    use super::TaskTool;
+    use super::super::factory_js_text::json_value;
+    use super::{JsValue, TaskTool};
     use serde_json::{Value, json};
 
     fn answer(tool: &str, data: &Value) -> Value {
-        TaskTool::parse(tool).map_or(Value::Null, |tool| tool.answer(data))
+        let raw = json_value(data.to_string().as_bytes()).unwrap_or(JsValue::Null);
+        TaskTool::parse(tool).map_or(Value::Null, |tool| {
+            serde_json::from_str(&tool.answer(&raw)).unwrap_or(Value::Null)
+        })
     }
 
     #[test]
