@@ -4,7 +4,7 @@
 #   <prefix>/releases/<id>/share/scarlett/studio                  (Factory SPA)
 #   <prefix>/releases/<id>/share/scarlett/licenses/mastra-<v>/LICENSE.md
 #   <prefix>/current  -> releases/<id>                           (switched with one rename)
-#   <prefix>/bin/dev  -> ../current/bin/dev
+#   <prefix>/bin/dev  -> ../current/bin/dev                      (created once, after the switch)
 #
 # Owned paths: releases/, current, bin/dev, and .package-native.lock. Nothing else under the prefix is
 # read, moved or deleted, so unrelated siblings (including other files under share/) survive.
@@ -14,9 +14,12 @@
 #   scripts/package-native.sh --prefix DIR --bin rust/app/target/release/dev
 #
 # The release is built and checked completely inside releases/.stage-<id>, then renamed to
-# releases/<id>. The switch of current is a single rename(2) of a symlink. Power loss or SIGKILL before
-# the switch leaves current on the previous release; a stale .stage-* dir is removed by the next run.
-# Previous releases are kept; prune them by hand. Only one run may execute at a time (flock).
+# releases/<id>. The switch of current is a single rename(2) of a symlink. Failure before the switch
+# leaves current and bin/dev untouched. Failure after the switch points current back at the previous
+# release (or removes it on a first install) and removes a bin/dev this run created. If that restore
+# itself fails, current still names the new release, so the new release is kept with bin/dev, and
+# the error says so. Previous releases are kept; prune them by hand. Only one run may execute at a
+# time (flock). A stale .stage-* dir from a killed run is removed by the next run.
 #
 # The binary must be native-only: `dev --build-mode` (run here, on the staged binary and again on the
 # installed one) must print exactly `scarlett-build-mode:native-only`. The default build spawns the Node
@@ -36,7 +39,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; prefix="$2"; shift 2 ;;
     --bin) [ $# -ge 2 ] || die "--bin needs a path"; bin="$2"; shift 2 ;;
-    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -56,34 +59,55 @@ install -d -m 0755 -- "$prefix"
 exec 9>"$prefix/.package-native.lock"
 flock -n 9 || die "another package-native run holds $prefix/.package-native.lock"
 
+# Preflight every owned entry before anything changes.
+id_re='^releases/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}(-[0-9]+)?$'
+if [ -e "$prefix/current" ] || [ -L "$prefix/current" ]; then
+  [ -L "$prefix/current" ] || die "$prefix/current is not a symlink; move it aside first"
+  prev=$(readlink -- "$prefix/current")
+  [[ "$prev" =~ $id_re ]] || die "$prefix/current points at '$prev', not a releases/<id> this tool made"
+  [ -x "$prefix/$prev/bin/dev" ] || die "$prefix/current points at $prev, which has no bin/dev"
+else
+  prev=""
+fi
+if [ -e "$prefix/bin/dev" ] || [ -L "$prefix/bin/dev" ]; then
+  [ -L "$prefix/bin/dev" ] && [ "$(readlink -- "$prefix/bin/dev")" = "../current/bin/dev" ] \
+    || die "$prefix/bin/dev exists and is not a link to ../current/bin/dev; move it aside first"
+  bin_link_made=0
+else
+  bin_link_made=1
+fi
 install -d -m 0755 -- "$prefix/releases" "$prefix/bin"
-[ ! -e "$prefix/bin/dev" ] || [ -L "$prefix/bin/dev" ] \
-  || die "$prefix/bin/dev is a regular file; remove it so bin/dev can become a link to current"
 rm -rf -- "$prefix/releases"/.stage-*
 
-id="$(date -u +%Y%m%dT%H%M%SZ)-$(sha256sum -- "$bin" | cut -c1-12)"
+id="$(date -u +%Y%m%dT%H%M%SZ)-$(sha256sum -- "$bin" | cut -c1-12)-$$"
 rel="$prefix/releases/$id"
 stage="$prefix/releases/.stage-$id"
 [ ! -e "$rel" ] || die "$rel already exists"
-
-prev=""
-if [ -L "$prefix/current" ]; then prev=$(readlink -- "$prefix/current"); fi
 
 rel_made=0
 switched=0
 rollback() {
   local rc=$?
   if [ "$rc" -ne 0 ]; then
+    local keep_release=0
     if [ "$switched" -eq 1 ]; then
       if [ -n "$prev" ]; then
-        ln -sfn -- "$prev" "$prefix/current.new" && mv -T -- "$prefix/current.new" "$prefix/current"
+        if ln -sfn -- "$prev" "$prefix/current.new" && mv -T -- "$prefix/current.new" "$prefix/current"; then
+          printf 'package-native: failed; current restored to %s\n' "$prev" >&2
+        else
+          rm -f -- "$prefix/current.new"
+          keep_release=1
+          printf 'package-native: failed AND could not restore current; current still names new release %s, kept with its bin/dev\n' "$id" >&2
+        fi
       else
-        rm -f -- "$prefix/current" "$prefix/bin/dev"
+        rm -f -- "$prefix/current"
       fi
     fi
-    [ "$rel_made" -eq 0 ] || rm -rf -- "$rel"
-    rm -rf -- "$stage"
-    printf 'package-native: failed; current still points at %s\n' "${prev:-nothing}" >&2
+    if [ "$keep_release" -eq 0 ] && [ "$bin_link_made" -eq 1 ]; then
+      rm -f -- "$prefix/bin/dev"
+    fi
+    if [ "$rel_made" -eq 1 ] && [ "$keep_release" -eq 0 ]; then rm -rf -- "$rel"; fi
+    [ "$rel_made" -eq 1 ] || rm -rf -- "$stage"
   fi
   exec 9>&-
   exit "$rc"
@@ -98,13 +122,12 @@ check_mode "$stage/bin/dev"
 mv -T -- "$stage" "$rel"
 rel_made=1
 
-# bin/dev is a link through current, so it is set before the switch and needs no second rename.
-ln -sfn -- ../current/bin/dev "$prefix/bin/dev.new"
-mv -T -- "$prefix/bin/dev.new" "$prefix/bin/dev"
-
 ln -sfn -- "releases/$id" "$prefix/current.new"
 mv -T -- "$prefix/current.new" "$prefix/current"
 switched=1
 
+if [ "$bin_link_made" -eq 1 ]; then
+  ln -s -- ../current/bin/dev "$prefix/bin/dev"
+fi
 check_mode "$prefix/bin/dev"
 printf 'packaged %s (release %s)\n' "$prefix/bin/dev" "$id"
