@@ -83,6 +83,20 @@ pub(crate) fn dispatch_message(
     });
 }
 
+/// The first non-empty server environment variable named by the provider's registry
+/// `apiKeyEnvVar` (a string or an array). Only a deployment credential reads the environment.
+fn deployment_api_key(provider: &str) -> Option<String> {
+    let entry = models_dev::registry_entry(provider)?;
+    let names: Vec<&str> = match entry.get("apiKeyEnvVar")? {
+        Value::String(name) => vec![name.as_str()],
+        Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+        _ => return None,
+    };
+    names
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+}
+
 async fn run_message(
     session: &LiveSession,
     runs: &Arc<LiveRunRegistry>,
@@ -104,8 +118,8 @@ async fn run_message(
         .await
         .map_err(|error| error.to_string())?;
     let api_key = match resolved.credential {
-        ResolvedCredential::ApiKey(key) => key,
-        ResolvedCredential::Deployment => models_dev::api_key(provider).ok_or_else(|| {
+        ResolvedCredential::ApiKey(key) => key.expose().to_owned(),
+        ResolvedCredential::Deployment => deployment_api_key(provider).ok_or_else(|| {
             format!("no deployment API key configured for provider {provider:?}")
         })?,
     };
