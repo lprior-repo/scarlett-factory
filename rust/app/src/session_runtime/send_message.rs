@@ -455,9 +455,9 @@ mod tests {
             .collect()
     }
 
-    /// Serves one `POST` to a local listener with `text` as an Anthropic stream. Resolves to the
+    /// Serves one `POST` to a local listener with the full HTTP `response`. Resolves to the
     /// base URL to send to and the request head the listener received.
-    async fn serve_anthropic_once(text: &str) -> (String, tokio::task::JoinHandle<String>) {
+    async fn serve_once(response: String) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -466,7 +466,6 @@ mod tests {
             "http://{}",
             listener.local_addr().unwrap_or_else(|e| panic!("{e}"))
         );
-        let body = anthropic_stream(text);
         let served = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap_or_else(|e| panic!("{e}"));
             let mut received = Vec::new();
@@ -494,10 +493,6 @@ mod tests {
                 assert!(n > 0, "the request ended before its body");
                 received.extend_from_slice(&chunk[..n]);
             }
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
             socket
                 .write_all(response.as_bytes())
                 .await
@@ -505,6 +500,81 @@ mod tests {
             head
         });
         (base_url, served)
+    }
+
+    /// Serves one successful Anthropic message stream carrying `text`.
+    async fn serve_anthropic_once(text: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let body = anthropic_stream(text);
+        serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_rejected_key_fails_the_turn_and_the_next_send_still_runs() {
+        let registry = test_registry();
+        let runs = Arc::new(LiveRunRegistry::default());
+        let session = session_on(&registry, "t1");
+        let model = || {
+            mastra_harness::request::Model::new(
+                "claude-test-model",
+                "anthropic",
+                mastra_harness::request::Wire::Anthropic,
+            )
+        };
+        let rejection = json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}).to_string();
+        let (rejected_url, rejected) = serve_once(format!(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{rejection}",
+            rejection.len()
+        ))
+        .await;
+        let runtime = crate::session_runtime::harness_runtime(model(), rejected_url, "bad-key", runs.clone())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let failed = send_message(
+            &session,
+            &runs,
+            &runtime,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            &UserTurn::text("ping"),
+        )
+        .await;
+        let rejected_turn = failed.unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            rejected_turn
+                .events
+                .iter()
+                .any(|event| event["type"] == "error" && event.to_string().contains("invalid x-api-key")),
+            "{:?}",
+            rejected_turn.events
+        );
+        let head = rejected.await.unwrap_or_else(|e| panic!("{e}")).to_ascii_lowercase();
+        assert!(head.contains("x-api-key: bad-key\r\n"), "{head}");
+
+        let (ok_url, ok) = serve_anthropic_once("recovered reply").await;
+        let runtime = crate::session_runtime::harness_runtime(model(), ok_url, "good-key", runs.clone())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let turn = send_message(
+            &session,
+            &runs,
+            &runtime,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            &UserTurn::text("ping again"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let head = ok.await.unwrap_or_else(|e| panic!("{e}")).to_ascii_lowercase();
+        assert!(head.contains("x-api-key: good-key\r\n"), "{head}");
+        assert!(
+            turn.events
+                .iter()
+                .any(|event| event.to_string().contains("recovered reply")),
+            "{:?}",
+            turn.events
+        );
     }
 
     #[tokio::test]
