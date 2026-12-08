@@ -425,7 +425,7 @@ async fn work_items_or_original(
             );
         }
         Ok(WorkItemRead::Delegate) => {}
-        Err(error @ WorkItemReadError::MissingWorkItem { .. }) => {
+        Err(error @ (WorkItemReadError::MissingWorkItem { .. } | WorkItemReadError::Js(_))) => {
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": "internal_error", "message": error.to_string()}),
