@@ -84,7 +84,7 @@ pub enum CommitOutcome {
 
 /// JS `Math.round`: halves round toward +infinity. Token counts are non-negative, so this
 /// matches Mastra's `Math.round(tokenCount)` before binding to the integer columns.
-fn js_round(value: f64) -> i64 {
+pub(crate) fn js_round(value: f64) -> i64 {
     (value + 0.5).floor() as i64
 }
 
@@ -114,13 +114,13 @@ pub struct ReflectionInput<'a> {
 
 /// Columns a lifecycle write reads after row-locking (`SELECT *` in Mastra).
 #[derive(Clone, Debug)]
-struct LockedRow {
+pub(crate) struct LockedRow {
     id: String,
     lookup_key: String,
-    superseded_by: Option<String>,
+    pub(crate) superseded_by: Option<String>,
     active_observations: String,
     observation_token_count: i64,
-    last_observed_at_ms: Option<i64>,
+    pub(crate) last_observed_at_ms: Option<i64>,
 }
 
 const LOCKED_COLUMNS: &str = r#"id, "lookupKey", "supersededBy", "activeObservations",
@@ -140,12 +140,12 @@ fn locked_row_from(row: &PgRow) -> Result<LockedRow, sqlx::Error> {
 
 /// Naive `timestamp` (UTC wall clock) for an epoch-millisecond bind. Integer arithmetic, so the
 /// stored instant is exact: Mastra binds `toISOString()` (millisecond precision).
-fn naive_ts(param: usize) -> String {
+pub(crate) fn naive_ts(param: usize) -> String {
     format!("('1970-01-01 00:00:00'::timestamp + (${param}::bigint * interval '1 millisecond'))")
 }
 
 /// `timestamptz` for an epoch-millisecond bind, exact as in [`naive_ts`].
-fn zoned_ts(param: usize) -> String {
+pub(crate) fn zoned_ts(param: usize) -> String {
     format!(
         "('1970-01-01 00:00:00+00'::timestamptz + (${param}::bigint * interval '1 millisecond'))"
     )
@@ -161,7 +161,10 @@ async fn lock_lookup_key(conn: &mut PgConnection, key: &str) -> Result<(), sqlx:
 }
 
 /// `#lockOMRow` (`dist/index.js:15204`): row lock by primary key.
-async fn lock_row(conn: &mut PgConnection, id: &str) -> Result<Option<LockedRow>, sqlx::Error> {
+pub(crate) async fn lock_row(
+    conn: &mut PgConnection,
+    id: &str,
+) -> Result<Option<LockedRow>, sqlx::Error> {
     let row = sqlx::query(&format!(
         "SELECT {LOCKED_COLUMNS} FROM {OM_TABLE} WHERE id = $1 FOR UPDATE"
     ))
@@ -207,7 +210,7 @@ async fn resolve_live(
     Ok(current)
 }
 
-async fn fetch_record(
+pub(crate) async fn fetch_record(
     conn: &mut PgConnection,
     id: &str,
 ) -> Result<ObservationalMemoryRecord, OmLifecycleError> {
