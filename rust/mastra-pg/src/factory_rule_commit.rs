@@ -3,21 +3,29 @@
 //! [`factory_github::rules_ingest::RuleStorage`].
 //!
 //! One transaction: replay lookup by ingress identity, card read locked for the revision check,
-//! then the ingress, evaluation and deferred-decision rows. A unique violation on the ingress
-//! identity retries the whole commit once, as the JS does. The card is the `factory_board_items`
-//! row (its `revision` is the revision the JS compares).
+//! the `cardMetadata` sync, then the ingress, evaluation and deferred-decision rows. A unique
+//! violation on the ingress identity retries the whole commit once, as the JS does. The card is
+//! the `factory_board_items` row (its `revision` is the revision the JS compares).
 //!
-//! Scope: the GitHub request builder emits only `signalActivity` decisions, whose `source_key` is
-//! NULL (`decisionSourceKey` returns null for non-upsert decisions). An `upsertLinkedWorkItem`
-//! decision needs the external source key and the work-item materialization, which are not ported,
-//! so it fails closed with [`RuleCommitError::UnportedUpsert`] instead of writing a partial row.
-//! The JS `cardMetadata` sync (`#syncCardIn`) is not in the GitHub request and is not ported.
-//! `approved_at`/`approved_by` stay NULL: they are set only for `invokeSkill` decisions.
+//! `cardMetadata` (the JS `#syncCardIn`) is ported for a card with no work-item source: the
+//! metadata merge, the pull-request reconciliation rule and the revision bump, written only when
+//! the stored metadata changes, as the JS `cards.js` updater does. The JS compares the revision
+//! before the sync, so the result's `revision` is the pre-sync revision. A sourced card needs the
+//! source sync (`#syncWorkItemSource`, owned by the reconcile storage), so it fails closed with
+//! [`RuleCommitError::UnportedSourceSync`] instead of writing a partial change.
+//!
+//! Scope: an `upsertLinkedWorkItem` decision needs the external source key and the work-item
+//! materialization, which are not ported, so it fails closed with
+//! [`RuleCommitError::UnportedUpsert`] instead of writing a partial row.
+//! `approved_by` is the request's `consentedBy` for `invokeSkill` decisions; `approved_at` is the
+//! commit `now` when `approved_by` is a non-empty string. Others stay NULL.
 
 use factory_github::rules_ingest::{LinkedCard, RuleCommit, RuleStorage};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
+
+const PULL_REQUEST_RECONCILIATION_KEY: &str = "factoryPullRequestReconciliation";
 
 /// Failures of a rule commit.
 #[derive(Debug, Error)]
@@ -28,12 +36,22 @@ pub enum RuleCommitError {
     Malformed(&'static str),
     #[error("rule commit decision `upsertLinkedWorkItem` is not ported")]
     UnportedUpsert,
+    #[error("rule commit cardMetadata for a sourced card needs the source sync, which is not ported")]
+    UnportedSourceSync,
 }
 
 /// A rule-commit store over one pool. Implements the GitHub rule ingest's storage port.
 #[derive(Clone)]
 pub struct PgRuleStore {
     pool: PgPool,
+}
+
+/// A locked board row: the revision the commit compares, and the metadata the sync merges into.
+struct Card {
+    id: String,
+    revision: i64,
+    work_item_id: String,
+    metadata: Option<Value>,
 }
 
 impl PgRuleStore {
@@ -65,7 +83,7 @@ impl PgRuleStore {
             return Ok(RuleCommit::Replayed);
         }
 
-        let linked = match request.get("workItemId").and_then(Value::as_str) {
+        let card = match request.get("workItemId").and_then(Value::as_str) {
             Some(card_id) => match lock_card(&mut tx, org_id, project_id, card_id).await? {
                 None => {
                     tx.commit().await?;
@@ -83,6 +101,16 @@ impl PgRuleStore {
             None => None,
         };
 
+        if let (Some(card), Some(card_metadata)) =
+            (card.as_ref(), request.get("cardMetadata").filter(|value| !value.is_null()))
+        {
+            let card_metadata = card_metadata
+                .as_object()
+                .ok_or(RuleCommitError::Malformed("cardMetadata"))?;
+            sync_card_metadata(&mut tx, org_id, project_id, card, card_metadata.get("metadata"), now)
+                .await?;
+        }
+
         let outcome = request
             .get("outcome")
             .ok_or(RuleCommitError::Malformed("outcome"))?;
@@ -98,10 +126,11 @@ impl PgRuleStore {
         if decisions.iter().any(is_upsert) {
             return Err(RuleCommitError::UnportedUpsert);
         }
+        let consented_by = consented_by(request)?;
         let result = json!({
             "status": outcome_status,
-            "itemId": linked.as_ref().map(|card| card.id.clone()),
-            "revision": linked.as_ref().map(|card| card.revision),
+            "itemId": card.as_ref().map(|card| card.id.clone()),
+            "revision": card.as_ref().map(|card| card.revision),
             "code": outcome.get("code").cloned().unwrap_or(Value::Null),
             "reason": outcome.get("reason").cloned().unwrap_or(Value::Null),
             "decisions": decisions,
@@ -112,18 +141,20 @@ impl PgRuleStore {
         let causal_chain = request.get("causalChain").cloned().unwrap_or_else(|| json!([]));
         let actor = request.get("actor").cloned().unwrap_or(Value::Null);
         for (ordinal, decision) in decisions.iter().enumerate() {
+            let approved_by = if is_type(decision, "invokeSkill") { consented_by } else { None };
             insert_deferred_decision(
                 &mut tx,
                 DecisionRow {
                     org_id,
                     project_id,
                     evaluation_id: &evaluation_id,
-                    work_item_id: linked.as_ref().map(|card| card.id.as_str()),
+                    work_item_id: card.as_ref().map(|card| card.id.as_str()),
                     causal_chain: &causal_chain,
                     actor: &actor,
                     decision,
                     now,
                     ordinal,
+                    approved_by,
                 },
             )
             .await?;
@@ -157,13 +188,13 @@ impl RuleStorage for PgRuleStore {
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        row.map(card_from_row)
+        row.map(linked_from_row)
             .transpose()
             .map_err(RuleCommitError::Database)
     }
 }
 
-fn card_from_row(row: sqlx::postgres::PgRow) -> Result<LinkedCard, sqlx::Error> {
+fn linked_from_row(row: sqlx::postgres::PgRow) -> Result<LinkedCard, sqlx::Error> {
     Ok(LinkedCard {
         id: row.try_get("id")?,
         revision: row.try_get("revision")?,
@@ -180,6 +211,7 @@ struct DecisionRow<'a> {
     decision: &'a Value,
     now: &'a str,
     ordinal: usize,
+    approved_by: Option<&'a str>,
 }
 
 fn required_str<'a>(value: &'a Value, key: &'static str) -> Result<&'a str, RuleCommitError> {
@@ -189,8 +221,21 @@ fn required_str<'a>(value: &'a Value, key: &'static str) -> Result<&'a str, Rule
         .ok_or(RuleCommitError::Malformed(key))
 }
 
+/// The request's `consentedBy`: absent or null is no approver; anything but a string is malformed.
+fn consented_by(request: &Value) -> Result<Option<&str>, RuleCommitError> {
+    match request.get("consentedBy") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(by)) => Ok(Some(by.as_str())),
+        Some(_) => Err(RuleCommitError::Malformed("consentedBy")),
+    }
+}
+
+fn is_type(decision: &Value, kind: &str) -> bool {
+    decision.get("type").and_then(Value::as_str) == Some(kind)
+}
+
 fn is_upsert(decision: &Value) -> bool {
-    decision.get("type").and_then(Value::as_str) == Some("upsertLinkedWorkItem")
+    is_type(decision, "upsertLinkedWorkItem")
 }
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {
@@ -222,9 +267,9 @@ async fn lock_card(
     org_id: &str,
     project_id: &str,
     card_id: &str,
-) -> Result<Option<LinkedCard>, sqlx::Error> {
+) -> Result<Option<Card>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT b.id::text AS id, b.revision::bigint AS revision \
+        "SELECT b.id::text AS id, b.revision::bigint AS revision, b.work_item_id, b.metadata \
          FROM factory_board_items b \
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = $3 \
          FOR UPDATE",
@@ -234,7 +279,100 @@ async fn lock_card(
     .bind(card_id)
     .fetch_optional(&mut **tx)
     .await?;
-    row.map(card_from_row).transpose()
+    row.map(|row| {
+        Ok(Card {
+            id: row.try_get("id")?,
+            revision: row.try_get("revision")?,
+            work_item_id: row.try_get("work_item_id")?,
+            metadata: row.try_get("metadata")?,
+        })
+    })
+    .transpose()
+}
+
+/// The JS `#syncCardIn` for a card with no work-item source. `patch` is `cardMetadata.metadata`:
+/// absent leaves the metadata alone, null clears it, an object merges over the stored metadata.
+/// The board row is written (metadata, revision + 1) only when the stored metadata changes.
+async fn sync_card_metadata(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: &str,
+    card: &Card,
+    patch: Option<&Value>,
+    now: &str,
+) -> Result<(), RuleCommitError> {
+    if has_source(tx, org_id, project_id, &card.work_item_id).await? {
+        return Err(RuleCommitError::UnportedSourceSync);
+    }
+    let next = match patch {
+        None => return Ok(()),
+        Some(Value::Null) => Value::Null,
+        Some(Value::Object(patch)) => merge_metadata(card.metadata.as_ref(), patch)?,
+        Some(_) => return Err(RuleCommitError::Malformed("cardMetadata.metadata")),
+    };
+    let stored = card.metadata.clone().unwrap_or(Value::Null);
+    if next == stored {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE factory_board_items \
+         SET metadata = $4, revision = revision + 1, updated_at = $5::timestamptz, \
+             changed_at = GREATEST($5::timestamptz, COALESCE(changed_at, '-infinity'::timestamptz) \
+                          + interval '1 millisecond') \
+         WHERE org_id = $1 AND factory_project_id = $2 AND id::text = $3",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .bind(&card.id)
+    .bind(if next.is_null() { None } else { Some(&next) })
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The JS `applyUpdate` metadata merge: the patch over the stored metadata. A null
+/// pull-request reconciliation in the patch is dropped unless the stored value is `merged`,
+/// `closed` or null.
+fn merge_metadata(
+    stored: Option<&Value>,
+    patch: &Map<String, Value>,
+) -> Result<Value, RuleCommitError> {
+    let mut merged = match stored {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(object)) => object.clone(),
+        Some(_) => return Err(RuleCommitError::Malformed("factory_board_items.metadata")),
+    };
+    let reconciliation = stored.and_then(|stored| stored.get(PULL_REQUEST_RECONCILIATION_KEY));
+    let keep_null = matches!(
+        reconciliation,
+        Some(Value::String(state)) if state == "merged" || state == "closed"
+    ) || reconciliation == Some(&Value::Null);
+    for (key, value) in patch {
+        if key == PULL_REQUEST_RECONCILIATION_KEY && value.is_null() && !keep_null {
+            continue;
+        }
+        merged.insert(key.clone(), value.clone());
+    }
+    Ok(Value::Object(merged))
+}
+
+async fn has_source(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    project_id: &str,
+    work_item_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
+         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3) AS sourced",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .bind(work_item_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    row.try_get("sourced")
 }
 
 async fn insert_ingress(
@@ -287,6 +425,7 @@ async fn insert_deferred_decision(
         .and_then(Value::as_str)
         .ok_or(RuleCommitError::Malformed("idempotencyKey"))?;
     let ordinal = i64::try_from(row.ordinal).map_err(|_| RuleCommitError::Malformed("ordinal"))?;
+    let approved_at = row.approved_by.filter(|by| !by.is_empty()).map(|_| row.now);
     sqlx::query(
         "INSERT INTO factory_deferred_decisions (\
             id, org_id, factory_project_id, evaluation_id, work_item_id, source_key, \
@@ -294,7 +433,7 @@ async fn insert_deferred_decision(
             available_at, lease_owner, lease_expires_at, last_error, completed_at, \
             approved_at, approved_by, created_at, updated_at) \
          VALUES (gen_random_uuid(), $1, $2, $3, $4, NULL, $5, $6, $7, $8, 'pending', 0, 0, \
-            $9::timestamptz, NULL, NULL, NULL, NULL, NULL, NULL, \
+            $9::timestamptz, NULL, NULL, NULL, NULL, $11::timestamptz, $12::text, \
             $9::timestamptz + ($10::bigint * interval '1 millisecond'), $9::timestamptz)",
     )
     .bind(row.org_id)
@@ -307,6 +446,8 @@ async fn insert_deferred_decision(
     .bind(row.decision)
     .bind(row.now)
     .bind(ordinal)
+    .bind(approved_at)
+    .bind(row.approved_by)
     .execute(&mut **tx)
     .await?;
     Ok(())

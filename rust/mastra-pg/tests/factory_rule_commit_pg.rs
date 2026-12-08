@@ -123,6 +123,31 @@ async fn card_revision(pool: &PgPool) -> Result<i32, Box<dyn Error>> {
         .try_get("revision")?)
 }
 
+async fn card_state(pool: &PgPool) -> Result<(i32, Option<Value>), Box<dyn Error>> {
+    let row = sqlx::query("SELECT revision, metadata FROM factory_board_items WHERE id::text = $1")
+        .bind(CARD)
+        .fetch_one(pool)
+        .await?;
+    Ok((row.try_get("revision")?, row.try_get("metadata")?))
+}
+
+async fn approval(pool: &PgPool, identity: &str) -> Result<(Option<String>, bool), Box<dyn Error>> {
+    let row = sqlx::query(
+        "SELECT d.approved_by, d.approved_at IS NOT NULL AS approved FROM factory_deferred_decisions d \
+         JOIN factory_rule_evaluations e ON e.id::text = d.evaluation_id \
+         JOIN factory_rule_ingress i ON i.id::text = e.ingress_id WHERE i.identity = $1",
+    )
+    .bind(identity)
+    .fetch_one(pool)
+    .await?;
+    Ok((row.try_get("approved_by")?, row.try_get("approved")?))
+}
+
+fn with_metadata(mut request: Value, metadata: Value) -> Value {
+    request["cardMetadata"] = json!({ "userId": "user-1", "metadata": metadata });
+    request
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rule_commit_matches_js_against_shipped_schema() -> TestResult {
     let url = gated_url()?;
@@ -223,6 +248,124 @@ async fn rule_commit_matches_js_against_shipped_schema() -> TestResult {
         Err(RuleCommitError::UnportedUpsert)
     ));
     assert_eq!(ingress_rows(&pool, "id-upsert").await?, 0);
+
+    // 9. cardMetadata merges into the card and bumps its revision. The result keeps the
+    //    pre-sync revision, as the JS compares before the sync.
+    let merged = with_metadata(request("id-meta-1", Some(CARD), 7, json!([])), json!({ "owner": "alice" }));
+    assert_eq!(store.commit_rule_evaluation(merged).await?, RuleCommit::Committed);
+    assert_eq!(card_state(&pool).await?, (8, Some(json!({ "owner": "alice" }))));
+    let result: Value = sqlx::query("SELECT result FROM factory_rule_ingress WHERE identity = 'id-meta-1'")
+        .fetch_one(&pool)
+        .await?
+        .try_get("result")?;
+    assert_eq!(result["revision"], json!(7));
+
+    // 10. A patch merges over the stored metadata; an unchanged result writes nothing.
+    let widen = with_metadata(request("id-meta-2", Some(CARD), 8, json!([])), json!({ "team": "core" }));
+    assert_eq!(store.commit_rule_evaluation(widen).await?, RuleCommit::Committed);
+    assert_eq!(card_state(&pool).await?, (9, Some(json!({ "owner": "alice", "team": "core" }))));
+    let same = with_metadata(request("id-meta-3", Some(CARD), 9, json!([])), json!({ "team": "core" }));
+    assert_eq!(store.commit_rule_evaluation(same).await?, RuleCommit::Committed);
+    assert_eq!(
+        card_state(&pool).await?,
+        (9, Some(json!({ "owner": "alice", "team": "core" }))),
+        "unchanged metadata must not bump the revision"
+    );
+
+    // 11. A null pull-request reconciliation is dropped while the stored state is open, and kept
+    //     once the stored state is merged.
+    let open = with_metadata(
+        request("id-meta-4", Some(CARD), 9, json!([])),
+        json!({ "factoryPullRequestReconciliation": "pending" }),
+    );
+    assert_eq!(store.commit_rule_evaluation(open).await?, RuleCommit::Committed);
+    let clear = with_metadata(
+        request("id-meta-5", Some(CARD), 10, json!([])),
+        json!({ "factoryPullRequestReconciliation": null }),
+    );
+    assert_eq!(store.commit_rule_evaluation(clear).await?, RuleCommit::Committed);
+    assert_eq!(
+        card_state(&pool).await?,
+        (10, Some(json!({ "owner": "alice", "team": "core", "factoryPullRequestReconciliation": "pending" }))),
+        "a dropped null reconciliation must leave the card unchanged"
+    );
+    let merged_pr = with_metadata(
+        request("id-meta-6", Some(CARD), 10, json!([])),
+        json!({ "factoryPullRequestReconciliation": "merged" }),
+    );
+    assert_eq!(store.commit_rule_evaluation(merged_pr).await?, RuleCommit::Committed);
+    let null_when_merged = with_metadata(
+        request("id-meta-7", Some(CARD), 11, json!([])),
+        json!({ "factoryPullRequestReconciliation": null }),
+    );
+    assert_eq!(store.commit_rule_evaluation(null_when_merged).await?, RuleCommit::Committed);
+    assert_eq!(
+        card_state(&pool).await?,
+        (
+            12,
+            Some(json!({ "owner": "alice", "team": "core", "factoryPullRequestReconciliation": null })),
+        ),
+    );
+
+    // 12. A null cardMetadata.metadata clears the stored metadata and bumps the revision.
+    let cleared = with_metadata(request("id-meta-8", Some(CARD), 12, json!([])), Value::Null);
+    assert_eq!(store.commit_rule_evaluation(cleared).await?, RuleCommit::Committed);
+    assert_eq!(card_state(&pool).await?, (13, None));
+
+    // 13. A card with a work-item source needs the source sync, which is not ported: fail closed,
+    //     with no card write and no ingress row.
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id, provider, \
+         integration_id, source_type, external_id, labels, created_at, updated_at) \
+         VALUES (gen_random_uuid(), $1, $2, 'wi-9', 'github', 'int-1', 'issue', 'ext-1', '[]', now(), now())",
+    )
+    .bind(ORG)
+    .bind(PROJECT)
+    .execute(&pool)
+    .await?;
+    let sourced = with_metadata(request("id-src", Some(CARD), 13, json!([])), json!({ "owner": "bob" }));
+    assert!(matches!(
+        store.commit_rule_evaluation(sourced).await,
+        Err(RuleCommitError::UnportedSourceSync)
+    ));
+    assert_eq!(card_state(&pool).await?, (13, None));
+    assert_eq!(ingress_rows(&pool, "id-src").await?, 0);
+    sqlx::query("DELETE FROM factory_work_item_sources WHERE work_item_id = 'wi-9'")
+        .execute(&pool)
+        .await?;
+
+    // 14. A metadata change followed by a malformed decision rolls back: no card write, no ingress.
+    let rollback = with_metadata(
+        request(
+            "id-rollback",
+            Some(CARD),
+            13,
+            json!([{ "type": "signalActivity", "event": "work_item.edited" }]),
+        ),
+        json!({ "owner": "carol" }),
+    );
+    assert!(matches!(
+        store.commit_rule_evaluation(rollback).await,
+        Err(RuleCommitError::Malformed("idempotencyKey"))
+    ));
+    assert_eq!(card_state(&pool).await?, (13, None), "failed commit left a card write");
+    assert_eq!(ingress_rows(&pool, "id-rollback").await?, 0);
+
+    // 15. invokeSkill takes the consenting actor and a commit-time approval; a signal decision
+    //     keeps approved_by and approved_at NULL even when consentedBy is present.
+    let mut approve = request(
+        "id-approve",
+        None,
+        0,
+        json!([{ "type": "invokeSkill", "idempotencyKey": "k-skill" }]),
+    );
+    approve["consentedBy"] = json!("bob");
+    assert_eq!(store.commit_rule_evaluation(approve).await?, RuleCommit::Committed);
+    assert_eq!(approval(&pool, "id-approve").await?, (Some("bob".to_string()), true));
+    let mut unapproved = request("id-signal-consent", None, 0, json!([signal("k-sig")]));
+    unapproved["consentedBy"] = json!("bob");
+    assert_eq!(store.commit_rule_evaluation(unapproved).await?, RuleCommit::Committed);
+    assert_eq!(approval(&pool, "id-signal-consent").await?, (None, false));
 
     Ok(())
 }
