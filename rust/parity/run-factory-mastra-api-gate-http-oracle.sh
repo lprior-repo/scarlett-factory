@@ -4,6 +4,7 @@ set -euo pipefail
 run_inner() {
   local server='' database_url=postgres://factory@127.0.0.1:$PG_PORT/scarlett_rust_parity
   pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p $PG_PORT -k $PGSOCK" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || { echo "own Postgres is not running; aborting" >&2; exit 1; }
   cleanup() { [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true; pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
   trap cleanup EXIT
   createdb -h 127.0.0.1 -p $PG_PORT -U factory scarlett_rust_parity
@@ -23,18 +24,38 @@ run_inner() {
     cat "$log" >&2; return 1
   }
   stop_app() { kill -TERM -- -"$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; server=''; }
+  raw_head() {
+    local path=$1 body=$2; shift 2
+    local request="HEAD $path HTTP/1.1"$'\r\n'"Host: 127.0.0.1:4129"$'\r\n'"Connection: close"$'\r\n' header sep
+    for header in "$@"; do request+="$header"$'\r\n'; done
+    request+=$'\r\n'"$body"
+    exec 3<>/dev/tcp/127.0.0.1/4129
+    printf '%s' "$request" >&3
+    timeout 10 cat <&3 >"$LAB/raw"
+    exec 3>&-
+    sep=$(LC_ALL=C grep -abm1 $'^\r$' "$LAB/raw" | cut -d: -f1)
+    head -c $((sep + 2)) "$LAB/raw" >"$LAB/headers"
+    tail -c +$((sep + 3)) "$LAB/raw" >"$LAB/body"
+    head -n1 "$LAB/raw" | tr -d '\r' | cut -d' ' -f2
+  }
   replay() {
     while IFS= read -r line; do
       [[ -n $line ]] || continue
       local name method path body status
       name=$(jq -r '.name' <<<"$line"); method=$(jq -r '.method' <<<"$line"); path=$(jq -r '.path' <<<"$line"); body=$(jq -r '.body // empty' <<<"$line")
       : >"$LAB/body"
-      local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}')
-      if [[ $method == HEAD ]]; then args+=(--head -o /dev/null); else args+=(-X "$method" -o "$LAB/body"); fi
-      while IFS= read -r -d '' header; do args+=(-H "$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
-      [[ -z $body ]] || args+=(--data-binary "$body")
-      status=$(curl "${args[@]}" "http://127.0.0.1:4129$path")
-      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '{name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson? // $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
+      local header
+      local -a hdrs=()
+      while IFS= read -r -d '' header; do hdrs+=("$header"); done < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
+      if [[ $method == HEAD ]]; then
+        status=$(raw_head "$path" "$body" "${hdrs[@]}")
+      else
+        local -a args=(-sS --max-time 10 -D "$LAB/headers" -w '%{http_code}' -X "$method" -o "$LAB/body")
+        for header in "${hdrs[@]}"; do args+=(-H "$header"); done
+        [[ -z $body ]] || args+=(--data-binary "$body")
+        status=$(curl "${args[@]}" "http://127.0.0.1:4129$path")
+      fi
+      jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '{name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson? // $body) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or .key == "content-length" or .key == "transfer-encoding" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$ROOT/factory-mastra-api-gate-inputs.jsonl"
   }
   start_app original
