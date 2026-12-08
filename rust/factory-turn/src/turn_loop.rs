@@ -24,6 +24,7 @@ use crate::goal_step::{
 };
 use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
 use crate::reply_source::ReplySource;
+use crate::state_signal::{NoSignals, StateSignals};
 use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
 use crate::turn_registry::TurnTools;
 use crate::turn_tools::unknown_tool_message;
@@ -261,7 +262,7 @@ pub async fn drive_turn_seeded<P, A, L, W, J>(
     lifecycle: &L,
     wire: &W,
     call: TurnCall<'_, J>,
-    mut transcript: W::Transcript,
+    transcript: W::Transcript,
 ) -> Result<TurnOutput<W::Transcript>, TurnFailure>
 where
     P: ReplySource,
@@ -269,6 +270,37 @@ where
     L: RunLifecycle,
     W: TurnWire,
     J: GoalJudge + Sync,
+{
+    drive_turn_signaled(
+        provider,
+        authorizer,
+        lifecycle,
+        wire,
+        call,
+        transcript,
+        &NoSignals,
+    )
+    .await
+}
+
+/// Like `drive_turn_seeded`, with `signals` run before each model call so it can add
+/// state signals to the transcript that call carries.
+pub async fn drive_turn_signaled<P, A, L, W, J, S>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    call: TurnCall<'_, J>,
+    mut transcript: W::Transcript,
+    signals: &S,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+    J: GoalJudge + Sync,
+    S: StateSignals<W::Transcript>,
 {
     let TurnCall {
         prompt,
@@ -285,6 +317,9 @@ where
                 if lifecycle.is_cancelled() {
                     return Err(TurnFailure::Other(FactoryError::new("turn was cancelled")));
                 }
+                signals
+                    .before_call(&mut transcript)
+                    .map_err(TurnFailure::Other)?;
                 let request = wire
                     .request(&transcript, &tools.set)
                     .map_err(TurnFailure::Other)?;
