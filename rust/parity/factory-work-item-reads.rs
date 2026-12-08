@@ -15,7 +15,7 @@ use super::factory_card_activity_read;
 use super::factory_card_search::CardSearch;
 use super::factory_filter_options::{self, FilterOptionsError};
 use super::factory_http_snapshot::{self, Snapshot};
-use super::factory_intake_registry::{RegistryError, review_board_in_use};
+use super::factory_intake_registry::{RegistryError, registry_snapshot, review_board_in_use};
 use super::factory_js_fault::{JsFault, keys_len};
 use super::factory_js_text::is_whitespace;
 use super::factory_metrics_storage::{
@@ -272,6 +272,14 @@ pub(super) async fn get_filter_options(
     read(pool, cache, org_id, project_id, Ok(Filter::Options), &[]).await
 }
 
+async fn begin_read(pool: &PgPool) -> Result<sqlx::Transaction<'_, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 async fn read(
     pool: &PgPool,
     cache: &Cache,
@@ -287,10 +295,7 @@ async fn read(
     // uppercase id matches no boards; the original answers that empty scope with 200.
     let scope = (org_id, project_id);
     let refresh_lock = cache.lock(scope).await;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        .execute(&mut *tx)
-        .await?;
+    let mut tx = begin_read(pool).await?;
     if !scoped_project_exists(&mut tx, org_id, project_id).await? {
         return Ok(WorkItemRead::ProjectNotFound);
     }
@@ -315,6 +320,28 @@ async fn read(
     // The original builds the full activity board before applying `since`; an orphan therefore
     // fails even when it predates the cursor and the seeded-board fast path cannot serve it.
     if matches!(filter, Filter::Activity(_)) {
+        // The original's board load seeds a project whose Work board is not stored yet
+        // (boards/project-boards.js describe), before it reads the cards. The seed commits
+        // outside this read's snapshot, so the snapshot is reopened after it.
+        let cold = match require_seeded_work(&mut *tx, org_id, project_id).await {
+            Ok(()) => false,
+            Err(MetricsStorageError::Sql(error)) => return Err(error.into()),
+            Err(_) => {
+                let blocked: bool = sqlx::query_scalar(NON_ITERABLE_STAGES)
+                    .bind(org_id)
+                    .bind(project_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                !blocked
+            }
+        };
+        if cold {
+            tx.rollback().await?;
+            if !registry_snapshot(pool, org_id, project_id).await?.prepared {
+                return Ok(WorkItemRead::Delegate);
+            }
+            tx = begin_read(pool).await?;
+        }
         let orphan = sqlx::query_as::<_, (String, String)>(ORPHAN_ACTIVITY_CARD)
             .bind(org_id)
             .bind(project_id)

@@ -74,8 +74,12 @@ pub(super) fn body<'a>(
         let Some(done) = done_entry(card.get("stageHistory"))? else {
             continue;
         };
-        let Some(date) = done["enteredAt"].as_str() else {
-            return Ok(None);
+        // `enteredAt` undefined or null is skipped: `Date.parse` of either is NaN
+        // (routes/work-item-activity.js:19). Other non-string values are not modelled here.
+        let date = match done.get("enteredAt") {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(date)) => date.as_str(),
+            Some(_) => return Ok(None),
         };
         let Ok(entered) = DateTime::parse_from_rfc3339(date) else {
             return Ok(None);

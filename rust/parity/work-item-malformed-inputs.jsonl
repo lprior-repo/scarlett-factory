@@ -76,3 +76,5 @@
 {"name":"malformed-ec-unstarted","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ec/work-items?started=false&limit=5"}
 {"name":"malformed-ec-sessions-scope","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ec/work-items?scope=sessions"}
 {"name":"malformed-ec-session-id","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ec/work-items?sessionId=s1"}
+{"name":"malformed-ed-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ed/work-items/activity?since=2026-01-01T00:00:00Z"}
+{"name":"malformed-ee-cold-activity","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-0000000000ee/work-items/activity?since=2026-01-01T00:00:00Z"}
