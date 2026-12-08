@@ -81,7 +81,7 @@ where
             };
             self.host.abort_local(session);
             deleting.insert(session_id.to_owned());
-            session.thread_id().map(str::to_owned)
+            session.thread_id()
         };
         let released = match &thread_id {
             Some(thread_id) => self.host.clear_and_release_lock(thread_id).await,
@@ -131,10 +131,10 @@ mod tests {
         fn is_running(&self) -> bool {
             false
         }
-        fn thread_id(&self) -> Option<&str> {
-            self.thread.as_deref()
+        fn thread_id(&self) -> Option<String> {
+            self.thread.clone()
         }
-        fn project_id(&self) -> Option<&str> {
+        fn project_id(&self) -> Option<String> {
             None
         }
         fn pending_suspensions(&self) -> Vec<PendingSuspension> {
