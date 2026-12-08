@@ -7,6 +7,8 @@
 
 use serde_json::Value;
 
+use super::js_text::{js_trim, utf16_len};
+
 const OPEN_TAG: &[u8] = b"<thread-title>";
 const CLOSE_TAG: &[u8] = b"</thread-title>";
 const MIN_TITLE_UTF16_UNITS: usize = 3;
@@ -56,7 +58,7 @@ fn capture_at(content: &str, start: usize) -> Option<&str> {
 pub fn parse_thread_title(memory_section: &str) -> Option<&str> {
     line_starts(memory_section)
         .find_map(|start| capture_at(memory_section, start))
-        .map(str::trim)
+        .map(js_trim)
         .filter(|title| !title.is_empty())
 }
 
@@ -77,7 +79,7 @@ pub fn parse_thread_block_title(thread_content: &str) -> Option<&str> {
     // Tags are ASCII, so both ends fall on UTF-8 char boundaries.
     thread_content
         .get(body_start..body_start + close)
-        .map(str::trim)
+        .map(js_trim)
         .filter(|title| !title.is_empty())
 }
 
@@ -92,14 +94,14 @@ pub fn resolve_thread_title_update<'a>(
     thread: ThreadState<'a>,
     generated_title: Option<&'a str>,
 ) -> Option<&'a str> {
-    let candidate = generated_title?.trim();
-    if candidate.encode_utf16().count() < MIN_TITLE_UTF16_UNITS {
+    let candidate = js_trim(generated_title?);
+    if utf16_len(candidate) < MIN_TITLE_UTF16_UNITS {
         return None;
     }
     if is_title_pinned(thread.metadata) {
         return None;
     }
-    if thread.title.map(str::trim) == Some(candidate) {
+    if thread.title.map(js_trim) == Some(candidate) {
         return None;
     }
     Some(candidate)
