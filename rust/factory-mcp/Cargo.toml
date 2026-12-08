@@ -6,7 +6,9 @@ publish = false
 license = "Apache-2.0"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+ryu-js = "=1.0.4"
+serde = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 sha2 = "0.10"
 
 [lints.rust]

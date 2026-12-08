@@ -339,7 +339,7 @@ Not ported from `project-boards.js`: `createBoardRegistry`/the default `workBoar
 Not ported (refused, or silently not modelled, as stated):
 - `compileStoredBoard` and `mergeCodeBehaviour` (`dist/boards/stored-board.js`): `src/stored_board.rs` reads the stored row, with its board description and phase runner, and compiles it through `Board::define`; the initial phase is the first phase. A merge carries over the code board's `tools`, `events`, `transitionPolicy` and `sourceClosed`. Replayed by `tests/stored_board_replay.rs` against `tests/fixtures/stored_board_original.json` and `tests/fixtures/stored_code_original.json`, captured from the shipped JavaScript. Remaining gaps include the stored board and phase input schemas and the hidden `codeBoardOf` link set by `compileBoardDefinition`.
 - Outcomes given as a map rather than a list, outcome keys beyond `key`/`label`/`to`, and `tools` that is not a list.
-- Runner `goal` is passed through as declared and no stored replay covers it; `agentId` is not modelled.
+- Authored runner goals validate the objective and run limit. The stored-board replay does not cover goals, and `agentId` is not modelled.
 - `transitionPolicy` semantics (accepted as a function, never called).
 - The original deduplicates deprecation warnings per board id for the process lifetime; the port returns the warning per call and holds no process state.
 - Triage board (`workSeedWithTriage`, `dist/boards/work-seeds.js`): ported in `factory-boards/src/work_seed.rs` as the stored Work board with runner `skill`, `instructions` and `goal`, plus the Triage phase after Intake. It is replayed against a capture of the installed seed (`tests/work_seed_replay.rs`). The runtime behaviour of the Triage runner is unverified; `triageTypes` is in `board_gaps.json` only as a reference list.
@@ -396,11 +396,13 @@ The connector-session replay adds seven installed-JS cases covering reuse, order
 
 The tool metadata replay checks all 18 shipped annotation entries and the exact exposed order for omitted, true, false, and null persistence options.
 
+The search and fetch replay compares shared-work-item filtering and the 20-result limit, URL encoding, exact pretty-printed details, and missing inspect/error paths in seven installed-JS cases.
+
 Open dependencies (not ported, no behavior stubbed):
 - JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
 - WorkOS caller resolution (`caller.js`): owned by the auth slice.
 - Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
-- `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
+- The live shared-work-item and inspect adapters for `search` and `fetch`, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`), the live source-session adapter for `ensureConnectorSession`, and the MCP handler wiring.
 
 
