@@ -10,8 +10,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use mastra_harness::request::{ANTHROPIC, Model, RESPONSES, Wire};
 use mastra_harness::{
-    Env, Provider, ProviderResponse, RigResponses, RunGuard, RunLifecycle, Runtime, Turn,
+    Env, Provider, ProviderResponse, RigTransport, RunGuard, RunLifecycle, Runtime, Turn,
 };
 use serde_json::{Value, json};
 
@@ -24,7 +25,7 @@ const FIXTURE: &str = concat!(
 const THREAD: &str = "00000000-0000-4000-8000-0000000000aa";
 const TS: &str = "2024-01-01T00:00:00.000Z";
 const HTTP_DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
-const PROVIDER_URL: &str = "http://127.0.0.1:4010/v1/responses";
+const PROVIDER_BASE: &str = "http://127.0.0.1:4010";
 
 struct FakeEnv {
     ids: Cell<u64>,
@@ -51,7 +52,7 @@ struct FakeProvider {
 }
 
 impl Provider for FakeProvider {
-    fn post_responses(&self, body: &Value) -> ProviderResponse {
+    fn post(&self, wire: Wire, body: &Value) -> ProviderResponse {
         self.seen.borrow_mut().push(body.clone());
         let exchange = self.script.borrow_mut().pop_front().unwrap_or(Value::Null);
         let response = &exchange["response"];
@@ -71,7 +72,7 @@ impl Provider for FakeProvider {
         headers.insert("content-length".to_owned(), text.len().to_string());
         headers.insert("date".to_owned(), HTTP_DATE.to_owned());
         ProviderResponse::Http {
-            url: PROVIDER_URL.to_owned(),
+            url: format!("{PROVIDER_BASE}{}", wire.path()),
             status,
             headers,
             body: text,
@@ -165,12 +166,22 @@ fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
     }
 }
 
+/// The model a recorded case calls, from the wire its first request used.
+fn model_of(case: &Value) -> Model {
+    match case["exchanges"][0]["path"].as_str() {
+        Some("/v1/messages") => ANTHROPIC,
+        _ => RESPONSES,
+    }
+}
+
 fn runtime(
     exchanges: &[Value],
+    model: Model,
     ends: &Arc<Mutex<Vec<bool>>>,
     begun: &Arc<Mutex<Vec<String>>>,
 ) -> Runtime<FakeProvider, FakeEnv, Lifecycle> {
     Runtime {
+        model,
         provider: FakeProvider {
             script: RefCell::new(exchanges.iter().cloned().collect()),
             seen: RefCell::new(Vec::new()),
@@ -204,7 +215,7 @@ fn run_case(case: &Value) -> TestResult {
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
-    let runtime = runtime(exchanges, &ends, &begun);
+    let runtime = runtime(exchanges, model_of(case), &ends, &begun);
     let turn = runtime.run_turn(THREAD, "r1", prompt)?;
     check_turn(name, case, &turn)?;
 
@@ -229,7 +240,7 @@ fn run_case_through_kickoff(case: &Value) -> TestResult {
 
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
-    let started = runtime(exchanges, &ends, &begun).start_turn(
+    let started = runtime(exchanges, model_of(case), &ends, &begun).start_turn(
         THREAD.to_owned(),
         "r1".to_owned(),
         prompt.to_owned(),
@@ -337,7 +348,7 @@ fn http_reply(response: &Value) -> String {
     out
 }
 
-/// Runs the case with the real `RigResponses` client against loopback, through kickoff. The
+/// Runs the case with the real `RigTransport` client against loopback, through kickoff. The
 /// requests on the wire must equal the recorded bodies, and the turn must match the case.
 fn run_case_over_rig(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("case name")?;
@@ -347,7 +358,8 @@ fn run_case_over_rig(case: &Value) -> TestResult {
     let (base, server) = serve_exchanges(exchanges)?;
     let ends = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
-        provider: RigResponses::new(base, "test-key")?,
+        model: model_of(case),
+        provider: RigTransport::new(base, "test-key")?,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {
             ends: Arc::clone(&ends),
@@ -383,7 +395,7 @@ fn recorded_sessions_replay_over_rig_kickoff() -> TestResult {
 struct Unreachable;
 
 impl Provider for Unreachable {
-    fn post_responses(&self, _body: &Value) -> ProviderResponse {
+    fn post(&self, _wire: Wire, _body: &Value) -> ProviderResponse {
         ProviderResponse::Transport {
             message: "connection reset".to_owned(),
         }
@@ -397,6 +409,7 @@ fn transport_failure_ends_the_run_through_kickoff() -> TestResult {
     let ends = Arc::new(Mutex::new(Vec::new()));
     let begun = Arc::new(Mutex::new(Vec::new()));
     let runtime = Runtime {
+        model: RESPONSES,
         provider: Unreachable,
         env: FakeEnv { ids: Cell::new(0) },
         lifecycle: Lifecycle {

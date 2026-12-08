@@ -17,5 +17,5 @@ pub mod usage;
 pub use env::{Env, SystemEnv};
 pub use kickoff::StartedTurn;
 pub use provider::{Provider, ProviderResponse};
-pub use rig::RigResponses;
+pub use rig::RigTransport;
 pub use run::{RunGuard, RunLifecycle, Runtime, Turn};

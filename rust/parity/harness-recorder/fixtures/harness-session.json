@@ -8528,6 +8528,547 @@
      ]
     }
    ]
+  },
+  {
+   "name": "anthropic-text-turn",
+   "prompt": "[anthropic-sse] Say hi exactly.",
+   "sendError": null,
+   "events": [
+    {
+     "type": "agent_start"
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "id": "id-1",
+      "role": "signal",
+      "content": {
+       "format": 2,
+       "parts": [
+        {
+         "type": "data-user-message",
+         "data": {
+          "id": "id-1",
+          "type": "user",
+          "tagName": "user",
+          "contents": "[anthropic-sse] Say hi exactly.",
+          "createdAt": "<ts>",
+          "acceptedAt": "<ts>"
+         }
+        }
+       ],
+       "metadata": {
+        "signal": {
+         "id": "id-1",
+         "type": "user",
+         "tagName": "user",
+         "contents": "[anthropic-sse] Say hi exactly.",
+         "createdAt": "<ts>",
+         "acceptedAt": "<ts>"
+        }
+       }
+      },
+      "createdAt": "<ts>"
+     }
+    },
+    {
+     "type": "message_end",
+     "id": "id-1"
+    },
+    {
+     "type": "message_start",
+     "message": {
+      "id": "id-2",
+      "threadId": "id-3",
+      "role": "assistant",
+      "content": {
+       "format": 2,
+       "parts": [
+        {
+         "type": "text",
+         "text": ""
+        }
+       ],
+       "metadata": {
+        "modelId": "claude-haiku-5-5",
+        "provider": "anthropic"
+       }
+      },
+      "createdAt": "<ts>"
+     }
+    },
+    {
+     "type": "message_update",
+     "id": "id-2",
+     "event": {
+      "type": "text-delta",
+      "delta": "oracle:[anthropic-sse] Say hi exactly."
+     }
+    },
+    {
+     "type": "usage_update",
+     "usage": {
+      "promptTokens": 4,
+      "completionTokens": 2,
+      "totalTokens": 6,
+      "cachedInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "raw": {
+       "inputTokens": {
+        "total": 4,
+        "noCache": 4,
+        "cacheRead": 0,
+        "cacheWrite": 0
+       },
+       "outputTokens": {
+        "total": 2
+       },
+       "raw": {
+        "input_tokens": 4,
+        "output_tokens": 2
+       }
+      }
+     },
+     "total": {
+      "promptTokens": 4,
+      "completionTokens": 2,
+      "totalTokens": 6,
+      "cachedInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "raw": {
+       "inputTokens": {
+        "total": 4,
+        "noCache": 4,
+        "cacheRead": 0,
+        "cacheWrite": 0
+       },
+       "outputTokens": {
+        "total": 2
+       },
+       "raw": {
+        "input_tokens": 4,
+        "output_tokens": 2
+       }
+      }
+     }
+    },
+    {
+     "type": "message_end",
+     "id": "id-2"
+    },
+    {
+     "type": "agent_end",
+     "reason": "complete"
+    }
+   ],
+   "messages": [
+    {
+     "id": "id-1",
+     "type": "user",
+     "createdAt": "<ts>",
+     "threadId": "id-3",
+     "resourceId": "r1",
+     "content": {
+      "format": 2,
+      "parts": [
+       {
+        "type": "text",
+        "text": "[anthropic-sse] Say hi exactly.",
+        "createdAt": "<ts>"
+       }
+      ],
+      "metadata": {
+       "signal": {
+        "id": "id-1",
+        "type": "user",
+        "tagName": "user",
+        "createdAt": "<ts>",
+        "acceptedAt": "<ts>"
+       }
+      }
+     },
+     "role": "signal"
+    },
+    {
+     "id": "id-2",
+     "type": "text",
+     "createdAt": "<ts>",
+     "threadId": "id-3",
+     "resourceId": "r1",
+     "content": {
+      "format": 2,
+      "parts": [
+       {
+        "type": "text",
+        "text": "oracle:[anthropic-sse] Say hi exactly.",
+        "createdAt": "<ts>"
+       }
+      ],
+      "content": "oracle:[anthropic-sse] Say hi exactly.",
+      "metadata": {
+       "modelId": "claude-haiku-5-5",
+       "provider": "anthropic"
+      }
+     },
+     "role": "assistant"
+    }
+   ],
+   "providerRequests": [
+    {
+     "method": "POST",
+     "path": "/v1/messages",
+     "model": "claude-haiku-5-5",
+     "stream": true,
+     "messages": [
+      {
+       "content": [
+        {
+         "text": "[anthropic-sse] Say hi exactly.",
+         "type": "text"
+        }
+       ],
+       "role": "user"
+      }
+     ],
+     "tools": [
+      "ask_user",
+      "submit_plan",
+      "task_write",
+      "task_update",
+      "task_complete",
+      "task_check"
+     ]
+    }
+   ],
+   "exchanges": [
+    {
+     "body": {
+      "max_tokens": 128000,
+      "messages": [
+       {
+        "content": [
+         {
+          "text": "[anthropic-sse] Say hi exactly.",
+          "type": "text"
+         }
+        ],
+        "role": "user"
+       }
+      ],
+      "model": "claude-haiku-5-5",
+      "stream": true,
+      "system": [
+       {
+        "text": "Be helpful",
+        "type": "text"
+       }
+      ],
+      "tool_choice": {
+       "type": "auto"
+      },
+      "tools": [
+       {
+        "description": "Ask the user a question and wait for their response. Use this when you need clarification, want to validate assumptions, or need the user to make a decision between options. Provide options for structured choices (2-4 options), or omit them for open-ended questions. Use selectionMode to choose whether the user can pick one option or multiple options.",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {
+          "options": {
+           "description": "Optional choices. If provided, shows a selection list. If omitted, shows a free-text input.",
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "description": {
+              "description": "Explanation of what this option means",
+              "type": "string"
+             },
+             "label": {
+              "description": "Short display text for this option (1-5 words)",
+              "type": "string"
+             },
+             "recommended": {
+              "description": "Set true on at most one option, the one you would pick, so the host can highlight it. Leave it unset on every option when you have no preference. A display hint only; it does not answer for the user.",
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "label"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "question": {
+           "description": "The question to ask the user. Should be clear and specific.\nconstraints: minimum length 1",
+           "type": "string"
+          },
+          "selectionMode": {
+           "description": "Controls how many provided options the user can select. Defaults to single_select when options are provided. Requires options.",
+           "enum": [
+            "single_select",
+            "multi_select"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "question"
+         ],
+         "type": "object"
+        },
+        "name": "ask_user"
+       },
+       {
+        "description": "Submit a plan you wrote to a markdown file for review. Pass the `path` to that file (e.g. `<plans directory>/add-dark-mode.md`, using the plans directory your instructions name). Write/edit the file first — do not paste the plan contents here. Reuse the same file across revisions; only create a new file for a genuinely new plan. The user can approve, reject, or request changes. On approval, the system automatically switches to the default mode so you can implement.",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {
+          "path": {
+           "description": "Path to the plan markdown file on disk, inside the plans directory your instructions name (e.g. `<plans directory>/add-dark-mode.md`).",
+           "type": "string"
+          }
+         },
+         "required": [
+          "path"
+         ],
+         "type": "object"
+        },
+        "name": "submit_plan"
+       },
+       {
+        "description": "Create and manage a structured task list for your current coding session. This helps you track progress, organize complex tasks, and demonstrate thoroughness to the user.\n\nUsage:\n- Use this to create the initial task list or replace the whole list after replanning\n- Pass the FULL task list each time this tool is called (replaces the previous list)\n- Each task has: id (stable identifier), content (imperative), status (pending, in_progress, or completed), activeForm (present continuous)\n- IDs must be unique. If duplicate explicit IDs are provided, the duplicate task is returned with a generated fallback ID\n- Keep task IDs stable across updates. If omitted, IDs are generated and returned in the tool result\n- When an ID is omitted while rewriting an existing list, one unambiguous matching task may reuse an existing ID\n- Prefer single-task update tools when they are available\n- Mark tasks in_progress BEFORE starting work (only ONE at a time)\n- Mark tasks completed IMMEDIATELY after finishing\n- Use this for multi-step tasks requiring 3+ distinct actions\n\nStates:\n- pending: Not yet started\n- in_progress: Currently working on (limit to ONE)\n- completed: Finished successfully",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {
+          "tasks": {
+           "description": "The complete updated task list",
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "activeForm": {
+              "description": "Present continuous form shown during execution (e.g., 'Fixing authentication bug')\nconstraints: minimum length 1",
+              "type": "string"
+             },
+             "content": {
+              "description": "Task description in imperative form (e.g., 'Fix authentication bug')\nconstraints: minimum length 1",
+              "type": "string"
+             },
+             "id": {
+              "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates.\nconstraints: minimum length 1",
+              "type": "string"
+             },
+             "status": {
+              "description": "Current task status",
+              "enum": [
+               "pending",
+               "in_progress",
+               "completed"
+              ],
+              "type": "string"
+             }
+            },
+            "required": [
+             "content",
+             "status",
+             "activeForm"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          }
+         },
+         "required": [
+          "tasks"
+         ],
+         "type": "object"
+        },
+        "name": "task_write"
+       },
+       {
+        "description": "Update one task in the current task list by stable ID. Use this for targeted changes to one existing task.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- Include only the fields that changed\n- Use status to move a task between pending, in_progress, and completed\n- Use task_complete when only marking a task completed\n- If the ID is unknown, the tool returns an error with available task IDs",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {
+          "activeForm": {
+           "description": "New present continuous form shown during execution\nconstraints: minimum length 1",
+           "type": "string"
+          },
+          "content": {
+           "description": "New task description in imperative form\nconstraints: minimum length 1",
+           "type": "string"
+          },
+          "id": {
+           "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates.\nconstraints: minimum length 1",
+           "type": "string"
+          },
+          "status": {
+           "description": "New task status",
+           "enum": [
+            "pending",
+            "in_progress",
+            "completed"
+           ],
+           "type": "string"
+          }
+         },
+         "required": [
+          "id"
+         ],
+         "type": "object"
+        },
+        "name": "task_update"
+       },
+       {
+        "description": "Mark one task completed by stable ID. Use this when one tracked task is finished.\n\nUsage:\n- Provide the task ID returned by the task-list tools\n- If the ID is unknown, the tool returns an error with available task IDs",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "description": "Stable task identifier (for example, 'task_investigate_tests'). Keep this unchanged across updates.\nconstraints: minimum length 1",
+           "type": "string"
+          }
+         },
+         "required": [
+          "id"
+         ],
+         "type": "object"
+        },
+        "name": "task_complete"
+       },
+       {
+        "description": "Check the completion status of your current task list. Use this before finishing tracked work to ensure all tasks are completed.\n\nReturns:\n- Human-readable content summary with task counts and incomplete task IDs\n- Structured task list snapshot with stable IDs\n- summary object with total, completed, inProgress, pending, incomplete, hasTasks, and allCompleted\n- incompleteTasks array for tasks that still need work\n\nsummary.allCompleted is true only when at least one tracked task exists and every tracked task is completed. If no tasks exist, summary.hasTasks is false and summary.allCompleted is false.",
+        "eager_input_streaming": true,
+        "input_schema": {
+         "$schema": "http://json-schema.org/draft-07/schema#",
+         "additionalProperties": false,
+         "properties": {},
+         "required": [],
+         "type": "object"
+        },
+        "name": "task_check"
+       }
+      ]
+     },
+     "method": "POST",
+     "path": "/v1/messages",
+     "response": {
+      "body": "event: message_start\ndata: {\"message\":{\"content\":[],\"id\":\"msg_b7b5adb61afa2686587e\",\"model\":\"claude-haiku-5-5\",\"role\":\"assistant\",\"stop_reason\":null,\"stop_sequence\":null,\"type\":\"message\",\"usage\":{\"input_tokens\":4,\"output_tokens\":0}},\"type\":\"message_start\"}\n\nevent: content_block_start\ndata: {\"content_block\":{\"text\":\"\",\"type\":\"text\"},\"index\":0,\"type\":\"content_block_start\"}\n\nevent: content_block_delta\ndata: {\"delta\":{\"text\":\"oracle:[anthropic-sse] Say hi exactly.\",\"type\":\"text_delta\"},\"index\":0,\"type\":\"content_block_delta\"}\n\nevent: content_block_stop\ndata: {\"index\":0,\"type\":\"content_block_stop\"}\n\nevent: message_delta\ndata: {\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+      "headers": {
+       "content-length": null,
+       "content-type": "text/event-stream"
+      },
+      "status": 200
+     },
+     "userAgent": [
+      [
+       109,
+       97,
+       115,
+       116,
+       114,
+       97,
+       47,
+       49,
+       46,
+       56,
+       55,
+       46,
+       48,
+       45,
+       97,
+       108,
+       112,
+       104,
+       97,
+       46,
+       49,
+       50,
+       32,
+       97,
+       105,
+       45,
+       115,
+       100,
+       107,
+       47,
+       97,
+       110,
+       116,
+       104,
+       114,
+       111,
+       112,
+       105,
+       99,
+       47,
+       51,
+       46,
+       48,
+       46,
+       49,
+       51,
+       55,
+       32,
+       97,
+       105,
+       45,
+       115,
+       100,
+       107,
+       47,
+       112,
+       114,
+       111,
+       118,
+       105,
+       100,
+       101,
+       114,
+       45,
+       117,
+       116,
+       105,
+       108,
+       115,
+       47,
+       52,
+       46,
+       48,
+       46,
+       54,
+       55,
+       32,
+       114,
+       117,
+       110,
+       116,
+       105,
+       109,
+       101,
+       47,
+       110,
+       111,
+       100,
+       101,
+       46,
+       106,
+       115,
+       47,
+       50,
+       52
+      ]
+     ]
+    }
+   ]
   }
  ]
 }

@@ -1,33 +1,33 @@
 //! One agent turn: user signal, provider call with retries, stream reduction, and run end.
 //!
-//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the Responses
-//! wire, the provider adapter that streams each reply into the recorder, and the run's events.
+//! The turn loop is `factory-turn`'s `drive_turn_with`; this module supplies the model's wire,
+//! the provider adapter that streams each reply into the recorder, and the run's events.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use factory_turn::FactoryError;
+use factory_turn::anthropic_stream::AnthropicStreamReducer;
 use factory_turn::provider::{ProviderReply, WireRequest};
 use factory_turn::reply_source::ReplySource;
 use factory_turn::responses_stream::StreamReducer;
 use factory_turn::responses_wire::parse_responses_step;
+use factory_turn::step_observer::StepObserver;
 use factory_turn::turn_loop::{
     Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with,
 };
 use factory_turn::turn_messages::{Message, Part, Role};
 use factory_turn::turn_registry::Registry;
 use factory_turn::turn_tools::ToolSet;
-use factory_turn::turn_wire::{ModelStep, TurnWire};
+use factory_turn::turn_wire::{ModelStep, TurnWire, parse_step as parse_anthropic_step};
 use futures_executor::block_on;
 use serde_json::{Value, json};
 
 use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
-use crate::request::turn_body;
+use crate::request::{Model, Wire, turn_body};
 use crate::stream::Recorder;
-
-pub(crate) const RESPONSES_PATH: &str = "/v1/responses";
 
 /// Events emitted and rows stored by one turn.
 #[derive(Debug, PartialEq)]
@@ -74,6 +74,8 @@ pub struct Runtime<P: Provider, E: Env, L: RunLifecycle> {
     pub provider: P,
     pub env: E,
     pub lifecycle: L,
+    /// The model every turn calls.
+    pub model: Model,
 }
 
 /// The request and response of a failed provider call, kept for the stored error.
@@ -94,10 +96,11 @@ impl ToolAuthorizer for ParkAll {
     }
 }
 
-/// The Responses wire of one harness turn. A turn parks at its first tool call, so the
-/// model is called once per turn and the request carries only the prompt.
+/// The model's wire for one harness turn. A turn parks at its first tool call, so the model is
+/// called once per turn and the request carries only the prompt.
 struct HarnessWire<'p> {
     prompt: &'p str,
+    model: Model,
 }
 
 impl TurnWire for HarnessWire<'_> {
@@ -108,16 +111,20 @@ impl TurnWire for HarnessWire<'_> {
         _transcript: &Vec<Message>,
         _tools: &ToolSet,
     ) -> Result<WireRequest, FactoryError> {
-        let body = turn_body(self.prompt).map_err(|error| FactoryError::new(error.to_string()))?;
+        let body = turn_body(&self.model, self.prompt)
+            .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(WireRequest {
-            path: RESPONSES_PATH.to_owned(),
+            path: self.model.wire.path().to_owned(),
             headers: BTreeMap::new(),
             body,
         })
     }
 
     fn read(&self, reply: &Value) -> Result<ModelStep, FactoryError> {
-        parse_responses_step(reply)
+        match self.model.wire {
+            Wire::Responses => parse_responses_step(reply),
+            Wire::Anthropic => parse_anthropic_step(reply),
+        }
     }
 
     fn record_step(
@@ -145,12 +152,42 @@ impl TurnWire for HarnessWire<'_> {
     }
 }
 
+/// Accumulates one SSE body into its reply, in the wire's stream format.
+enum Reducer {
+    Responses(StreamReducer),
+    Anthropic(AnthropicStreamReducer),
+}
+
+impl Reducer {
+    fn new(wire: Wire) -> Self {
+        match wire {
+            Wire::Responses => Self::Responses(StreamReducer::new()),
+            Wire::Anthropic => Self::Anthropic(AnthropicStreamReducer::new()),
+        }
+    }
+
+    fn push(&mut self, chunk: &[u8], observer: &impl StepObserver) -> Result<(), FactoryError> {
+        match self {
+            Self::Responses(reducer) => reducer.push(chunk, observer),
+            Self::Anthropic(reducer) => reducer.push(chunk, observer),
+        }
+    }
+
+    fn finish(self, observer: &impl StepObserver) -> Value {
+        match self {
+            Self::Responses(reducer) => reducer.finish(observer),
+            Self::Anthropic(reducer) => reducer.finish(observer),
+        }
+    }
+}
+
 /// Serves each model request from the blocking provider and streams its body into the
 /// recorder. A non-2xx reply is stored in `failure` and returned with its parsed body.
 struct Adapter<'a, P: Provider, E: Env> {
     provider: &'a P,
     env: &'a E,
     recorder: &'a Recorder<'a, E>,
+    model: Model,
     failure: RefCell<Option<HttpFailure>>,
 }
 
@@ -159,9 +196,9 @@ impl<P: Provider, E: Env> Adapter<'_, P, E> {
         self.recorder.set_request(&request.body);
         let mut attempt = 1;
         loop {
-            match self.provider.post_responses(&request.body) {
+            match self.provider.post(self.model.wire, &request.body) {
                 ProviderResponse::Ok { body } => {
-                    let mut reducer = StreamReducer::new();
+                    let mut reducer = Reducer::new(self.model.wire);
                     reducer.push(body.as_bytes(), self.recorder)?;
                     let completed = reducer.finish(self.recorder);
                     if let Some(error) = self.recorder.take_error() {
@@ -268,18 +305,22 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         messages.push(user_row(&user_id, thread, resource, prompt, &ts));
 
         let tools = Registry::new(Vec::new())?.for_turn(None)?;
-        let recorder = Recorder::new(thread, resource, run_id, &self.env);
+        let recorder = Recorder::new(self.model, thread, resource, run_id, &self.env);
         let adapter = Adapter {
             provider: &self.provider,
             env: &self.env,
             recorder: &recorder,
+            model: self.model,
             failure: RefCell::new(None),
         };
         let outcome = block_on(drive_turn_with(
             &adapter,
             &ParkAll,
             &Unrestricted,
-            &HarnessWire { prompt },
+            &HarnessWire {
+                prompt,
+                model: self.model,
+            },
             prompt,
             &tools,
         ));
@@ -328,6 +369,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                     None => self.env.new_id(),
                 };
                 messages.push(provider_error_row(
+                    &self.model,
                     &error_id,
                     thread,
                     resource,

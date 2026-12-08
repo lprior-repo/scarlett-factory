@@ -124,5 +124,16 @@
     "text": "oracle:[stream-failed-type-only]"
    }
   ]
+ },
+ {
+  "name": "anthropic-text-turn",
+  "model": "anthropic/claude-haiku-5-5",
+  "prompt": "[anthropic-sse] Say hi exactly.",
+  "script": [
+   {
+    "kind": "text",
+    "text": "Hi there."
+   }
+  ]
  }
 ]
