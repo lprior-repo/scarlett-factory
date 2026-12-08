@@ -14,3 +14,4 @@ issue-comment-unlisted-bot|issue_comment|created|1|stranger[bot]
 issue-comment-default-bot|issue_comment|created|1|coderabbitai[bot]
 issue-comment-linked-mention|issue_comment|created|1|octocat|please @octo-bot look
 pr-labeled-linked|pull_request|labeled|1
+issue-comment-linked-plain|issue_comment|created|1|octocat|looks good to me
