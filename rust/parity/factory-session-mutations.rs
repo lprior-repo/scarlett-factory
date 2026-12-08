@@ -1,11 +1,14 @@
 //! Database-only preflight and mutations for user-session lifecycle routes.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use factory_live_sessions::live_runs::LiveSessionController;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -329,6 +332,7 @@ async fn retire_local_session(
 
 async fn delete_preflight(
     storage: ProjectReads,
+    live: &dyn LiveSessionController,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
@@ -337,6 +341,9 @@ async fn delete_preflight(
     };
     match find_session(&storage.pool, storage.integrations, &session_id).await {
         Ok(Some(session)) if session.user_id == LOCAL => {
+            if let Err(error) = live.delete_session(&session_id).await {
+                tracing::warn!(session_id = %session_id, error = %error, "live session deletion failed");
+            }
             match retire_local_session(&storage.pool, &session_id, &session).await {
                 Ok(()) => native_json(StatusCode::OK, json!({"removed": true}), request.headers()),
                 Err(error) => {
@@ -355,10 +362,11 @@ async fn delete_preflight(
 
 pub(super) async fn delete(
     Extension(storage): Extension<ProjectReads>,
+    Extension(live): Extension<Arc<dyn LiveSessionController>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
-    delete_preflight(storage, path, request).await
+    delete_preflight(storage, live.as_ref(), path, request).await
 }
 
 pub(super) async fn owner(

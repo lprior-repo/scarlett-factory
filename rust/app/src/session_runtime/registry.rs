@@ -1,8 +1,9 @@
 //! The session registry: `createSession` and `getSession`, keyed by session id.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use factory_live_sessions::live_session_controller::{LiveStore, SharedLiveStore};
 use factory_live_sessions::org_seed::seed_session_org;
 use serde_json::{Map, Value};
 
@@ -29,9 +30,11 @@ pub enum SessionError {
     OtherResource(String),
 }
 
-#[derive(Debug, Default)]
+/// The process's live sessions. The store is shared with the native `LiveSessionController`,
+/// so a session is tracked in exactly one place.
+#[derive(Default)]
 pub struct SessionRegistry {
-    sessions: Mutex<HashMap<String, Arc<LiveSession>>>,
+    store: SharedLiveStore<Arc<LiveSession>>,
 }
 
 impl SessionRegistry {
@@ -39,13 +42,28 @@ impl SessionRegistry {
         Self::default()
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<LiveSession>>> {
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The store the controller deletes and re-identifies sessions through.
+    pub fn store(&self) -> SharedLiveStore<Arc<LiveSession>> {
+        Arc::clone(&self.store)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, LiveStore<Arc<LiveSession>>> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The live session with this id, as `getSession` returns it.
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
-        self.lock().get(id).cloned()
+        self.lock().sessions.session(id).cloned()
+    }
+
+    /// The resource of the live session bound to `thread_id`, if one is.
+    pub fn resource_for_thread(&self, thread_id: &str) -> Option<String> {
+        let store = self.lock();
+        let id = store.sessions.session_on_thread(thread_id)?;
+        store
+            .sessions
+            .session(id)
+            .map(|session| session.resource_id())
     }
 
     /// Return the live session for `spec.id`, creating it when absent. The org seed runs
@@ -65,15 +83,24 @@ impl SessionRegistry {
         );
         seed_session_org(&mut session, spec.org_id.as_deref())
             .unwrap_or_else(|never| match never {});
-        let mut sessions = self.lock();
-        if let Some(existing) = sessions.get(&spec.id).cloned() {
-            drop(sessions);
+        let mut store = self.lock();
+        if let Some(existing) = store.sessions.session(&spec.id).cloned() {
+            drop(store);
             return adopt(existing, &spec);
         }
         let session = Arc::new(session);
-        sessions.insert(spec.id, session.clone());
+        store.sessions.track(Arc::clone(&session), now_ms());
         Ok(session)
     }
+}
+
+/// Wall-clock milliseconds, the clock the tracked sessions stamp their activity with.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// Adopt the live session for a repeated `createSession`: check the named resource, switch
