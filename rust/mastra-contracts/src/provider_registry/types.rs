@@ -1,7 +1,7 @@
 //! `provider-types.generated.d.ts` (registry-generator-DZqo-E_s.js:124-180, `generateTypesContent`). Model and provider
 //! names are inserted verbatim: the original does not escape quotes or backslashes in them.
 
-use crate::js_json::ordered_entries;
+use crate::js_json::{js_utf16_len, lone_surrogates_as_replacement, ordered_entries};
 use serde_json::{Map, Value};
 
 const HEAD: &str = "/**
@@ -61,7 +61,7 @@ pub fn types_content(models: &Map<String, Value>) -> String {
     out.push_str(&lines.join("\n"));
     out.push('\n');
     out.push_str(TAIL);
-    out
+    lone_surrogates_as_replacement(&out).into_owned()
 }
 
 /// One `readonly <provider>: readonly [...]` member. A list over 120 UTF-16 units is printed one model per line.
@@ -79,7 +79,7 @@ fn provider_line(provider: &str, list: &Value) -> String {
     };
     let quoted: Vec<String> = models.iter().map(|model| format!("'{model}'")).collect();
     let single = format!("  readonly {key}: readonly [{}];", quoted.join(", "));
-    if single.encode_utf16().count() > 120 {
+    if js_utf16_len(&single) > 120 {
         let lines: Vec<String> = quoted.iter().map(|model| format!("    {model},")).collect();
         format!("  readonly {key}: readonly [\n{}\n  ];", lines.join("\n"))
     } else {

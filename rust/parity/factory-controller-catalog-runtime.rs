@@ -8,7 +8,6 @@
 //! `factory_model_projection::ProjectionInput`.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 #[cfg(test)]
@@ -287,16 +286,13 @@ struct OpenRouterRegistrySnapshot {
     model_release_dates: HashMap<String, String>,
 }
 
-/// The `providers.openrouter` snapshot the original reads from the installed `dist/provider-registry.json`
-/// (`loadRegistry`, provider-registry-B9YvVrng.js:24808). Loaded at boot and reloaded after each written refresh,
-/// the point where the original clears `registryData`. Unreadable or invalid content leaves the compiled-in
-/// snapshot, as the original falls back to its static registry.
+/// The `providers.openrouter` snapshot the original takes from `loadRegistry` (provider-registry-B9YvVrng.js:24808).
+/// Loaded at boot and reloaded after each written refresh, the point where the original clears `registryData`. A
+/// registry that did not load leaves the compiled-in snapshot, as the original falls back to its static registry.
 static LIVE_SNAPSHOT: RwLock<Option<Arc<OpenRouterRegistrySnapshot>>> = RwLock::new(None);
 
-pub fn reload_bundled_registry(dist_json: &Path) {
-    let loaded = std::fs::read_to_string(dist_json)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+pub fn reload_bundled_registry(registry: Option<&Value>) {
+    let loaded = registry
         .and_then(|value| value.pointer("/providers/openrouter").cloned())
         .and_then(|entry| serde_json::from_value::<OpenRouterRegistrySnapshot>(entry).ok())
         .map(Arc::new);
@@ -494,35 +490,26 @@ mod tests {
     }
 
     #[test]
-    fn bundled_snapshot_follows_each_written_dist_registry() {
-        let dir = match tempfile::tempdir() {
-            Ok(dir) => dir,
-            Err(error) => panic!("tempdir: {error}"),
-        };
-        let dist = dir.path().join("provider-registry.json");
+    fn bundled_snapshot_follows_each_loaded_registry() {
         let registry = |model: &str| {
             json!({"providers": {"openrouter": {
                 "models": [model],
                 "modelReleaseDates": {model: "2026-01-01"}
             }}})
-            .to_string()
         };
 
-        std::fs::write(&dist, registry("vendor/before")).ok();
-        super::reload_bundled_registry(&dist);
+        super::reload_bundled_registry(Some(&registry("vendor/before")));
         let before = super::bundled_mastra_models().map(|models| model_ids(&models));
         assert!(before.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("vendor/before"))));
 
-        std::fs::write(&dist, registry("vendor/after")).ok();
-        super::reload_bundled_registry(&dist);
+        super::reload_bundled_registry(Some(&registry("vendor/after")));
         let after = super::bundled_mastra_models().map(|models| model_ids(&models));
         assert!(after.is_ok_and(|ids| {
             ids.iter().any(|id| id.ends_with("vendor/after"))
                 && !ids.iter().any(|id| id.ends_with("vendor/before"))
         }));
 
-        std::fs::write(&dist, "not json").ok();
-        super::reload_bundled_registry(&dist);
+        super::reload_bundled_registry(None);
         let fallback = super::bundled_mastra_models().map(|models| model_ids(&models));
         assert!(fallback.is_ok_and(|ids| ids.iter().any(|id| id.ends_with("aion-labs/aion-2.0"))));
     }

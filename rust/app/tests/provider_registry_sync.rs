@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
+use dev::provider_registry_sync::load;
 use dev::provider_registry_sync::{
     MastraConfig, Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled,
     package_root, read_refresh_time, run_auto_refresh, sync_once,
@@ -123,6 +124,7 @@ fn targets(root: &Path) -> Targets {
         dist_json: root.join("dist/provider-registry.json"),
         dist_types: root.join("dist/llm/model/provider-types.generated.d.ts"),
         refresh_time: root.join("global/gateway-refresh-time"),
+        registry_candidates: load::candidate_paths(root, root),
     }
 }
 
@@ -653,6 +655,59 @@ async fn v1_mastra_models_follow_the_openrouter_models_of_the_registry_written_b
     assert_eq!(
         read_dist()?["providers"]["mastra"]["models"],
         serde_json::json!(["new-model"])
+    );
+    Ok(())
+}
+
+#[test]
+fn corrupt_first_candidate_is_deleted_and_loading_stops() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let dist = dir.path().join("dist.json");
+    let src = dir.path().join("src.json");
+    std::fs::write(&dist, "not json")?;
+    std::fs::write(&src, r#"{"providers":{"openrouter":{"models":["a/b"]}}}"#)?;
+
+    assert!(load::load_registry(&[dist.clone(), src]).is_none());
+    assert!(!dist.exists(), "a SyntaxError deletes the corrupt file");
+    Ok(())
+}
+
+#[test]
+fn missing_candidate_falls_through_to_the_next_readable_one() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let src = dir.path().join("src.json");
+    std::fs::write(&src, r#"{"providers":{"openrouter":{"models":["a/b"]}}}"#)?;
+
+    let loaded = load::load_registry(&[dir.path().join("missing.json"), src]);
+    assert_eq!(
+        loaded
+            .as_ref()
+            .and_then(|value| value.pointer("/providers/openrouter/models/0")),
+        Some(&serde_json::json!("a/b"))
+    );
+    Ok(())
+}
+
+#[test]
+fn first_valid_candidate_wins_over_later_ones() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let first = dir.path().join("first.json");
+    let second = dir.path().join("second.json");
+    std::fs::write(
+        &first,
+        r#"{"providers":{"openrouter":{"models":["first/x"]}}}"#,
+    )?;
+    std::fs::write(
+        &second,
+        r#"{"providers":{"openrouter":{"models":["second/y"]}}}"#,
+    )?;
+
+    let loaded = load::load_registry(&[first, second]);
+    assert_eq!(
+        loaded
+            .as_ref()
+            .and_then(|value| value.pointer("/providers/openrouter/models/0")),
+        Some(&serde_json::json!("first/x"))
     );
     Ok(())
 }

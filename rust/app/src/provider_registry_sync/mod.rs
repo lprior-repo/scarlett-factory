@@ -2,6 +2,7 @@
 //! (provider-registry-B9YvVrng.js:25218-25331). Fetches both gateways, writes the registry files, and stamps the refresh time.
 
 pub mod fetch;
+pub mod load;
 pub mod write;
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use mastra_contracts::provider_registry::{Registry, merge, models_dev, netlify};
 
 use fetch::{fetch_gateway, fetch_mastra};
+use load::load_registry;
 use write::write_registry_files;
 
 /// Upstream URLs of the two gateways the original fetches (netlify-BT7R5zDf.js:53914 and :54169).
@@ -69,6 +71,8 @@ pub struct Targets {
     pub dist_json: PathBuf,
     pub dist_types: PathBuf,
     pub refresh_time: PathBuf,
+    /// The `loadRegistry` candidates, tried in order when the mastra v1 list reads its OpenRouter models.
+    pub registry_candidates: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +121,7 @@ pub async fn sync_once(
     .await;
     let netlify = fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers).await;
     let mastra = if let Some(config) = &upstreams.mastra {
-        let dist_registry = read_dist_registry(&targets.dist_json).await;
+        let dist_registry = load_registry(&targets.registry_candidates);
         Some(fetch_mastra(client, config, dist_registry.as_ref()).await)
     } else {
         None
@@ -132,13 +136,6 @@ pub async fn sync_once(
         None => {}
     }
     write_all(targets, merge(gateways)).await
-}
-
-/// The dist registry the original's `loadRegistry` reads. A missing or unparseable file is `None`, where the original
-/// falls back to its static registry.
-async fn read_dist_registry(path: &Path) -> Option<serde_json::Value> {
-    let bytes = tokio::fs::read(path).await.ok()?;
-    serde_json::from_slice(&bytes).ok()
 }
 
 async fn write_all(targets: &Targets, registry: Registry) -> Result<Outcome, SyncError> {
