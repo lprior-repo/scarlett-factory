@@ -404,36 +404,31 @@ fn session_integrations(
 /// Mastra's `transferOwnership` for a thread. Without a viewer the auth middleware answers first; the
 /// session resolves to its thread's resource or to `sessionId`; the owner is the viewer. A stored owner that
 /// is not a string falls back to the controller identity (`mastra-code`); a thread the viewer already owns
-/// is left untouched. A failed owner write answers Mastra's `Failed to persist owner` 500.
+/// is left untouched. A failed owner write answers Mastra's `Failed to persist owner` 500; a failed read
+/// answers the driver's message as a 500, as Mastra's `handleError` does.
 async fn owner_transfer(
     storage: &ProjectReads,
     author: Option<&str>,
     session_id: &str,
     thread_id: &str,
-) -> Option<(StatusCode, Value)> {
+) -> (StatusCode, Value) {
     let Some(author) = author else {
-        return Some((
+        return (
             StatusCode::UNAUTHORIZED,
             json!({"error":"Authentication required"}),
-        ));
+        );
     };
     let resource_id = match load_thread_resource_id(&storage.pool, session_id).await {
         Ok(Some(resource)) => resource
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| session_id.to_owned()),
         Ok(None) => session_id.to_owned(),
-        Err(error) => {
-            eprintln!("Native controller owner fallback: {error}");
-            return None;
-        }
+        Err(error) => return owner_read_failure(&error),
     };
     match load_thread_resource_id(&storage.pool, thread_id).await {
         Ok(Some(resource)) if resource.as_deref() == Some(resource_id.as_str()) => {}
-        Ok(_) => return Some((StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))),
-        Err(error) => {
-            eprintln!("Native controller owner fallback: {error}");
-            return None;
-        }
+        Ok(_) => return (StatusCode::NOT_FOUND, json!({"error":"Thread not found"})),
+        Err(error) => return owner_read_failure(&error),
     }
     let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         r#"SELECT jsonb_typeof(metadata->'ownerId'), metadata->>'ownerId' FROM mastra_threads WHERE id = $1"#,
@@ -443,11 +438,8 @@ async fn owner_transfer(
     .await;
     let (kind, owner) = match row {
         Ok(Some(row)) => row,
-        Ok(None) => return Some((StatusCode::NOT_FOUND, json!({"error":"Thread not found"}))),
-        Err(error) => {
-            eprintln!("Native controller owner fallback: {error}");
-            return None;
-        }
+        Ok(None) => return (StatusCode::NOT_FOUND, json!({"error":"Thread not found"})),
+        Err(error) => return owner_read_failure(&error),
     };
     let current = match kind.as_deref() {
         Some("string") => owner.unwrap_or_else(|| CONTROLLER_OWNER_ID.to_owned()),
@@ -469,13 +461,22 @@ async fn owner_transfer(
             }
         };
         if !persisted {
-            return Some((
+            return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
-            ));
+            );
         }
     }
-    Some((StatusCode::OK, json!({"ok":true,"ownerId":author})))
+    (StatusCode::OK, json!({"ok":true,"ownerId":author}))
+}
+
+/// The driver's message for a failed owner read, answered as a 500 like Mastra's `handleError`.
+fn owner_read_failure(error: &sqlx::Error) -> (StatusCode, Value) {
+    let message = match error {
+        sqlx::Error::Database(database) => database.message().to_owned(),
+        other => other.to_string(),
+    };
+    (StatusCode::INTERNAL_SERVER_ERROR, json!({"error": message}))
 }
 
 /// The controller identity's owner (`identity.getOwnerId()`), the `ownerId` a thread is created with.
@@ -761,13 +762,8 @@ pub(super) async fn handle(
     if path.ends_with("/owner") {
         let thread_id = segments.get(7).copied().map_or("", |value| value);
         let author = viewer.as_ref().ok().map(|auth| auth.user_id.as_str());
-        if let Some((status, response)) =
-            owner_transfer(&storage, author, session_id, thread_id).await
-        {
-            return native_json(status, response, &parts.headers);
-        }
-        let body = raw_body.map_or_else(Body::empty, Body::from);
-        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
+        let (status, response) = owner_transfer(&storage, author, session_id, thread_id).await;
+        return native_json(status, response, &parts.headers);
     }
     let (status, error) = if path.ends_with("/resource") {
         (StatusCode::NOT_FOUND, json!({"error":"Session not found"}))
