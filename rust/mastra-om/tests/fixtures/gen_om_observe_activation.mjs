@@ -63,6 +63,28 @@ const cases = [
 	{ name: "user after assistant ignored", ...base, messages: [assistant(NOW - 2 * HOUR), user(NOW - MINUTE)] },
 	{ name: "no buffered chunks never activates", ...base, hasChunks: false, activateAfterIdle: "5m", messages: [assistant(NOW - 2 * HOUR)] },
 	{ name: "checkThreshold off activates", ...base, checkThreshold: false, messages: [user(NOW - MINUTE)] },
+	{ name: "part createdAt null is zero", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: null }])] },
+	{ name: "part createdAt numeric string coerces", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: String(NOW - 2 * HOUR) }])] },
+	{ name: "part createdAt padded numeric string", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: `  ${NOW - 2 * HOUR}\n` }])] },
+	{ name: "part createdAt hex string", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: `0x${(NOW - 2 * HOUR).toString(16)}` }])] },
+	{ name: "part createdAt non-numeric string is NaN", ...base, messages: [assistant(NOW - 2 * HOUR, [{ type: "text", text: "r", createdAt: "soon" }])] },
+	{ name: "part createdAt Infinity string never expires", ...base, messages: [assistant(NOW - 2 * HOUR, [{ type: "text", text: "r", createdAt: "Infinity" }])] },
+	{ name: "part createdAt float inside ttl", ...base, messages: [assistant(NOW - 2 * HOUR, [{ type: "text", text: "r", createdAt: NOW - HOUR + 0.5 }])] },
+	{ name: "part createdAt true is one", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: true }])] },
+	{ name: "part createdAt false is zero", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: false }])] },
+	{ name: "part createdAt empty string is zero", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: "" }])] },
+	{ name: "part createdAt object is NaN", ...base, messages: [assistant(NOW - 2 * HOUR, [{ type: "text", text: "r", createdAt: { at: NOW - 2 * HOUR } }])] },
+	{ name: "part createdAt one-element array unwraps", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: [NOW - 2 * HOUR] }])] },
+	{ name: "part createdAt two-element array is NaN", ...base, messages: [assistant(NOW - 2 * HOUR, [{ type: "text", text: "r", createdAt: [NOW - 2 * HOUR, 1] }])] },
+	{ name: "part createdAt zero is a value", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: 0 }])] },
+	{ name: "falsy part skipped", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: NOW - 2 * HOUR }, false])] },
+	{ name: "primitive part skipped", ...base, messages: [assistant(NOW - MINUTE, [{ type: "text", text: "r", createdAt: NOW - 2 * HOUR }, 5])] },
+	{ name: "null part type is not data", ...base, messages: [assistant(NOW - MINUTE, [{ type: null, text: "r", createdAt: NOW - 2 * HOUR }])] },
+	{ name: "non-string part type throws", ...base, messages: [assistant(NOW - MINUTE, [{ type: 5, text: "r", createdAt: NOW - 2 * HOUR }])] },
+	{ name: "string content falls back to message createdAt", ...base, messages: [{ id: "a-str", role: "assistant", createdAt: NOW - 2 * HOUR, content: "hello" }] },
+	{ name: "null content falls back to message createdAt", ...base, messages: [{ id: "a-null", role: "assistant", createdAt: NOW - 2 * HOUR, content: null }] },
+	{ name: "content without parts throws", ...base, messages: [{ id: "a-noparts", role: "assistant", createdAt: NOW - 2 * HOUR, content: { format: 2 } }] },
+	{ name: "string parts fall back to message createdAt", ...base, messages: [{ id: "a-strparts", role: "assistant", createdAt: NOW - 2 * HOUR, content: { format: 2, parts: "ab" } }] },
 ];
 
 const outputs = [];
@@ -111,15 +133,20 @@ for (const c of cases) {
 		status = { pendingTokens: s.pendingTokens, threshold: s.threshold };
 		return s;
 	};
-	const result = await om.activate({
-		threadId: "t-1",
-		resourceId: "r-1",
-		record: { ...head },
-		messages: c.messages,
-		checkThreshold: c.checkThreshold,
-		currentModel: c.actor,
-		writer,
-	});
+	let result;
+	try {
+		result = await om.activate({
+			threadId: "t-1",
+			resourceId: "r-1",
+			record: { ...head },
+			messages: c.messages,
+			checkThreshold: c.checkThreshold,
+			currentModel: c.actor,
+			writer,
+		});
+	} catch (error) {
+		result = { activated: false, error };
+	}
 	outputs.push({
 		name: c.name,
 		config: {
@@ -136,6 +163,7 @@ for (const c of cases) {
 		expected: {
 			activated: result.activated === true,
 			triggeredBy: marker?.data?.triggeredBy ?? null,
+			error: result.error !== undefined,
 		},
 	});
 }

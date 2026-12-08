@@ -44,7 +44,7 @@ fn trigger_name(trigger: Option<Trigger>) -> Option<&'static str> {
 #[test]
 fn activation_decisions_match_the_shipped_activate() -> TestResult {
     let cases: Vec<Value> = serde_json::from_str(CASES)?;
-    assert_eq!(cases.len(), 22);
+    assert_eq!(cases.len(), 44);
     for case in &cases {
         let name = case["name"].as_str().unwrap_or_default();
         let mut block = base_block()?;
@@ -73,12 +73,16 @@ fn activation_decisions_match_the_shipped_activate() -> TestResult {
             now_ms: case["now"].as_i64().unwrap_or_default(),
         };
         let status = &case["status"];
-        let trigger = decide(&input, || {
+        let decided = decide(&input, || {
             (
                 status["pendingTokens"].as_f64().unwrap_or(0.0),
                 status["threshold"].as_f64().unwrap_or(0.0),
             )
         });
+        let (trigger, threw) = match decided {
+            Ok(trigger) => (trigger, false),
+            Err(_) => (None, true),
+        };
 
         let expected = &case["expected"];
         let expected_trigger = expected["triggeredBy"].as_str();
@@ -86,6 +90,11 @@ fn activation_decisions_match_the_shipped_activate() -> TestResult {
         assert_eq!(
             trigger.is_some(),
             expected["activated"].as_bool().unwrap_or(false),
+            "case: {name}"
+        );
+        assert_eq!(
+            threw,
+            expected["error"].as_bool().unwrap_or(false),
             "case: {name}"
         );
     }

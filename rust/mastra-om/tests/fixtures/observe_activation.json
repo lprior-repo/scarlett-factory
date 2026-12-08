@@ -45,7 +45,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -94,7 +95,8 @@
   },
   "expected": {
    "activated": true,
-   "triggeredBy": "threshold"
+   "triggeredBy": "threshold",
+   "error": false
   }
  },
  {
@@ -131,7 +133,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -181,7 +184,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -218,7 +222,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -258,7 +263,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -311,7 +317,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -363,7 +370,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -400,7 +408,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -437,7 +446,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -478,7 +488,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "provider_change"
+   "triggeredBy": "provider_change",
+   "error": false
   }
  },
  {
@@ -519,7 +530,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -560,7 +572,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "provider_change"
+   "triggeredBy": "provider_change",
+   "error": false
   }
  },
  {
@@ -613,7 +626,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -671,7 +685,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -724,7 +739,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -765,7 +781,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -814,7 +831,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -889,7 +907,8 @@
   },
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -940,7 +959,8 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "ttl"
+   "triggeredBy": "ttl",
+   "error": false
   }
  },
  {
@@ -977,7 +997,8 @@
   "status": null,
   "expected": {
    "activated": false,
-   "triggeredBy": null
+   "triggeredBy": null,
+   "error": false
   }
  },
  {
@@ -1013,7 +1034,887 @@
   "status": null,
   "expected": {
    "activated": true,
-   "triggeredBy": "threshold"
+   "triggeredBy": "threshold",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt null is zero",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": null
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt numeric string coerces",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": "1799992800000"
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt padded numeric string",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": "  1799992800000\n"
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt hex string",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": "0x1a317ee7300"
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt non-numeric string is NaN",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": "soon",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt Infinity string never expires",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": "Infinity",
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt float inside ttl",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 1799996400000.5,
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt true is one",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": true
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt false is zero",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": false
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt empty string is zero",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": ""
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt object is NaN",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": {
+        "at": 1799992800000
+       },
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt one-element array unwraps",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": [
+        1799992800000
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt two-element array is NaN",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799992800000",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": [
+        1799992800000,
+        1
+       ],
+       "providerMetadata": {
+        "mastra": {
+         "tokenEstimate": {
+          "v": 8,
+          "source": "v8:tokenx",
+          "key": "text:454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1",
+          "tokens": 1
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": {
+   "pendingTokens": 31,
+   "threshold": 1000000000
+  },
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": false
+  }
+ },
+ {
+  "name": "part createdAt zero is a value",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 0
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "falsy part skipped",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 1799992800000
+      },
+      false
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "primitive part skipped",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": "text",
+       "text": "r",
+       "createdAt": 1799992800000
+      },
+      5
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "null part type is not data",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": null,
+       "text": "r",
+       "createdAt": 1799992800000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "non-string part type throws",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-1799999940000",
+    "role": "assistant",
+    "createdAt": 1799999940000,
+    "content": {
+     "format": 2,
+     "parts": [
+      {
+       "type": 5,
+       "text": "r",
+       "createdAt": 1799992800000
+      }
+     ]
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": true
+  }
+ },
+ {
+  "name": "string content falls back to message createdAt",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-str",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": "hello"
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "null content falls back to message createdAt",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-null",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": null
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
+  }
+ },
+ {
+  "name": "content without parts throws",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-noparts",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": false,
+   "triggeredBy": null,
+   "error": true
+  }
+ },
+ {
+  "name": "string parts fall back to message createdAt",
+  "config": {
+   "activateAfterIdle": "1h",
+   "activateOnProviderChange": false,
+   "messageTokens": 1000000000,
+   "hasChunks": true,
+   "checkThreshold": true
+  },
+  "actor": {
+   "provider": "anthropic",
+   "modelId": "claude-sonnet"
+  },
+  "messages": [
+   {
+    "id": "a-strparts",
+    "role": "assistant",
+    "createdAt": 1799992800000,
+    "content": {
+     "format": 2,
+     "parts": "ab"
+    }
+   }
+  ],
+  "now": 1800000000000,
+  "status": null,
+  "expected": {
+   "activated": true,
+   "triggeredBy": "ttl",
+   "error": false
   }
  }
 ]

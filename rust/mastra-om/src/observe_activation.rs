@@ -3,9 +3,12 @@
 //! (`getLastActivityFromMessages` 37961, `getLastModelFromMessages` 37982, `formatModelContext`
 //! 37978, `didProviderChange` 33461, `parseComparableModelContext` 33453).
 
+use std::cmp::Ordering;
+
 use mastra_memory::om::message::OmMessage;
 use serde_json::Value;
 
+use crate::js_coerce::{JsTypeError, parts_of, to_number, truthy};
 use crate::om_config::ResolvedOmConfig;
 use crate::reflect::Trigger;
 use crate::reflect::activation::{ModelContext, resolve_activation_ttl};
@@ -24,77 +27,110 @@ pub struct ActivationInput<'a> {
     pub now_ms: i64,
 }
 
-/// `activate`'s trigger block. Returns the trigger to activate with, or `None` to skip.
+/// What `getLastActivityFromMessages` returned. A part's `createdAt` is returned raw, so it is
+/// coerced only where the TTL subtracts it; the message's own `createdAt` is already a number.
+pub enum LastActivity<'a> {
+    Part(&'a Value),
+    Message(f64),
+}
+
+/// `activate`'s trigger block. Returns the trigger to activate with, `None` to skip, or a
+/// `TypeError` where the dist's helpers throw (the `activate` promise rejects).
 /// Precedence: provider change, then TTL, then the pending-token threshold.
 pub fn decide(
     input: &ActivationInput<'_>,
     threshold_status: impl FnOnce() -> (f64, f64),
-) -> Option<Trigger> {
+) -> Result<Option<Trigger>, JsTypeError> {
     if !input.has_buffered_chunks {
-        return None;
+        return Ok(None);
     }
     if !input.check_threshold {
-        return Some(Trigger::Threshold);
+        return Ok(Some(Trigger::Threshold));
     }
     let config = input.config;
     let ttl = resolve_activation_ttl(&config.activate_after_idle, input.actor);
-    let ttl_expired = match (ttl, last_activity_ms(input.messages)) {
-        (Some(ttl), Some(last)) => i128::from(input.now_ms) - i128::from(last) >= i128::from(ttl),
+    let ttl_expired = match (ttl, last_activity(input.messages)?) {
+        (Some(ttl), Some(last)) => (input.now_ms as f64 - activity_ms(&last)?) >= ttl as f64,
         _ => false,
     };
     let actor_model = format_model_context(input.actor.provider, input.actor.model_id);
-    let last_model = last_model(input.messages);
+    let last_model = last_model(input.messages)?;
     if config.activate_on_provider_change
         && did_provider_change(actor_model.as_deref(), last_model.as_deref())
     {
-        return Some(Trigger::ProviderChange);
+        return Ok(Some(Trigger::ProviderChange));
     }
     if ttl_expired {
-        return Some(Trigger::Ttl);
+        return Ok(Some(Trigger::Ttl));
     }
     let (pending, threshold) = threshold_status();
-    (pending >= threshold).then_some(Trigger::Threshold)
+    // The dist skips only on `pendingTokens < threshold`, so NaN activates.
+    Ok((pending.partial_cmp(&threshold) != Some(Ordering::Less)).then_some(Trigger::Threshold))
+}
+
+/// The number `Date.now() - lastActivityAt` subtracts.
+fn activity_ms(last: &LastActivity<'_>) -> Result<f64, JsTypeError> {
+    match last {
+        LastActivity::Part(raw) => to_number(raw),
+        LastActivity::Message(ms) => Ok(*ms),
+    }
 }
 
 /// `getLastActivityFromMessages`: the newest assistant message decides. Its last non-`data-*`
-/// part's `createdAt` wins; otherwise the message's own `createdAt`, where 0 is falsy and absent.
-pub fn last_activity_ms(messages: &[OmMessage]) -> Option<i64> {
-    let message = messages.iter().rev().find(|m| m.role == "assistant")?;
-    let parts = message.content.get("parts").and_then(Value::as_array);
-    if let Some(parts) = parts {
-        for part in parts.iter().rev() {
-            if part.is_null() {
-                continue;
-            }
-            let is_data = part
-                .get("type")
-                .and_then(Value::as_str)
-                .is_some_and(|t| t.starts_with("data-"));
-            if is_data {
-                continue;
-            }
-            if let Some(created) = part.get("createdAt").and_then(Value::as_i64) {
-                return Some(created);
-            }
+/// part with a `createdAt` other than `undefined` wins, even `null` or `NaN`; otherwise the
+/// message's own `createdAt`, where 0 is falsy and absent.
+pub fn last_activity(messages: &[OmMessage]) -> Result<Option<LastActivity<'_>>, JsTypeError> {
+    let Some(message) = messages.iter().rev().find(|m| m.role == "assistant") else {
+        return Ok(None);
+    };
+    let message_ms = || {
+        message
+            .created_at_ms
+            .filter(|ms| *ms != 0)
+            .map(|ms| LastActivity::Message(ms as f64))
+    };
+    if !truthy(&message.content) || message.content.is_string() {
+        return Ok(message_ms());
+    }
+    let parts = parts_of(&message.content)?;
+    for j in (0..parts.count()).rev() {
+        let Some(part) = parts.get(j).filter(|part| truthy(part)) else {
+            continue;
+        };
+        if part_type(part)?.is_some_and(|kind| kind.starts_with("data-")) {
+            continue;
+        }
+        if let Some(created) = part.get("createdAt") {
+            return Ok(Some(LastActivity::Part(created)));
         }
     }
-    message.created_at_ms.filter(|ms| *ms != 0)
+    Ok(message_ms())
+}
+
+/// `part.type?.startsWith`: null or absent is not data; a non-string type throws when called.
+fn part_type(part: &Value) -> Result<Option<&str>, JsTypeError> {
+    match part.get("type") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(kind)) => Ok(Some(kind)),
+        Some(_) => Err(JsTypeError),
+    }
 }
 
 /// `getLastModelFromMessages`: the newest assistant message's last non-empty `step-start` model,
 /// else its metadata `provider/modelId`.
-pub fn last_model(messages: &[OmMessage]) -> Option<String> {
+pub fn last_model(messages: &[OmMessage]) -> Result<Option<String>, JsTypeError> {
     for message in messages.iter().rev() {
-        if message.role != "assistant" {
+        if message.role != "assistant" || !truthy(&message.content) || message.content.is_string() {
             continue;
         }
-        let parts = message.content.get("parts").and_then(Value::as_array);
-        for part in parts.into_iter().flatten().rev() {
+        let parts = parts_of(&message.content)?;
+        for j in (0..parts.count()).rev() {
+            let Some(part) = parts.get(j) else { continue };
             if part.get("type").and_then(Value::as_str) == Some("step-start")
                 && let Some(model) = part.get("model").and_then(Value::as_str)
                 && !model.is_empty()
             {
-                return Some(model.to_owned());
+                return Ok(Some(model.to_owned()));
             }
         }
         let metadata = message.content.get("metadata");
@@ -105,10 +141,10 @@ pub fn last_model(messages: &[OmMessage]) -> Option<String> {
             .and_then(|m| m.get("modelId"))
             .and_then(Value::as_str);
         if let Some(model) = format_model_context(provider, model_id).filter(|m| !m.is_empty()) {
-            return Some(model);
+            return Ok(Some(model));
         }
     }
-    None
+    Ok(None)
 }
 
 /// `formatModelContext`: `provider/modelId` when both are truthy, else the model id as given.

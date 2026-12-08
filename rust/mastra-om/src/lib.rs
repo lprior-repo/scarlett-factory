@@ -2,6 +2,7 @@
 //! (storage). `reflect` is owned by the reflection side; `observe` by the observe side.
 
 pub mod buffering_state;
+pub mod js_coerce;
 pub mod observe_activation;
 pub mod om_config;
 pub mod reflect;
