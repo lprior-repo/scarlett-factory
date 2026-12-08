@@ -1,0 +1,269 @@
+[
+  {
+    "path": ".mastracode/plans/feature.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/feature.md",
+      "content": "# Feature plan\n\n- step one\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/sub/deep.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/sub/deep.md",
+      "content": "# Deep plan\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/utf8.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/utf8.md",
+      "content": "héllo 🙂\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/latin1.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/latin1.md",
+      "content": "bad �� byte\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/empty.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/empty.md",
+      "content": ""
+    }
+  },
+  {
+    "path": ".mastracode/plans/big.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/big.md",
+      "content": {
+        "length": 2000001,
+        "sha256": "6d94c38a7c03d26dccd95a47a820a9babca235152023113b4033470487daf02f"
+      }
+    }
+  },
+  {
+    "path": ".mastracode/plans/nope.md",
+    "status": 404,
+    "body": {
+      "error": "Plan file \".mastracode/plans/nope.md\" not found"
+    }
+  },
+  {
+    "path": ".mastracode/plans/deep/nope/x.md",
+    "status": 404,
+    "body": {
+      "error": "Plan file \".mastracode/plans/deep/nope/x.md\" not found"
+    }
+  },
+  {
+    "path": ".mastracode/plans/dir.md",
+    "status": 500,
+    "body": {
+      "error": "Path is a directory: .mastracode/plans/dir.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/dirlink.md",
+    "status": 500,
+    "body": {
+      "error": "Path is a directory: .mastracode/plans/dirlink.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/feature.md/x.md",
+    "status": 500,
+    "body": {
+      "error": "ENOTDIR: not a directory, realpath '@WS@/.mastracode/plans/feature.md/x.md'"
+    }
+  },
+  {
+    "path": ".mastracode/plans/absin.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/absin.md",
+      "content": "# Feature plan\n\n- step one\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/absdir/deep.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/absdir/deep.md",
+      "content": "# Deep plan\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/linkdir/deep.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/linkdir/deep.md",
+      "content": "# Deep plan\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/alias.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/alias.md",
+      "content": "# Feature plan\n\n- step one\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/chain1.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/chain1.md",
+      "content": "# Feature plan\n\n- step one\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/toroot.md",
+    "status": 200,
+    "body": {
+      "path": ".mastracode/plans/toroot.md",
+      "content": "notes\n"
+    }
+  },
+  {
+    "path": ".mastracode/plans/dangle.md",
+    "status": 404,
+    "body": {
+      "error": "Plan file \".mastracode/plans/dangle.md\" not found"
+    }
+  },
+  {
+    "path": ".mastracode/plans/absdang.md",
+    "status": 404,
+    "body": {
+      "error": "Plan file \".mastracode/plans/absdang.md\" not found"
+    }
+  },
+  {
+    "path": ".mastracode/plans/absnowhere.md",
+    "status": 500,
+    "body": {
+      "error": "Permission denied: access on .mastracode/plans/absnowhere.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/escape.md",
+    "status": 500,
+    "body": {
+      "error": "Permission denied: access on .mastracode/plans/escape.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/escdir/secret.md",
+    "status": 500,
+    "body": {
+      "error": "Permission denied: access on .mastracode/plans/escdir/secret.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/dangout.md",
+    "status": 500,
+    "body": {
+      "error": "Permission denied: access on .mastracode/plans/dangout.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/absout.md",
+    "status": 500,
+    "body": {
+      "error": "Permission denied: access on .mastracode/plans/absout.md"
+    }
+  },
+  {
+    "path": ".mastracode/plans/loop.md",
+    "status": 500,
+    "body": {
+      "error": "ELOOP: too many symbolic links encountered, realpath '@WS@/.mastracode/plans/loop.md'"
+    }
+  },
+  {
+    "path": ".mastracode/plans/ping.md",
+    "status": 500,
+    "body": {
+      "error": "ELOOP: too many symbolic links encountered, realpath '@WS@/.mastracode/plans/ping.md'"
+    }
+  },
+  {
+    "path": ".mastracode/plans/noperm.md",
+    "status": 500,
+    "body": {
+      "error": "EACCES: permission denied, open '@WS@/.mastracode/plans/noperm.md'"
+    }
+  },
+  {
+    "path": "../outside/secret.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": "/etc/passwd.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/feature.txt",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/a\\b.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/x\u0000.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans//feature.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/./feature.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/../plans/feature.md",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  },
+  {
+    "path": ".mastracode/plans/sub/",
+    "status": 400,
+    "body": {
+      "error": "Invalid plan path"
+    }
+  }
+]

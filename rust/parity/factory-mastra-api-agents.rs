@@ -1325,20 +1325,23 @@ async fn read_plan_file(
     }
 }
 
-/// Blocking half of a plan read. The final open is descriptor-relative under the canonical
-/// root with `BENEATH`, so nothing the kernel resolves can leave the workspace.
+/// Blocking half of a plan read. The workspace root is opened once; every later step is relative
+/// to that descriptor. The final open is `BENEATH` the same descriptor, so nothing the kernel
+/// resolves can leave the workspace.
 fn read_plan_bytes(root: &std::path::Path, relative: &str) -> Result<Vec<u8>, PlanReadError> {
     use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
     use std::io::Read as _;
+    use std::os::fd::AsRawFd as _;
 
-    let canonical_root = std::fs::canonicalize(root).map_err(plan_io_error)?;
-    let resolved = resolve_plan_links(&canonical_root, relative, root)?;
     let root_fd = open(
-        canonical_root.as_path(),
+        root,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|errno| plan_errno(errno, root, relative))?;
+    .map_err(|errno| plan_errno(errno, "open", root, relative))?;
+    let real_root = std::fs::read_link(format!("/proc/self/fd/{}", root_fd.as_raw_fd()))
+        .map_err(plan_io_error)?;
+    let resolved = resolve_plan_links(&root_fd, &real_root, relative)?;
     let fd = openat2(
         &root_fd,
         resolved.as_path(),
@@ -1346,7 +1349,7 @@ fn read_plan_bytes(root: &std::path::Path, relative: &str) -> Result<Vec<u8>, Pl
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS,
     )
-    .map_err(|errno| plan_errno(errno, root, relative))?;
+    .map_err(|errno| plan_errno(errno, "open", &real_root, relative))?;
     let mut file = std::fs::File::from(fd);
     let metadata = file.metadata().map_err(plan_io_error)?;
     if metadata.is_dir() {
@@ -1364,15 +1367,17 @@ fn read_plan_bytes(root: &std::path::Path, relative: &str) -> Result<Vec<u8>, Pl
     Ok(bytes)
 }
 
-/// Expands every symlink in `relative` by hand, relative to `canonical_root`, so the final open
-/// never meets an absolute link it cannot follow. A link whose target leaves the root is
-/// `Denied` before its target is checked for existence, as the original containment check did.
-/// Expansion stops at the first component that cannot be read; the open then reports it.
+/// Expands every symlink in `relative` one component at a time, each lookup relative to the root
+/// descriptor, so the final open never meets an absolute link it cannot follow. An absolute target
+/// is re-rooted only when it names the root's real path; any other absolute target is `Denied`
+/// before its existence is checked, as the original containment check did. A component that does
+/// not exist ends the expansion; the open then reports it.
 fn resolve_plan_links(
-    canonical_root: &std::path::Path,
+    root_fd: &rustix::fd::OwnedFd,
+    real_root: &std::path::Path,
     relative: &str,
-    root: &std::path::Path,
 ) -> Result<std::path::PathBuf, PlanReadError> {
+    use rustix::fs::{AtFlags, FileType, readlinkat, statat};
     use std::collections::VecDeque;
     use std::ffi::OsString;
 
@@ -1389,20 +1394,28 @@ fn resolve_plan_links(
             }
             continue;
         }
-        let mut candidate = canonical_root.to_path_buf();
-        candidate.extend(resolved.iter());
+        let mut candidate: std::path::PathBuf = resolved.iter().collect();
         candidate.push(&segment);
-        match std::fs::symlink_metadata(&candidate) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
+        match statat(root_fd, candidate.as_path(), AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
                 hops += 1;
                 if hops > MAX_SYMLINK_HOPS {
-                    return Err(plan_errno(rustix::io::Errno::LOOP, root, relative));
+                    return Err(plan_errno(
+                        rustix::io::Errno::LOOP,
+                        "realpath",
+                        real_root,
+                        relative,
+                    ));
                 }
-                let target = std::fs::read_link(&candidate).map_err(plan_io_error)?;
+                let link = readlinkat(root_fd, candidate.as_path(), Vec::new())
+                    .map_err(|errno| plan_errno(errno, "realpath", real_root, relative))?;
+                let target = std::path::PathBuf::from(
+                    <OsString as std::os::unix::ffi::OsStringExt>::from_vec(link.into_bytes()),
+                );
                 let target = if target.is_absolute() {
                     resolved.clear();
                     target
-                        .strip_prefix(canonical_root)
+                        .strip_prefix(real_root)
                         .map_err(|_| PlanReadError::Denied)?
                         .to_path_buf()
                 } else {
@@ -1413,19 +1426,26 @@ fn resolve_plan_links(
                 }
             }
             Ok(_) => resolved.push(segment),
-            Err(_) => {
+            Err(rustix::io::Errno::NOENT) => {
                 resolved.push(segment);
                 resolved.extend(pending.drain(..));
                 break;
             }
+            Err(errno) => return Err(plan_errno(errno, "realpath", real_root, relative)),
         }
     }
     Ok(resolved.iter().collect())
 }
 
-/// Maps a failed plan open to the original `exists` and `readFile` outcomes. `ENOENT` is
-/// not found; a `BENEATH` escape is denied; other errors keep their Node-style `realpath` text.
-fn plan_errno(errno: rustix::io::Errno, root: &std::path::Path, relative: &str) -> PlanReadError {
+/// Maps a failed plan step to the original error. `verb` names the Node call that failed:
+/// `realpath` while expanding links, `open` for the final read. `ENOENT` is not found; a
+/// `BENEATH` escape is denied.
+fn plan_errno(
+    errno: rustix::io::Errno,
+    verb: &str,
+    real_root: &std::path::Path,
+    relative: &str,
+) -> PlanReadError {
     let (code, description) = match errno {
         rustix::io::Errno::NOENT => return PlanReadError::NotFound,
         rustix::io::Errno::XDEV => return PlanReadError::Denied,
@@ -1436,8 +1456,8 @@ fn plan_errno(errno: rustix::io::Errno, root: &std::path::Path, relative: &str) 
         other => return PlanReadError::Failed(std::io::Error::from(other).to_string()),
     };
     PlanReadError::Failed(format!(
-        "{code}: {description}, realpath '{}'",
-        root.join(relative).display()
+        "{code}: {description}, {verb} '{}'",
+        real_root.join(relative).display()
     ))
 }
 
@@ -1607,116 +1627,83 @@ mod tests {
     #[tokio::test]
     async fn plan_read_matches_recorded_oracle_cases() {
         use serde_json::json;
-        use std::os::unix::fs::symlink;
+        use sha2::{Digest, Sha256};
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
         use std::time::{SystemTime, UNIX_EPOCH};
+
+        // The seed and the recording come from the shipped Mastra LocalFilesystem run by oracle.mjs.
+        const SEED: &str = include_str!("plan-read-oracle/seed.sh");
+        const RECORDED: &str = include_str!("plan-read-oracle/recorded-normalized.json");
 
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_nanos());
-        let base = std::env::temp_dir().join(format!(
-            "scarlett-plan-read-{}-{suffix}",
-            std::process::id()
-        ));
-        let workspace = base.join("ws");
-        let plans = workspace.join(".mastracode/plans");
-        let outside = base.join("outside");
-        std::fs::create_dir_all(plans.join("sub")).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(plans.join("feature.md"), "# Feature plan\n\n- step one\n").unwrap();
-        std::fs::write(plans.join("sub/deep.md"), "# Deep plan\n").unwrap();
-        std::fs::write(outside.join("secret.md"), "secret\n").unwrap();
-        symlink(outside.join("secret.md"), plans.join("escape.md")).unwrap();
-        symlink(&outside, plans.join("escdir")).unwrap();
-        let canonical = std::fs::canonicalize(&workspace).unwrap();
-        symlink(canonical.join(".mastracode/plans/feature.md"), plans.join("absin.md")).unwrap();
-        symlink(canonical.join(".mastracode/plans/sub"), plans.join("absdir")).unwrap();
-        symlink("sub", plans.join("linkdir")).unwrap();
-        symlink("feature.md", plans.join("alias.md")).unwrap();
-        symlink("missing.md", plans.join("dangle.md")).unwrap();
-        symlink(canonical.join(".mastracode/plans/missing.md"), plans.join("absdang.md")).unwrap();
-        symlink("../../../outside/nope.md", plans.join("dangout.md")).unwrap();
-        symlink(plans.join("loop.md"), plans.join("loop.md")).unwrap();
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("scarlett-plan-read-{}-{suffix}", std::process::id()));
+        let mut seed = Command::new("bash")
+            .arg("-s")
+            .arg(&base)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        seed.stdin
+            .take()
+            .unwrap()
+            .write_all(SEED.as_bytes())
+            .unwrap();
+        assert!(seed.wait().unwrap().success(), "plan-read oracle seed failed");
 
-        let cases = [
-            (
-                ".mastracode/plans/feature.md",
-                200,
-                json!({"path": ".mastracode/plans/feature.md", "content": "# Feature plan\n\n- step one\n"}),
-            ),
-            (
-                ".mastracode/plans/sub/deep.md",
-                200,
-                json!({"path": ".mastracode/plans/sub/deep.md", "content": "# Deep plan\n"}),
-            ),
-            ("../outside/secret.md", 400, json!({"error": "Invalid plan path"})),
-            ("../nope.md", 400, json!({"error": "Invalid plan path"})),
-            ("/etc/passwd.md", 400, json!({"error": "Invalid plan path"})),
-            (".mastracode/plans/feature.txt", 400, json!({"error": "Invalid plan path"})),
-            (
-                ".mastracode/plans/nope.md",
-                404,
-                json!({"error": "Plan file \".mastracode/plans/nope.md\" not found"}),
-            ),
-            (
-                ".mastracode/plans/escape.md",
-                500,
-                json!({"error": "Permission denied: access on .mastracode/plans/escape.md"}),
-            ),
-            (
-                ".mastracode/plans/escdir/secret.md",
-                500,
-                json!({"error": "Permission denied: access on .mastracode/plans/escdir/secret.md"}),
-            ),
-            (
-                ".mastracode/plans/absin.md",
-                200,
-                json!({"path": ".mastracode/plans/absin.md", "content": "# Feature plan\n\n- step one\n"}),
-            ),
-            (
-                ".mastracode/plans/absdir/deep.md",
-                200,
-                json!({"path": ".mastracode/plans/absdir/deep.md", "content": "# Deep plan\n"}),
-            ),
-            (
-                ".mastracode/plans/linkdir/deep.md",
-                200,
-                json!({"path": ".mastracode/plans/linkdir/deep.md", "content": "# Deep plan\n"}),
-            ),
-            (
-                ".mastracode/plans/alias.md",
-                200,
-                json!({"path": ".mastracode/plans/alias.md", "content": "# Feature plan\n\n- step one\n"}),
-            ),
-            (
-                ".mastracode/plans/dangle.md",
-                404,
-                json!({"error": "Plan file \".mastracode/plans/dangle.md\" not found"}),
-            ),
-            (
-                ".mastracode/plans/absdang.md",
-                404,
-                json!({"error": "Plan file \".mastracode/plans/absdang.md\" not found"}),
-            ),
-            (
-                ".mastracode/plans/dangout.md",
-                500,
-                json!({"error": "Permission denied: access on .mastracode/plans/dangout.md"}),
-            ),
-        ];
+        let workspace = std::fs::canonicalize(base.join("ws")).unwrap();
+        let outside = std::fs::canonicalize(base.join("outside")).unwrap();
+        let cases: Vec<Value> = serde_json::from_str(
+            &RECORDED
+                .replace("@WS@", workspace.to_str().unwrap())
+                .replace("@OUTSIDE@", outside.to_str().unwrap()),
+        )
+        .unwrap();
         let headers = axum::http::HeaderMap::new();
-        for (path, status, expected) in cases {
+        for case in cases {
+            let path = case["path"].as_str().unwrap();
+            let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
             let response = super::read_plan_file(Some(workspace.as_path()), path, &headers).await;
             assert_eq!(response.status().as_u16(), status, "status for {path}");
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap();
             let body: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(body, expected, "body for {path}");
+            let expected = &case["body"];
+            match expected["content"].as_object() {
+                Some(digest) => {
+                    let content = body["content"].as_str().unwrap_or_default();
+                    let sha256: String = Sha256::digest(content.as_bytes())
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect();
+                    assert_eq!(body["path"], expected["path"], "path for {path}");
+                    assert_eq!(
+                        Some(content.len() as u64),
+                        digest["length"].as_u64(),
+                        "length for {path}"
+                    );
+                    assert_eq!(
+                        digest["sha256"].as_str(),
+                        Some(sha256.as_str()),
+                        "sha256 for {path}"
+                    );
+                }
+                None => assert_eq!(body, *expected, "body for {path}"),
+            }
         }
-        for path in [".mastracode/plans/loop.md", ".mastracode/plans/feature.md/x.md"] {
-            let response = super::read_plan_file(Some(workspace.as_path()), path, &headers).await;
-            assert_eq!(response.status().as_u16(), 500, "status for {path}");
-        }
-        std::fs::remove_dir_all(base).unwrap();
+
+        let response = super::read_plan_file(None, ".mastracode/plans/feature.md", &headers).await;
+        assert_eq!(response.status().as_u16(), 404);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, json!({"error": "No workspace filesystem configured"}));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
