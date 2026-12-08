@@ -636,10 +636,13 @@ dependencies = [
 name = "mastra-om"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "mastra-memory",
  "mastra-pg",
  "serde_json",
  "sqlx",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

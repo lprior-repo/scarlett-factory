@@ -9,6 +9,13 @@ license = "Apache-2.0"
 mastra-memory = { path = "../mastra-memory" }
 mastra-pg = { path = "../mastra-pg" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -18,5 +25,3 @@ expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
 
-[dev-dependencies]
-serde_json = "1"

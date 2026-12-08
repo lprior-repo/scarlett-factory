@@ -7,6 +7,7 @@ pub mod factory_dispatch_leases;
 pub mod factory_dispatch_settle;
 pub mod factory_run_bindings;
 pub mod om_lifecycle;
+pub mod om_lineage;
 pub mod om_record;
 pub mod workflow_append;
 pub mod workflow_delete;
