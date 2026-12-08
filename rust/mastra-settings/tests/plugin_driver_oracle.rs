@@ -79,3 +79,62 @@ fn interval_keeps_firing_after_load_matches_node_24_14() {
         "stderr differs from Node 24.14.0: {stderr}"
     );
 }
+const UNREF_CHILD_ENV: &str = "MASTRA_PLUGIN_DRIVER_UNREF_CHILD";
+
+#[test]
+fn unref_interval_does_not_keep_loop_alive_matches_node_24_14() {
+    if std::env::var_os(UNREF_CHILD_ENV).is_some() {
+        let dir =
+            std::env::temp_dir().join(format!("mastra-settings-driver-unref-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let entry = dir.join("entry.mjs");
+        fs::write(
+            &entry,
+            "process.stderr.write(\"loaded\\n\");\n\
+             const u = setInterval(() => process.stderr.write(\"unref tick\\n\"), 10);\n\
+             u.unref();\n\
+             export default { id: \"oracle\", instructions: \"done\" };\n",
+        )
+        .expect("entry");
+        let input = json!({
+            "record": { "id": "oracle", "scope": "project", "config": {} },
+            "entryPath": file_href(&entry),
+            "pluginDir": dir.to_string_lossy(),
+            "projectRoot": dir.to_string_lossy(),
+            "skillPaths": [],
+            "commandPaths": [],
+        });
+        let outcome = load_plugin(&input.to_string()).expect("load");
+        assert!(
+            outcome.contains("\"active\""),
+            "load did not activate: {outcome}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        shutdown();
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+    let exe = std::env::current_exe().expect("test binary");
+    let output = Command::new(exe)
+        .args([
+            "--exact",
+            "unref_interval_does_not_keep_loop_alive_matches_node_24_14",
+            "--nocapture",
+        ])
+        .env(UNREF_CHILD_ENV, "1")
+        .output()
+        .expect("spawn child");
+    assert!(
+        output.status.success(),
+        "child failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let got: Vec<&str> = stderr
+        .lines()
+        .filter(|line| *line == "loaded" || line.starts_with("unref "))
+        .collect();
+    // Node 24.14.0 exits once the main module finishes, since the unref'd interval does not hold the loop
+    // open, so its 10 ms tick never runs.
+    assert_eq!(got, ["loaded"], "stderr differs from Node 24.14.0: {stderr}");
+}
