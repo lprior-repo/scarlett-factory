@@ -83,3 +83,17 @@ fn an_empty_or_unknown_default_falls_back_rather_than_seeding_nothing() {
     let state = snapshot.initial_state(&project(), &[], None, ".mastracode");
     assert_eq!(state["currentModelId"], json!("openai/gpt-5.6-sol"));
 }
+
+#[test]
+fn global_seed_defaults_yolo_true_when_preference_is_null() {
+    let snapshot = BootSnapshot::new(&Settings::defaults(), &[], true);
+    assert_eq!(snapshot.global_seed()["yolo"], json!(true));
+}
+
+#[test]
+fn global_seed_carries_an_explicit_yolo_preference() {
+    let mut settings = Settings::defaults();
+    settings.doc["preferences"]["yolo"] = json!(false);
+    let snapshot = BootSnapshot::new(&settings, &[], true);
+    assert_eq!(snapshot.global_seed()["yolo"], json!(false));
+}

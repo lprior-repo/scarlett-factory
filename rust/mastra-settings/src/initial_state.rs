@@ -218,10 +218,10 @@ impl BootSnapshot {
             .doc
             .get("preferences")
             .and_then(|preferences| preferences.get("yolo"))
-            .filter(|value| !value.is_null());
-        if let Some(yolo) = yolo {
-            global_seed.insert("yolo".to_owned(), yolo.clone());
-        }
+            .filter(|value| !value.is_null())
+            .cloned()
+            .unwrap_or(Value::Bool(true));
+        global_seed.insert("yolo".to_owned(), yolo);
         for (key, value) in subagent_model_seed(
             models
                 .get("subagentModels")
