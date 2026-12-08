@@ -44,7 +44,7 @@ impl EventEmitterLeaseProvider {
         Self::with_clock(|| {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0)
+                .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
         })
     }
 
@@ -72,8 +72,8 @@ impl LeaseProvider for EventEmitterLeaseProvider {
     /// Takes the lease unless another owner holds a live one. The same owner always takes it,
     /// and an expired lease is taken by anyone.
     async fn acquire_lease(&self, key: &str, owner: &str, ttl_ms: f64) -> Result<bool, String> {
-        let now = (self.now_ms)();
         let mut table = self.table();
+        let now = (self.now_ms)();
         let held_by_other = table
             .get(key)
             .is_some_and(|existing| existing.expires_at > now && existing.owner != owner);
@@ -93,11 +93,11 @@ impl LeaseProvider for EventEmitterLeaseProvider {
     /// Extends a live lease held by `owner`. A wrong owner, a missing lease or an expired one
     /// gives `false` and changes nothing.
     async fn renew_lease(&self, key: &str, owner: &str, ttl_ms: f64) -> Result<bool, String> {
-        let now = (self.now_ms)();
         let mut table = self.table();
+        let now = (self.now_ms)();
         match table.get_mut(key) {
             Some(lease) if lease.owner == owner && lease.expires_at > now => {
-                lease.expires_at = now + ttl_ms;
+                lease.expires_at = (self.now_ms)() + ttl_ms;
                 Ok(true)
             }
             _ => Ok(false),
@@ -111,5 +111,44 @@ impl LeaseProvider for EventEmitterLeaseProvider {
             table.remove(key);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// Every clock read must happen while the table lock is held. A read taken before the lock
+    /// lets another acquirer change the table between the time read and the lease check.
+    #[tokio::test(flavor = "current_thread")]
+    async fn clock_is_read_only_inside_the_table_lock() {
+        let leases: Arc<Mutex<HashMap<String, Lease>>> = Arc::new(Mutex::new(HashMap::new()));
+        let probe = Arc::clone(&leases);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let provider = EventEmitterLeaseProvider {
+            leases,
+            now_ms: Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                assert!(
+                    probe.try_lock().is_err(),
+                    "clock read outside the table lock"
+                );
+                1_000.0
+            }),
+        };
+
+        assert_eq!(provider.acquire_lease("k", "a", 100.0).await, Ok(true));
+        assert_eq!(provider.renew_lease("k", "a", 100.0).await, Ok(true));
+        assert_eq!(provider.release_lease("k", "a").await, Ok(()));
+        assert!(reads.load(Ordering::SeqCst) > 0);
+    }
+
+    #[test]
+    fn production_clock_reads_whole_milliseconds() {
+        let provider = EventEmitterLeaseProvider::new();
+        assert_eq!((provider.now_ms)().fract(), 0.0);
     }
 }
