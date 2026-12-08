@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgConnection, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
@@ -123,6 +123,9 @@ async fn commit_once(
         ingress,
         ..
     } = *request;
+    if let Some(result) = replay(&mut tx, org, project, ingress).await? {
+        return Ok(Outcome::Replay(result));
+    }
     // The service evaluates an unlocked snapshot and checks the receipt again before
     // attempting the write. A waiting human whose revision loses is stale, not a replay.
     let snapshot: Option<(String, Value)> = sqlx::query_as(card_query!("w.title, b.stages"))
@@ -160,37 +163,20 @@ async fn commit_once(
         Some(Allowance::Allowed) => from,
         Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
         Some(Allowance::Refused(reason)) => {
-            let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-                .fetch_one(&mut *tx)
-                .await?;
-            return Ok(Outcome::Evaluated {
-                result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
-                    "code":"invalid_transition", "reason":reason}),
-                from: from.to_owned(),
-                title,
-                changed: false,
-                queued: false,
-            });
+            return refuse(tx, request, title, from, &reason).await;
         }
         // The stage is not a phase of the requested board, so the card has no canonical phase.
         None => {
-            let transition: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
-                .fetch_one(&mut *tx)
-                .await?;
-            return Ok(Outcome::Evaluated {
-                result: json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
-                    "code":"invalid_transition",
-                    "reason":"The work item does not have one canonical phase on the requested board."}),
-                from: from.to_owned(),
+            return refuse(
+                tx,
+                request,
                 title,
-                changed: false,
-                queued: false,
-            });
+                from,
+                "The work item does not have one canonical phase on the requested board.",
+            )
+            .await;
         }
     };
-    if let Some(result) = replay(&mut tx, org, project, ingress).await? {
-        return Ok(Outcome::Replay(result));
-    }
     // Board definition writers lock the board row before changing any phases.
     let locked: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM factory_boards WHERE id = $1::uuid AND org_id = $2
@@ -286,20 +272,7 @@ async fn commit_once(
     };
     let result = json!({"status":"accepted", "transitionId":transition, "itemId":id,
         "revision":next_revision, "stage":request.stage, "decisions":decisions});
-    let evaluation: String = sqlx::query_scalar(
-        "WITH receipt AS (INSERT INTO factory_rule_ingress
-             (id, org_id, factory_project_id, identity, result, created_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id)
-         INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
-             SELECT gen_random_uuid(), id::text, $5 FROM receipt RETURNING id::text",
-    )
-    .bind(org)
-    .bind(project)
-    .bind(ingress)
-    .bind(&result)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await?;
+    let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
     if queued {
         let decision = &result["decisions"][0];
         sqlx::query(
@@ -326,6 +299,54 @@ async fn commit_once(
         changed,
         queued,
     })
+}
+
+/// Persists a refused move's receipt and evaluation before reporting it unchanged, as the original's rejection commit does.
+async fn refuse(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    title: String,
+    from: &str,
+    reason: &str,
+) -> Result<Outcome, sqlx::Error> {
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = json!({"status":"rejected", "transitionId":transition, "itemId":request.card,
+        "code":"invalid_transition", "reason":reason});
+    record_evaluation(&mut tx, request, &result, now).await?;
+    tx.commit().await?;
+    Ok(Outcome::Evaluated {
+        result,
+        from: from.to_owned(),
+        title,
+        changed: false,
+        queued: false,
+    })
+}
+
+async fn record_evaluation(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+    result: &Value,
+    now: DateTime<Utc>,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH receipt AS (INSERT INTO factory_rule_ingress
+             (id, org_id, factory_project_id, identity, result, created_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING id)
+         INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
+             SELECT gen_random_uuid(), id::text, $5 FROM receipt RETURNING id::text",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.ingress)
+    .bind(result)
+    .bind(now)
+    .fetch_one(connection)
+    .await
 }
 
 fn stage(stages: &Value) -> Option<&str> {
