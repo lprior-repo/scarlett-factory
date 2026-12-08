@@ -157,7 +157,7 @@ async fn apply_reroute(
             continue;
         }
         let did_move = if dry_run {
-            factory_legacy_reroute_store::move_card(pool, LOCAL, project, LOCAL, item, feed).await?
+            factory_legacy_reroute_store::move_card(pool, LOCAL, LOCAL, item, feed).await?
         } else {
             factory_intake_reroute_store::move_card(
                 pool,
