@@ -6,11 +6,7 @@
    "headers": {
     "authorization": "Bearer sk-fixture",
     "content-type": "application/json",
-    "user-agent": "ai-sdk/openai-compatible/2.0.88 ai-sdk/provider-utils/4.0.67 runtime/node.js/26",
-    "accept": "*/*",
-    "accept-language": "*",
-    "sec-fetch-mode": "cors",
-    "accept-encoding": "gzip, deflate"
+    "user-agent": "ai-sdk-openai-compatible/3.0.97 ai-sdk-provider-utils/5.0.86 node.js/24"
    },
    "body": "{\"model\":\"embed-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
   },
@@ -34,11 +30,7 @@
    "headers": {
     "authorization": "Bearer sk-openai-fixture",
     "content-type": "application/json",
-    "user-agent": "ai-sdk/openai/3.0.135 ai-sdk/provider-utils/4.0.67 runtime/node.js/26",
-    "accept": "*/*",
-    "accept-language": "*",
-    "sec-fetch-mode": "cors",
-    "accept-encoding": "gzip, deflate"
+    "user-agent": "ai-sdk-openai/4.0.126 ai-sdk-provider-utils/5.0.86 node.js/24"
    },
    "body": "{\"model\":\"text-embedding-3-small\",\"input\":[\"alpha\",\"beta gamma\"],\"encoding_format\":\"float\"}"
   },
