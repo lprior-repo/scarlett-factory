@@ -106,3 +106,84 @@ fn optional_str<'a>(raw: &'a Value, name: &'static str) -> Result<Option<&'a str
             .ok_or(OmSwapError::MalformedChunk { field: name }),
     }
 }
+
+/// `toPgJson` (`@mastra/pg` `dist/index.js:2890`, `repairJson` `:2871`, `repair` `sanitize-json.ts`):
+/// the JSON a `jsonb` column stores. PostgreSQL rejects NUL in text, so when any string or key
+/// holds one, NUL is removed everywhere and a key that then collides is an error. A Rust string
+/// cannot hold a lone surrogate, so the dist's surrogate replacement has no input here.
+pub(crate) fn pg_json(chunks: &[Value]) -> Result<String, OmSwapError> {
+    let encoded = if chunks.iter().any(has_nul) {
+        let repaired = chunks
+            .iter()
+            .map(repair_json)
+            .collect::<Result<Vec<Value>, OmSwapError>>()?;
+        serde_json::to_string(&repaired)
+    } else {
+        serde_json::to_string(chunks)
+    };
+    encoded.map_err(|_| OmSwapError::MalformedChunk {
+        field: "bufferedObservationChunks",
+    })
+}
+
+fn has_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(has_nul),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, entry)| key.contains('\0') || has_nul(entry)),
+        _ => false,
+    }
+}
+
+fn repair_json(value: &Value) -> Result<Value, OmSwapError> {
+    Ok(match value {
+        Value::String(text) => Value::String(text.replace('\0', "")),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(repair_json)
+                .collect::<Result<Vec<Value>, OmSwapError>>()?,
+        ),
+        Value::Object(map) => {
+            let mut repaired = serde_json::Map::with_capacity(map.len());
+            for (key, entry) in map {
+                let key = key.replace('\0', "");
+                if repaired.contains_key(&key) {
+                    return Err(OmSwapError::KeyCollision { key });
+                }
+                let entry = repair_json(entry)?;
+                repaired.insert(key, entry);
+            }
+            Value::Object(repaired)
+        }
+        other => other.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::pg_json;
+    use crate::om_swap::OmSwapError;
+
+    #[test]
+    fn nul_is_removed_from_nested_strings_and_keys() {
+        let chunks = [json!({"a": "x\u{0}y", "b": [{"k\u{0}": "\u{0}"}]})];
+        assert_eq!(
+            pg_json(&chunks).ok().as_deref(),
+            Some(r#"[{"a":"xy","b":[{"k":""}]}]"#)
+        );
+    }
+
+    #[test]
+    fn keys_equal_after_nul_removal_are_rejected() {
+        let chunks = [json!({"a\u{0}": 1, "a": 2})];
+        assert!(matches!(
+            pg_json(&chunks),
+            Err(OmSwapError::KeyCollision { key }) if key == "a"
+        ));
+    }
+}

@@ -12,7 +12,7 @@ use crate::om_lifecycle::{
 };
 use crate::om_record::OM_TABLE;
 use crate::om_run_fence::assert_run_fence;
-use crate::om_swap_chunks::{chunk_facts, message_tokens_of, persisted_chunks};
+use crate::om_swap_chunks::{chunk_facts, message_tokens_of, persisted_chunks, pg_json};
 use crate::om_swap_plan::chunks_to_activate;
 pub use crate::om_swap_result::{Activated, PerChunk, SwapResult};
 use crate::om_time::{format_iso_ms, parse_iso_ms};
@@ -34,6 +34,9 @@ pub enum OmSwapError {
     InvalidTime,
     #[error("buffered observation chunk has a missing or malformed `{field}`")]
     MalformedChunk { field: &'static str },
+    /// The dist's `toPgJson` key check (`sanitize-json.ts`): two keys equal after NUL removal.
+    #[error("JSON keys collide after PostgreSQL normalization: {key}")]
+    KeyCollision { key: String },
 }
 
 /// Input to `swapBufferedToActive` (`dist/index.js:15992`). `refreshed` is the dist's
@@ -150,11 +153,8 @@ async fn swap_locked(
     );
     // Chunks left buffered keep their stored values (`persistedChunks.slice`), not the refreshed ones.
     let remaining_json = (count < stored.len())
-        .then(|| serde_json::to_string(&stored[count..]))
-        .transpose()
-        .map_err(|_| OmSwapError::MalformedChunk {
-            field: "bufferedObservationChunks",
-        })?;
+        .then(|| pg_json(&stored[count..]))
+        .transpose()?;
 
     let outcome = sqlx::query(&format!(
         r#"UPDATE {OM_TABLE} SET
