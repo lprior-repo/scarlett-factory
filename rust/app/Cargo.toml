@@ -14,6 +14,7 @@ name = "dev"
 path = "src/main.rs"
 
 [dependencies]
+factory-turn = { path = "../factory-turn" }
 aes-gcm = "0.10.3"
 axum = "0.8"
 base64 = "0.22"
