@@ -7,5 +7,6 @@ pub mod phase_automation;
 pub mod phase_outcome_move;
 pub mod pull_requests;
 pub mod relocate;
+pub mod rule_eval;
 pub mod store;
 pub mod transition_policy;
