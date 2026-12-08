@@ -4,6 +4,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, types::Json};
 
+use super::factory_board_create::lock_review_placements;
 use super::factory_intake_route_again_queue::DISPATCHER;
 use super::factory_intake_sample::{LinkedDisplay, linked_display};
 use super::factory_work_item_wire::owns_provider_key;
@@ -36,6 +37,9 @@ pub(super) async fn file(
     input: &Filing<'_>,
     now: DateTime<Utc>,
 ) -> Result<Filed, sqlx::Error> {
+    if input.board == "review" {
+        lock_review_placements(connection, input.org, input.project).await?;
+    }
     let card = insert_origin(connection, input, now).await?;
     insert_receipt(
         connection,
