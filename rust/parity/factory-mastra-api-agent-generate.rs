@@ -84,11 +84,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
         }
     };
-    if !input
-        .get("activeTools")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
-    {
+    if !active_tools_are_inert(&input, &agent) {
         return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
     }
     let model = match input.get("model") {
@@ -288,6 +284,20 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &headers,
         ),
     }
+}
+
+/// Mastra filters the agent's tools by `activeTools`; a request with no
+/// overlapping names sends no tools upstream and runs the tool-less path.
+/// An absent or non-string `activeTools` keeps the proxied path.
+fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
+    let Some(active) = input.get("activeTools").and_then(Value::as_array) else {
+        return false;
+    };
+    let agent_tools = agent.get("tools").and_then(Value::as_object);
+    active.iter().all(|name| {
+        name.as_str()
+            .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
+    })
 }
 
 fn integer_content_error(message: &Value) -> Option<String> {
