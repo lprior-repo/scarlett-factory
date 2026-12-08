@@ -24,6 +24,7 @@ trap cleanup EXIT
 
 initdb -D "$pgdata" -U factory --pwfile="$pw_file" -A scram-sha-256 >/dev/null
 pg_ctl -D "$pgdata" -o "-p $port -k $work -c listen_addresses=127.0.0.1" -l "$work/pg.log" -w start >/dev/null
+pg_ctl -D "$pgdata" status >/dev/null || { echo "own Postgres not running on port $port" >&2; exit 1; }
 db_url="postgres://factory:factory@127.0.0.1:$port/scarlett_origin"
 psql "postgres://factory:factory@127.0.0.1:$port/postgres" -qc 'create database scarlett_origin;' >/dev/null
 
