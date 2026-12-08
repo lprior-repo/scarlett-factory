@@ -42,6 +42,7 @@ impl RigHttp {
         let http = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::limited(20))
+            .referer(false)
             .retry(reqwest::retry::never())
             .gzip(true)
             .deflate(true)
