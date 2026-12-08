@@ -206,6 +206,7 @@ fn memory_wire(call: &Call<'_>, history: &[Value], turns: &[Turn<'_>]) -> Option
                 call.instructions,
                 &all,
                 call.stream,
+                &[],
             )
             .ok()
         }

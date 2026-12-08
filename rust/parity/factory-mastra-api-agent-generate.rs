@@ -57,7 +57,7 @@ use openai::generate_result;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
 use provider::provider_http;
-use request::{Turns, active_tools_are_inert, parse_turns, provider_request};
+use request::{Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -168,9 +168,9 @@ pub(super) async fn handle(
             ),
         );
     }
-    if !active_tools_are_inert(&input, &agent) {
+    let Some(tools) = active_tool_definitions(&input, &agent) else {
         return unavailable(&headers);
-    }
+    };
     let model = match input.get("model") {
         None => "",
         Some(model) => match model.as_str() {
@@ -263,6 +263,11 @@ pub(super) async fn handle(
         return unavailable(&headers);
     };
     let is_stream = action == "stream";
+    if !tools.is_empty()
+        && (is_stream || input.get("memory").is_some() || !matches!(provider, WireKind::OpenAi))
+    {
+        return unavailable(&headers);
+    }
     let memory = if input.get("memory").is_some() {
         let call = memory::Call {
             provider,
@@ -292,7 +297,8 @@ pub(super) async fn handle(
     if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
         return unavailable(&headers);
     }
-    let request_wire = || provider_request(provider, model_id, &instructions, &turns, is_stream);
+    let request_wire =
+        || provider_request(provider, model_id, &instructions, &turns, is_stream, &tools);
     let (wire, stored, ephemeral) = match memory {
         Some(Memory::Stored { run, wire }) => (Ok(wire), Some(run), None),
         Some(Memory::Ephemeral { thread, resource }) => {
@@ -369,6 +375,10 @@ pub(super) async fn handle(
         && responses_tool_loop::has_tool_calls(&provider_response)
     {
         let active = active_tool_names(&input);
+        let registered: Vec<&str> = tools
+            .iter()
+            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
+            .collect();
         return tool_run_result(
             &http,
             &wire,
@@ -377,6 +387,7 @@ pub(super) async fn handle(
             model_id,
             &turns,
             &active,
+            &registered,
             &headers,
         )
         .await;
@@ -450,8 +461,9 @@ fn active_tool_names(input: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The native Responses tool loop of an inert `activeTools` request, projected
-/// into the generate body of the original's multi-step run.
+/// The native Responses tool loop of a request with agent tools sent upstream,
+/// projected into the generate body of the original's multi-step run. A call
+/// to a sent agent tool has no native handler, so the route is unavailable.
 #[allow(clippy::too_many_arguments)]
 async fn tool_run_result(
     http: &RigHttp,
@@ -461,13 +473,22 @@ async fn tool_run_result(
     model_id: &str,
     turns: &[request::Turn<'_>],
     active: &[&str],
+    registered: &[&str],
     headers: &HeaderMap,
 ) -> Response {
-    let mut steps =
-        match responses_tool_loop::run(http, wire, first, &|_: &str| false, active).await {
-            Ok(steps) => steps,
-            Err(error) => return provider_transport_error(&error, headers),
-        };
+    let mut steps = match responses_tool_loop::run(
+        http,
+        wire,
+        first,
+        &|name: &str| registered.contains(&name),
+        active,
+    )
+    .await
+    {
+        Ok(steps) => steps,
+        Err(_) if !registered.is_empty() => return unavailable(headers),
+        Err(error) => return provider_transport_error(&error, headers),
+    };
     for step in steps.rest_mut() {
         js_numbers(&mut step.response);
     }

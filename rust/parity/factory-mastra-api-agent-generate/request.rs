@@ -14,23 +14,62 @@ use std::borrow::Cow;
 /// The media type an image part is sent as; the request carries none.
 const IMAGE_MIME: &str = "image/jpeg";
 
-/// Mastra filters the agent's tools by `activeTools`; a request with no
-/// overlapping names sends no tools upstream and runs the tool-less path.
-/// An absent list leaves every agent tool active, so it is inert only for an agent with no tools;
-/// a list with a non-string entry keeps the proxied path.
-pub(super) fn active_tools_are_inert(input: &Value, agent: &Value) -> bool {
-    let agent_tools = agent.get("tools").and_then(Value::as_object);
-    // Without `activeTools` every agent tool is active.
-    let Some(active) = input.get("activeTools") else {
-        return agent_tools.is_none_or(|tools| tools.is_empty());
+/// The agent tools an `activeTools` request sends upstream, in the original's
+/// Responses shape, or `None` when the request needs the proxied path.
+///
+/// Mastra keeps the agent's tools whose id is in `activeTools`; an absent list
+/// keeps all of them. A kept tool is sent only when its schema is the empty
+/// object the native path can build (no properties, no required fields).
+pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
+    let active: Option<Vec<&str>> = match input.get("activeTools") {
+        None => None,
+        Some(active) => Some(
+            active
+                .as_array()?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()?,
+        ),
     };
-    let Some(active) = active.as_array() else {
-        return false;
-    };
-    active.iter().all(|name| {
-        name.as_str()
-            .is_some_and(|name| !agent_tools.is_some_and(|tools| tools.contains_key(name)))
-    })
+    let mut definitions = Vec::new();
+    let tools = agent.get("tools").and_then(Value::as_object);
+    for tool in tools.into_iter().flat_map(|tools| tools.values()) {
+        let id = tool.get("id")?.as_str()?;
+        if active.as_ref().is_some_and(|names| !names.contains(&id)) {
+            continue;
+        }
+        definitions.push(empty_tool_definition(tool)?);
+    }
+    Some(definitions)
+}
+
+/// The Responses definition of an agent tool whose input schema has no
+/// properties and no required fields, or `None` for any other schema.
+fn empty_tool_definition(tool: &Value) -> Option<Value> {
+    let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
+    let schema = schema.get("json")?;
+    let empty_object = schema.get("type").and_then(Value::as_str) == Some("object")
+        && schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|p| p.is_empty())
+        && schema.get("required").is_none();
+    if !empty_object {
+        return None;
+    }
+    Some(json!({
+        "type": "function",
+        "name": tool.get("id")?.as_str()?,
+        "description": tool.get("description")?.as_str()?,
+        "parameters": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {},
+            "required": [],
+            "type": "object",
+        },
+        "strict": false,
+    }))
 }
 
 pub(super) fn integer_content_error(message: &Value) -> Option<String> {
@@ -207,6 +246,7 @@ pub(super) fn provider_request(
     instructions: &[&str],
     turns: &[Turn<'_>],
     streaming: bool,
+    tools: &[Value],
 ) -> Result<WireRequest, FactoryError> {
     let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
@@ -246,15 +286,22 @@ pub(super) fn provider_request(
     };
     let api_key = provider.api_key();
     match provider {
-        WireKind::OpenAi => responses_body(
-            &api_key,
-            &Exchange {
-                model: model_id,
-                max_tokens: None,
-                turns: &rig_turns,
-            },
-            mode,
-        ),
+        WireKind::OpenAi => {
+            let mut wire = responses_body(
+                &api_key,
+                &Exchange {
+                    model: model_id,
+                    max_tokens: None,
+                    turns: &rig_turns,
+                },
+                mode,
+            )?;
+            if !tools.is_empty() {
+                wire.body["tools"] = Value::Array(tools.to_vec());
+                wire.body["tool_choice"] = json!("auto");
+            }
+            Ok(wire)
+        }
         WireKind::Anthropic => {
             let max_tokens =
                 super::super::factory_mastra_model_dispatch::anthropic_max_output_tokens(model_id)
