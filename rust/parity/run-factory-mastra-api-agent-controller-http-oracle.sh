@@ -11,15 +11,17 @@ done
 for tool in bwrap initdb pg_ctl createdb dropdb curl jq npm node; do
   command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
 done
+: "${SCARLETT_PARITY_PG_PORT:?set SCARLETT_PARITY_PG_PORT to the isolated PostgreSQL port}"
 lab=$(mktemp -d "${TMPDIR:-/tmp}/factory-agent-controller.XXXXXX")
 chmod 700 "$lab"
-trap 'rm -rf -- "$lab"' EXIT
-mkdir -p "$lab/home" "$lab/pgsock" "$lab/mastra"
+trap 'rm -rf -- "$lab"; rmdir -- "$app/.mastra" "$app/src/mastra/public" 2>/dev/null || true' EXIT
+mkdir -p "$lab/home" "$lab/pgsock" "$lab/mastra" "$lab/public" "$app/.mastra" "$app/src/mastra/public"
 initdb -D "$lab/pgdata" --auth=trust --username=factory >/dev/null
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --bind "$lab" "$lab" \
-  --bind "$lab/mastra" "$app/.mastra" --proc /proc --dev /dev \
-  --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$app" \
-  --setenv BINARY "$binary" --setenv LAB "$lab" --setenv ROOT "$root" \
+  --bind "$lab/mastra" "$app/.mastra" --bind "$lab/public" "$app/src/mastra/public" --proc /proc --dev /dev \
+    --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv APP "$app" \
+    --setenv BINARY "$binary" --setenv LAB "$lab" --setenv ROOT "$root" \
+    --setenv SCARLETT_PARITY_PG_PORT "$SCARLETT_PARITY_PG_PORT" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" \
   /bin/bash -euo pipefail -c '
     pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
     pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
@@ -67,9 +69,12 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
       dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
       createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
       start_app "$kind"
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -v ON_ERROR_STOP=1 -q -f "$ROOT/factory-mastra-api-owner-transfer-fixtures.sql"
+      seeded=$(psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -At -c "select count(*) from mastra_threads where id like \$\$owner-t-%\$\$")
+      [[ $seeded == 6 ]] || { printf "owner-transfer seed produced %s rows\n" "$seeded" >&2; exit 1; }
       replay >"$LAB/$kind.jsonl"
       stop_app
-      psql -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"
     done
     diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl")
     uuid="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"; diff -u <(jq -cS . "$LAB/original.threads" | sed -E "s/$uuid/UUID/g" | sort) <(jq -cS . "$LAB/native.threads" | sed -E "s/$uuid/UUID/g" | sort)
