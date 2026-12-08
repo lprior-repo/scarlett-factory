@@ -36,6 +36,8 @@ mod provider;
 mod request;
 #[path = "factory-mastra-api-agent-generate/stream.rs"]
 mod stream;
+#[path = "factory-mastra-api-agent-generate/stream_events.rs"]
+mod stream_events;
 #[path = "factory-mastra-api-agent-generate/tokenx.rs"]
 mod tokenx;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
@@ -212,6 +214,11 @@ pub(super) async fn handle(
             if let Some((status, error)) =
                 super::factory_mastra_model_dispatch::missing_models_dev_api_key(provider, model)
             {
+                if action == "stream" {
+                    return stream_events::missing_key_stream_error(
+                        &turns, agent_id, provider, model_id, &error, &headers,
+                    );
+                }
                 return native_json(status, json!({"error":error}), &headers);
             }
             if let Some((status, error)) =
@@ -278,13 +285,6 @@ pub(super) async fn handle(
     };
     if agent_id == "code-agent" && memory.is_none() {
         if action == "stream" {
-            if turns.is_empty()
-                || turns
-                    .iter()
-                    .any(|turn| !matches!(turn.role, "user" | "assistant"))
-            {
-                return proxy_with_body(original, parts, axum::body::Body::from(bytes)).await;
-            }
             return code_agent_stream_error(&turns, &headers);
         }
         return native_json(
