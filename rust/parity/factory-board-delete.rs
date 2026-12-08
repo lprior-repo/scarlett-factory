@@ -15,7 +15,7 @@ use super::factory_intake_rules::{DEFAULT_INTAKE_ROUTE_KEYS, project_not_found_b
 use super::factory_js_text::parse_expected_revision;
 use super::factory_metrics_storage::split_migration_pending_on;
 use super::factory_projects::is_uuid;
-use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs};
+use super::{add_cors, factory_intake_bootstrap, native_json, query_pairs_lenient};
 
 const WORK_KEY: &str = "work";
 const WORK_DELETE_MESSAGE: &str =
@@ -60,9 +60,7 @@ pub(super) async fn handle(
     original: Original,
     request: Request,
 ) -> Response {
-    let Some(query) = query_pairs(&request) else {
-        return original::proxy(State(original), request).await;
-    };
+    let query = query_pairs_lenient(&request);
     let expected = query
         .iter()
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
