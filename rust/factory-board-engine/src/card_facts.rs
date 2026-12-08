@@ -48,14 +48,17 @@ pub fn card_rule_facts(item: &Map<String, Value>) -> Map<String, Value> {
     // Labels: stored or normalized
     let labels = if let Some(normalized) = &normalized {
         let (_, _, norm) = normalized;
-        if stored.and_then(|s| s.get("labels")).is_some() {
-            // Use stored labels directly (may be null, but original JS returns [])
+        // Original JS: (stored ?? normalized)?.labels ?? []
+        if stored.is_some() {
+            // Stored workItem exists, use its labels field
             match stored.and_then(|s| s.get("labels")) {
-                Some(Value::Array(arr)) => Value::Array(arr.to_vec()),
+                Some(Value::Null) => Value::Array(Vec::new()),
+                Some(stored_labels) if stored_labels.is_array() => stored_labels.clone(),
                 Some(_) => Value::Array(Vec::new()),
                 None => Value::Array(Vec::new()),
             }
         } else {
+            // No stored workItem, use normalized labels
             Value::Array(norm.labels.clone().into_iter().map(|l| json!(l)).collect())
         }
     } else {
