@@ -15,6 +15,7 @@ pub mod workflow_header_status;
 pub mod workflow_header_writes;
 mod workflow_json;
 pub use workflow_json::WorkflowJsonError;
+pub mod thread_transfer;
 pub mod workflow_legacy_results;
 pub mod workflow_legacy_snapshot;
 pub mod workflow_nested_recovery;

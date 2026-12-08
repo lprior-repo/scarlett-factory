@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use factory_live_sessions::live_sessions::PendingSuspension;
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore, plan_org_seed};
 use serde_json::{Map, Value};
+use tokio::sync::watch;
 
 use super::state::LiveSessionState;
 
@@ -16,10 +17,12 @@ use super::state::LiveSessionState;
 pub struct LiveSession {
     id: String,
     owner_id: String,
-    resource_id: String,
+    resource_id: Mutex<String>,
     thread_id: Mutex<Option<String>>,
     project_id: Option<String>,
     active_turns: AtomicUsize,
+    /// Bumped on each abort; the turns in flight end when it changes.
+    abort: watch::Sender<u64>,
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
 }
@@ -36,10 +39,11 @@ impl LiveSession {
         Self {
             id,
             owner_id,
-            resource_id,
+            resource_id: Mutex::new(resource_id),
             thread_id: Mutex::new(thread_id),
             project_id,
             active_turns: AtomicUsize::new(0),
+            abort: watch::channel(0).0,
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
         }
@@ -53,8 +57,19 @@ impl LiveSession {
         &self.owner_id
     }
 
-    pub fn resource_id(&self) -> &str {
-        &self.resource_id
+    pub fn resource_id(&self) -> String {
+        self.resource_slot().clone()
+    }
+
+    fn resource_slot(&self) -> MutexGuard<'_, String> {
+        self.resource_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `session.setResourceId({ resourceId })`.
+    pub(super) fn set_resource_id(&self, resource_id: &str) {
+        *self.resource_slot() = resource_id.to_owned();
     }
 
     pub fn state(&self) -> &LiveSessionState {
@@ -88,6 +103,17 @@ impl LiveSession {
 
     pub(super) fn end_turn(&self) {
         self.active_turns.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Subscribe to the session's aborts, from now until the turn ends.
+    pub(super) fn abort_signal(&self) -> watch::Receiver<u64> {
+        self.abort.subscribe()
+    }
+
+    /// `session.abort({ localOnly: true })`: clear the pending approvals and end the turns in flight.
+    pub(super) fn abort_local(&self) {
+        self.pending_slot().clear();
+        self.abort.send_modify(|generation| *generation += 1);
     }
 
     /// Fold one turn's events into the pending approvals, as the dist's event reducer does:
