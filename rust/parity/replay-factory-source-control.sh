@@ -114,9 +114,10 @@ stop_fault_server() {
     fi
 }
 restore_projects() {
-    sql -c "ALTER TABLE IF EXISTS factory_projects_parity_hidden RENAME TO factory_projects;" >/dev/null 2>&1 || true
+    # Boot migrations may recreate an empty factory_projects; the parked table is the real one and replaces that copy.
+    sql -c "DO \$\$ BEGIN IF to_regclass('factory_projects_parity_hidden') IS NOT NULL THEN DROP TABLE IF EXISTS factory_projects; ALTER TABLE factory_projects_parity_hidden RENAME TO factory_projects; END IF; END \$\$;" >/dev/null
 }
-trap 'stop_fault_server; restore_projects' EXIT
+trap 'stop_fault_server; restore_projects || true' EXIT
 run_db_fault() {
     local label=$1
     shift
@@ -152,5 +153,42 @@ run_db_fault native env MASTRACODE_GITHUB_RECONCILE_ENABLED=false "$wrapper"
 cmp -s -- "$db_fault/original.status" "$db_fault/native.status" &&
     cmp -s -- "$db_fault/original.body" "$db_fault/native.body" ||
     { printf 'Native project-lookup fault response differed from the original.\n' >&2; exit 1; }
+# Reconcile-tick fault, recorded only: the projects table is gone before boot and reconciliation stays on,
+# with no request. Records each server's exit status, stderr, health and elapsed time; a divergence is
+# reported to the owner before any port of a crash.
+run_tick_fault() {
+    local label=$1
+    shift
+    reset_fixture
+    sql -c "ALTER TABLE factory_projects RENAME TO factory_projects_parity_hidden;" >/dev/null
+    local start health=no alive=no code state
+    start=$(date +%s%N)
+    setsid env -i "${env_common[@]}" "$@" >"$db_fault/$label.tick.log" 2>&1 &
+    fault_pid=$!
+    for _ in $(seq 1 300); do
+        if curl --noproxy '*' -fsS -o /dev/null "$origin/health" 2>/dev/null; then
+            health=yes
+            break
+        fi
+        state=$(ps -o stat= -p "$fault_pid" 2>/dev/null || true)
+        [[ -z $state || $state == Z* ]] && break
+        sleep 0.1
+    done
+    sleep 5
+    state=$(ps -o stat= -p "$fault_pid" 2>/dev/null || true)
+    if [[ -n $state && $state != Z* ]]; then
+        alive=yes
+        stop_fault_server
+        code=killed
+    else
+        wait "$fault_pid" 2>/dev/null && code=0 || code=$?
+        fault_pid=
+    fi
+    printf 'health=%s alive_after_5s=%s exit=%s elapsed_ns=%s\n' "$health" "$alive" "$code" "$(( $(date +%s%N) - start ))" \
+        >"$db_fault/$label.tick.status"
+    restore_projects
+}
+run_tick_fault original npm --prefix "$lab" run dev
+run_tick_fault native "$wrapper"
 reset_fixture
 printf 'Source-control replay passed: %s/%s cases\n' "$total" "$total"
