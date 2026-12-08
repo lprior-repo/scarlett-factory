@@ -587,18 +587,51 @@ async fn agent_gate(pool: &PgPool, agent_id: &str, headers: &axum::http::HeaderM
     }
 }
 
+/// Zod-equivalent issue for an optional string field that is present with another type.
+fn optional_string_issue(body: &Value, field: &str) -> Option<Value> {
+    body.get(field).filter(|value| !value.is_string()).map(|value| {
+        let message = format!("Invalid input: expected string, received {}", received(value));
+        issue(field, &message)
+    })
+}
+
+/// Zod-equivalent issue for an optional record field that is present with another type.
+fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
+    body.get(field).filter(|value| !value.is_object()).map(|value| {
+        let message = format!("Invalid input: expected record, received {}", received(value));
+        issue(field, &message)
+    })
+}
+
 fn update_thread_body_issues(body: &Value) -> Vec<Value> {
     if !body.is_object() {
         let message = format!("Invalid input: expected object, received {}", received(body));
         return vec![issue("root", &message)];
     }
-    body.get("metadata")
-        .filter(|metadata| !metadata.is_object())
-        .map(|metadata| {
-            let message = format!("Invalid input: expected record, received {}", received(metadata));
-            issue("metadata", &message)
-        })
+    optional_string_issue(body, "title")
         .into_iter()
+        .chain(optional_record_issue(body, "metadata"))
+        .chain(optional_string_issue(body, "resourceId"))
+        .collect()
+}
+
+fn create_thread_body_issues(body: &Value) -> Vec<Value> {
+    if !body.is_object() {
+        let message = format!("Invalid input: expected object, received {}", received(body));
+        return vec![issue("root", &message)];
+    }
+    let resource_id_issue = (!body.get("resourceId").is_some_and(Value::is_string)).then(|| {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(body.get("resourceId"))
+        );
+        issue("resourceId", &message)
+    });
+    resource_id_issue
+        .into_iter()
+        .chain(optional_string_issue(body, "title"))
+        .chain(optional_record_issue(body, "metadata"))
+        .chain(optional_string_issue(body, "threadId"))
         .collect()
 }
 
@@ -608,13 +641,11 @@ async fn create_thread(
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let Some(resource_id) = json_string(body, "resourceId") else {
-        let message = format!(
-            "Invalid input: expected string, received {}",
-            received_or_undefined(body.get("resourceId"))
-        );
-        return invalid_request_body(headers, vec![issue("resourceId", &message)]);
-    };
+    let issues = create_thread_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
+    let resource_id = json_string(body, "resourceId").unwrap_or_default();
     if let Some(response) = agent_gate(pool, agent_id, headers).await {
         return response;
     }
