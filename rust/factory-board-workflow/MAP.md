@@ -1,6 +1,6 @@
 # Transition Service Replay - Branch Coverage
 
-Scenarios: 65
+Scenarios: 69
 Status: All pass
 
 ## Covered branches
@@ -8,7 +8,7 @@ Status: All pass
 | # | Branch | Scenario(s) |
 |---|--------|-------------|
 | 1 | Replay from storage | replay_from_storage |
-| 2 | Item not found | item_not_found |
+| 2 | Item not found | item_not_found, not_found_reason_reaches_result |
 | 3 | Invalid board | invalid_board |
 | 4 | Invalid stage (not on board) | invalid_stage |
 | 5 | Item board mismatch | board_mismatch |
@@ -54,10 +54,12 @@ Status: All pass
 | 45 | Human move own card | human_move_own_card |
 | 46 | Item with sessions | item_with_sessions |
 | 47 | Agent with role (planning/execute/review) | agent_role_planning, agent_role_execute, agent_role_review |
-| 48 | Reached target | reached_target |
+| 48 | Reached target | reached_target, reached_target_conflict |
 | 49 | Mixed causal chain | mixed_causal_chain |
 | 50 | Causal chain depth 5 | causal_chain_depth_5 |
 | 51 | Causal chain depth 8 | causal_chain_depth_8 |
+| 52 | PR card cross-board busy | pr_card_cross_board_busy |
+| 53 | PR card has_pull_request check | pr_card_has_pull_request |
 
 ## Uncovered branches
 
@@ -71,79 +73,3 @@ Status: All pass
 | onContextLeft hook | Hook not wired in test |
 | onAccepted hook | Hook not wired in test |
 | onTransitionCommitted notification | Hook not wired in test |
-| Audit entry recording | Audit recorder not wired in test |
-| Cross-board move to PR phase with PR | Requires PR-specific item |
-| Pull request card rejection | Requires specific PR source item |
-
-## Branch coverage list
-
-**Covered in test (51 branches):**
-- transition() replay from storage
-- transition() item not found
-- transition() human board correction
-- #evaluateAndCommit() causal chain depth exceeded
-- #evaluateAndCommit() legacy null board
-- #evaluateAndCommit() board mismatch
-- #evaluateAndCommit() from board not installed
-- #evaluateAndCommit() to board not installed
-- #evaluateAndCommit() agent cross-board without event route
-- #evaluateAndCommit() canonical stage check
-- #evaluateAndCommit() target phase not on board
-- #evaluateAndCommit() target phase not on cross-board
-- #evaluateAndCommit() transition not allowed
-- #evaluateAndCommit() cross-board from terminal
-- #evaluateAndCommit() cross-board to terminal
-- #evaluateAndCommit() exit tool approval required (agent)
-- #evaluateAndCommit() exit tool completed (agent)
-- #evaluateAndCommit() exit tool succeeded (metadata)
-- #evaluateAndCommit() plan approved
-- #evaluateAndCommit() run_start cause bypasses approval
-- #evaluateAndCommit() event route bypasses checks
-- #evaluateAndCommit() initial entry
-- #evaluateAndCommit() reenter phase
-- #evaluateAndCommit() untrusted PR event
-- #evaluateAndCommit() route filing
-- #evaluateAndCommit() busy check applies
-- #evaluateAndCommit() card busy (run in flight)
-- #evaluateAndCommit() human can move past exit tool
-- #evaluateAndCommit() accepted with decisions
-- #commit() stale revision
-- #commit() accepted result
-- #commit() rejected result
-- #notifyCommitted() same phase no move
-- #recordTransition() accepted audit
-- #recordTransition() rejected audit
-- actorId() human
-- actorId() agent
-- actorId() system
-- actorId() github
-- actorId() gitlab
-- auditActorOf() human with agent ID
-- reachedTarget() reached
-- reachedTarget() not reached
-- consentEffect() human move
-- consentEffect() agent move
-- runsPhase() working phase
-- runsPhase() resting phase
-- startsRun() invoke skill
-- startsRun() send message
-- runAlreadyUnderway() same agent role
-- stageTransitionMessage() same board
-- stageTransitionMessage() cross board
-- pullRequestCardRejection() no PR
-- pullRequestCardRejection() has PR
-
-**Not covered (13 branches):**
-- Policy evaluation and rejection
-- Rule timeout
-- Rule error (exception in rule)
-- onTerminalStage hook invocation
-- onContextLeft hook invocation
-- onAccepted hook invocation
-- onTransitionCommitted notification
-- startsRun + runAlreadyUnderway decision filtering
-- Pull request card rejection (with PR)
-- Audit entry detailed fields
-- Legacy work item with board
-- Complex cross-board PR scenarios
-- Agent run interrupt mark

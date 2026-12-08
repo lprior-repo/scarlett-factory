@@ -848,7 +848,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:bee909a8-bb92-406b-aa46-2eefb98e8838",
+                  "idempotencyKey": "factory-stage:1bbea73e-19de-41d3-ade5-069804b529ef",
                   "message": "This work was moved from the intake stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -2818,7 +2818,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:e0d30d92-a82b-4939-ae51-5e2fb5f8dc72",
+                  "idempotencyKey": "factory-stage:33c65a7e-7173-4026-8c45-0c4e7504390a",
                   "message": "This work was moved from the execute stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -3017,7 +3017,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:bd15ef7f-c7ee-4b88-bbf8-1c19aec1b9f3",
+                  "idempotencyKey": "factory-stage:efa2ed96-a03b-4bb7-b94e-e1d0bd5a84d7",
                   "message": "This work was moved from the planning stage to the done stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -5307,7 +5307,7 @@
               "decisions": [
                 {
                   "type": "sendMessage",
-                  "idempotencyKey": "factory-stage:6a801157-8ef1-4b70-a91e-989ee534ecca",
+                  "idempotencyKey": "factory-stage:e8f6d126-15d3-4593-a847-5c3c35d18949",
                   "message": "This work was moved from the planning stage to the intake stage.",
                   "priority": "urgent",
                   "idleBehavior": "wake"
@@ -6727,6 +6727,337 @@
                   "startsAfterOwnMove": true
                 }
               ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_cross_board_busy",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-66"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null,
+        "toBoard": "work",
+        "cardBusy": true
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "execute",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "reached_target_conflict",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "agent",
+          "id": "agent-1",
+          "bindingId": "agent-1"
+        },
+        "ingress": {
+          "type": "agent",
+          "identity": "ingress-67"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "planning"
+        ],
+        "revision": 2,
+        "externalSource": null,
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "error",
+        "name": "TypeError",
+        "message": "Cannot read properties of undefined (reading 'status')",
+        "reason": "Cannot read properties of undefined (reading 'status')"
+      },
+      "audit": [],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "evaluation": {
+              "outcome": "accepted",
+              "intents": {
+                "accepted": false
+              },
+              "decisions": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pr_card_has_pull_request",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "item-1",
+        "board": "work",
+        "stage": "execute",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-68"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": {
+        "id": "item-1",
+        "board": "work",
+        "title": "Test item",
+        "stages": [
+          "intake"
+        ],
+        "revision": 1,
+        "externalSource": {
+          "integrationId": "gh",
+          "type": "pull_request",
+          "externalId": "gh:123",
+          "url": "https://github.com/repo/pull/123"
+        },
+        "parentWorkItemId": null,
+        "workItem": {},
+        "acceptedAt": null,
+        "metadata": {}
+      },
+      "result": {
+        "status": "rejected",
+        "code": "invalid_transition",
+        "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+      },
+      "audit": [
+        {
+          "orgId": "org",
+          "factoryProjectId": "project",
+          "actorId": "alice",
+          "actorType": "human",
+          "action": "factory.work_item.transition_rejected",
+          "targets": [
+            {
+              "type": "work_item",
+              "id": "item-1",
+              "name": "Test item"
+            }
+          ],
+          "metadata": {
+            "ingressType": "human",
+            "cause": null,
+            "configVersion": "1",
+            "from": "intake",
+            "to": "execute",
+            "code": "invalid_transition",
+            "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+          }
+        }
+      ],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress"
+          },
+          {
+            "type": "get",
+            "id": "item-1"
+          },
+          {
+            "type": "commit",
+            "workItemId": "item-1",
+            "expectedRevision": 1,
+            "destinationStage": "execute",
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "The Work board does not allow moving from intake to execute. Next stages declared from intake: planning, pr-review, done, canceled."
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "not_found_reason_reaches_result",
+      "input": {
+        "orgId": "org",
+        "factoryProjectId": "project",
+        "workItemId": "missing-2",
+        "board": "work",
+        "stage": "planning",
+        "expectedRevision": 1,
+        "actor": {
+          "type": "human",
+          "id": "alice"
+        },
+        "ingress": {
+          "type": "human",
+          "identity": "ingress-69"
+        },
+        "cause": null,
+        "causalChain": [],
+        "eventRoute": false,
+        "initialEntry": false,
+        "reenter": false,
+        "planApproved": false,
+        "completedTool": null,
+        "untrustedPullRequestEvent": null,
+        "routeFiling": null
+      },
+      "item": null,
+      "result": {
+        "status": "error",
+        "name": "TypeError",
+        "message": "Cannot read properties of undefined (reading 'status')",
+        "reason": "Cannot read properties of undefined (reading 'status')"
+      },
+      "audit": [],
+      "journal": {
+        "calls": [
+          {
+            "type": "result_by_ingress"
+          },
+          {
+            "type": "get",
+            "id": "missing-2"
+          },
+          {
+            "type": "commit",
+            "workItemId": "missing-2",
+            "expectedRevision": 1,
+            "destinationStage": "planning",
+            "evaluation": {
+              "outcome": "rejected",
+              "code": "invalid_transition",
+              "reason": "Work item not found."
             }
           }
         ]
