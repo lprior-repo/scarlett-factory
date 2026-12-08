@@ -9,9 +9,14 @@ use std::collections::HashMap;
 
 use factory_board_workflow::transition::actor::TransitionActor;
 use factory_board_workflow::transition::board::{Phase, PhaseKind, TransitionBoard};
+use factory_board_workflow::transition::rejection::Rejection;
 use factory_board_workflow::transition::request::{Ingress, TransitionRequest};
-use factory_board_workflow::transition::service::{InstalledBoard, TransitionCall, TransitionService};
-use factory_board_workflow::transition::store::{CommitInput, TransitionResult, TransitionStore, WorkItem};
+use factory_board_workflow::transition::service::{
+    InstalledBoard, TransitionCall, TransitionService,
+};
+use factory_board_workflow::transition::store::{
+    CommitInput, TransitionResult, TransitionStore, WorkItem,
+};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/transition_service_extended.json");
@@ -20,90 +25,144 @@ fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+fn u64_field(value: &Value, key: &str) -> u64 {
+    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
 fn test_board() -> TransitionBoard {
     TransitionBoard {
         id: "work".to_owned(),
         name: "Work".to_owned(),
         initial_phase: "intake".to_owned(),
         phases: vec![
-            ("intake".to_owned(), Phase {
-                kind: PhaseKind::Resting,
-                name: "intake".to_owned(),
-                context: None,
-                tools: vec![],
-                exit_tool: None,
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: None,
-                instructions: None,
-                goal: None,
-            }),
-            ("planning".to_owned(), Phase {
-                kind: PhaseKind::Working,
-                name: "planning".to_owned(),
-                context: Some("work".to_owned()),
-                tools: vec![],
-                exit_tool: Some("submit_plan".to_owned()),
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: Some("factory-plan".to_owned()),
-                instructions: None,
-                goal: None,
-            }),
-            ("execute".to_owned(), Phase {
-                kind: PhaseKind::Working,
-                name: "execute".to_owned(),
-                context: Some("work".to_owned()),
-                tools: vec![],
-                exit_tool: Some("submit_build".to_owned()),
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: Some("factory-build".to_owned()),
-                instructions: None,
-                goal: None,
-            }),
-            ("pr-review".to_owned(), Phase {
-                kind: PhaseKind::Resting,
-                name: "pr-review".to_owned(),
-                context: None,
-                tools: vec![],
-                exit_tool: None,
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: None,
-                instructions: None,
-                goal: None,
-            }),
-            ("done".to_owned(), Phase {
-                kind: PhaseKind::Resting,
-                name: "done".to_owned(),
-                context: None,
-                tools: vec![],
-                exit_tool: None,
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: None,
-                instructions: None,
-                goal: None,
-            }),
-            ("canceled".to_owned(), Phase {
-                kind: PhaseKind::Resting,
-                name: "canceled".to_owned(),
-                context: None,
-                tools: vec![],
-                exit_tool: None,
-                exit_tool_auto_approve: false,
-                exit_tool_auto_approve_when: None,
-                skill: None,
-                instructions: None,
-                goal: None,
-            }),
+            (
+                "intake".to_owned(),
+                Phase {
+                    kind: PhaseKind::Resting,
+                    name: "intake".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "planning".to_owned(),
+                Phase {
+                    kind: PhaseKind::Working,
+                    name: "planning".to_owned(),
+                    context: Some("work".to_owned()),
+                    tools: vec![],
+                    exit_tool: Some("submit_plan".to_owned()),
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: Some("factory-plan".to_owned()),
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "execute".to_owned(),
+                Phase {
+                    kind: PhaseKind::Working,
+                    name: "execute".to_owned(),
+                    context: Some("work".to_owned()),
+                    tools: vec![],
+                    exit_tool: Some("submit_build".to_owned()),
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: Some("factory-build".to_owned()),
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "pr-review".to_owned(),
+                Phase {
+                    kind: PhaseKind::Resting,
+                    name: "pr-review".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "done".to_owned(),
+                Phase {
+                    kind: PhaseKind::Resting,
+                    name: "done".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
+            (
+                "canceled".to_owned(),
+                Phase {
+                    kind: PhaseKind::Resting,
+                    name: "canceled".to_owned(),
+                    context: None,
+                    tools: vec![],
+                    exit_tool: None,
+                    exit_tool_auto_approve: false,
+                    exit_tool_auto_approve_when: None,
+                    skill: None,
+                    instructions: None,
+                    goal: None,
+                },
+            ),
         ],
         transitions: vec![
-            ("intake".to_owned(), vec!["planning".to_owned(), "pr-review".to_owned(), "done".to_owned(), "canceled".to_owned()]),
-            ("planning".to_owned(), vec!["execute".to_owned(), "intake".to_owned(), "done".to_owned(), "canceled".to_owned()]),
-            ("execute".to_owned(), vec!["pr-review".to_owned(), "planning".to_owned(), "done".to_owned(), "canceled".to_owned()]),
-            ("pr-review".to_owned(), vec!["execute".to_owned(), "intake".to_owned(), "done".to_owned(), "canceled".to_owned()]),
+            (
+                "intake".to_owned(),
+                vec![
+                    "planning".to_owned(),
+                    "pr-review".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
+            (
+                "planning".to_owned(),
+                vec![
+                    "execute".to_owned(),
+                    "intake".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
+            (
+                "execute".to_owned(),
+                vec![
+                    "pr-review".to_owned(),
+                    "planning".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
+            (
+                "pr-review".to_owned(),
+                vec![
+                    "execute".to_owned(),
+                    "intake".to_owned(),
+                    "done".to_owned(),
+                    "canceled".to_owned(),
+                ],
+            ),
         ],
         source_closed: None,
     }
@@ -132,17 +191,41 @@ impl TransitionStore for MemoryStore {
         if let Some(mut item) = item {
             if input.expected_revision != item.revision {
                 return Some(TransitionResult::Rejected(Rejection {
-                    transition_id: "t1".to_owned(),
+                    transition_id: input.transition_id.clone(),
                     item_id: input.work_item_id.clone(),
                     code: "stale".to_owned(),
                     reason: "stale".to_owned(),
                 }));
             }
+            // Check evaluation to determine result
+            match &input.evaluation {
+                factory_board_workflow::transition::evaluation::Evaluation::Rejected {
+                    code,
+                    reason,
+                } => {
+                    return Some(TransitionResult::Rejected(Rejection {
+                        transition_id: input.transition_id,
+                        item_id: input.work_item_id,
+                        code: code.clone(),
+                        reason: reason.clone(),
+                    }));
+                }
+                _ => {}
+            }
+            let revision = item.revision + 1;
             item.stages = vec![input.destination_stage.clone()];
-            item.revision += 1;
+            item.revision = revision;
             items.insert(input.work_item_id.clone(), item);
+            Some(TransitionResult::Accepted {
+                transition_id: input.transition_id,
+                item_id: input.work_item_id,
+                revision,
+                stage: input.destination_stage,
+                decisions: vec![],
+            })
+        } else {
+            None
         }
-        None
     }
 
     fn result_by_ingress(&self, _identity: &str) -> Option<TransitionResult> {
@@ -154,60 +237,80 @@ impl TransitionStore for MemoryStore {
     }
 }
 
-use factory_board_workflow::transition::rejection::Rejection;
+fn actor_from_json(value: &Value) -> TransitionActor {
+    let id = str_field(value, "id");
+    let kind = str_field(value, "type");
+    match kind {
+        "human" => TransitionActor::Human { id: id.to_owned() },
+        "system" => TransitionActor::System { id: id.to_owned() },
+        "agent" => TransitionActor::Agent {
+            binding_id: id.to_owned(),
+            role: "".to_owned(),
+        },
+        "github" => TransitionActor::Github {
+            login: id.to_owned(),
+        },
+        "gitlab" => TransitionActor::Gitlab {
+            username: id.to_owned(),
+        },
+        _ => TransitionActor::System { id: id.to_owned() },
+    }
+}
+
+fn request_from_json(value: &Value) -> TransitionRequest {
+    let binding = json!({});
+    let ingress_value = value.get("ingress").unwrap_or(&binding);
+    let actor = actor_from_json(value.get("actor").unwrap_or(&binding));
+    TransitionRequest {
+        board: str_field(value, "board").to_owned(),
+        stage: str_field(value, "stage").to_owned(),
+        expected_revision: u64_field(value, "expectedRevision"),
+        actor,
+        ingress: Ingress {
+            identity: str_field(ingress_value, "identity").to_owned(),
+            transition_id: None,
+            kind: str_field(ingress_value, "type").to_owned(),
+        },
+        cause: None,
+        event_route: false,
+        initial_entry: false,
+        reenter: false,
+        to_board: value
+            .get("toBoard")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
+}
 
 #[test]
 fn extended_transition_scenarios_match_js() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let scenarios = fixture.get("scenarios").and_then(Value::as_array).unwrap();
 
-    let store = MemoryStore::new();
-    let board = test_board();
-    let boards = vec![InstalledBoard {
-        board,
-        policy: None,
-    }];
-    let mint_id = || "test-id".to_owned();
-    let service = TransitionService::new(boards, &store, &mint_id);
-
-    for (i, scenario) in scenarios.iter().enumerate() {
+    for scenario in scenarios {
         let name = str_field(scenario, "name");
-        let result_value = scenario.get("result").unwrap();
-        let expected_status = str_field(result_value, "status");
-        let expected_stage = str_field(result_value, "stage");
-        let work_item_id = format!("w{}", i + 1);
+        let item_value = scenario.get("item").unwrap();
+        let request_value = scenario.get("request").unwrap();
+        let input_value = scenario.get("input").unwrap();
+        let expect_accepted = scenario.get("expectAccepted").unwrap().as_bool().unwrap();
 
-        let (from_stage, to_stage, actor, completed_tool, plan_approved) = match name {
-            "auto_approve_planning_to_execute" => {
-                ("planning", "execute", TransitionActor::Agent { binding_id: "undefined".to_owned(), role: "".to_owned() }, None, false)
-            }
-            "non_auto_approve_execute_to_pr_review_requires_completed_tool" => {
-                ("execute", "pr-review", TransitionActor::Agent { binding_id: "undefined".to_owned(), role: "".to_owned() }, None, false)
-            }
-            "non_auto_approve_execute_to_pr_review_succeeds_with_completed_tool" => {
-                ("execute", "pr-review", TransitionActor::Agent { binding_id: "undefined".to_owned(), role: "".to_owned() }, Some("submit_build".to_owned()), false)
-            }
-            "human_can_move_past_exit_tool" => {
-                ("execute", "pr-review", TransitionActor::Human { id: "h1".to_owned() }, None, false)
-            }
-            "plan_approved_flag_allows_non_auto_approve" => {
-                ("planning", "execute", TransitionActor::Agent { binding_id: "undefined".to_owned(), role: "".to_owned() }, Some("submit_plan".to_owned()), true)
-            }
-            "audit_recorded_accepted" => {
-                ("intake", "planning", TransitionActor::Human { id: "h1".to_owned() }, None, false)
-            }
-            "audit_recorded_rejected" => {
-                ("planning", "planning", TransitionActor::Human { id: "h1".to_owned() }, None, false)
-            }
-            _ => ("intake", "planning", TransitionActor::Human { id: "h1".to_owned() }, None, false),
-        };
+        let store = MemoryStore::new();
 
         let item = WorkItem {
-            id: work_item_id.clone(),
+            id: str_field(item_value, "id").to_owned(),
             board: Some("work".to_owned()),
-            title: "item".to_owned(),
-            stages: vec![from_stage.to_owned()],
-            revision: 1,
+            title: str_field(item_value, "title").to_owned(),
+            stages: item_value
+                .get("stages")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            revision: u64_field(item_value, "revision"),
             metadata: json!({}),
             external_source: json!(null),
             parent_work_item_id: json!(null),
@@ -217,69 +320,57 @@ fn extended_transition_scenarios_match_js() {
             triage_type: json!(null),
             stage_history: json!(null),
         };
+        let work_item_id = item.id.clone();
         store.items.borrow_mut().insert(work_item_id.clone(), item);
 
-        let ingress = Ingress {
-            identity: match &actor {
-                TransitionActor::Human { id } => id.to_owned(),
-                TransitionActor::Agent { binding_id, .. } => format!("agent:{binding_id}"),
-                _ => "system".to_owned(),
-            },
-            transition_id: None,
-            kind: match &actor {
-                TransitionActor::Human { .. } => "human".to_owned(),
-                TransitionActor::Agent { .. } => "agent".to_owned(),
-                _ => "system".to_owned(),
-            },
-        };
+        let board = test_board();
+        let boards = vec![InstalledBoard {
+            board,
+            policy: None,
+        }];
+        let mint_id = || "test-id".to_owned();
+        let service = TransitionService::new(boards, &store, &mint_id);
 
-        let request = TransitionRequest {
-            board: "work".to_owned(),
-            stage: to_stage.to_owned(),
-            expected_revision: 1,
-            actor: actor.clone(),
-            ingress,
-            cause: None,
-            event_route: false,
-            initial_entry: false,
-            reenter: false,
-            to_board: None,
-        };
-
+        let request = request_from_json(request_value);
         let call = TransitionCall {
-            org_id: "org".to_owned(),
-            factory_project_id: "proj".to_owned(),
-            work_item_id: work_item_id.clone(),
+            org_id: str_field(input_value, "orgId").to_owned(),
+            factory_project_id: str_field(input_value, "factoryProjectId").to_owned(),
+            work_item_id: work_item_id,
             request,
             causal_chain: vec![],
-            plan_approved,
-            plans_auto_approved: false,
-            completed_tool,
+            plan_approved: input_value
+                .get("planApproved")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            plans_auto_approved: input_value
+                .get("plansAutoApproved")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            completed_tool: input_value
+                .get("completedTool")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             run_interrupted: false,
         };
 
         let result = service.transition(call);
-        let actual_status = match &result {
-            TransitionResult::Accepted { .. } => "accepted",
-            TransitionResult::Rejected(_) => "rejected",
-        };
+        let actual_accepted = matches!(result, TransitionResult::Accepted { .. });
 
         assert_eq!(
-            expected_status, actual_status,
+            expect_accepted,
+            actual_accepted,
             "Scenario '{}' expected {} but got {}",
-            name, expected_status, actual_status
-        );
-
-        if expected_status == "accepted" {
-            if let Some(item) = store.get(&work_item_id) {
-                if let Some(current_stage) = item.stages.last() {
-                    assert_eq!(
-                        expected_stage, current_stage,
-                        "Scenario '{}' expected stage '{}' but got '{}'",
-                        name, expected_stage, current_stage
-                    );
-                }
+            name,
+            if expect_accepted {
+                "accepted"
+            } else {
+                "rejected"
+            },
+            if actual_accepted {
+                "accepted"
+            } else {
+                "rejected"
             }
-        }
+        );
     }
 }

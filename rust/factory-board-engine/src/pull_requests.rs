@@ -141,17 +141,15 @@ pub fn working_pull_request(item: &PullRequestItem, except: Option<f64>) -> Opti
         |source: &PullRequestSource| trusted_pull_request_source(item.metadata_map(), source);
     pointer_number(item)
         .and_then(|pointer| {
-            candidates
-                .iter()
-                .find(|(_, source)| {
-                    source_metadata(source).is_some_and(|meta| {
-                        PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
-                            meta.get(*key)
-                                .and_then(Value::as_f64)
-                                .is_some_and(|n| n == pointer)
-                        })
+            candidates.iter().find(|(_, source)| {
+                source_metadata(source).is_some_and(|meta| {
+                    PULL_REQUEST_NUMBER_KEYS.iter().any(|key| {
+                        meta.get(*key)
+                            .and_then(Value::as_f64)
+                            .is_some_and(|n| n == pointer)
                     })
                 })
+            })
         })
         .or_else(|| {
             candidates

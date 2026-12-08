@@ -1,5 +1,5 @@
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::panic)]
+#![allow(clippy::unwrap_used)]
 #![allow(clippy::unnecessary_unwrap)]
 #![allow(clippy::vec_init_then_push)]
 //! Replays `cardRuleFacts` captured from the original (Node 20) over the full 1563-row fixture.
@@ -30,7 +30,10 @@ fn card_facts_match_original() -> TestResult {
         let expected = case.get("output");
         let actual = card_rule_facts(input);
         if let Some(expected) = expected {
-            let expected_obj = expected.as_object().ok_or("output must be an object")?.clone();
+            let expected_obj = expected
+                .as_object()
+                .ok_or("output must be an object")?
+                .clone();
             if actual != expected_obj {
                 failures.push(format!(
                     "case {index}: item {input:?}\nexpected {expected_obj:?}\ngot      {actual:?}"

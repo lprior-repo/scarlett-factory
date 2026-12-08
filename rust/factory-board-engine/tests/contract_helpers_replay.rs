@@ -12,9 +12,8 @@ use factory_board_engine::intake_routes::{
     IntakeRoute, ends_in_catch_all, kinds_taken_whole, places_arrivals,
 };
 use factory_board_engine::pull_requests::{
-    PullRequestItem, is_open_pull_request_source,
-    pull_request_source_indices, pull_request_source_number, pointed_pull_request,
-    working_pull_request,
+    PullRequestItem, is_open_pull_request_source, pointed_pull_request,
+    pull_request_source_indices, pull_request_source_number, working_pull_request,
 };
 use serde_json::Value;
 
@@ -50,7 +49,12 @@ fn arrival_kind_from_str(kind: &str) -> ArrivalKind {
 
 #[test]
 fn places_arrivals_matches_original() -> TestResult {
-    for row in fixture()?.get("placesArrivals").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("placesArrivals")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let route: IntakeRoute = serde_json::from_value(row.get("route").unwrap().clone())?;
         let expect = row.get("expect").unwrap().as_bool().unwrap();
@@ -62,7 +66,12 @@ fn places_arrivals_matches_original() -> TestResult {
 
 #[test]
 fn kinds_taken_whole_matches_original() -> TestResult {
-    for row in fixture()?.get("kindsTakenWhole").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("kindsTakenWhole")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let route: IntakeRoute = serde_json::from_value(row.get("route").unwrap().clone())?;
         let expect_value = row.get("expect").unwrap();
@@ -82,7 +91,12 @@ fn kinds_taken_whole_matches_original() -> TestResult {
 
 #[test]
 fn ends_in_catch_all_matches_original() -> TestResult {
-    for row in fixture()?.get("endsInCatchAll").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("endsInCatchAll")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let routes_value = row.get("routes").unwrap();
         let board_key = row.get("board").unwrap().as_str().unwrap();
@@ -103,10 +117,14 @@ fn ends_in_catch_all_matches_original() -> TestResult {
 
 #[test]
 fn is_open_pull_request_source_matches_original() -> TestResult {
-    for row in fixture()?.get("isOpenPullRequestSource").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("isOpenPullRequestSource")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
-        let source: PullRequestSource =
-            serde_json::from_value(row.get("source").unwrap().clone())?;
+        let source: PullRequestSource = serde_json::from_value(row.get("source").unwrap().clone())?;
         let expect = row.get("expect").unwrap().as_bool().unwrap();
         let actual = is_open_pull_request_source(&source);
         check(name, &actual, &expect)?;
@@ -116,10 +134,14 @@ fn is_open_pull_request_source_matches_original() -> TestResult {
 
 #[test]
 fn pull_request_source_number_matches_original() -> TestResult {
-    for row in fixture()?.get("pullRequestSourceNumber").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("pullRequestSourceNumber")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
-        let source: PullRequestSource =
-            serde_json::from_value(row.get("source").unwrap().clone())?;
+        let source: PullRequestSource = serde_json::from_value(row.get("source").unwrap().clone())?;
         let expect = row.get("expect").unwrap();
         let actual = pull_request_source_number(&source);
         let expect_u32 = f64_to_u32(expect.as_f64());
@@ -130,7 +152,12 @@ fn pull_request_source_number_matches_original() -> TestResult {
 
 #[test]
 fn pull_request_sources_matches_original() -> TestResult {
-    for row in fixture()?.get("pullRequestSources").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("pullRequestSources")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let item: PullRequestItem = serde_json::from_value(row.get("item").unwrap().clone())?;
         let expect_value = row.get("expect").unwrap();
@@ -150,7 +177,12 @@ fn pull_request_sources_matches_original() -> TestResult {
 
 #[test]
 fn working_pull_request_matches_original() -> TestResult {
-    for row in fixture()?.get("workingPullRequest").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("workingPullRequest")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let item: PullRequestItem = serde_json::from_value(row.get("item").unwrap().clone())?;
         let except_value = row.get("except");
@@ -173,7 +205,12 @@ fn working_pull_request_matches_original() -> TestResult {
 
 #[test]
 fn pointed_pull_request_matches_original() -> TestResult {
-    for row in fixture()?.get("pointedPullRequest").unwrap().as_array().unwrap() {
+    for row in fixture()?
+        .get("pointedPullRequest")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
         let name = row.get("name").unwrap().as_str().unwrap();
         let item: PullRequestItem = serde_json::from_value(row.get("item").unwrap().clone())?;
         let expect = row.get("expect").unwrap();

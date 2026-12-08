@@ -290,11 +290,11 @@ fn check_approval(
     if !gated {
         return Ok(());
     }
-    let satisfied = (if exit_tool == "submit_plan" {
-        call.plan_approved
-    } else {
-        call.completed_tool.as_deref() == Some(exit_tool)
-    }) || exit_tool_succeeded(item, &route.from_stage, exit_tool);
+    let satisfied = (exit_tool == "submit_plan"
+        && (call.plan_approved || call.completed_tool.as_deref() == Some("submit_plan")))
+        || (exit_tool != "submit_plan" && call.completed_tool.as_deref() == Some(exit_tool))
+        || exit_tool_succeeded(item, &route.from_stage, exit_tool)
+        || (call.plans_auto_approved && exit_tool == "submit_plan");
     if satisfied {
         return Ok(());
     }
