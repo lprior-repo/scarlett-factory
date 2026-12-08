@@ -15,8 +15,8 @@ use std::{
 };
 
 use mastra_pg::factory_open_runs::{
-    FactoryOpenRun, FactoryOpenRunsError, close, end, get, heartbeat, known, list_by_thread,
-    list_running, open,
+    FactoryOpenRun, FactoryOpenRunsError, close, end, get, heartbeat, import_legacy, known,
+    list_by_thread, list_running, open, take_over,
 };
 use serde_json::{Value, json};
 use sqlx::{
@@ -30,6 +30,7 @@ static NEXT_SCHEMA_ID: AtomicU64 = AtomicU64::new(0);
 const DDL: &str = include_str!("fixtures/factory_open_runs_ddl.sql");
 const CORPUS: &str = include_str!("fixtures/factory_open_runs_reads.json");
 const WRITE_CORPUS: &str = include_str!("fixtures/factory_open_runs_writes.json");
+const RECOVERY_CORPUS: &str = include_str!("fixtures/factory_open_runs_recovery.json");
 
 struct PgFixture {
     pool: PgPool,
@@ -115,6 +116,73 @@ async fn scenario_run_writes_match_factory_storage_mutations() -> TestResult {
     // When: the PostgreSQL write functions replay the captured storage operations.
     let replay = replay_writes(&fixture.pool, &fixture.corpus).await;
     // Then: results, final rows, and close's prior autocommit survive a prune failure.
+    let cleanup = fixture.destroy().await;
+    replay?;
+    cleanup?;
+    Ok(())
+}
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
+async fn scenario_takeover_matches_factory_transactions_and_concurrent_cas() -> TestResult {
+    let corpus: Value = serde_json::from_str(RECOVERY_CORPUS)?;
+    let at = integer_field(&corpus["capture"], "fixedDateEpochMs")?;
+    for scenario in scenarios_for(&corpus, "takeOver")? {
+        let fixture = prepare_fixture_from(RECOVERY_CORPUS).await?;
+        let replay = async {
+            sqlx::query(
+                "ALTER TABLE \"factory_open_runs\" ADD CONSTRAINT \"reject_resume_role\" \
+                 CHECK (\"role\" <> 'reject-resume')",
+            )
+            .execute(&fixture.pool)
+            .await?;
+            replay_takeover_case(&fixture.pool, scenario, at).await
+        }
+        .await;
+        let cleanup = fixture.destroy().await;
+        replay?;
+        cleanup?;
+    }
+
+    let fixture = prepare_fixture_from(RECOVERY_CORPUS).await?;
+    let replay = replay_takeover_race(&fixture.pool, at).await;
+    let cleanup = fixture.destroy().await;
+    replay?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
+async fn scenario_import_legacy_matches_factory_transactions_and_concurrent_race() -> TestResult {
+    let corpus: Value = serde_json::from_str(RECOVERY_CORPUS)?;
+    let now = integer_field(&corpus["capture"], "fixedDateEpochMs")?;
+    for scenario in scenarios_for(&corpus, "importLegacy")? {
+        let fixture = prepare_fixture_from(RECOVERY_CORPUS).await?;
+        let replay = async {
+            match scenario["name"].as_str() {
+                Some("import_legacy_swallows_only_unique_candidate_conflicts") => {
+                    install_unique_import_triggers(&fixture.pool).await?;
+                }
+                Some("import_legacy_non_unique_error_keeps_prior_candidate_commit") => {
+                    sqlx::query(
+                        "ALTER TABLE \"factory_open_runs\" ADD CONSTRAINT \"reject_import_role\" \
+                         CHECK (\"role\" <> 'reject-import')",
+                    )
+                    .execute(&fixture.pool)
+                    .await?;
+                }
+                _ => {}
+            }
+            replay_import_case(&fixture.pool, scenario, now).await
+        }
+        .await;
+        let cleanup = fixture.destroy().await;
+        replay?;
+        cleanup?;
+    }
+
+    let fixture = prepare_fixture_from(RECOVERY_CORPUS).await?;
+    let replay = replay_import_race(&fixture.pool, now).await;
     let cleanup = fixture.destroy().await;
     replay?;
     cleanup?;
@@ -497,6 +565,185 @@ async fn replay_close_failure(pool: &PgPool, corpus: &Value) -> TestResult {
     );
     Ok(())
 }
+async fn replay_takeover_case(pool: &PgPool, scenario: &Value, at: i64) -> TestResult {
+    let args = &scenario["args"];
+    let mut lost = Vec::new();
+    for run in args["lost"].as_array().ok_or("takeover lost runs")? {
+        lost.push(run_from_value(run)?);
+    }
+    let resume = run_from_value(&args["resume"])?;
+    let inspect = string_array(&args["inspect"])?;
+    let expected = &scenario["outcome"]["result"];
+
+    if expected.get("error").is_some() {
+        match take_over(pool, &lost, &resume, at).await {
+            Err(FactoryOpenRunsError::Database(sqlx::Error::Database(error)))
+                if error.code().as_deref() == Some("23514") => {}
+            Err(error) => {
+                return Err(format!("unexpected propagated takeover error: {error}").into());
+            }
+            Ok(_) => return Err("non-unique takeover failure was not propagated".into()),
+        }
+        assert_eq!(
+            database_views(pool, &inspect).await?,
+            expected["views"],
+            "{}",
+            scenario["name"]
+        );
+    } else {
+        let took_over = take_over(pool, &lost, &resume, at).await?;
+        let actual = json!({
+            "tookOver": took_over,
+            "views": database_views(pool, &inspect).await?
+        });
+        assert_eq!(actual, expected.clone(), "{}", scenario["name"]);
+    }
+    if scenario["name"] == "takeover_success_aborts_all_and_opens_resume" {
+        let lost_run = lost.first().ok_or("successful takeover lacks a lost run")?;
+        assert_eq!(closed_at_ms(pool, &lost_run.kickoff_id).await?, None);
+        close(pool, lost_run, at).await?;
+        assert_eq!(closed_at_ms(pool, &lost_run.kickoff_id).await?, Some(at));
+        let retained = get(pool, &lost_run.kickoff_id)
+            .await?
+            .ok_or("closed takeover row disappeared before retention")?;
+        assert_eq!(
+            retained
+                .end
+                .as_ref()
+                .map(|end| (end.reason.as_str(), end.ended_at)),
+            Some(("aborted", at))
+        );
+    }
+    Ok(())
+}
+
+async fn replay_takeover_race(pool: &PgPool, at: i64) -> TestResult {
+    let lost_run = factory_run(
+        "k-takeover-race",
+        "thread-takeover-race",
+        Some("race-owner"),
+        Some(1200),
+    );
+    let left_lost = vec![lost_run.clone()];
+    let right_lost = vec![lost_run];
+    let left_resume = factory_run("k-takeover-race-left", "thread-takeover-race", None, None);
+    let right_resume = factory_run("k-takeover-race-right", "thread-takeover-race", None, None);
+    let left = take_over(pool, &left_lost, &left_resume, at);
+    let right = take_over(pool, &right_lost, &right_resume, at);
+    let (left, right) = tokio::join!(left, right);
+    let left = left?;
+    let right = right?;
+    assert_ne!(left, right);
+
+    let view = get(pool, "k-takeover-race")
+        .await?
+        .ok_or("concurrent takeover lost its source row")?;
+    assert_eq!(serde_json::to_value(view)?["end"]["reason"], "aborted");
+    let row = sqlx::query(
+        "SELECT COUNT(*) AS count FROM \"factory_open_runs\" \
+         WHERE \"kickoff_id\" = ANY($1)",
+    )
+    .bind(vec![
+        "k-takeover-race-left".to_owned(),
+        "k-takeover-race-right".to_owned(),
+    ])
+    .fetch_one(pool)
+    .await?;
+    let resume_count: i64 = row.try_get("count")?;
+    assert_eq!(resume_count, 1);
+    Ok(())
+}
+
+async fn replay_import_case(pool: &PgPool, scenario: &Value, now: i64) -> TestResult {
+    let args = &scenario["args"];
+    let thread_id = string_field(args, "threadId")?;
+    let mut runs = Vec::new();
+    for run in args["runs"].as_array().ok_or("legacy runs")? {
+        runs.push(run_from_value(run)?);
+    }
+    let inspect = string_array(&args["inspect"])?;
+    let expected = &scenario["outcome"]["result"];
+
+    if expected.get("error").is_some() {
+        match import_legacy(pool, thread_id, &runs, now).await {
+            Err(FactoryOpenRunsError::Database(sqlx::Error::Database(error)))
+                if error.code().as_deref() == Some("23514") => {}
+            Err(error) => {
+                return Err(format!("unexpected propagated import error: {error}").into());
+            }
+            Ok(()) => return Err("non-unique import failure was not propagated".into()),
+        }
+    } else {
+        import_legacy(pool, thread_id, &runs, now).await?;
+    }
+
+    let actual_markers = serde_json::to_value(imported_ids(pool).await?)?;
+    assert_eq!(actual_markers, expected["markers"], "{}", scenario["name"]);
+    assert_eq!(
+        database_views(pool, &inspect).await?,
+        expected["views"],
+        "{}",
+        scenario["name"]
+    );
+    Ok(())
+}
+
+async fn replay_import_race(pool: &PgPool, now: i64) -> TestResult {
+    let candidate = factory_run(
+        "k-import-race",
+        "thread-import-race",
+        Some("import-owner"),
+        Some(now),
+    );
+    let candidates = [candidate];
+    let first = import_legacy(pool, "thread-import-race", &candidates, now);
+    let second = import_legacy(pool, "thread-import-race", &candidates, now);
+    let (first, second) = tokio::join!(first, second);
+    first?;
+    second?;
+
+    assert!(
+        imported_ids(pool)
+            .await?
+            .iter()
+            .any(|kickoff_id| kickoff_id == "k-import-race")
+    );
+    let row = sqlx::query(
+        "SELECT COUNT(*) AS count FROM \"factory_open_runs\" WHERE \"kickoff_id\" = $1",
+    )
+    .bind("k-import-race")
+    .fetch_one(pool)
+    .await?;
+    let run_count: i64 = row.try_get("count")?;
+    assert_eq!(run_count, 1);
+    Ok(())
+}
+
+async fn install_unique_import_triggers(pool: &PgPool) -> Result<(), Box<dyn Error>> {
+    sqlx::raw_sql(
+        r#"
+        CREATE FUNCTION reject_recovery_unique_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF (TG_TABLE_NAME = 'factory_open_run_imports' AND NEW.kickoff_id = 'k-import-marker-unique')
+                OR (TG_TABLE_NAME = 'factory_open_runs' AND NEW.kickoff_id = 'k-import-run-unique') THEN
+                RAISE EXCEPTION USING ERRCODE = '23505', MESSAGE = 'synthetic unique violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER reject_import_marker_unique
+            BEFORE INSERT ON factory_open_run_imports
+            FOR EACH ROW EXECUTE FUNCTION reject_recovery_unique_inserts();
+        CREATE TRIGGER reject_import_run_unique
+            BEFORE INSERT ON factory_open_runs
+            FOR EACH ROW EXECUTE FUNCTION reject_recovery_unique_inserts();
+        "#,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 fn scenarios_for<'a>(corpus: &'a Value, op: &str) -> Result<Vec<&'a Value>, Box<dyn Error>> {
     Ok(corpus["scenarios"]
         .as_array()
@@ -525,6 +772,18 @@ async fn database_views(pool: &PgPool, kickoff_ids: &[String]) -> Result<Value, 
         views.insert(kickoff_id.clone(), view);
     }
     Ok(Value::Object(views))
+}
+
+async fn imported_ids(pool: &PgPool) -> Result<Vec<String>, Box<dyn Error>> {
+    let rows = sqlx::query(
+        "SELECT \"kickoff_id\" FROM \"factory_open_run_imports\" ORDER BY \"kickoff_id\"",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| row.try_get("kickoff_id"))
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 async fn created_at_ms(pool: &PgPool, kickoff_id: &str) -> Result<i64, Box<dyn Error>> {
@@ -595,6 +854,30 @@ fn run_from_value(row: &Value) -> Result<FactoryOpenRun, Box<dyn Error>> {
         heartbeat_at: optional_integer_field(row, "heartbeatAt")?,
         started_at: optional_integer_field(row, "startedAt")?,
     })
+}
+
+fn factory_run(
+    kickoff_id: &str,
+    thread_id: &str,
+    owner_id: Option<&str>,
+    heartbeat_at: Option<i64>,
+) -> FactoryOpenRun {
+    FactoryOpenRun {
+        kickoff_id: kickoff_id.to_owned(),
+        binding_id: format!("binding-{kickoff_id}"),
+        role: "builder".to_owned(),
+        started_by: "actor-test".to_owned(),
+        org_id: "org-test".to_owned(),
+        factory_project_id: "project-test".to_owned(),
+        work_item_id: format!("work-{kickoff_id}"),
+        work_item_name: None,
+        session_id: format!("session-{kickoff_id}"),
+        thread_id: thread_id.to_owned(),
+        branch: "main".to_owned(),
+        owner_id: owner_id.map(str::to_owned),
+        heartbeat_at,
+        started_at: None,
+    }
 }
 
 fn optional_string_field<'a>(row: &'a Value, key: &str) -> Result<Option<&'a str>, Box<dyn Error>> {

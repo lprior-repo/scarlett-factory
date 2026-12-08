@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use serde::Serialize;
-use sqlx::{PgPool, Row, postgres::PgRow};
+use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FactoryOpenRunsError {
@@ -154,36 +154,10 @@ pub async fn open(
     run: &FactoryOpenRun,
     created_at_ms: i64,
 ) -> Result<bool, FactoryOpenRunsError> {
-    let result = sqlx::query(
-        "INSERT INTO \"factory_open_runs\" \
-         (\"kickoff_id\", \"binding_id\", \"role\", \"started_by\", \"org_id\", \
-          \"factory_project_id\", \"work_item_id\", \"work_item_name\", \"session_id\", \
-          \"thread_id\", \"branch\", \"owner_id\", \"heartbeat_at\", \"started_at\", \
-          \"end_reason\", \"ended_at\", \"closed_at\", \"created_at\") \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
-                 NULL, NULL, NULL, to_timestamp($15::float8 / 1000::float8))",
-    )
-    .bind(&run.kickoff_id)
-    .bind(&run.binding_id)
-    .bind(&run.role)
-    .bind(&run.started_by)
-    .bind(&run.org_id)
-    .bind(&run.factory_project_id)
-    .bind(&run.work_item_id)
-    .bind(run.work_item_name.as_deref())
-    .bind(&run.session_id)
-    .bind(&run.thread_id)
-    .bind(&run.branch)
-    .bind(run.owner_id.as_deref())
-    .bind(run.heartbeat_at)
-    .bind(run.started_at)
-    .bind(created_at_ms as f64)
-    .execute(pool)
-    .await;
-
-    match result {
-        Ok(_) => Ok(true),
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("23505") => Ok(false),
+    let mut connection = pool.acquire().await?;
+    match insert_run(&mut connection, run, created_at_ms).await {
+        Ok(()) => Ok(true),
+        Err(error) if is_unique_violation(&error) => Ok(false),
         Err(error) => Err(error.into()),
     }
 }
@@ -268,6 +242,181 @@ pub async fn close(
         .await?;
     }
     Ok(())
+}
+
+pub async fn take_over(
+    pool: &PgPool,
+    lost: &[FactoryOpenRun],
+    resume: &FactoryOpenRun,
+    at: i64,
+) -> Result<bool, FactoryOpenRunsError> {
+    let mut transaction = pool.begin().await?;
+    for run in lost {
+        let update = sqlx::query(
+            "UPDATE \"factory_open_runs\" \
+             SET \"end_reason\" = 'aborted', \"ended_at\" = $4 \
+             WHERE \"kickoff_id\" = $1 \
+               AND \"owner_id\" IS NOT DISTINCT FROM $2 \
+               AND \"heartbeat_at\" IS NOT DISTINCT FROM $3 \
+               AND \"ended_at\" IS NULL AND \"closed_at\" IS NULL",
+        )
+        .bind(&run.kickoff_id)
+        .bind(run.owner_id.as_deref())
+        .bind(run.heartbeat_at)
+        .bind(at)
+        .execute(&mut *transaction)
+        .await;
+
+        match update {
+            Ok(result) if result.rows_affected() == 1 => {}
+            Ok(_) => {
+                transaction.rollback().await?;
+                return Ok(false);
+            }
+            Err(error) => {
+                transaction.rollback().await?;
+                return if is_unique_violation(&error) {
+                    Ok(false)
+                } else {
+                    Err(error.into())
+                };
+            }
+        }
+    }
+
+    match insert_run(&mut transaction, resume, at).await {
+        Ok(()) => {
+            transaction.commit().await?;
+            Ok(true)
+        }
+        Err(error) if is_unique_violation(&error) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(error) => {
+            transaction.rollback().await?;
+            Err(error.into())
+        }
+    }
+}
+
+pub async fn import_legacy(
+    pool: &PgPool,
+    thread_id: &str,
+    runs: &[FactoryOpenRun],
+    now: i64,
+) -> Result<(), FactoryOpenRunsError> {
+    let candidates = runs
+        .iter()
+        .filter(|run| run.thread_id == thread_id && run.heartbeat_at.is_none_or(|at| at <= now));
+    let kickoff_ids: Vec<&str> = candidates
+        .clone()
+        .map(|run| run.kickoff_id.as_str())
+        .collect();
+    if kickoff_ids.is_empty() {
+        return Ok(());
+    }
+
+    let copied_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT \"kickoff_id\" FROM \"factory_open_run_imports\" \
+         WHERE \"kickoff_id\" = ANY($1)",
+    )
+    .bind(&kickoff_ids)
+    .fetch_all(pool)
+    .await?;
+    let copied: HashSet<String> = copied_ids.into_iter().collect();
+
+    for run in candidates {
+        if copied.contains(&run.kickoff_id) {
+            continue;
+        }
+
+        let mut transaction = pool.begin().await?;
+        match import_candidate(&mut transaction, run, now).await {
+            Ok(()) => transaction.commit().await?,
+            Err(error) => {
+                transaction.rollback().await?;
+                if !is_unique_violation(&error) {
+                    return Err(error.into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn insert_run(
+    connection: &mut PgConnection,
+    run: &FactoryOpenRun,
+    created_at_ms: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO \"factory_open_runs\" \
+         (\"kickoff_id\", \"binding_id\", \"role\", \"started_by\", \"org_id\", \
+          \"factory_project_id\", \"work_item_id\", \"work_item_name\", \"session_id\", \
+          \"thread_id\", \"branch\", \"owner_id\", \"heartbeat_at\", \"started_at\", \
+          \"end_reason\", \"ended_at\", \"closed_at\", \"created_at\") \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+                 NULL, NULL, NULL, to_timestamp($15::float8 / 1000::float8))",
+    )
+    .bind(&run.kickoff_id)
+    .bind(&run.binding_id)
+    .bind(&run.role)
+    .bind(&run.started_by)
+    .bind(&run.org_id)
+    .bind(&run.factory_project_id)
+    .bind(&run.work_item_id)
+    .bind(run.work_item_name.as_deref())
+    .bind(&run.session_id)
+    .bind(&run.thread_id)
+    .bind(&run.branch)
+    .bind(run.owner_id.as_deref())
+    .bind(run.heartbeat_at)
+    .bind(run.started_at)
+    .bind(created_at_ms as f64)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+async fn import_candidate(
+    connection: &mut PgConnection,
+    run: &FactoryOpenRun,
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let copied =
+        sqlx::query("SELECT 1 FROM \"factory_open_run_imports\" WHERE \"kickoff_id\" = $1")
+            .bind(&run.kickoff_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+    if copied.is_some() {
+        return Ok(());
+    }
+
+    sqlx::query(
+        "INSERT INTO \"factory_open_run_imports\" (\"kickoff_id\", \"imported_at\") \
+         VALUES ($1, to_timestamp($2::float8 / 1000::float8))",
+    )
+    .bind(&run.kickoff_id)
+    .bind(now as f64)
+    .execute(&mut *connection)
+    .await?;
+
+    let existing_run = sqlx::query("SELECT 1 FROM \"factory_open_runs\" WHERE \"kickoff_id\" = $1")
+        .bind(&run.kickoff_id)
+        .fetch_optional(&mut *connection)
+        .await?;
+    if existing_run.is_none() {
+        insert_run(connection, run, now).await?;
+    }
+    Ok(())
+}
+
+fn is_unique_violation(error: &sqlx::Error) -> bool {
+    matches!(
+        error,
+        sqlx::Error::Database(database) if database.code().as_deref() == Some("23505")
+    )
 }
 
 fn view_from_row(row: &PgRow) -> Result<FactoryOpenRunView, sqlx::Error> {

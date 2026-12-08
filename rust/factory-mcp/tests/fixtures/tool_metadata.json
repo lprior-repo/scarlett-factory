@@ -1,0 +1,883 @@
+{
+  "annotations": [
+    {
+      "name": "factory_list_work_items",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "List work items"
+      }
+    },
+    {
+      "name": "factory_inspect_work_item",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "Inspect a work item"
+      }
+    },
+    {
+      "name": "factory_list_attention",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "List items that need attention"
+      }
+    },
+    {
+      "name": "factory_list_audit_events",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "List audit events"
+      }
+    },
+    {
+      "name": "factory_create_work_item",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "Create a work item"
+      }
+    },
+    {
+      "name": "factory_update_work_item",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "title": "Update a work item"
+      }
+    },
+    {
+      "name": "factory_transition_work_item",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "title": "Move a work item to another stage"
+      }
+    },
+    {
+      "name": "factory_retry_decision",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "Retry a failed decision"
+      }
+    },
+    {
+      "name": "factory_dismiss_decision",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "title": "Dismiss a decision"
+      }
+    },
+    {
+      "name": "factory_resolve_proposal",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "title": "Approve or reject a proposal"
+      }
+    },
+    {
+      "name": "factory_subscribe_work_item",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true,
+        "title": "Follow a work item"
+      }
+    },
+    {
+      "name": "factory_unsubscribe_work_item",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "idempotentHint": true,
+        "title": "Stop following a work item"
+      }
+    },
+    {
+      "name": "factory_start_session",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true,
+        "title": "Start an agent session"
+      }
+    },
+    {
+      "name": "factory_signal_session",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true,
+        "title": "Message a running session"
+      }
+    },
+    {
+      "name": "factory_message_origin",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "title": "Reply to the session that started this one"
+      }
+    },
+    {
+      "name": "factory_answer_approval",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "title": "Answer a session approval request"
+      }
+    },
+    {
+      "name": "search",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "Search work items"
+      }
+    },
+    {
+      "name": "fetch",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "Fetch a work item"
+      }
+    }
+  ],
+  "exposure": {
+    "unspecified": [
+      {
+        "name": "factory_list_work_items",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List work items"
+        }
+      },
+      {
+        "name": "factory_inspect_work_item",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Inspect a work item"
+        }
+      },
+      {
+        "name": "factory_list_attention",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List items that need attention"
+        }
+      },
+      {
+        "name": "factory_list_audit_events",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List audit events"
+        }
+      },
+      {
+        "name": "factory_signal_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Message a running session"
+        }
+      },
+      {
+        "name": "factory_list_side_sessions",
+        "annotations": null
+      },
+      {
+        "name": "factory_unsubscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_subscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_create_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Create a work item"
+        }
+      },
+      {
+        "name": "factory_transition_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Move a work item to another stage"
+        }
+      },
+      {
+        "name": "factory_update_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Update a work item"
+        }
+      },
+      {
+        "name": "factory_retry_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Retry a failed decision"
+        }
+      },
+      {
+        "name": "factory_dismiss_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Dismiss a decision"
+        }
+      },
+      {
+        "name": "factory_resolve_proposal",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Approve or reject a proposal"
+        }
+      },
+      {
+        "name": "factory_subscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Follow a work item"
+        }
+      },
+      {
+        "name": "factory_unsubscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Stop following a work item"
+        }
+      },
+      {
+        "name": "factory_start_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Start an agent session"
+        }
+      },
+      {
+        "name": "factory_switch_session_model",
+        "annotations": null
+      },
+      {
+        "name": "factory_answer_approval",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": true,
+          "title": "Answer a session approval request"
+        }
+      },
+      {
+        "name": "search",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Search work items"
+        }
+      },
+      {
+        "name": "fetch",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Fetch a work item"
+        }
+      }
+    ],
+    "persistedTrue": [
+      {
+        "name": "factory_list_work_items",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List work items"
+        }
+      },
+      {
+        "name": "factory_inspect_work_item",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Inspect a work item"
+        }
+      },
+      {
+        "name": "factory_list_attention",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List items that need attention"
+        }
+      },
+      {
+        "name": "factory_list_audit_events",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List audit events"
+        }
+      },
+      {
+        "name": "factory_signal_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Message a running session"
+        }
+      },
+      {
+        "name": "factory_list_side_sessions",
+        "annotations": null
+      },
+      {
+        "name": "factory_unsubscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_subscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_create_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Create a work item"
+        }
+      },
+      {
+        "name": "factory_transition_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Move a work item to another stage"
+        }
+      },
+      {
+        "name": "factory_update_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Update a work item"
+        }
+      },
+      {
+        "name": "factory_retry_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Retry a failed decision"
+        }
+      },
+      {
+        "name": "factory_dismiss_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Dismiss a decision"
+        }
+      },
+      {
+        "name": "factory_resolve_proposal",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Approve or reject a proposal"
+        }
+      },
+      {
+        "name": "factory_subscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Follow a work item"
+        }
+      },
+      {
+        "name": "factory_unsubscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Stop following a work item"
+        }
+      },
+      {
+        "name": "factory_start_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Start an agent session"
+        }
+      },
+      {
+        "name": "factory_switch_session_model",
+        "annotations": null
+      },
+      {
+        "name": "factory_answer_approval",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": true,
+          "title": "Answer a session approval request"
+        }
+      },
+      {
+        "name": "search",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Search work items"
+        }
+      },
+      {
+        "name": "fetch",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Fetch a work item"
+        }
+      }
+    ],
+    "persistedFalse": [
+      {
+        "name": "factory_list_work_items",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List work items"
+        }
+      },
+      {
+        "name": "factory_inspect_work_item",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Inspect a work item"
+        }
+      },
+      {
+        "name": "factory_list_attention",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List items that need attention"
+        }
+      },
+      {
+        "name": "factory_list_audit_events",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List audit events"
+        }
+      },
+      {
+        "name": "factory_signal_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Message a running session"
+        }
+      },
+      {
+        "name": "factory_list_side_sessions",
+        "annotations": null
+      },
+      {
+        "name": "factory_unsubscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_subscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_create_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Create a work item"
+        }
+      },
+      {
+        "name": "factory_transition_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Move a work item to another stage"
+        }
+      },
+      {
+        "name": "factory_update_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Update a work item"
+        }
+      },
+      {
+        "name": "factory_retry_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Retry a failed decision"
+        }
+      },
+      {
+        "name": "factory_dismiss_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Dismiss a decision"
+        }
+      },
+      {
+        "name": "factory_resolve_proposal",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Approve or reject a proposal"
+        }
+      },
+      {
+        "name": "factory_subscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Follow a work item"
+        }
+      },
+      {
+        "name": "factory_unsubscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Stop following a work item"
+        }
+      },
+      {
+        "name": "factory_switch_session_model",
+        "annotations": null
+      },
+      {
+        "name": "factory_answer_approval",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": true,
+          "title": "Answer a session approval request"
+        }
+      },
+      {
+        "name": "search",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Search work items"
+        }
+      },
+      {
+        "name": "fetch",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Fetch a work item"
+        }
+      }
+    ],
+    "persistedNull": [
+      {
+        "name": "factory_list_work_items",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List work items"
+        }
+      },
+      {
+        "name": "factory_inspect_work_item",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Inspect a work item"
+        }
+      },
+      {
+        "name": "factory_list_attention",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List items that need attention"
+        }
+      },
+      {
+        "name": "factory_list_audit_events",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "List audit events"
+        }
+      },
+      {
+        "name": "factory_signal_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Message a running session"
+        }
+      },
+      {
+        "name": "factory_list_side_sessions",
+        "annotations": null
+      },
+      {
+        "name": "factory_unsubscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_subscribe_session",
+        "annotations": null
+      },
+      {
+        "name": "factory_create_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Create a work item"
+        }
+      },
+      {
+        "name": "factory_transition_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Move a work item to another stage"
+        }
+      },
+      {
+        "name": "factory_update_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Update a work item"
+        }
+      },
+      {
+        "name": "factory_retry_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "title": "Retry a failed decision"
+        }
+      },
+      {
+        "name": "factory_dismiss_decision",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Dismiss a decision"
+        }
+      },
+      {
+        "name": "factory_resolve_proposal",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "title": "Approve or reject a proposal"
+        }
+      },
+      {
+        "name": "factory_subscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Follow a work item"
+        }
+      },
+      {
+        "name": "factory_unsubscribe_work_item",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "idempotentHint": true,
+          "title": "Stop following a work item"
+        }
+      },
+      {
+        "name": "factory_start_session",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "title": "Start an agent session"
+        }
+      },
+      {
+        "name": "factory_switch_session_model",
+        "annotations": null
+      },
+      {
+        "name": "factory_answer_approval",
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": true,
+          "title": "Answer a session approval request"
+        }
+      },
+      {
+        "name": "search",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Search work items"
+        }
+      },
+      {
+        "name": "fetch",
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "title": "Fetch a work item"
+        }
+      }
+    ]
+  }
+}

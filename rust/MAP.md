@@ -394,13 +394,14 @@ Oracle: `factory-mcp/tests/fixtures/mcp_replay.json`, captured from the installe
 
 The connector-session replay adds seven installed-JS cases covering reuse, ordered fallback on typed resolution errors, and propagation of other errors.
 
+The tool metadata replay checks all 18 shipped annotation entries and the exact exposed order for omitted, true, false, and null persistence options.
+
 Open dependencies (not ported, no behavior stubbed):
 - JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
 - WorkOS caller resolution (`caller.js`): owned by the auth slice.
 - Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
 - `search` and `fetch` tool bodies, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`), the live source-session adapter for `ensureConnectorSession`, and the MCP handler wiring.
-- Tool annotations table (18 names): owned by the tool-definition slice.
 
 
 ## factory-board-workflow (board run state, move path)
@@ -957,7 +958,7 @@ Tests: `cargo test -p factory-stream`. `tests/replay.rs` replays `stream.jsonl`:
 Not ported or not verified:
 - Provider chunk to controller event mapping. That lives in `@mastra/core` and is not ported; the stream takes controller events as input.
 - The server SSE writer for the session `/stream` route. The installed packages were searched and the writer was not located; only the client-side parse is verified (`@mastra/client-js` framing). Whether the server writer buffers per connection, and when it unsubscribes on client disconnect, is therefore unverified; `SessionHub` does not buffer, and disconnect removal is the caller's `unsubscribe`.
-- Factory run-audit storage. `run_audit_session.rs` runs the bookkeeping of `session/run-audit.js` over `OpenRunLedger`, `AuditSink`, `ThreadPort`, and `Clock`. `mastra-pg` ports the thread-setting read and the ledger's `known`, `get`, `listByThread`, `listRunning`, `open`, `heartbeat`, `end`, and `close`. Disposable PostgreSQL replays cover membership, owner checks, first end wins, retained closed rows, and the close update remaining committed if pruning fails. Takeover, legacy import writes, the audit sink, and native runtime wiring are not covered.
+- Factory run-audit storage. `run_audit_session.rs` runs the bookkeeping of `session/run-audit.js` over `OpenRunLedger`, `AuditSink`, `ThreadPort`, and `Clock`. `mastra-pg` ports the thread-setting read and the open-run ledger, including transactional `takeOver` and per-candidate `importLegacy`. Disposable PostgreSQL replays cover ownership, first end wins, pruning, rollback on changed claims or insert failure, retention of import markers after pruning, and concurrent takeover/import. The live audit sink and native runtime wiring are not covered.
   Deviations: the original queues each session's operations and reads a turn's usage when the queued end runs; `RunAudit` is synchronous, so the turn is read at the `agent_end` call (recorded in `run_audit_session.rs` module doc). `heartbeatAt` is read as `f64`, as the original's `typeof` number keeps fractional values (captured in `legacy_fractional_heartbeat_is_kept`). Warnings are recorded in `warnings()` instead of `console.warn`.
 - Session loading and unloading. Only live delivery is ported.
 - A cross-process broker. `SessionHub` is in-process and synchronous; the production pubsub across processes is not verified.

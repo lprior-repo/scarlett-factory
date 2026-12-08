@@ -14,6 +14,7 @@ mod connector_session;
 mod gate;
 mod session;
 mod surface;
+mod tool_metadata;
 
 pub use config::{PLATFORM_MCP_AUTHORIZATION_SERVER, js_trim, resolve_authorization_servers};
 pub use connector_session::{
@@ -26,4 +27,8 @@ pub use surface::{
     EXCLUDED_TOOLS, FACTORY_MCP_PATH, FACTORY_MCP_SERVER_VERSION, PROTECTED_RESOURCE_PREFIX,
     ROUTES, Reply, START_SESSION_TOOL, factory_mcp_resource, protected_resource_metadata,
     visible_tool_names,
+};
+pub use tool_metadata::{
+    FACTORY_TOOL_ANNOTATIONS, McpToolMetadata, ToolAnnotations, tool_annotations,
+    visible_tool_metadata,
 };
