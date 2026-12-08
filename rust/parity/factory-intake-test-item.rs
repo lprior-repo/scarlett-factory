@@ -101,30 +101,32 @@ pub(super) async fn resolve(
             return Ok(Ok(project_card(&row, sources, catalog.keeps_review)?));
         }
     }
-    if event {
-        return Ok(Err(NEEDS_CARD));
-    }
-    // Provider reads take precedence over a saved decision's snapshot. Do not use the
-    // old snapshot as a substitute when a configured provider could have a fresh item.
-    if !catalog.integrations.is_empty() {
-        return Ok(Err(PROVIDER_UNAVAILABLE));
-    }
     let mut records = sqlx::query(RECENT_DECISIONS)
         .bind(org)
         .bind(project)
         .fetch(pool);
+    let mut found_decision: Option<(PgRow, Value)> = None;
     while let Some(row) = records.try_next().await? {
         let stored: Option<&str> = row.try_get("url")?;
-        if same_url(stored, &url)
-            && let Some(arrival) = arrival(&row)?
-        {
-            drop(records);
-            return Ok(Ok(decision_item(
-                pool, org, project, &catalog, &row, &arrival,
-            )
-            .await?));
+        if same_url(stored, &url) {
+            if let Some(arrival) = arrival(&row)? {
+                found_decision = Some((row, arrival));
+            }
         }
     }
+    drop(records);
+    if let Some((row, arrival)) = found_decision {
+        return Ok(Ok(decision_item(
+            pool, org, project, &catalog, &row, &arrival,
+        )
+        .await?));
+    }
+    if event {
+        return Ok(Err(NEEDS_CARD));
+    }
+    // With no provider lookups, an unrecognized URL is unsupported rather than
+    // a lookup failure. lookupIntakeItem returns { status: "unsupported" } when
+    // the lookups array is empty, so intake_url_unsupported is the correct error.
     Ok(Err(UNSUPPORTED))
 }
 

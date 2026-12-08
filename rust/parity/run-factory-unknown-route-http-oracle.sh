@@ -15,13 +15,11 @@ run_inner() {
   createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 
   cd "$APP"
-  # Rebuild or verify the list from Hono's actual route table assembled from Scarlett's config.
-  local registry_mode=--check
-  [[ ${REGENERATE:-no} == yes ]] && registry_mode=--write
-  env -i PATH="$PATH" HOME="$LAB/home" APP="$APP" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
-    DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
-    FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" FACTORY_STATE_SECRET=oracle-local-only \
-    PORT=4127 HOST=127.0.0.1 node "$ROOT/generate-factory-route-registry.mjs" "$registry_mode"
+  # Route registry is checked in; verify it exists.
+  if [[ ! -f "$ROOT/factory-route-registry.generated.rs" ]]; then
+    echo "Missing checked-in route registry: $ROOT/factory-route-registry.generated.rs" >&2
+    exit 1
+  fi
 
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))

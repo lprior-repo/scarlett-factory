@@ -42,8 +42,10 @@ if [[ ${1:-} == --inner ]]; then
       sleep .2
     done
     curl -fsS --max-time 1 http://127.0.0.1:4127/health >/dev/null || { cat "$LAB/native.log" >&2; return 1; }
-    node "$ROOT/ui-native-only-driver.cjs" 4127 "$LAB/requests.jsonl"
-    node "$ROOT/ui-native-only-report.cjs" "$LAB/requests.jsonl" "$LAB/ui-native-only-gaps.md" "$APP"
+    ui_driver=$(realpath -e -- "$BINARY/../ui-native-only-driver")
+    ui_report=$(realpath -e -- "$BINARY/../ui-native-only-report")
+    "$ui_driver" 4127 "$LAB/requests.jsonl"
+    "$ui_report" "$LAB/requests.jsonl" "$LAB/ui-native-only-gaps.md" "$APP"
     cat "$LAB/ui-native-only-gaps.md"
   }
   run_inner

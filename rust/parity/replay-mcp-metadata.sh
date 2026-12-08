@@ -30,6 +30,7 @@ clean=(env -i "PATH=$PATH" "HOME=$root/home" USER=factory LOGNAME=factory LANG=C
     "PORT=$port" "DATABASE_URL=$expected_db" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
     SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1
     FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= FACTORY_STATE_SECRET=scarlett-mcp-metadata)
+original_env=("${clean[@]}" MASTRA_AUTO_REFRESH_PROVIDERS=false)
 issuer=https://issuer.example.invalid/realm/
 printf -v issuer_env 'MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER=\u00a0%s\t ' "$issuer"
 printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes\nexec %q "$@"\n' \
@@ -41,7 +42,7 @@ replay() {
     shift 2
     # Given an issuer and a public URL profile, record the actual shipped route.
     mkdir -- "$root/$profile"
-    "${clean[@]}" "$issuer_env" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
+    "${original_env[@]}" "$issuer_env" "$@" "$recorder" app record "$root/$profile" --name mcp-metadata --http --no-traps \
         --port "$port" --inputs "$inputs" --ready 'GET /health' --ready-timeout 32 --json -- \
         npm --prefix "$lab" run dev >"$root/$profile-record.json"
     jq -e --argjson n "$count" '.cases == $n and (.recorded|length) == $n' "$root/$profile-record.json" >/dev/null

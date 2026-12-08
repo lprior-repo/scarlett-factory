@@ -50,6 +50,30 @@ const ROUTES: &[Route] = &[
         methods: &["GET"],
     },
     Route {
+        path: "/web/gitlab/status",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/gitlab/projects",
+        methods: &["GET"],
+    },
+    Route {
+        path: "/web/gitlab/projects/registration",
+        methods: &["POST"],
+    },
+    Route {
+        path: "/web/gitlab/subscriptions",
+        methods: &["GET", "POST"],
+    },
+    Route {
+        path: "/web/gitlab/issues/{issue_id}",
+        methods: &["GET", "POST"],
+    },
+    Route {
+        path: "/web/gitlab/projects/{id}/prs/{number}",
+        methods: &["GET"],
+    },
+    Route {
         path: "/web/channel-accounts",
         methods: &["GET", "POST"],
     },
@@ -272,18 +296,25 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if request.method() == Method::OPTIONS {
         return Some(super::factory_health::options(request.headers()));
     }
-    let route = CONTRACT_ROUTES
-        .iter()
-        .chain(ROUTES.iter())
-        .find(|route| route_matches(route.path, request.uri().path()))?;
-    if let Some(mode) = auth_mode(route.path)
-        && !local_request(request)
-    {
-        return Some(unauthorized(mode, request.headers()));
-    }
     let method = request.method().as_str();
-    if route.methods.contains(&method) || method == "HEAD" && route.methods.contains(&"GET") {
-        return None;
+    let mut first_auth_mode = None;
+    for route in CONTRACT_ROUTES.iter().chain(ROUTES.iter()) {
+        if !route_matches(route.path, request.uri().path()) {
+            continue;
+        }
+        if let Some(mode) = auth_mode(route.path)
+            && first_auth_mode.is_none()
+        {
+            first_auth_mode = Some(mode);
+        }
+        if route.methods.contains(&method) || method == "HEAD" && route.methods.contains(&"GET") {
+            if let Some(mode) = first_auth_mode
+                && !local_request(request)
+            {
+                return Some(unauthorized(mode, request.headers()));
+            }
+            return None;
+        }
     }
     // Preserve the deployer GET catch-all for SPA paths when the route method misses.
     // Source: node_modules/@mastra/deployer/dist/server/index.js:5226-5281.

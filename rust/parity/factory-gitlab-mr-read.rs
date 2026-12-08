@@ -5,7 +5,7 @@ use axum::extract::{Path, Request, State, rejection::PathRejection};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
 
-use super::super::{Original, ProjectReads, original, plain_loopback_request};
+use super::super::{Original, ProjectReads, plain_loopback_request};
 use super::result::{StatusResponse, fetch_failure};
 use super::{
     LoopbackGitLab, check_linked_host, error, local_project_id, mr_result, owns_project, respond,
@@ -45,7 +45,7 @@ struct LinkedTarget {
 }
 
 pub(in crate::units) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<(String, String)>, PathRejection>,
     request: Request,
@@ -55,7 +55,10 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::NOT_FOUND, "route_not_found"),
+            request.headers(),
+        );
     };
     let Some(factory_project_id) = local_project_id(&request) else {
         return respond(
@@ -64,7 +67,10 @@ pub(in crate::units) async fn handle(
         );
     };
     let Ok(Path((project_repository_id, raw_number))) = path else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::BAD_REQUEST, "invalid_request"),
+            request.headers(),
+        );
     };
     let Some(number) = safe_positive_integer(&raw_number) else {
         return respond(
@@ -95,7 +101,12 @@ pub(in crate::units) async fn handle(
                 request.headers(),
             );
         }
-        Err(_) => return original::proxy(State(original), request).await,
+        Err(_) => {
+            return respond(
+                error(StatusCode::NOT_FOUND, "project_repository_not_found"),
+                request.headers(),
+            );
+        }
     };
     let Some(connection_host) = target.connection_host.as_deref() else {
         return respond(

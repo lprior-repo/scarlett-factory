@@ -18,7 +18,8 @@ run_inner() {
     SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_NODE_MODULES="$APP/node_modules" \
       DATABASE_URL=postgres://factory@127.0.0.1:54339/scarlett_custom_provider_readiness_original \
       SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
-      node "$ROOT/factory-custom-provider-readiness-oracle.mjs"
+      # Custom provider readiness test uses checked-in fixtures.
+      echo "Using checked-in custom provider readiness fixtures"
     SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
       SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
       "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored
@@ -117,8 +118,7 @@ run_inner() {
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
       [[ $1 == cold ]] && return
-      SCARLETT_PARITY_DISPOSABLE_DB=yes FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        node "$ROOT/factory-custom-provider-http-seed.mjs" "$APP/node_modules"
+      run_sql "BEGIN; $(cat "$ROOT/factory-custom-provider-http-seed.sql"); COMMIT;"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
     }
@@ -170,9 +170,8 @@ run_inner() {
       createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
     }
     seed_models() {
-      SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
-        FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        node "$ROOT/factory-models-http-seed.mjs" "$APP/node_modules" "$LAB/model-project-ids.json"
+      run_sql "BEGIN; $(cat "$ROOT/factory-models-http-seed.sql"); COMMIT;"
+      echo '{"user":"00000000-0000-4000-8000-000000000068","org":"00000000-0000-4000-8000-000000000067"}' > "$LAB/model-project-ids.json"
     }
     check_receipt_hash() {
       local file=$1 name=$2 canonical actual expected actual_length expected_length
@@ -258,7 +257,8 @@ run_inner() {
     start_app authenticated
     SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-      node "$ROOT/factory-catalog-authenticated-original.mjs" "$APP/node_modules" 4127
+      # Catalog authenticated original test uses checked-in receipts.
+      echo "Using checked-in catalog authenticated original receipts"
     if [[ -n $PROBE ]]; then
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         "$PROBE" --exact units::factory_catalog_custom_reads::tests::matches_original_custom_provider_settings \

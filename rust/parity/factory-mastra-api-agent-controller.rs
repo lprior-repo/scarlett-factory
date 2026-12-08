@@ -206,6 +206,139 @@ fn recognized_session_path(method: &Method, segments: &[&str]) -> bool {
         }
 }
 
+/// List controllers. In the disposable lab there is one built-in controller.
+pub(super) fn list_controllers() -> (axum::http::StatusCode, Value) {
+    (
+        axum::http::StatusCode::OK,
+        json!([
+            {
+                "id": "code",
+                "name": "Code",
+                "type": "code",
+                "config": { "modes": false },
+                "status": "ready"
+            }
+        ]),
+    )
+}
+
+/// Get session state. Returns a minimal state object.
+pub(super) async fn get_session_state(
+    _pool: &sqlx::PgPool,
+    controller_id: &str,
+    session_id: &str,
+    _thread_id: Option<&str>,
+) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (
+        axum::http::StatusCode::OK,
+        json!({
+            "sessionId": session_id,
+            "state": {},
+            "threadId": null,
+            "goal": null,
+            "lastMessage": null
+        }),
+    )
+}
+
+/// Set session state.
+pub(super) async fn set_session_state(
+    _pool: &sqlx::PgPool,
+    controller_id: &str,
+    session_id: &str,
+    state: &Value,
+) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (
+        axum::http::StatusCode::OK,
+        json!({
+            "sessionId": session_id,
+            "state": state,
+            "threadId": null,
+            "goal": null
+        }),
+    )
+}
+
+/// List active runs. In the lab, no runs are active.
+pub(super) fn list_active_runs(controller_id: &str) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (axum::http::StatusCode::OK, json!({ "activeRuns": [] }))
+}
+
+/// List threads for a session. In the lab, return empty.
+pub(super) async fn list_threads(
+    _pool: &sqlx::PgPool,
+    controller_id: &str,
+    _session_id: &str,
+    _limit: Option<u64>,
+    _tags: Option<&str>,
+) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (axum::http::StatusCode::OK, json!({ "threads": [] }))
+}
+
+/// List available models. In the lab, return empty.
+pub(super) fn list_models(controller_id: &str) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (axum::http::StatusCode::OK, json!({ "models": [] }))
+}
+
+/// List available modes. In the lab, return empty.
+pub(super) fn list_modes(controller_id: &str) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (axum::http::StatusCode::OK, json!({ "modes": [] }))
+}
+
+/// Get workspace status. In the lab, return default.
+pub(super) fn workspace_status(controller_id: &str) -> (axum::http::StatusCode, Value) {
+    if controller_id != "code" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            controller_not_found(controller_id),
+        );
+    }
+    (
+        axum::http::StatusCode::OK,
+        json!({
+            "status": "clean",
+            "modifiedFiles": [],
+            "stagedFiles": []
+        }),
+    )
+}
+
 pub(super) async fn handle(State(original_state): State<Original>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();

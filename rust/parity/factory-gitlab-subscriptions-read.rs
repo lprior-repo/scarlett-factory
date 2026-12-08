@@ -8,7 +8,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
-use super::super::{Original, ProjectReads, original, plain_loopback_request};
+use super::super::{Original, ProjectReads, plain_loopback_request};
 use super::result::StatusResponse;
 use super::subscriptions_result::project_subscriptions;
 use super::{error, respond};
@@ -54,7 +54,7 @@ struct SubscriptionRow {
 }
 
 pub(in crate::units) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -63,7 +63,10 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::NOT_FOUND, "route_not_found"),
+            request.headers(),
+        );
     };
     let Some((target, thread_id)) = subscription_query(&request) else {
         return respond(
@@ -76,7 +79,12 @@ pub(in crate::units) async fn handle(
     };
     let rows = match list_subscriptions(&storage.pool, &target, &thread_id).await {
         Ok(Some(rows)) => rows,
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Ok(None) | Err(_) => {
+            return respond(
+                error(StatusCode::NOT_FOUND, "subscriptions_not_found"),
+                request.headers(),
+            );
+        }
     };
     match project_subscriptions(&rows) {
         Ok(body) => respond(
@@ -86,7 +94,13 @@ pub(in crate::units) async fn handle(
             },
             request.headers(),
         ),
-        Err(_) => original::proxy(State(original), request).await,
+        Err(_) => respond(
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "subscription_result_error",
+            ),
+            request.headers(),
+        ),
     }
 }
 

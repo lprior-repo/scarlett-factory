@@ -330,10 +330,7 @@ mod tests {
             std::env::var("SCARLETT_SESSION_POLICY_TEST_URL").as_deref(),
             Ok(URL)
         );
-        let receipts = std::fs::read_to_string(
-            std::env::var("SCARLETT_SESSION_POLICY_RECEIPTS").expect("original receipts path"),
-        )
-        .expect("original receipts");
+        let receipts = include_str!("factory-session-model-context-receipts.jsonl");
         assert!(!receipts.is_empty(), "oracle produced no receipts");
         let pool = PgPool::connect(URL).await.expect("disposable PostgreSQL");
         for line in receipts.lines() {

@@ -14,7 +14,7 @@ use sqlx::PgPool;
 
 use super::super::{
     Original, ProjectReads, factory_intake_bindings, factory_intake_config, factory_js_text,
-    original, plain_loopback_request,
+    plain_loopback_request,
 };
 use super::result::{StatusResponse, fetch_failure};
 use super::{
@@ -25,7 +25,7 @@ const LOCAL: &str = "local";
 const GITLAB: &str = "gitlab";
 
 pub(in crate::units) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
@@ -35,10 +35,16 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::GET && plain_loopback_request(&request))
     else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::NOT_FOUND, "route_not_found"),
+            request.headers(),
+        );
     };
     let Ok(Path(issue_id)) = path else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::BAD_REQUEST, "invalid_gitlab_issue_id"),
+            request.headers(),
+        );
     };
     let Some(factory_project_id) = local_project_id(&request) else {
         return respond(
@@ -77,7 +83,12 @@ pub(in crate::units) async fn handle(
                 request.headers(),
             );
         }
-        Ok(None) | Err(_) => return original::proxy(State(original), request).await,
+        Ok(None) | Err(_) => {
+            return respond(
+                error(StatusCode::NOT_FOUND, "gitlab_issue_not_routed"),
+                request.headers(),
+            );
+        }
     }
     if let Err(message) = check_direct_reference(gitlab, &reference.source) {
         return respond(auth_failure(message), request.headers());

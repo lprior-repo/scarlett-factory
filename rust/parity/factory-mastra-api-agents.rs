@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 use super::{Original, local_mutation_request, native_json, original};
 
 const REGISTRY: &str = include_str!("factory-mastra-registry.json");
-const PROVIDERS_RESPONSE: &str = include_str!("factory-mastra-api-agents-providers.json");
 
 pub(super) fn registry() -> Option<Value> {
     serde_json::from_str(REGISTRY).ok()
@@ -617,10 +616,59 @@ pub(super) async fn list_agent_providers(
     if request.method() != Method::GET || !local_mutation_request(&request) {
         return original::proxy(State(original), request).await;
     }
-    let Some(providers_response) = serde_json::from_str::<Value>(PROVIDERS_RESPONSE).ok() else {
-        return original::proxy(State(original), request).await;
-    };
-    native_json(StatusCode::OK, providers_response, request.headers())
+    let providers = crate::units::factory_provider_registry_resolver::providers_map();
+    let result = providers_map_to_list(&providers);
+    native_json(StatusCode::OK, result, request.headers())
+}
+
+/// Mirrors `buildProvidersList` from `agents-BahA1CGQ.js:1476-1512`.
+/// Converts PROVIDER_REGISTRY object map into an array of provider entries.
+fn providers_map_to_list(providers: &serde_json::Map<String, Value>) -> Value {
+    let provider_list: Vec<Value> = providers
+        .iter()
+        .map(|(id, provider)| {
+            let name = provider.get("name").and_then(Value::as_str).unwrap_or(id);
+            let label = provider
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(name);
+            let description = provider
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let env_var = provider
+                .get("apiKeyEnvVar")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let doc_url = provider.get("docUrl").and_then(Value::as_str).unwrap_or("");
+
+            let models = provider
+                .get("models")
+                .and_then(Value::as_array)
+                .map(|arr| arr.to_vec())
+                .unwrap_or_default();
+
+            let model_release_dates = provider
+                .get("modelReleaseDates")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+
+            json!({
+                "id": id,
+                "name": name,
+                "label": label,
+                "description": description,
+                "envVar": env_var,
+                "connected": false,
+                "docUrl": doc_url,
+                "models": models,
+                "modelReleaseDates": model_release_dates
+            })
+        })
+        .collect();
+
+    json!({"providers": provider_list})
 }
 
 /// Validates the enhancer body and returns Scarlett's missing-controller model-selection failure.

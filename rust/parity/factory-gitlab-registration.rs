@@ -7,7 +7,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::super::{Original, ProjectReads, factory_js_text, local_mutation_request, original};
+use super::super::{Original, ProjectReads, factory_js_text, local_mutation_request};
 use super::installation_store::{RegisterDirectError, register_direct};
 use super::projects::list_projects;
 use super::result::{StatusResponse, fetch_failure};
@@ -16,7 +16,7 @@ use super::{LOCAL, error, respond};
 const BODY_LIMIT: usize = 4_718_592;
 
 pub(in crate::units) async fn handle(
-    State(original): State<Original>,
+    State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -25,7 +25,10 @@ pub(in crate::units) async fn handle(
         .as_ref()
         .filter(|_| request.method() == Method::POST && local_mutation_request(&request))
     else {
-        return original::proxy(State(original), request).await;
+        return respond(
+            error(StatusCode::NOT_FOUND, "route_not_found"),
+            request.headers(),
+        );
     };
     let (parts, body) = request.into_parts();
     let Ok(bytes) = to_bytes(body, BODY_LIMIT).await else {

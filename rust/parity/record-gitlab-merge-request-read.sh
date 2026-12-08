@@ -103,7 +103,7 @@ clean=(env -i "PATH=$PATH" "HOME=$recording/home" "TMPDIR=$recording/tmp" LANG=C
   "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
   MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
   FACTORY_STATE_SECRET=gitlab-merge-request-read-oracle PORT=4128 HOST=127.0.0.1)
-profiles=(success invalid-id wrong-org wrong-repository upstream-404)
+profiles=(success invalid-id wrong-org wrong-repository upstream-404 head-success)
 for profile in "${profiles[@]}"; do
   name="gitlab-merge-request-$profile"
   input="$recording/$name-inputs.jsonl"
@@ -111,13 +111,15 @@ for profile in "${profiles[@]}"; do
   link=e2000000-0000-4000-8000-000000000042
   iid=42
   base_profile=success
+  method=GET
   case "$profile" in
     invalid-id) iid=not-a-number ;;
     wrong-org) project=a1000000-0000-4000-8000-000000000007 ;;
     wrong-repository) link=e2000000-0000-4000-8000-000000000099 ;;
     upstream-404) iid=404; base_profile=not-found ;;
+    head-success) method=HEAD ;;
   esac
-  jq -nc --arg name "$name" --arg path "/web/gitlab/projects/$link/prs/$iid?factoryProjectId=$project" '{name:$name,method:"GET",path:$path}' >"$input"
+  jq -nc --arg name "$name" --arg method "$method" --arg path "/web/gitlab/projects/$link/prs/$iid?factoryProjectId=$project" '{name:$name,method:$method,path:$path}' >"$input"
   start_line=$(wc -l <"$fixture_log")
   mkdir -- "$recording/$name"
   "${clean[@]}" "GITLAB_ACCESS_TOKEN=$token" GITLAB_ACCESS_TOKEN_TYPE=personal "GITLAB_BASE_URL=http://127.0.0.1:43935/mrs/$base_profile" \

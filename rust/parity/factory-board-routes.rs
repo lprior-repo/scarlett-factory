@@ -155,11 +155,7 @@ async fn boards_or_original(
     path: Result<Path<BoardPath>, PathRejection>,
     request: Request,
 ) -> Response {
-    if (storage.cold_board_deletes
-        || (storage.native_features && matches!(original, Original::Disabled)))
-        && request.method() == Method::DELETE
-        && local_mutation_request(&request)
-    {
+    if request.method() == Method::DELETE && local_mutation_request(&request) {
         let Ok(Path(BoardPath {
             id,
             board_key: Some(key),
