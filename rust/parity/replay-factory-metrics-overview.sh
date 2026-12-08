@@ -49,21 +49,24 @@ expect_window() {
         '.metrics.daysCovered == $days and .metrics.throughput[0].date == $first and .metrics.throughput[-1].date == $last' \
         "$cases/$1.body" >/dev/null
 }
-# Explicit January: `to` is date-only, so it is inclusive of its whole day.
-expect_window metrics-explicit-january 31 2026-01-01 2026-01-31
-# `from` after `to` is ignored: the default 30-day window ends at `to`'s last included day.
+# The pinned clock is 2026-01-15T12:00Z; the original clips `to` to the end of that UTC day (metrics.js parseMetricsRange: windowEnd = min(requested end, endOfToday)).
+# Explicit January: `to` is date-only and inclusive, clipped to 2026-01-16 exclusive, so the window is 2026-01-01..2026-01-15.
+expect_window metrics-explicit-january 15 2026-01-01 2026-01-15
+# `from` after `to` is ignored: the default 30-day window ends at `to`'s last included day (2026-01-10).
 expect_window metrics-from-after-to-ignored 30 2025-12-12 2026-01-10
-expect_window metrics-invalid-from-ignored 30 2026-01-02 2026-01-31
+# An unparseable `from` is ignored: default 30-day window ending at the clipped end (2026-01-15).
+expect_window metrics-invalid-from-ignored 30 2025-12-17 2026-01-15
 # Repeated `from`: the first value wins.
-expect_window metrics-duplicate-from-first-wins 31 2026-01-01 2026-01-31
-# A start before the 365-day cap is clamped to 2025-01-31.
-expect_window metrics-over-366-days-clamped 366 2025-01-31 2026-01-31
+expect_window metrics-duplicate-from-first-wins 15 2026-01-01 2026-01-15
+# A start before the 365-day cap is clamped to 2025-01-15 (last included day minus 365 days), 366 days inclusive.
+expect_window metrics-over-366-days-clamped 366 2025-01-15 2026-01-15
 # A percent-encoded key is decoded by Hono's query parser, so `%66rom` is `from` and applies.
-expect_window metrics-percent-encoded-from-key 31 2026-01-01 2026-01-31
-# Zoned bounds are not date-only, so `to` is exact and the last day is excluded.
-expect_window metrics-zone-suffixed-bounds 30 2026-01-01 2026-01-30
-expect_window metrics-zoneless-from-ignored 30 2026-01-02 2026-01-31
-# No `from`/`to`: `to` defaults to the pinned wall clock (2026-01-15T12:00Z) and `from` to 29 days earlier.
+expect_window metrics-percent-encoded-from-key 15 2026-01-01 2026-01-15
+# Zoned bounds are exact; `to` is still clipped to 2026-01-16 exclusive, so the window is 2026-01-01..2026-01-15.
+expect_window metrics-zone-suffixed-bounds 15 2026-01-01 2026-01-15
+# A zoneless `from` fails ZONED_DATETIME_RE and is ignored: default window.
+expect_window metrics-zoneless-from-ignored 30 2025-12-17 2026-01-15
+# No `from`/`to`: `to` defaults to endOfToday (2026-01-16 exclusive) and `from` to 29 days before the last included day.
 expect_window metrics-default-window-clock-pinned 30 2025-12-17 2026-01-15
 
 "$recorder" app replay "$recording"
