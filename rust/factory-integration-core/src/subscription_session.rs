@@ -8,7 +8,7 @@
 use mastra_memory::org_seed::has_resolved_org;
 use serde_json::{Value, json};
 
-use crate::Failure;
+use crate::{BoxFuture, Failure};
 
 /// The `user` entry a run's request context carries: `{workosId, organizationId}`.
 /// `workos_id` is optional because JavaScript passes a session row's `userId`
@@ -35,14 +35,17 @@ pub struct SessionRow {
 }
 
 /// Reads Factory session rows (`sourceControl.sessions.getBySessionId`).
-pub trait SessionLookup {
-    fn get_by_session_id(&self, session_id: &str) -> Result<Option<SessionRow>, Failure>;
+pub trait SessionLookup: Send + Sync {
+    fn get_by_session_id<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> BoxFuture<'a, Option<SessionRow>>;
 }
 
 /// Primes tenant credentials for a request user (`primeTenantCredentialsForRequestContext`).
 /// An error means the tenant's credentials could not be resolved.
-pub trait TenantCredentialPrimer {
-    fn prime(&self, user: &RequestUser) -> Result<(), Failure>;
+pub trait TenantCredentialPrimer: Send + Sync {
+    fn prime<'a>(&'a self, user: &'a RequestUser) -> BoxFuture<'a, ()>;
 }
 
 /// The subscription fields `subscriptionRunContext` reads. Empty strings are
@@ -101,7 +104,7 @@ pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
 /// subscription without `subscribed_by_user_id` falls back to its session row
 /// (only when it names a session and a lookup is available). Returns `None`
 /// when no user or no resolved org remains.
-pub fn subscription_run_context(
+pub async fn subscription_run_context(
     subscription: &SubscriptionRef<'_>,
     sessions: Option<&dyn SessionLookup>,
     primer: &dyn TenantCredentialPrimer,
@@ -113,6 +116,7 @@ pub fn subscription_run_context(
     {
         let row = sessions
             .get_by_session_id(session_id)
+            .await
             .map_err(RunContextError::Lookup)?;
         user_id = row.as_ref().and_then(|row| row.user_id.clone());
         org_id = row.and_then(|row| row.org_id).or(org_id);
@@ -128,6 +132,7 @@ pub fn subscription_run_context(
     };
     primer
         .prime(&user)
+        .await
         .map_err(|cause| RunContextError::PrimeTenant {
             subscription_id: subscription.id.to_owned(),
             cause,
@@ -139,13 +144,13 @@ pub fn subscription_run_context(
 /// run with no inbound request. `expected_org` is `None` when the caller does
 /// not constrain the org, and `Some(value)` when it must match exactly
 /// (`Some(None)` never matches a resolved org).
-pub fn prepare_session_run_context(
+pub async fn prepare_session_run_context(
     sessions: &dyn SessionLookup,
     primer: &dyn TenantCredentialPrimer,
     session_id: &str,
     expected_org: Option<Option<&str>>,
 ) -> Result<PrepareOutcome, Failure> {
-    let Some(row) = sessions.get_by_session_id(session_id)? else {
+    let Some(row) = sessions.get_by_session_id(session_id).await? else {
         return Ok(PrepareOutcome::SessionNotFound);
     };
     if !has_resolved_org(row.org_id.as_deref()) {
@@ -158,6 +163,6 @@ pub fn prepare_session_run_context(
         workos_id: row.user_id,
         organization_id: row.org_id.unwrap_or_default(),
     };
-    primer.prime(&user)?;
+    primer.prime(&user).await?;
     Ok(PrepareOutcome::Prepared(user))
 }

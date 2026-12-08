@@ -4,8 +4,11 @@
 
 use std::cell::RefCell;
 use std::error::Error;
+use std::future::ready;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
-use factory_integration_core::Failure;
+use factory_integration_core::{BoxFuture, Failure};
 use factory_integration_core::channel_announcements::{
     ChannelRender, ChannelSink, Milestone, announce_pull_request, merged_message,
 };
@@ -40,35 +43,38 @@ fn opt_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 /// A session lookup keyed by one row, which may be absent.
 struct FakeSessions {
     row: Option<SessionRow>,
-    lookups: RefCell<usize>,
+    lookups: AtomicUsize,
 }
 
 impl FakeSessions {
     fn new(row: Option<SessionRow>) -> Self {
         Self {
             row,
-            lookups: RefCell::new(0),
+            lookups: AtomicUsize::new(0),
         }
     }
 }
 
 impl SessionLookup for FakeSessions {
-    fn get_by_session_id(&self, _session_id: &str) -> Result<Option<SessionRow>, Failure> {
-        *self.lookups.borrow_mut() += 1;
-        Ok(self.row.clone())
+    fn get_by_session_id<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Option<SessionRow>> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        Box::pin(ready(Ok(self.row.clone())))
     }
 }
 
 /// Records every primed user; never fails.
 #[derive(Default)]
 struct RecordingPrimer {
-    primed: RefCell<Vec<RequestUser>>,
+    primed: Mutex<Vec<RequestUser>>,
 }
 
 impl TenantCredentialPrimer for RecordingPrimer {
-    fn prime(&self, user: &RequestUser) -> Result<(), Failure> {
-        self.primed.borrow_mut().push(user.clone());
-        Ok(())
+    fn prime<'a>(&'a self, user: &'a RequestUser) -> BoxFuture<'a, ()> {
+        self.primed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(user.clone());
+        Box::pin(ready(Ok(())))
     }
 }
 
@@ -87,8 +93,8 @@ fn user_json(user: Option<&RequestUser>) -> Value {
     user.map_or(Value::Null, RequestUser::to_json)
 }
 
-#[test]
-fn prepare_session_run_context_matches_fixtures() -> TestResult {
+#[tokio::test]
+async fn prepare_session_run_context_matches_fixtures() -> TestResult {
     for row in rows() {
         let row = row?;
         if str_field(&row, "fn")? != "prepare_session_run_context" {
@@ -98,7 +104,7 @@ fn prepare_session_run_context_matches_fixtures() -> TestResult {
         let sessions = FakeSessions::new(session_row(&input["row"]));
         let primer = RecordingPrimer::default();
         let expected_org = input.get("expected_org").map(|value| value.as_str());
-        let outcome = prepare_session_run_context(&sessions, &primer, "sess_1", expected_org)?;
+        let outcome = prepare_session_run_context(&sessions, &primer, "sess_1", expected_org).await?;
         let (label, user) = match outcome {
             PrepareOutcome::Prepared(user) => ("prepared", Some(user)),
             PrepareOutcome::SessionNotFound => ("session-not-found", None),
@@ -115,8 +121,8 @@ fn prepare_session_run_context_matches_fixtures() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn subscription_run_context_matches_fixtures() -> TestResult {
+#[tokio::test]
+async fn subscription_run_context_matches_fixtures() -> TestResult {
     for row in rows() {
         let row = row?;
         if str_field(&row, "fn")? != "subscription_run_context" {
@@ -139,8 +145,8 @@ fn subscription_run_context_matches_fixtures() -> TestResult {
         } else {
             None
         };
-        let user = subscription_run_context(&subscription_ref, lookup, &primer)?;
-        let lookup_ran = *sessions.lookups.borrow() > 0;
+        let user = subscription_run_context(&subscription_ref, lookup, &primer).await?;
+        let lookup_ran = sessions.lookups.load(Ordering::Relaxed) > 0;
         let expected = &row["expected"];
         assert_eq!(
             json!({ "lookup": lookup_ran, "user": user_json(user.as_ref()) }),

@@ -7,6 +7,7 @@ license = "Apache-2.0"
 
 [dependencies]
 mastra-memory = { path = "../mastra-memory" }
+tokio = { version = "1", default-features = false, features = ["time"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [lints.rust]
@@ -16,3 +17,6 @@ unsafe_code = "forbid"
 expect_used = "deny"
 panic = "deny"
 unwrap_used = "deny"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "test-util", "time"] }

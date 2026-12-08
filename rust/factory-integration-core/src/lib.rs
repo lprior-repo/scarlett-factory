@@ -5,6 +5,8 @@
 //! `integrations/`; see `rust/MAP.md` for what is not ported and why.
 
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 
 pub mod channel_announcements;
 pub mod member_access;
@@ -26,3 +28,7 @@ impl fmt::Display for Failure {
 }
 
 impl std::error::Error for Failure {}
+
+/// A dyn-compatible future resolving to a `Failure`-carrying result. The provider
+/// and storage seams return these so the trait objects stay `Arc<dyn …>`.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a>>;

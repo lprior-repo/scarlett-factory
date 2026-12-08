@@ -6,23 +6,32 @@
 //! compared as the port's single line `"{message} Error: {error}"` (the Node stack
 //! is not reproduced).
 
-use std::cell::RefCell;
 use std::error::Error;
-use std::rc::Rc;
+use std::future::ready;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use factory_integration_core::Failure;
 use factory_integration_core::session_resolve::{
-    ControllerSession, NewSession, SessionController, SubscriptionBinding, ThreadRecord,
-    resolve_subscription_session,
+    ControllerSession, NewSession, RunContext, SessionController, SubscriptionBinding,
+    ThreadRecord, resolve_subscription_session,
 };
 use factory_integration_core::subscription_session::{RequestUser, SessionLookup, SessionRow};
+use factory_integration_core::{BoxFuture, Failure};
 use mastra_memory::org_seed::SessionState;
 use serde_json::{Map, Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/session_resolve.jsonl");
 
 /// Ordered calls made against the fakes, shared by every fake in one case.
-type Log = Rc<RefCell<Vec<Value>>>;
+type Log = Arc<Mutex<Vec<Value>>>;
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A fake call completes at once: its effects are recorded when it is made.
+fn ready_result<'a, T: Send + 'a>(value: Result<T, Failure>) -> BoxFuture<'a, T> {
+    Box::pin(ready(value))
+}
 
 struct FakeState {
     data: Map<String, Value>,
@@ -37,8 +46,7 @@ impl SessionState for FakeState {
     }
 
     fn set(&mut self, updates: Map<String, Value>) -> Result<(), Failure> {
-        self.log
-            .borrow_mut()
+        lock(&self.log)
             .push(json!({ "op": "stateSet", "updates": Value::Object(updates.clone()) }));
         self.data.extend(updates);
         Ok(())
@@ -63,8 +71,12 @@ impl ControllerSession for FakeSession {
         self.state.as_mut()
     }
 
-    fn switch_thread(&mut self, thread_id: &str, user: &RequestUser) -> Result<(), Failure> {
-        self.log.borrow_mut().push(json!({
+    fn switch_thread<'a>(
+        &'a mut self,
+        thread_id: &'a str,
+        user: &'a RequestUser,
+    ) -> BoxFuture<'a, ()> {
+        lock(&self.log).push(json!({
             "op": "threadSwitch",
             "threadId": thread_id,
             "emitEvent": false,
@@ -73,7 +85,7 @@ impl ControllerSession for FakeSession {
         if !self.switch_noop {
             self.thread_id = thread_id.to_owned();
         }
-        Ok(())
+        ready_result(Ok(()))
     }
 }
 
@@ -89,12 +101,12 @@ fn live_session(log: &Log, live: &Value) -> FakeSession {
         data.insert("factoryOrgUnresolved".to_owned(), json!(true));
     }
     FakeSession {
-        log: Rc::clone(log),
+        log: Arc::clone(log),
         thread_id: live["threadId"].as_str().unwrap_or_default().to_owned(),
         switch_noop: live["switchNoop"] == json!(true),
         state: (live["stateless"] != json!(true)).then(|| FakeState {
             data,
-            log: Rc::clone(log),
+            log: Arc::clone(log),
         }),
     }
 }
@@ -108,21 +120,21 @@ struct FakeController {
 impl SessionController for FakeController {
     type Session = FakeSession;
 
-    fn query_thread_by_id(&self, thread_id: &str) -> Result<Option<ThreadRecord>, Failure> {
-        self.log
-            .borrow_mut()
-            .push(json!({ "op": "queryThreadById", "threadId": thread_id }));
-        Ok(self.thread.clone())
+    fn query_thread_by_id<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Option<ThreadRecord>> {
+        lock(&self.log).push(json!({ "op": "queryThreadById", "threadId": thread_id }));
+        ready_result(Ok(self.thread.clone()))
     }
 
-    fn get_session(&self, session_id: &str) -> Result<Option<FakeSession>, Failure> {
-        self.log
-            .borrow_mut()
-            .push(json!({ "op": "getSession", "sessionId": session_id }));
-        Ok((!self.live.is_null()).then(|| live_session(&self.log, &self.live)))
+    fn get_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Option<FakeSession>> {
+        lock(&self.log).push(json!({ "op": "getSession", "sessionId": session_id }));
+        let live = (!self.live.is_null()).then(|| live_session(&self.log, &self.live));
+        ready_result(Ok(live))
     }
 
-    fn create_session(&self, session: NewSession<'_>) -> Result<FakeSession, Failure> {
+    fn create_session<'a>(&'a self, session: NewSession<'a>) -> BoxFuture<'a, FakeSession> {
         let mut tags = Map::new();
         tags.insert(
             "factoryProjectId".to_owned(),
@@ -131,7 +143,7 @@ impl SessionController for FakeController {
         if let Some(repository) = session.project_repository_id {
             tags.insert("projectRepositoryId".to_owned(), json!(repository));
         }
-        self.log.borrow_mut().push(json!({
+        lock(&self.log).push(json!({
             "op": "createSession",
             "id": session.id,
             "ownerId": session.owner_id,
@@ -139,15 +151,15 @@ impl SessionController for FakeController {
             "tags": tags,
             "user": { "workosId": session.owner_id, "organizationId": session.organization_id },
         }));
-        Ok(FakeSession {
-            log: Rc::clone(&self.log),
+        ready_result(Ok(FakeSession {
+            log: Arc::clone(&self.log),
             thread_id: "thread_default".to_owned(),
             switch_noop: false,
             state: Some(FakeState {
                 data: Map::new(),
-                log: Rc::clone(&self.log),
+                log: Arc::clone(&self.log),
             }),
-        })
+        }))
     }
 }
 
@@ -158,14 +170,25 @@ struct FakeLookup {
 }
 
 impl SessionLookup for FakeLookup {
-    fn get_by_session_id(&self, session_id: &str) -> Result<Option<SessionRow>, Failure> {
-        self.log
-            .borrow_mut()
-            .push(json!({ "op": "getBySessionId", "sessionId": session_id }));
+    fn get_by_session_id<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, Option<SessionRow>> {
+        lock(&self.log).push(json!({ "op": "getBySessionId", "sessionId": session_id }));
         if self.throws {
-            return Err(Failure("lookup failed".to_owned()));
+            return ready_result(Err(Failure("lookup failed".to_owned())));
         }
-        Ok(session_row(&self.row))
+        ready_result(Ok(session_row(&self.row)))
+    }
+}
+
+/// The case's `runContext`: logs the call, then yields the case's `user`.
+struct FakeRunContext {
+    log: Log,
+    user: Value,
+}
+
+impl RunContext for FakeRunContext {
+    fn request_user(&self) -> BoxFuture<'_, Option<RequestUser>> {
+        lock(&self.log).push(json!({ "op": "runContext" }));
+        ready_result(Ok(request_user(&self.user)))
     }
 }
 
@@ -193,11 +216,11 @@ fn thread_record(thread: &Value) -> Option<ThreadRecord> {
     })
 }
 
-fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
+async fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
     let name = case["name"].as_str().ok_or("case without a name")?;
     let input = &case["input"];
     let binding = &input["binding"];
-    let log: Log = Rc::default();
+    let log: Log = Arc::default();
 
     let subscription = SubscriptionBinding {
         id: binding["id"].as_str().ok_or("binding without an id")?,
@@ -206,40 +229,42 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
         thread_id: binding["threadId"].as_str(),
     };
     let controller = FakeController {
-        log: Rc::clone(&log),
+        log: Arc::clone(&log),
         thread: thread_record(&input["thread"]),
         live: input["live"].clone(),
     };
     let lookup = match input["sourceControl"].as_str() {
         Some("absent") => None,
         Some(mode) => Some(FakeLookup {
-            log: Rc::clone(&log),
+            log: Arc::clone(&log),
             row: input["row"].clone(),
             throws: mode == "throws",
         }),
         None => return Err(format!("{name}: sourceControl missing").into()),
     };
     let lookup_ref: Option<&dyn SessionLookup> = lookup.as_ref().map(|l| l as &dyn SessionLookup);
-    let run_context = || -> Result<Option<RequestUser>, Failure> {
-        log.borrow_mut().push(json!({ "op": "runContext" }));
-        Ok(request_user(&input["user"]))
+    let run_context = FakeRunContext {
+        log: Arc::clone(&log),
+        user: input["user"].clone(),
     };
 
-    let warnings = RefCell::new(Vec::<String>::new());
+    let warnings = Mutex::new(Vec::<String>::new());
     let actual = match resolve_subscription_session(
         &controller,
         &subscription,
         "GitLab",
         lookup_ref,
         &run_context,
-        &|message: &str| warnings.borrow_mut().push(message.to_owned()),
-    ) {
+        &|message: &str| lock(&warnings).push(message.to_owned()),
+    )
+    .await
+    {
         Ok(Some(session)) => json!({ "kind": "session", "threadId": session.thread_id() }),
         Ok(None) => json!({ "kind": "undefined" }),
         Err(error) => json!({ "kind": "throw", "message": error.0 }),
     };
-    let actual_log = Value::Array(log.borrow().clone());
-    let actual_warnings = json!(warnings.into_inner());
+    let actual_log = Value::Array(lock(&log).clone());
+    let actual_warnings = json!(warnings.into_inner().unwrap_or_else(PoisonError::into_inner));
     check_field(name, "log", &actual_log, &case["log"])?;
     check_field(name, "result", &actual, &case["result"])?;
     check_field(
@@ -281,10 +306,10 @@ fn expected_warnings(case: &Value) -> Result<Value, Box<dyn Error>> {
     ))
 }
 
-#[test]
-fn resolve_matches_original_capture() -> Result<(), Box<dyn Error>> {
+#[tokio::test]
+async fn resolve_matches_original_capture() -> Result<(), Box<dyn Error>> {
     for line in FIXTURE.lines() {
-        replay_case(&serde_json::from_str(line)?)?;
+        replay_case(&serde_json::from_str(line)?).await?;
     }
     Ok(())
 }

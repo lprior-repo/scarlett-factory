@@ -4,13 +4,12 @@
 
 use std::error::Error;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
-use factory_integration_core::Failure;
 use factory_integration_core::member_access::{
     GitLabMemberAccess, GitLabSubscription, is_trusted_gitlab_sender,
 };
+use factory_integration_core::{BoxFuture, Failure};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -51,45 +50,48 @@ struct FakeGitLab {
 }
 
 impl GitLabMemberAccess for FakeGitLab {
-    fn resolve_active_connection_for_host(
-        &self,
-        installation_external_id: &str,
-        host: &str,
-    ) -> Result<String, Failure> {
-        self.calls
-            .lock()
-            .map_err(|_| Failure("poisoned".into()))?
-            .push(json!({ "resolve": [installation_external_id, host] }));
-        Ok("conn_active".to_owned())
+    fn resolve_active_connection_for_host<'a>(
+        &'a self,
+        installation_external_id: &'a str,
+        host: &'a str,
+    ) -> BoxFuture<'a, String> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .map_err(|_| Failure("poisoned".into()))?
+                .push(json!({ "resolve": [installation_external_id, host] }));
+            Ok("conn_active".to_owned())
+        })
     }
 
-    fn member_access_level(
-        &self,
-        connection_id: &str,
-        project_id: &str,
-        username: &str,
-    ) -> Result<Option<i64>, Failure> {
-        self.calls
-            .lock()
-            .map_err(|_| Failure("poisoned".into()))?
-            .push(json!({ "lookup": [connection_id, project_id, username] }));
-        match &self.access {
-            Access::Level(level) => Ok(Some(*level)),
-            Access::Undefined => Ok(None),
-            Access::Null => Ok(None),
-            Access::Failed => Err(Failure("provider rejected".into())),
-            Access::Timeout => {
-                // Sleep past the gate's timeout; the gate must refuse without
-                // waiting for this to finish.
-                thread::sleep(Duration::from_secs(6));
-                Ok(Some(40))
+    fn member_access_level<'a>(
+        &'a self,
+        connection_id: &'a str,
+        project_id: &'a str,
+        username: &'a str,
+    ) -> BoxFuture<'a, Option<i64>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .map_err(|_| Failure("poisoned".into()))?
+                .push(json!({ "lookup": [connection_id, project_id, username] }));
+            match &self.access {
+                Access::Level(level) => Ok(Some(*level)),
+                Access::Undefined | Access::Null => Ok(None),
+                Access::Failed => Err(Failure("provider rejected".into())),
+                Access::Timeout => {
+                    // Sleep past the gate's timeout; the gate must refuse without
+                    // waiting for this to finish.
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    Ok(Some(40))
+                }
             }
-        }
+        })
     }
 }
 
-#[test]
-fn trusted_gitlab_sender_matches_fixtures() -> TestResult {
+#[tokio::test(start_paused = true)]
+async fn trusted_gitlab_sender_matches_fixtures() -> TestResult {
     for line in FIXTURES.lines() {
         let row: Value = serde_json::from_str(line)?;
         let name = row["name"].as_str().ok_or("missing name")?;
@@ -111,7 +113,8 @@ fn trusted_gitlab_sender_matches_fixtures() -> TestResult {
             host: "gitlab.example.com",
             project_id: "7",
         };
-        let trusted = is_trusted_gitlab_sender(client.as_ref(), kind, sender, &subscription);
+        let trusted =
+            is_trusted_gitlab_sender(client.as_ref(), kind, sender, &subscription).await;
         let calls = gitlab.calls.lock().map_err(|_| "poisoned lock")?.clone();
         let rejected = !trusted;
         assert_eq!(

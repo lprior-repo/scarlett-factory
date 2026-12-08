@@ -7,11 +7,9 @@
 //! fails closed.
 
 use std::sync::Arc;
-use std::sync::mpsc;
-use std::thread;
 use std::time::Duration;
 
-use crate::Failure;
+use crate::BoxFuture;
 
 /// How long the member lookup may take before the gate fails closed.
 pub const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,22 +30,22 @@ pub const AUTHOR_GATED_KINDS: [&str; 4] = [
 pub trait GitLabMemberAccess: Send + Sync {
     /// The connection to query for `host`. The default is the installation id
     /// itself, which is what the JS does when a client has no resolver.
-    fn resolve_active_connection_for_host(
-        &self,
-        installation_external_id: &str,
-        _host: &str,
-    ) -> Result<String, Failure> {
-        Ok(installation_external_id.to_owned())
+    fn resolve_active_connection_for_host<'a>(
+        &'a self,
+        installation_external_id: &'a str,
+        _host: &'a str,
+    ) -> BoxFuture<'a, String> {
+        Box::pin(async move { Ok(installation_external_id.to_owned()) })
     }
 
     /// The access level `username` holds on `project_id`, or `None` when they
     /// are not a member.
-    fn member_access_level(
-        &self,
-        connection_id: &str,
-        project_id: &str,
-        username: &str,
-    ) -> Result<Option<i64>, Failure>;
+    fn member_access_level<'a>(
+        &'a self,
+        connection_id: &'a str,
+        project_id: &'a str,
+        username: &'a str,
+    ) -> BoxFuture<'a, Option<i64>>;
 }
 
 /// The subscription a notification arrived on.
@@ -64,7 +62,7 @@ pub struct GitLabSubscription<'a> {
 /// Ungated kinds pass without a lookup. A gated kind with no sender, or with no
 /// GitLab client, is refused. Otherwise the sender must hold at least
 /// [`TRUSTED_MEMBER_LEVEL`] within [`PERMISSION_CHECK_TIMEOUT`].
-pub fn is_trusted_gitlab_sender(
+pub async fn is_trusted_gitlab_sender(
     gitlab: Option<&Arc<dyn GitLabMemberAccess>>,
     kind: &str,
     sender: Option<&str>,
@@ -76,25 +74,18 @@ pub fn is_trusted_gitlab_sender(
     let (Some(gitlab), Some(sender)) = (gitlab, sender.filter(|sender| !sender.is_empty())) else {
         return false;
     };
-    let Ok(connection) = gitlab.resolve_active_connection_for_host(
-        subscription.installation_external_id,
-        subscription.host,
-    ) else {
+    let Ok(connection) = gitlab
+        .resolve_active_connection_for_host(
+            subscription.installation_external_id,
+            subscription.host,
+        )
+        .await
+    else {
         return false;
     };
-
-    // The lookup runs on a detached thread so a slow provider can be abandoned
-    // at the timeout, the way the JS race abandons its pending promise.
-    let (sender_channel, answer) = mpsc::channel();
-    let worker = Arc::clone(gitlab);
-    let project_id = subscription.project_id.to_owned();
-    let username = sender.to_owned();
-    thread::spawn(move || {
-        let _ =
-            sender_channel.send(worker.member_access_level(&connection, &project_id, &username));
-    });
+    let lookup = gitlab.member_access_level(&connection, subscription.project_id, sender);
     matches!(
-        answer.recv_timeout(PERMISSION_CHECK_TIMEOUT),
+        tokio::time::timeout(PERMISSION_CHECK_TIMEOUT, lookup).await,
         Ok(Ok(Some(level))) if level >= TRUSTED_MEMBER_LEVEL
     )
 }
