@@ -72,9 +72,11 @@ run_inner() {
       printf 'Expected seven successful memory mutation cases (%s)\n' "$kind" >&2
       return 1
     fi
+    replay "$ROOT/factory-mastra-api-memory-edge-inputs.jsonl" >"$LAB/$kind.edge.raw.jsonl"
     if [[ $kind == original ]]; then printf 'memory mutation success-path cases: %s\n' "$(jq -s '[.[] | select(.status == 200)] | length' "$LAB/$kind.mutations.raw.jsonl")"; fi
     # Normalize generated create-thread timestamps and update-thread timestamps; fixture IDs/message times remain exact.
     jq -cS 'if .name == "create-thread" or .name == "update-thread" then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
+jq -cS 'if (.name | startswith("edge-")) and (.body | type == "object") then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.edge.raw.jsonl" >"$LAB/$kind.edge.jsonl"
     if [[ $kind == original ]]; then printf 'Normalization: create-thread generated createdAt/updatedAt, and update-thread generated/inherited createdAt/updatedAt are omitted; fixture IDs and save-message createdAt remain exact.\n'; fi
     psql "$database_url" -At -v ON_ERROR_STOP=1 -c "
       SELECT json_build_object(
@@ -82,7 +84,7 @@ run_inner() {
         'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json),
         'resources', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'workingMemory',\"workingMemory\",'metadata',metadata) ORDER BY id) FROM mastra_resources), '[]'::json)
       )" >"$LAB/$kind.state.json"
-    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
+    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" "$LAB/$kind.edge.jsonl" >"$LAB/$kind.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then
