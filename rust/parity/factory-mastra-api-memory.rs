@@ -13,10 +13,12 @@
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
+use mastra_pg::mastra_memory::{self, MemoryError, NewMessage, NewThread, Order};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::{ProjectReads, native_json, plain_loopback_request, query_pairs};
+use super::factory_mastra_api_stored_agents::{received, received_or_undefined};
 
 const INVALID_AGENT_QUERY: &str = "Invalid query parameters";
 const SESSION_NOT_FOUND: &str = "Session not found";
@@ -295,13 +297,7 @@ async fn read_thread(
     resource_id: &str,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let query = r#"SELECT jsonb_build_object('id', id, 'resourceId', "resourceId", 'title', title, 'metadata', metadata, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'updatedAt', to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
-    match sqlx::query_scalar::<_, Value>(query)
-        .bind(thread_id)
-        .bind(resource_id)
-        .fetch_optional(pool)
-        .await
-    {
+    match mastra_memory::get_thread(pool, thread_id, resource_id).await {
         Ok(Some(_thread)) if agent_id.is_some() => session_not_found(headers),
         Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
         Ok(None) => thread_not_found(headers),
@@ -341,13 +337,12 @@ async fn read_messages(
     if field != "createdAt" {
         return invalid_order_by(headers, "field");
     }
-    let direction = value(query, "orderBy[direction]").map_or("ASC", |direction| direction);
-    let direction = match direction {
-        "ASC" => "ASC",
-        "DESC" => "DESC",
+    let order = match value(query, "orderBy[direction]").unwrap_or("ASC") {
+        "ASC" => Order::Asc,
+        "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
     };
-    match load_messages(pool, thread_id, resource_id, page, per_page, direction).await {
+    match load_messages(pool, thread_id, resource_id, page, per_page, order).await {
         Ok(Some(_body)) if agent_id.is_some() => session_not_found(headers),
         Ok(Some(body)) => native_json(StatusCode::OK, body, headers),
         Ok(None) => thread_not_found(headers),
@@ -361,16 +356,9 @@ async fn load_messages(
     resource_id: &str,
     page: i64,
     per_page: i64,
-    direction: &str,
+    order: Order,
 ) -> Result<Option<Value>, ()> {
-    let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2)",
-    )
-    .bind(thread_id)
-    .bind(resource_id)
-    .fetch_one(pool)
-    .await
-    {
+    let exists = match mastra_memory::thread_exists(pool, thread_id, resource_id).await {
         Ok(exists) => exists,
         Err(_) if !threads_table_exists(pool).await? => return Ok(None),
         Err(_) => return Err(()),
@@ -378,26 +366,14 @@ async fn load_messages(
     if !exists {
         return Ok(None);
     }
-    let total = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM mastra_messages WHERE thread_id = $1 AND \"resourceId\" = $2",
-    )
-    .bind(thread_id)
-    .bind(resource_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|_| ())?;
-    let offset = page.saturating_mul(per_page);
-    let statement = format!(
-        r#"SELECT jsonb_build_object('id', id, 'content', content::jsonb, 'role', role, 'createdAt', to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'threadId', thread_id, 'resourceId', "resourceId") || CASE WHEN type IS NOT NULL AND type <> 'v2' THEN jsonb_build_object('type', type) ELSE '{{}}'::jsonb END FROM mastra_messages WHERE thread_id = $1 AND "resourceId" = $2 ORDER BY "createdAt" {direction}, id {direction} LIMIT $3 OFFSET $4"#
-    );
-    let messages = sqlx::query_scalar::<_, Value>(&statement)
-        .bind(thread_id)
-        .bind(resource_id)
-        .bind(per_page)
-        .bind(offset)
-        .fetch_all(pool)
+    let total = mastra_memory::count_messages(pool, thread_id, resource_id)
         .await
         .map_err(|_| ())?;
+    let offset = page.saturating_mul(per_page);
+    let messages =
+        mastra_memory::list_messages(pool, thread_id, resource_id, offset, per_page, order)
+            .await
+            .map_err(|_| ())?;
     Ok(Some(json!({
         "messages":messages,
         "uiMessages":null,
@@ -516,14 +492,14 @@ async fn handle_mutation(
     if local_path.ends_with("/transfer") && value(query, "agentId").is_none() {
         return session_not_found(headers);
     }
-    if value(query, "agentId").is_none() {
+    let Some(agent_id) = value(query, "agentId") else {
         return invalid_agent_id(headers);
-    }
+    };
     if local_path == "/api/memory/threads" && *method == axum::http::Method::POST {
-        return create_thread(pool, query, &body, headers).await;
+        return create_thread(pool, agent_id, &body, headers).await;
     }
     if local_path == "/api/memory/save-messages" && *method == axum::http::Method::POST {
-        return save_messages(pool, &body, headers).await;
+        return save_messages(pool, agent_id, &body, headers).await;
     }
     if local_path == "/api/memory/messages/delete" && *method == axum::http::Method::POST {
         return delete_messages(pool, &body, headers).await;
@@ -540,7 +516,7 @@ async fn handle_mutation(
             return transfer_thread(pool, thread_id, &body, headers).await;
         }
         if *method == axum::http::Method::PATCH {
-            return update_thread(pool, suffix, &body, headers).await;
+            return update_thread(pool, agent_id, suffix, &body, headers).await;
         }
         if *method == axum::http::Method::DELETE {
             return delete_thread(pool, suffix, headers).await;
@@ -553,39 +529,125 @@ fn json_string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+fn issue(field: &str, message: &str) -> Value {
+    json!({"field":field,"message":message})
+}
+
+fn invalid_request_body(headers: &axum::http::HeaderMap, issues: Vec<Value>) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":issues}),
+        headers,
+    )
+}
+
+fn agent_not_found(headers: &axum::http::HeaderMap) -> Response {
+    native_json(StatusCode::NOT_FOUND, json!({"error":"Agent not found"}), headers)
+}
+
+/// The original's `getMemoryFromContext` throws `Agent not found` for an agent that is neither
+/// registered in code nor stored; returns the response to send in that case.
+async fn agent_gate(pool: &PgPool, agent_id: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
+    if super::factory_mastra_api_agents::agent_is_registered(agent_id) {
+        return None;
+    }
+    match sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM mastra_agents WHERE id=$1)")
+        .bind(agent_id)
+        .fetch_one(pool)
+        .await
+    {
+        Ok(true) => None,
+        Ok(false) => Some(agent_not_found(headers)),
+        Err(_) => Some(storage_failure(headers)),
+    }
+}
+
+/// Zod-equivalent issue for an optional string field that is present with another type.
+fn optional_string_issue(body: &Value, field: &str) -> Option<Value> {
+    body.get(field).filter(|value| !value.is_string()).map(|value| {
+        let message = format!("Invalid input: expected string, received {}", received(value));
+        issue(field, &message)
+    })
+}
+
+/// Zod-equivalent issue for an optional record field that is present with another type.
+fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
+    body.get(field).filter(|value| !value.is_object()).map(|value| {
+        let message = format!("Invalid input: expected record, received {}", received(value));
+        issue(field, &message)
+    })
+}
+
+fn update_thread_body_issues(body: &Value) -> Vec<Value> {
+    if !body.is_object() {
+        let message = format!("Invalid input: expected object, received {}", received(body));
+        return vec![issue("root", &message)];
+    }
+    optional_string_issue(body, "title")
+        .into_iter()
+        .chain(optional_record_issue(body, "metadata"))
+        .chain(optional_string_issue(body, "resourceId"))
+        .collect()
+}
+
+fn create_thread_body_issues(body: &Value) -> Vec<Value> {
+    if !body.is_object() {
+        let message = format!("Invalid input: expected object, received {}", received(body));
+        return vec![issue("root", &message)];
+    }
+    let resource_id_issue = (!body.get("resourceId").is_some_and(Value::is_string)).then(|| {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(body.get("resourceId"))
+        );
+        issue("resourceId", &message)
+    });
+    resource_id_issue
+        .into_iter()
+        .chain(optional_string_issue(body, "title"))
+        .chain(optional_record_issue(body, "metadata"))
+        .chain(optional_string_issue(body, "threadId"))
+        .collect()
+}
+
 async fn create_thread(
     pool: &PgPool,
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
+    agent_id: &str,
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let Some(resource_id) = json_string(body, "resourceId").or_else(|| value(query, "resourceId"))
-    else {
-        return invalid_query_field(headers, "resourceId");
-    };
+    let issues = create_thread_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
+    let resource_id = json_string(body, "resourceId").unwrap_or_default();
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
     let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
     let title = json_string(body, "title").map_or("", |title| title);
     let metadata = body.get("metadata").map_or(Value::Null, Value::clone);
-    let result = sqlx::query_scalar::<_, Value>(
-        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
-           VALUES ($1,$2,$3,$4,NOW(),NOW(),NOW(),NOW())
-           ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, metadata=EXCLUDED.metadata, "updatedAt"=NOW(), "updatedAtZ"=NOW()
-           WHERE mastra_threads."resourceId"=EXCLUDED."resourceId"
-           RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
+    let result = mastra_memory::create_thread(
+        pool,
+        NewThread {
+            id: &thread_id,
+            resource_id,
+            title,
+            metadata: &metadata,
+        },
     )
-    .bind(&thread_id)
-    .bind(resource_id)
-    .bind(title)
-    .bind(metadata)
-    .fetch_optional(pool)
     .await;
     match result {
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
-        Ok(None) => native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Thread belongs to a different resource"}),
-            headers,
-        ),
+        Ok(Some(mut thread)) => {
+            // An absent `metadata` is omitted from the original's response, not echoed as null.
+            if body.get("metadata").is_none()
+                && let Some(object) = thread.as_object_mut()
+            {
+                object.remove("metadata");
+            }
+            native_json(StatusCode::OK, thread, headers)
+        }
+        Ok(None) => session_not_found(headers),
         Err(_) => storage_failure(headers),
     }
 }
@@ -598,10 +660,18 @@ fn generated_thread_id() -> String {
 
 async fn update_thread(
     pool: &PgPool,
+    agent_id: &str,
     thread_id: &str,
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    let issues = update_thread_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
     let title = json_string(body, "title");
     let metadata = body.get("metadata");
     let result = sqlx::query_scalar::<_, Value>(
@@ -753,7 +823,39 @@ async fn clone_thread(
     }
 }
 
-async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
+struct PreparedMessage<'a> {
+    id: String,
+    thread_id: &'a str,
+    resource_id: &'a str,
+    role: &'a str,
+    content: Cow<'a, str>,
+    created_at: Option<&'a str>,
+}
+
+fn prepare_message(message: &Value) -> Option<PreparedMessage<'_>> {
+    let content = message.get("content")?;
+    Some(PreparedMessage {
+        id: json_string(message, "id")
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned),
+        thread_id: json_string(message, "threadId")?,
+        resource_id: json_string(message, "resourceId")?,
+        role: json_string(message, "role")?,
+        content: content
+            .as_str()
+            .map_or_else(|| Cow::Owned(content.to_string()), Cow::Borrowed),
+        created_at: json_string(message, "createdAt"),
+    })
+}
+
+async fn save_messages(
+    pool: &PgPool,
+    agent_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
     let Some(messages) = body.get("messages").and_then(Value::as_array) else {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -761,50 +863,48 @@ async fn save_messages(pool: &PgPool, body: &Value, headers: &axum::http::Header
             headers,
         );
     };
-    let saved = futures_util::future::try_join_all(messages.iter().map(|message| async move {
-        let id = json_string(message, "id").map_or_else(generated_thread_id, str::to_owned);
-        let thread_id = json_string(message, "threadId").ok_or(())?;
-        let resource_id = json_string(message, "resourceId").ok_or(())?;
-        let role = json_string(message, "role").ok_or(())?;
-        let content = message.get("content").ok_or(())?;
-        let content_text = content.as_str().map_or_else(|| content.to_string(), str::to_owned);
-        let result = sqlx::query(
-            r#"INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
-               SELECT $1,$2,$3,$4,'v2',COALESCE($5::timestamptz,NOW()),COALESCE($5::timestamptz,NOW()),$6
-               WHERE EXISTS (SELECT 1 FROM mastra_threads WHERE id=$2)
-               ON CONFLICT (id) DO UPDATE SET thread_id=EXCLUDED.thread_id,content=EXCLUDED.content,role=EXCLUDED.role,type=EXCLUDED.type,"resourceId"=EXCLUDED."resourceId""#,
-        )
-        .bind(&id)
-        .bind(thread_id)
-        .bind(content_text)
-        .bind(role)
-        .bind(message.get("createdAt").and_then(Value::as_str))
-        .bind(resource_id)
-        .execute(pool)
-        .await
-        .map_err(|_| ())?;
-        if result.rows_affected() == 0 {
-            return Err(());
-        }
-        sqlx::query(r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#)
-            .bind(thread_id)
-            .execute(pool)
-            .await
-            .map_err(|_| ())?;
-        let mut saved = message.clone();
-        if let Some(object) = saved.as_object_mut() {
-            object.insert("id".to_owned(), Value::String(id));
-        }
-        Ok::<Value, ()>(saved)
-    }))
-    .await;
-    match saved {
-        Ok(messages) => native_json(StatusCode::OK, json!({"messages":messages}), headers),
-        Err(()) => native_json(
+    let Some(prepared) = messages
+        .iter()
+        .map(prepare_message)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"All messages must have threadId and resourceId fields."}),
             headers,
+        );
+    };
+    let rows: Vec<_> = prepared
+        .iter()
+        .map(|message| NewMessage {
+            id: &message.id,
+            thread_id: message.thread_id,
+            resource_id: message.resource_id,
+            role: message.role,
+            content: &message.content,
+            created_at: message.created_at,
+        })
+        .collect();
+    match mastra_memory::save_messages(pool, &rows).await {
+        Ok(()) => {
+            let saved: Vec<_> = messages
+                .iter()
+                .zip(prepared)
+                .map(|(message, prepared)| {
+                    let mut saved = message.clone();
+                    saved["id"] = json!(prepared.id);
+                    saved
+                })
+                .collect();
+            native_json(StatusCode::OK, json!({"messages":saved}), headers)
+        }
+        Err(MemoryError::ThreadNotFound(thread_id)) => native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":format!("Thread {thread_id} not found")}),
+            headers,
         ),
+        Err(MemoryError::MessageScope) => session_not_found(headers),
+        Err(MemoryError::Database(_)) => storage_failure(headers),
     }
 }
 

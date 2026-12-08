@@ -1040,6 +1040,21 @@ pub(super) async fn execute_tool(
             request.headers(),
         );
     }
+    native_json(
+        StatusCode::OK,
+        available_agents_payload(),
+        request.headers(),
+    )
+}
+
+/// The `list-available-agents` tool's result: every agent but `workflow-builder`.
+///
+/// The original maps `description: a?.description`, reading the public
+/// `description` property. Mastra's `Agent` keeps its description in a private
+/// `#description` field, so that property is `undefined` for every registered
+/// agent and `JSON.stringify` drops the key. The registry's `description` is
+/// the `getDescription()` value, so it must not be emitted here.
+pub(super) fn available_agents_payload() -> Value {
     let agents = registry()
         .get("agents")
         .and_then(Value::as_object)
@@ -1055,7 +1070,7 @@ pub(super) async fn execute_tool(
             })
         })
         .collect::<Vec<_>>();
-    native_json(StatusCode::OK, json!({"agents": agents}), request.headers())
+    json!({"agents": agents})
 }
 
 pub(super) async fn get_agent(Path(agent_id): Path<String>, request: Request) -> Response {
@@ -1253,7 +1268,7 @@ pub(super) async fn get_agent_listener(
         .and_then(|agents| agents.get(&agent_id))
         .is_none()
     {
-        return not_found("Agent not found".to_owned(), &request);
+        return not_found(format!("Agent with id {agent_id} not found"), &request);
     }
     if registry
         .get("voiceConfigured")

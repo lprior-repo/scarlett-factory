@@ -31,8 +31,9 @@ fn arguments_input(call: &ToolCall) -> Result<Value, FactoryError> {
         .map_err(|_| FactoryError::new("tool call arguments are not JSON"))
 }
 
-fn error_text(call: &ToolCall) -> &str {
-    call.error.as_deref().unwrap_or_default()
+/// The parsed output of a call that ran, as the provider was sent it.
+fn output_value(call: &ToolCall) -> Result<Value, FactoryError> {
+    serde_json::from_str(&call.output).map_err(|_| FactoryError::new("tool output is not JSON"))
 }
 
 fn response_id(value: &Value) -> &str {
@@ -75,9 +76,13 @@ fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
         "toolName": call.name,
         "type": "tool-call",
     });
+    let output = match &call.error {
+        Some(text) => json!({"type": "error-text", "value": text}),
+        None => json!({"type": "json", "value": output_value(call)?}),
+    };
     let result_part = json!({
         "input": arguments_input(call)?,
-        "output": {"type": "error-text", "value": error_text(call)},
+        "output": output,
         "toolCallId": call.call_id,
         "toolName": call.name,
         "type": "tool-result",
@@ -85,18 +90,47 @@ fn call_and_result(call: &ToolCall) -> Result<(Value, Value), FactoryError> {
     Ok((call_part, result_part))
 }
 
-/// The DB `tool-invocation` part for one call.
-fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
-    Ok(json!({
-        "createdAt": created_at,
-        "providerMetadata": {"openai": {"itemId": call.item_id}},
-        "toolInvocation": {
+/// The `toolResults` entry for a call that ran; `None` for a call that failed.
+fn tool_result_entry(call: &ToolCall, run_id: &str) -> Result<Option<Value>, FactoryError> {
+    if call.error.is_some() {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "from": "AGENT",
+        "payload": {
             "args": arguments_input(call)?,
-            "errorText": error_text(call),
-            "state": "output-error",
+            "providerMetadata": {"openai": {"itemId": call.item_id}},
+            "result": output_value(call)?,
             "toolCallId": call.call_id,
             "toolName": call.name,
         },
+        "runId": run_id,
+        "type": "tool-result",
+    })))
+}
+
+/// The DB `tool-invocation` part for one call.
+fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
+    let invocation = match &call.error {
+        Some(text) => json!({
+            "args": arguments_input(call)?,
+            "errorText": text,
+            "state": "output-error",
+            "toolCallId": call.call_id,
+            "toolName": call.name,
+        }),
+        None => json!({
+            "args": arguments_input(call)?,
+            "result": output_value(call)?,
+            "state": "result",
+            "toolCallId": call.call_id,
+            "toolName": call.name,
+        }),
+    };
+    Ok(json!({
+        "createdAt": created_at,
+        "providerMetadata": {"openai": {"itemId": call.item_id}},
+        "toolInvocation": invocation,
         "type": "tool-invocation",
         "updatedAt": created_at,
     }))
@@ -104,14 +138,24 @@ fn db_part(call: &ToolCall, created_at: &str) -> Result<Value, FactoryError> {
 
 /// The UI `tool-<name>` part for one call.
 fn ui_part(call: &ToolCall) -> Result<Value, FactoryError> {
-    Ok(json!({
-        "callProviderMetadata": {"openai": {"itemId": call.item_id}},
-        "errorText": error_text(call),
-        "input": arguments_input(call)?,
-        "state": "output-error",
-        "toolCallId": call.call_id,
-        "type": format!("tool-{}", call.name),
-    }))
+    Ok(match &call.error {
+        Some(text) => json!({
+            "callProviderMetadata": {"openai": {"itemId": call.item_id}},
+            "errorText": text,
+            "input": arguments_input(call)?,
+            "state": "output-error",
+            "toolCallId": call.call_id,
+            "type": format!("tool-{}", call.name),
+        }),
+        None => json!({
+            "callProviderMetadata": {"openai": {"itemId": call.item_id}},
+            "input": arguments_input(call)?,
+            "output": output_value(call)?,
+            "state": "output-available",
+            "toolCallId": call.call_id,
+            "type": format!("tool-{}", call.name),
+        }),
+    })
 }
 
 fn step_start(created_at: &str) -> Value {
@@ -162,12 +206,21 @@ fn ui_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
 }
 
 fn db_message(ctx: &Context<'_>, parts: &[Value]) -> Value {
+    let invocations: Vec<Value> = parts
+        .iter()
+        .filter(|part| part["type"] == "tool-invocation")
+        .map(|part| part["toolInvocation"].clone())
+        .collect();
+    let mut content = json!({
+        "format": 2,
+        "metadata": {"modelId": ctx.model_id, "provider": "openai"},
+        "parts": parts,
+    });
+    if !invocations.is_empty() {
+        content["toolInvocations"] = Value::Array(invocations);
+    }
     json!({
-        "content": {
-            "format": 2,
-            "metadata": {"modelId": ctx.model_id, "provider": "openai"},
-            "parts": parts,
-        },
+        "content": content,
         "createdAt": ctx.created_at,
         "id": ctx.message_id,
         "role": "assistant",
@@ -186,6 +239,7 @@ fn step_value(
 ) -> Result<(Value, Value), FactoryError> {
     let mut content = Vec::with_capacity(step.calls.len() * 2);
     let mut calls_json = Vec::with_capacity(step.calls.len());
+    let mut results_json = Vec::with_capacity(step.calls.len());
     for call in &step.calls {
         let (call_part, result_part) = call_and_result(call)?;
         content.push(call_part);
@@ -201,6 +255,9 @@ fn step_value(
             "runId": ctx.run_id,
             "type": "tool-call",
         }));
+        if let Some(entry) = tool_result_entry(call, ctx.run_id)? {
+            results_json.push(entry);
+        }
     }
     let usage = usage_of(&step.response);
     let step_response = json!({
@@ -231,7 +288,7 @@ fn step_value(
         "stepType": if index == 0 { "initial" } else { "tool-result" },
         "text": "",
         "toolCalls": calls_json,
-        "toolResults": [],
+        "toolResults": results_json,
         "usage": usage,
         "warnings": [],
     });
@@ -246,6 +303,7 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
     let mut step_values = Vec::with_capacity(steps.count());
     let mut usages = Vec::with_capacity(steps.count());
     let mut tool_calls = Vec::new();
+    let mut tool_results = Vec::new();
     let mut messages = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         for call in &step.calls {
@@ -256,6 +314,9 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
         }
         let ui_end = ui_ends[index];
         let (value, usage) = step_value(index, step, ctx, &db_all, &ui_all[..ui_end], &messages)?;
+        if let Some(results) = value["toolResults"].as_array() {
+            tool_results.extend(results.iter().cloned());
+        }
         if let Some(calls) = value["toolCalls"].as_array() {
             tool_calls.extend(calls.iter().cloned());
         }
@@ -264,7 +325,6 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
     }
     let total_usage = sum_usage(&usages);
 
-    let meta = json!({"modelId": ctx.model_id, "provider": "openai"});
     let response = json!({
         "body": last.response,
         "dbMessages": [db_message(ctx, &db_all)],
@@ -286,12 +346,7 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
         "id": ctx.message_id,
         "role": "user",
     });
-    let assistant = json!({
-        "content": {"format": 2, "metadata": meta, "parts": db_all},
-        "createdAt": ctx.created_at,
-        "id": ctx.message_id,
-        "role": "assistant",
-    });
+    let assistant = db_message(ctx, &db_all);
 
     Ok(json!({
         "files": [],
@@ -307,7 +362,7 @@ pub fn project(steps: &Steps, ctx: &Context<'_>) -> Result<Value, FactoryError> 
         "steps": step_values,
         "text": "",
         "toolCalls": tool_calls,
-        "toolResults": [],
+        "toolResults": tool_results,
         "totalUsage": total_usage,
         "usage": total_usage,
         "usedFallbackValue": false,

@@ -17,9 +17,10 @@ const IMAGE_MIME: &str = "image/jpeg";
 /// The agent tools an `activeTools` request sends upstream, in the original's
 /// Responses shape, or `None` when the request needs the proxied path.
 ///
-/// Mastra keeps the agent's tools whose id is in `activeTools`; an absent list
-/// keeps all of them. A kept tool is sent only when its schema is the empty
-/// object the native path can build (no properties, no required fields).
+/// Mastra keeps the agent's tools whose map key is in `activeTools`, and sends
+/// each under that key; an absent list keeps all of them. A kept tool is sent
+/// only when its schema is the empty object the native path can build (no
+/// properties, no required fields).
 pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Vec<Value>> {
     let active: Option<Vec<&str>> = match input.get("activeTools") {
         None => None,
@@ -33,19 +34,21 @@ pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Ve
     };
     let mut definitions = Vec::new();
     let tools = agent.get("tools").and_then(Value::as_object);
-    for tool in tools.into_iter().flat_map(|tools| tools.values()) {
-        let id = tool.get("id")?.as_str()?;
-        if active.as_ref().is_some_and(|names| !names.contains(&id)) {
+    for (key, tool) in tools.into_iter().flat_map(|tools| tools.iter()) {
+        if active
+            .as_ref()
+            .is_some_and(|names| !names.contains(&key.as_str()))
+        {
             continue;
         }
-        definitions.push(empty_tool_definition(tool)?);
+        definitions.push(empty_tool_definition(key, tool)?);
     }
     Some(definitions)
 }
 
 /// The Responses definition of an agent tool whose input schema has no
 /// properties and no required fields, or `None` for any other schema.
-fn empty_tool_definition(tool: &Value) -> Option<Value> {
+fn empty_tool_definition(name: &str, tool: &Value) -> Option<Value> {
     let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
     let schema = schema.get("json")?;
     let empty_object = schema.get("type").and_then(Value::as_str) == Some("object")
@@ -59,7 +62,7 @@ fn empty_tool_definition(tool: &Value) -> Option<Value> {
     }
     Some(json!({
         "type": "function",
-        "name": tool.get("id")?.as_str()?,
+        "name": name,
         "description": tool.get("description")?.as_str()?,
         "parameters": {
             "$schema": "http://json-schema.org/draft-07/schema#",
@@ -384,4 +387,45 @@ pub(super) fn turn_messages(turns: &[Turn<'_>], created_at: i64) -> Vec<Value> {
             json!({"role":turn.role,"content":content})
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::active_tool_definitions;
+    use serde_json::{Value, json};
+
+    fn agent() -> Value {
+        json!({"tools": {"notification_inbox": {
+            "id": "notification-inbox",
+            "description": "Inbox",
+            "inputSchema": "{\"json\":{\"type\":\"object\",\"properties\":{}}}",
+        }}})
+    }
+
+    fn names(definitions: &[Value]) -> Vec<&str> {
+        definitions
+            .iter()
+            .filter_map(|d| d.get("name").and_then(Value::as_str))
+            .collect()
+    }
+
+    #[test]
+    fn active_tools_name_a_tool_by_its_map_key_not_its_id() {
+        let input = json!({"activeTools": ["notification_inbox"]});
+        let definitions = active_tool_definitions(&input, &agent()).expect("empty schema");
+        assert_eq!(names(&definitions), ["notification_inbox"]);
+    }
+
+    #[test]
+    fn an_active_tool_list_naming_only_the_id_keeps_nothing() {
+        let input = json!({"activeTools": ["notification-inbox"]});
+        let definitions = active_tool_definitions(&input, &agent()).expect("empty schema");
+        assert!(definitions.is_empty());
+    }
+
+    #[test]
+    fn an_absent_active_tool_list_keeps_every_tool_under_its_key() {
+        let definitions = active_tool_definitions(&json!({}), &agent()).expect("empty schema");
+        assert_eq!(names(&definitions), ["notification_inbox"]);
+    }
 }

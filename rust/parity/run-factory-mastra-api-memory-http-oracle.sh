@@ -57,6 +57,28 @@ run_inner() {
         {name:$name,status:$status,body:(if $body == "" then null else ($body|fromjson) end),headers:($headers|split("\n")|map(sub("\r$";"")|capture("^(?<key>[^:]+): *(?<value>.*)$")|.key|=ascii_downcase|select(.key == "content-type" or .key == "vary" or (.key|startswith("access-control-"))))|from_entries)}'
     done <"$input"
   }
+  scoped_state() {
+    psql "$database_url" -At -v ON_ERROR_STOP=1 -c "
+      SELECT json_build_array(
+        (SELECT json_agg(t ORDER BY id) FROM mastra_threads t),
+        (SELECT json_agg(m ORDER BY id) FROM mastra_messages m)
+      )"
+  }
+
+  check_native_write_scope() {
+    scoped_state >"$LAB/scoped-before.json"
+    replay "$ROOT/factory-mastra-api-memory-scope-inputs.jsonl" >"$LAB/scoped-rejections.jsonl"
+    jq -e -s '
+      map([.name, .status, .body.error]) == [
+        ["reject-thread-ownership-conflict",404,"Session not found"],
+        ["reject-cross-resource-message",500,"Thread memory-thread-a not found"],
+        ["rollback-batch-on-cross-thread-id-conflict",404,"Session not found"]
+      ]' "$LAB/scoped-rejections.jsonl" >/dev/null
+    scoped_state >"$LAB/scoped-after.json"
+    diff -u "$LAB/scoped-before.json" "$LAB/scoped-after.json"
+    printf '%s\n' 'Native memory scope checks: 3 rejected writes, database unchanged'
+  }
+
   for kind in original native; do
     dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
@@ -68,14 +90,21 @@ run_inner() {
     replay "$ROOT/factory-mastra-api-memory-inputs.jsonl" >"$LAB/$kind.empty.jsonl"
     psql "$database_url" -v ON_ERROR_STOP=1 -f <(. "$ROOT/sql/factory-mastra-api-memory-seed.sh"; factory_mastra_api_memory_seed_sql) >/dev/null
     replay "$ROOT/factory-mastra-api-memory-seeded-inputs.jsonl" >"$LAB/$kind.seeded.jsonl"
+    if [[ $kind == native ]]; then
+      # The shipped store can reassign message IDs; the native store rejects
+      # collisions and rolls back the whole request rather than moving data.
+      check_native_write_scope
+    fi
     replay "$ROOT/factory-mastra-api-memory-mutation-inputs.jsonl" >"$LAB/$kind.mutations.raw.jsonl"
     if ! jq -e -s 'length == 7 and all(.[]; .status == 200)' "$LAB/$kind.mutations.raw.jsonl" >/dev/null; then
       printf 'Expected seven successful memory mutation cases (%s)\n' "$kind" >&2
       return 1
     fi
+    replay "$ROOT/factory-mastra-api-memory-edge-inputs.jsonl" >"$LAB/$kind.edge.raw.jsonl"
     if [[ $kind == original ]]; then printf 'memory mutation success-path cases: %s\n' "$(jq -s '[.[] | select(.status == 200)] | length' "$LAB/$kind.mutations.raw.jsonl")"; fi
     # Normalize generated create-thread timestamps and update-thread timestamps; fixture IDs/message times remain exact.
     jq -cS 'if .name == "create-thread" or .name == "update-thread" then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.mutations.raw.jsonl" >"$LAB/$kind.mutations.jsonl"
+jq -cS 'if (.name | startswith("edge-")) and (.body | type == "object") then .body |= del(.createdAt,.updatedAt) else . end' "$LAB/$kind.edge.raw.jsonl" >"$LAB/$kind.edge.jsonl"
     if [[ $kind == original ]]; then printf 'Normalization: create-thread generated createdAt/updatedAt, and update-thread generated/inherited createdAt/updatedAt are omitted; fixture IDs and save-message createdAt remain exact.\n'; fi
     psql "$database_url" -At -v ON_ERROR_STOP=1 -c "
       SELECT json_build_object(
@@ -83,7 +112,7 @@ run_inner() {
         'messages', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'threadId',thread_id,'resourceId',\"resourceId\",'content',content,'role',role) ORDER BY id) FROM mastra_messages), '[]'::json),
         'resources', COALESCE((SELECT json_agg(jsonb_build_object('id',id,'workingMemory',\"workingMemory\",'metadata',metadata) ORDER BY id) FROM mastra_resources), '[]'::json)
       )" >"$LAB/$kind.state.json"
-    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" >"$LAB/$kind.jsonl"
+    cat "$LAB/$kind.empty.jsonl" "$LAB/$kind.seeded.jsonl" "$LAB/$kind.mutations.jsonl" "$LAB/$kind.edge.jsonl" >"$LAB/$kind.jsonl"
     stop_app
   done
   if ! diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl"); then

@@ -34,6 +34,39 @@ pub trait GoalJudge {
     ) -> impl Future<Output = Result<String, FactoryError>> + Send;
 }
 
+/// The settled turn's inputs for [`settled_step_facts`].
+pub struct SettledTurn<'a> {
+    /// The goal is configured on the agent.
+    pub goal_configured: bool,
+    /// A background task is still running.
+    pub background_pending: bool,
+    /// The turn continued a previous one.
+    pub continued: bool,
+    /// The user prompt the turn answered.
+    pub prompt: &'a str,
+    /// The latest assistant message text.
+    pub text: &'a str,
+    /// Names of the tools the turn called.
+    pub tool_names: &'a [&'a str],
+    /// Assistant steps the turn ran.
+    pub steps: usize,
+}
+
+/// The facts of a settled turn. A turn that settles ends on a final answer or the step
+/// limit; an errored step fails the turn with a `TurnFailure` instead, so `step_errored`
+/// is false here.
+pub fn settled_step_facts(turn: SettledTurn<'_>) -> StepFacts<'_> {
+    StepFacts {
+        step_errored: false,
+        goal_configured: turn.goal_configured,
+        background_pending: turn.background_pending,
+        continued: turn.continued,
+        tool_names: turn.tool_names,
+        output: turn.text,
+        latest_user: Some((turn.prompt, turn.steps)),
+    }
+}
+
 /// What the settled turn reports, as `evaluateGoal` reads it.
 pub struct StepFacts<'a> {
     /// The turn ended in an error step.
@@ -164,6 +197,29 @@ fn timed_out_scorer(duration: u64) -> ScorerOutcome {
 
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod settled_facts_tests {
+    use super::*;
+
+    #[test]
+    fn settled_turn_reports_its_prompt_steps_and_output() {
+        let facts = settled_step_facts(SettledTurn {
+            goal_configured: true,
+            background_pending: false,
+            continued: true,
+            prompt: "ship it",
+            text: "done",
+            tool_names: &["bash"],
+            steps: 2,
+        });
+        assert!(!facts.step_errored);
+        assert!(facts.goal_configured && facts.continued && !facts.background_pending);
+        assert_eq!(facts.latest_user, Some(("ship it", 2)));
+        assert_eq!(facts.output, "done");
+        assert_eq!(facts.tool_names, &["bash"]);
+    }
 }
 
 #[cfg(test)]

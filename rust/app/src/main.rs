@@ -290,6 +290,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(port) => port.parse()?,
         None => 8080,
     };
+    // Original index.js boots `loadSettings` before serving; a throw there (e.g. auth.json shapes
+    // that break `migrateFromAuth`) aborts startup, so the native boot must abort too.
+    // The boot snapshot is the `globalInitialState` every new session seeds from. The Factory passes
+    // `disableSettingsOmSeed: true`, so its OM keys are not seeded.
+    let boot_settings = match catalog_environment::app_data_dir() {
+        Some(app_dir) => {
+            let settings_path = app_dir.join("settings.json");
+            let settings = match mastra_settings::load_settings(&app_dir, &settings_path) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    eprintln!("Error: loadSettings failed at startup: {error}");
+                    std::process::exit(1);
+                }
+            };
+            if let Err(error) = mastra_settings::load::check_boot_mode_defaults(&settings) {
+                eprintln!("Error: applyModeDefaultsToModes failed at startup: {error}");
+                std::process::exit(1);
+            }
+            settings
+        }
+        None => mastra_settings::model::Settings::defaults(),
+    };
+    let boot = mastra_settings::initial_state::BootSnapshot::new(&boot_settings, &[], true);
     let integrations = lab_integrations()?;
     let source_control_config = build_source_control_config()?;
     // The Factory always includes the GitHub session partition, even without a GitHub token.
@@ -394,7 +417,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let feed = Arc::new(units::Feed::default());
     let stage_wake = Arc::new(Notify::new());
     let route_again_wake = units::RouteAgainWake::default();
-    let sessions = Arc::new(dev::session_runtime::SessionRegistry::new());
+    let sessions = Arc::new(dev::session_runtime::SessionRegistry::with_boot(boot));
     let live_runs = Arc::new(factory_live_sessions::live_runs::LiveRunRegistry::default());
     let (stop, worker_shutdown) = watch::channel(false);
     let http_shutdown = stop.subscribe();

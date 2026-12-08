@@ -5,16 +5,21 @@
 use rig_core::completion::Usage;
 use serde_json::Value;
 
+use crate::goal_step::GoalJudge;
 use crate::provider::AsyncProvider;
-use crate::turn_loop::{RunLifecycle, StepRecord, ToolAuthorizer, TurnFailure, drive_turn};
+use crate::turn_loop::{
+    GoalContext, RunLifecycle, StepRecord, ToolAuthorizer, TurnCall, TurnFailure, drive_turn,
+};
 use crate::turn_registry::TurnTools;
 use crate::turn_wire::ModelConfig;
 
-/// What one generate call asks for.
-pub struct GenerateRequest<'a> {
+/// What one generate call asks for. `goal` is the thread's goal context when the
+/// thread has a goal; `None` runs the turn with no goal step.
+pub struct GenerateRequest<'a, J> {
     pub config: &'a ModelConfig,
     pub prompt: &'a str,
     pub tools: &'a TurnTools,
+    pub goal: Option<GoalContext<'a, J>>,
 }
 
 /// A finished generate call. `sources` and `files` are always present; the
@@ -33,24 +38,28 @@ pub struct GenerateOutput {
 }
 
 /// Runs one generate call over the Anthropic wire.
-pub async fn generate<P, A, L>(
+pub async fn generate<P, A, L, J>(
     provider: &P,
     authorizer: &A,
     lifecycle: &L,
-    request: &GenerateRequest<'_>,
+    request: GenerateRequest<'_, J>,
 ) -> Result<GenerateOutput, TurnFailure>
 where
     P: AsyncProvider,
     A: ToolAuthorizer,
     L: RunLifecycle,
+    J: GoalJudge + Sync,
 {
     let output = drive_turn(
         provider,
         authorizer,
         lifecycle,
         request.config,
-        request.prompt,
-        request.tools,
+        TurnCall {
+            prompt: request.prompt,
+            tools: request.tools,
+            goal: request.goal,
+        },
     )
     .await?;
     let usage = output.usage();

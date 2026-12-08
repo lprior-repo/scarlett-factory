@@ -13,7 +13,8 @@ use factory_turn::responses_stream::StreamReducer;
 use factory_turn::responses_wire::parse_responses_step;
 use factory_turn::step_observer::StepObserver;
 use factory_turn::turn_loop::{
-    Authorization, ParkedCall, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_seeded,
+    Authorization, ParkedCall, ToolAuthorizer, TurnCall, TurnFailure, Unrestricted,
+    drive_turn_seeded,
 };
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use factory_turn::turn_registry::Registry;
@@ -383,8 +384,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
                 prompt,
                 model: self.model.clone(),
             },
-            prompt,
-            &tools,
+            TurnCall::new(prompt, &tools),
             seed,
         )
         .await;

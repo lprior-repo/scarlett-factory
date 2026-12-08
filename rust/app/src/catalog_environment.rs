@@ -58,7 +58,7 @@ fn no_auth_credentials() -> bool {
     app_data_dir().is_some_and(|dir| auth_file_holds_no_credentials(&dir.join("auth.json")))
 }
 
-fn app_data_dir() -> Option<PathBuf> {
+pub(crate) fn app_data_dir() -> Option<PathBuf> {
     nonempty_launch_path("MASTRA_APP_DATA_DIR")
         .or_else(|| nonempty_launch_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
         .or_else(|| nonempty_launch_path("HOME").map(|path| path.join(".local/share/mastracode")))

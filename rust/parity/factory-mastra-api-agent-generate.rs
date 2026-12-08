@@ -57,7 +57,7 @@ use openai::generate_result;
 pub(super) use openai::output_text;
 pub(super) use provider::post_responses;
 use provider::provider_http;
-use request::{Turns, active_tool_definitions, parse_turns, provider_request};
+use request::{Turn, Turns, active_tool_definitions, parse_turns, provider_request};
 use usage::js_numbers;
 
 const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -67,6 +67,25 @@ const STABLE_UUID: &str = "00000000-0000-4000-8000-000000000000";
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 const CODE_AGENT_PROCESSOR_ERROR: &str = "Processor workflow code-agent-output-processor failed with status: failed — ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.; step processor:observational-memory: ObservationalMemory (scope: 'thread') requires a threadId, but none was found in RequestContext or MessageList. Ensure the agent is configured with Memory and a valid threadId is provided.";
+
+fn memory_has_thread(input: &Value) -> bool {
+    input
+        .get("memory")
+        .and_then(Value::as_object)
+        .is_some_and(|memory| memory.get("thread").is_some())
+}
+
+/// Code-agent output without a thread id: the ObservationalMemory processor fails.
+fn code_agent_output_error(turns: &[Turn<'_>], stream: bool, headers: &HeaderMap) -> Response {
+    if stream {
+        return code_agent_stream_error(turns, headers);
+    }
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
+        headers,
+    )
+}
 
 /// Output cap for Claude ids outside `@mastra/core`'s capability table.
 const ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS: u64 = 128_000;
@@ -168,9 +187,7 @@ pub(super) async fn handle(
             ),
         );
     }
-    let Some(tools) = active_tool_definitions(&input, &agent) else {
-        return unavailable(&headers);
-    };
+    let tools = active_tool_definitions(&input, &agent);
     let model = match input.get("model") {
         None => "",
         Some(model) => match model.as_str() {
@@ -269,6 +286,12 @@ pub(super) async fn handle(
         return unavailable(&headers);
     };
     let is_stream = action == "stream";
+    if agent_id == "code-agent" && !memory_has_thread(&input) {
+        return code_agent_output_error(&turns, is_stream, &headers);
+    }
+    let Some(tools) = tools else {
+        return unavailable(&headers);
+    };
     if !tools.is_empty()
         && (is_stream || input.get("memory").is_some() || !matches!(provider, WireKind::OpenAi))
     {
@@ -290,16 +313,6 @@ pub(super) async fn handle(
     } else {
         None
     };
-    if agent_id == "code-agent" && memory.is_none() {
-        if action == "stream" {
-            return code_agent_stream_error(&turns, &headers);
-        }
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":CODE_AGENT_PROCESSOR_ERROR}),
-            &headers,
-        );
-    }
     if memory.is_none() && matches!(provider, WireKind::Anthropic) && instructions.is_empty() {
         return unavailable(&headers);
     }
@@ -460,9 +473,23 @@ fn provider_transport_error(
     )
 }
 
-/// The names of an inert `activeTools` array. Inert requires every name to be a
-/// string with no native handler, so each call the model makes is answered as
-/// unknown, with the active names as the available tools.
+/// How the native route answers a call the model made. A sent tool with a
+/// native handler runs it; a sent tool without one cannot be answered; a name
+/// not sent is unknown to the request.
+fn native_tool_handling(name: &str, sent: &[&str]) -> responses_tool_loop::ToolHandling {
+    use responses_tool_loop::ToolHandling;
+    if !sent.contains(&name) {
+        ToolHandling::Unknown
+    } else if name == "list-available-agents" {
+        let payload = super::factory_mastra_api_agents::available_agents_payload();
+        ToolHandling::Executed(payload.to_string())
+    } else {
+        ToolHandling::Unhandled
+    }
+}
+
+/// The names of an `activeTools` array, which unknown-tool answers list as the
+/// available tools.
 fn active_tool_names(input: &Value) -> Vec<&str> {
     input
         .get("activeTools")
@@ -492,7 +519,7 @@ async fn tool_run_result(
         http,
         wire,
         first,
-        &|name: &str| registered.contains(&name),
+        &|name: &str, _arguments: &str| native_tool_handling(name, registered),
         active,
     )
     .await

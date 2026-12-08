@@ -8,8 +8,8 @@
 
 use std::fmt;
 
-pub mod anthropic_stream;
 pub mod agent_catalog;
+pub mod anthropic_stream;
 pub mod credential_policy;
 pub mod default_model;
 pub mod dyn_tools;
@@ -33,8 +33,8 @@ pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod step_observer;
 pub mod turn_loop;
-pub mod turn_model;
 pub mod turn_messages;
+pub mod turn_model;
 pub mod turn_registry;
 pub mod turn_tools;
 pub mod turn_wire;
