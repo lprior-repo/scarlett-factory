@@ -4,6 +4,8 @@
 
 pub mod api;
 pub mod discovery;
+pub mod event_rules;
+pub mod event_rules_storage;
 pub mod intake_lookup;
 pub mod reconciliation_config;
 pub mod routed_sources;
