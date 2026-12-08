@@ -1,0 +1,196 @@
+//! Observer timestamps: `resolveTimeZone`, `formatObserverDate` and `formatObserverTime` from the `@mastra/memory`
+//! dist. Node renders these through ICU `en-US`; this module reproduces that output from the zone's offset and
+//! calendar arithmetic, so the whole JavaScript `Date` range (±275,760 years) formats. Inputs are epoch milliseconds
+//! of a valid `Date`.
+//!
+//! A named zone's offset comes from chrono-tz's transitions through 2037 and from the zone's POSIX footer after them,
+//! which is how ICU extends a zone's rules.
+
+use std::str::FromStr;
+use std::sync::LazyLock;
+
+use chrono::{DateTime, NaiveDateTime, Offset, TimeZone};
+use chrono_tz::{TZ_VARIANTS, Tz};
+
+use super::civil::{DAY_MS, civil_from_days};
+use super::zone_footer;
+
+/// The last year whose transitions chrono-tz tabulates. Later instants take the zone's POSIX footer.
+const TABULATED_LAST_YEAR: i64 = 2037;
+/// 2037-12-31T23:59:59.999Z, the last instant of the tabulated span.
+const TABULATED_LAST_MS: i64 = 2_145_916_799_999;
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// A zone that observer timestamps are rendered in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObserverZone {
+    /// An IANA zone.
+    Named(Tz),
+    /// A fixed offset from UTC in seconds, from a `±HH`, `±HHMM` or `±HH:MM` string.
+    Fixed(i32),
+}
+
+/// Parses a zone string as the dist's `Intl.DateTimeFormat` accepts it: an IANA name (case-insensitive) or a
+/// numeric offset. `None` when this runtime does not recognise the zone.
+pub fn parse_zone(name: &str) -> Option<ObserverZone> {
+    parse_offset(name.as_bytes())
+        .map(ObserverZone::Fixed)
+        .or_else(|| parse_named(name).map(ObserverZone::Named))
+}
+
+/// An IANA zone by name, matching case-insensitively as ICU does.
+fn parse_named(name: &str) -> Option<Tz> {
+    Tz::from_str(name).ok().or_else(|| {
+        TZ_VARIANTS
+            .iter()
+            .copied()
+            .find(|tz| tz.name().eq_ignore_ascii_case(name))
+    })
+}
+
+/// The zone for a requested `timeZone`: that zone when it is recognised, otherwise `process`.
+pub fn observer_zone_in(requested: Option<&str>, process: ObserverZone) -> ObserverZone {
+    requested
+        .filter(|name| !name.is_empty())
+        .and_then(parse_zone)
+        .unwrap_or(process)
+}
+
+/// The observer zone for a requested `timeZone` in the process zone.
+pub fn observer_zone(requested: Option<&str>) -> ObserverZone {
+    observer_zone_in(requested, process_zone())
+}
+
+/// The process zone: `TZ` when set (UTC when it names no zone), otherwise the system zone.
+pub fn process_zone() -> ObserverZone {
+    static PROCESS: LazyLock<ObserverZone> = LazyLock::new(|| match std::env::var("TZ") {
+        Ok(name) => parse_zone(&name).unwrap_or(ObserverZone::Fixed(0)),
+        Err(_) => iana_time_zone::get_timezone()
+            .ok()
+            .and_then(|name| parse_zone(&name))
+            .unwrap_or(ObserverZone::Fixed(0)),
+    });
+    *PROCESS
+}
+
+/// The `en-US` date `Mon d yyyy` for `ms` in `zone`, e.g. `Mar 8 2026`.
+pub fn format_observer_date(ms: i64, zone: ObserverZone) -> String {
+    let local = LocalTime::new(ms, zone);
+    format!(
+        "{} {} {}",
+        MONTHS[local.month_index()],
+        local.day,
+        local.era_free_year()
+    )
+}
+
+/// The `en-US` 12-hour time `h:mm AM/PM` for `ms` in `zone`, e.g. `12:59 AM`.
+pub fn format_observer_time(ms: i64, zone: ObserverZone) -> String {
+    let local = LocalTime::new(ms, zone);
+    let hour = local.ms_of_day / 3_600_000;
+    let minute = (local.ms_of_day / 60_000) % 60;
+    let meridiem = if hour < 12 { "AM" } else { "PM" };
+    let hour12 = match hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    format!("{hour12}:{minute:02} {meridiem}")
+}
+
+impl ObserverZone {
+    /// Offset from UTC in seconds at the instant `ms`.
+    fn offset_seconds(self, ms: i64) -> i64 {
+        match self {
+            Self::Fixed(seconds) => i64::from(seconds),
+            Self::Named(tz) => named_offset_seconds(tz, ms),
+        }
+    }
+}
+
+/// Offset of `tz` at `ms`: chrono's transitions through 2037, then the zone's POSIX footer. An instant before chrono's
+/// first representable one takes the zone's first offset (LMT), as ICU does.
+fn named_offset_seconds(tz: Tz, ms: i64) -> i64 {
+    let year = civil_from_days(ms.div_euclid(DAY_MS)).0;
+    if year <= TABULATED_LAST_YEAR {
+        return tabulated_offset_seconds(tz, ms);
+    }
+    if let Some(offset) = zone_footer::explicit_offset(tz.name(), ms) {
+        return offset;
+    }
+    // Every zone has a footer (a test checks the table against chrono-tz); the last tabulated offset is the
+    // fallback that keeps this total.
+    zone_footer::footer(tz.name()).map_or_else(
+        || tabulated_offset_seconds(tz, TABULATED_LAST_MS),
+        |footer| footer.offset_at(ms),
+    )
+}
+
+fn tabulated_offset_seconds(tz: Tz, ms: i64) -> i64 {
+    let min = NaiveDateTime::MIN.and_utc().timestamp_millis();
+    DateTime::from_timestamp_millis(ms.max(min)).map_or(0, |utc| {
+        i64::from(
+            tz.offset_from_utc_datetime(&utc.naive_utc())
+                .fix()
+                .local_minus_utc(),
+        )
+    })
+}
+
+/// Calendar fields of an instant in a zone.
+struct LocalTime {
+    year: i64,
+    month: i64,
+    day: i64,
+    ms_of_day: i64,
+}
+
+impl LocalTime {
+    fn new(ms: i64, zone: ObserverZone) -> Self {
+        let local = ms + zone.offset_seconds(ms) * 1000;
+        let (year, month, day) = civil_from_days(local.div_euclid(DAY_MS));
+        Self {
+            year,
+            month,
+            day,
+            ms_of_day: local.rem_euclid(DAY_MS),
+        }
+    }
+
+    fn month_index(&self) -> usize {
+        usize::try_from(self.month - 1).unwrap_or(0)
+    }
+
+    /// ICU labels year 0 as `1` and year -1 as `2` in `en-US` (no era is shown).
+    fn era_free_year(&self) -> i64 {
+        if self.year <= 0 {
+            1 - self.year
+        } else {
+            self.year
+        }
+    }
+}
+
+/// Offset string as Node parses it: `±HH`, `±HHMM` or `±HH:MM`, with hours ≤ 23 and minutes ≤ 59.
+fn parse_offset(text: &[u8]) -> Option<i32> {
+    let (sign, rest) = match text {
+        [b'+', rest @ ..] => (1, rest),
+        [b'-', rest @ ..] => (-1, rest),
+        _ => return None,
+    };
+    let (hours, minutes) = match rest {
+        [h1, h2] => (digits(&[*h1, *h2])?, 0),
+        [h1, h2, m1, m2] => (digits(&[*h1, *h2])?, digits(&[*m1, *m2])?),
+        [h1, h2, b':', m1, m2] => (digits(&[*h1, *h2])?, digits(&[*m1, *m2])?),
+        _ => return None,
+    };
+    (hours <= 23 && minutes <= 59).then_some(sign * (hours * 3600 + minutes * 60))
+}
+
+fn digits(pair: &[u8; 2]) -> Option<i32> {
+    pair.iter().try_fold(0i32, |acc, &byte| match byte {
+        b'0'..=b'9' => Some(acc * 10 + i32::from(byte - b'0')),
+        _ => None,
+    })
+}
