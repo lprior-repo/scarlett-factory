@@ -175,6 +175,8 @@ mod factory_legacy_work_items;
 mod factory_manual_run_preflight;
 #[path = "factory-mastra-api-agent-controller.rs"]
 mod factory_mastra_api_agent_controller;
+#[path = "factory-mastra-api-agent-controller-send.rs"]
+mod factory_mastra_api_agent_controller_send;
 #[path = "factory-mastra-api-agent-generate.rs"]
 mod factory_mastra_api_agent_generate;
 #[path = "factory-mastra-api-agents.rs"]
