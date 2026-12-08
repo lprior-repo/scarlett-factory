@@ -11,7 +11,7 @@ use std::{
     str::FromStr,
     sync::{
         Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -21,9 +21,10 @@ use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_om::observe::commit::{Composed, HeadCommit, commit_to_head};
 use mastra_om::observe::compose::ProcessedObservations;
 use mastra_om::observe::cycle::{
-    CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
+    CycleError, CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
 };
 use mastra_om::observe::index::{IndexEntry, ObservationIndexer, RetryPolicy};
+use mastra_om::observe::persist::PersistError;
 use mastra_om::observe::temporal::TemporalMessage;
 use mastra_pg::{
     om_lifecycle::{
@@ -560,6 +561,27 @@ impl ObservationIndexer for RecordingIndexer {
     }
 }
 
+/// Raises `flag` while indexing, so the abort lands after the commit and before the thread patch.
+struct AbortingIndexer<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl ObservationIndexer for AbortingIndexer<'_> {
+    type Error = Infallible;
+
+    fn index(
+        &self,
+        _entry: IndexEntry<'_>,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.flag.store(true, Ordering::SeqCst);
+        std::future::ready(Ok(()))
+    }
+
+    fn is_transient(&self, _error: &Self::Error) -> bool {
+        false
+    }
+}
+
 /// `m1` at 2025-12-07T15:06:40Z and `m2` five seconds later, as in the dist vectors.
 fn cycle_messages() -> Vec<TemporalMessage> {
     vec![
@@ -646,6 +668,7 @@ async fn applied_cycle_commits_indexes_and_patches_the_thread_like_dist()
                 resource_id: RESOURCE,
                 messages: &messages,
                 config_extractors: &[],
+                abort: None,
             },
             cycle_processed(committed),
             recompose,
@@ -712,6 +735,7 @@ async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<
             resource_id: RESOURCE,
             messages: &messages,
             config_extractors: &[],
+            abort: None,
         };
         let recompose = async |_head: &ObservationalMemoryRecord| {
             Ok::<ProcessedObservations<'static>, io::Error>(processed(
@@ -802,6 +826,7 @@ async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(),
                 resource_id: RESOURCE,
                 messages: &messages,
                 config_extractors: &[],
+                abort: None,
             },
             cycle_processed("orphan"),
             recompose,
@@ -813,6 +838,56 @@ async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(),
         ));
         assert!(indexer.indexed().is_empty());
         assert_eq!(thread_row(&pool).await?, (None, None));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn abort_before_the_thread_patch_keeps_the_commit_and_leaves_the_thread_like_dist()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        let expected = vector("applied-same-head")?;
+        let committed = expected["commitObservations"][0]
+            .as_str()
+            .ok_or_else(|| io::Error::other("commitObservations[0] is not a string"))?;
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        let before = thread_row(&pool).await?;
+        let aborted = AtomicBool::new(false);
+        let indexer = AbortingIndexer { flag: &aborted };
+        let messages = cycle_messages();
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed(
+                "recompose must not run",
+                &[],
+            ))
+        };
+        let outcome = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            CycleInput {
+                origin: &r1,
+                composed_from: "",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                messages: &messages,
+                config_extractors: &[],
+                abort: Some(&aborted),
+            },
+            cycle_processed(committed),
+            recompose,
+        )
+        .await;
+        assert!(matches!(
+            outcome,
+            Err(CycleError::Thread(PersistError::Aborted))
+        ));
+        assert!(aborted.load(Ordering::SeqCst));
+        assert_eq!(head(&pool).await?.active_observations, committed);
+        assert_eq!(thread_row(&pool).await?, before);
         Ok(())
     })
     .await

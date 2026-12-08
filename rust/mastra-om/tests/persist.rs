@@ -7,7 +7,7 @@ use std::{
     error::Error,
     future::Future,
     io,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -207,7 +207,7 @@ async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
             messages: &messages,
         };
 
-        let persisted = persist_thread(&pool, 9_000, "thread-persist", &input)
+        let persisted = persist_thread(&pool, 9_000, "thread-persist", &input, None)
             .await?
             .ok_or("thread missing")?;
         assert_eq!(persisted.old_title.as_deref(), Some("Old"));
@@ -238,7 +238,12 @@ async fn persist_thread_of_an_unknown_thread_writes_nothing() -> TestResult {
             extractors: &[],
             messages: &[],
         };
-        assert!(persist_thread(&pool, 1, "missing", &input).await?.is_none());
+        let aborted = AtomicBool::new(true);
+        assert!(
+            persist_thread(&pool, 1, "missing", &input, Some(&aborted))
+                .await?
+                .is_none()
+        );
         Ok(())
     })
     .await
