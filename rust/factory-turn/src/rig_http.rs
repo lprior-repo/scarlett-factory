@@ -20,6 +20,13 @@ use crate::provider::{Provider, ProviderReply, WireRequest};
 /// A streamed body: rig's transport chunks, with transport errors as [`FactoryError`].
 pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes, FactoryError>> + Send + 'static>>;
 
+/// A whole reply: status, headers and the undecoded body bytes.
+pub struct RawReply {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+}
+
 /// A streamed reply. The body is not read; it is polled by the caller and owns its response.
 pub struct StreamReply {
     pub status: u16,
@@ -60,20 +67,45 @@ fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
 }
 
 impl RigProvider {
+    /// Sends `request` and waits for the whole reply, status and headers included.
+    /// A non-success status is a reply, not an error. Blocks on this provider's runtime.
+    pub fn send_raw(&self, request: &WireRequest) -> Result<RawReply, FactoryError> {
+        let http_request = self.build(request)?;
+        let client = self.client.clone();
+        self.runtime.block_on(async move {
+            match client.send(http_request).await {
+                Ok(response) => {
+                    let (parts, lazy) = response.into_parts();
+                    let body = lazy
+                        .await
+                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    Ok(RawReply {
+                        status: parts.status.as_u16(),
+                        headers: parts.headers,
+                        body,
+                    })
+                }
+                Err(HttpError::InvalidStatusCodeWithDetails {
+                    status,
+                    headers,
+                    body,
+                    ..
+                }) => Ok(RawReply {
+                    status: status.as_u16(),
+                    headers,
+                    body: Bytes::from(body),
+                }),
+                Err(error) => Err(FactoryError::new(error.to_string())),
+            }
+        })
+    }
+
     /// Sends `request` as a streamed exchange. The body is left unread and
     /// streams as the provider sends it. Must be awaited inside a tokio
     /// runtime, which polls the body; it does not use this provider's own runtime.
     /// A non-success status comes back as the reply, its body as one chunk.
     pub async fn send_stream(&self, request: &WireRequest) -> Result<StreamReply, FactoryError> {
-        let body = serde_json::to_vec(&request.body)
-            .map_err(|error| FactoryError::new(error.to_string()))?;
-        let mut builder = Request::post(format!("{}{}", self.base_url, request.path));
-        for (name, value) in &request.headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        let http_request = builder
-            .body(Bytes::from(body))
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let http_request = self.build(request)?;
         match self.client.send_streaming(http_request).await {
             Ok(response) => {
                 let (parts, body) = response.into_parts();
@@ -98,40 +130,26 @@ impl RigProvider {
             Err(error) => Err(FactoryError::new(error.to_string())),
         }
     }
-}
 
-impl Provider for RigProvider {
-    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+    fn build(&self, request: &WireRequest) -> Result<Request<Bytes>, FactoryError> {
         let body = serde_json::to_vec(&request.body)
             .map_err(|error| FactoryError::new(error.to_string()))?;
         let mut builder = Request::post(format!("{}{}", self.base_url, request.path));
         for (name, value) in &request.headers {
             builder = builder.header(name.as_str(), value.as_str());
         }
-        let http_request = builder
+        builder
             .body(Bytes::from(body))
-            .map_err(|error| FactoryError::new(error.to_string()))?;
-        let client = self.client.clone();
-        self.runtime.block_on(async move {
-            match client.send(http_request).await {
-                Ok(response) => {
-                    let (parts, lazy) = response.into_parts();
-                    let bytes = lazy
-                        .await
-                        .map_err(|error| FactoryError::new(error.to_string()))?;
-                    Ok(ProviderReply {
-                        status: parts.status.as_u16(),
-                        body: parse_json(&bytes)?,
-                    })
-                }
-                Err(HttpError::InvalidStatusCodeWithDetails { status, body, .. }) => {
-                    Ok(ProviderReply {
-                        status: status.as_u16(),
-                        body: parse_json(body.as_bytes())?,
-                    })
-                }
-                Err(error) => Err(FactoryError::new(error.to_string())),
-            }
+            .map_err(|error| FactoryError::new(error.to_string()))
+    }
+}
+
+impl Provider for RigProvider {
+    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        let reply = self.send_raw(request)?;
+        Ok(ProviderReply {
+            status: reply.status,
+            body: parse_json(&reply.body)?,
         })
     }
 }
