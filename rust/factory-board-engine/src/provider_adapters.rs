@@ -9,7 +9,12 @@
 use serde_json::{Map, Value};
 
 fn string_value(value: Option<&Value>) -> Option<String> {
-    value?.as_str().map(String::from)
+    if let Some(s) = value?.as_str() {
+        if !s.is_empty() {
+            return Some(s.to_owned());
+        }
+    }
+    None
 }
 
 fn source_type(source: Option<&Value>) -> String {
