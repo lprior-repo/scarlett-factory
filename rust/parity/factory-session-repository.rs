@@ -12,6 +12,7 @@ use sqlx::PgConnection;
 
 use super::factory_projects::is_uuid;
 use super::factory_work_item_parent::needs_legacy_card;
+use super::factory_work_item_split_migration::copy_legacy_card;
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -303,18 +304,29 @@ pub(super) struct StoredRunCard {
 // picker, ambiguity keeps that link rather than choosing the environment's first.
 pub(super) async fn run_target(
     conn: &mut PgConnection,
+    storage: &ProjectReads,
     project: &str,
     provider: &str,
     bound_link: &str,
     card_id: &str,
     new_card_metadata: Option<Value>,
 ) -> Result<RunTarget, sqlx::Error> {
-    let card = sqlx::query_as::<_, Card>(CARD)
+    let mut card = sqlx::query_as::<_, Card>(CARD)
         .bind(LOCAL)
         .bind(None::<&str>)
         .bind(card_id)
         .fetch_optional(&mut *conn)
         .await?;
+    if card.is_none() && needs_legacy_card(conn, LOCAL, card_id).await? {
+        // cards.js:143-164: a lookup that misses copies the legacy card, then reads again.
+        copy_legacy_card(&storage.pool, &storage.split_window, LOCAL, card_id).await?;
+        card = sqlx::query_as::<_, Card>(CARD)
+            .bind(LOCAL)
+            .bind(None::<&str>)
+            .bind(card_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    }
     let card = match card {
         Some(card) if card.joined => card,
         Some(_) => return Ok(RunTarget::Delegate),
