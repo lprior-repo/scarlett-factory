@@ -133,6 +133,8 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
+ "regex",
+ "serde_json",
 ]
 
 [[package]]
