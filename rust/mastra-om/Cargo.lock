@@ -639,7 +639,6 @@ dependencies = [
  "futures-util",
  "mastra-memory",
  "mastra-pg",
- "regex",
  "serde_json",
  "sqlx",
  "thiserror",

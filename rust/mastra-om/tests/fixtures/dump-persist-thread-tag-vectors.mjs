@@ -93,6 +93,10 @@ const STRIP_INPUTS = [
   "<threadx>keep</threadx>",
   "<observation-group id=\"g\" range=\"m1:m2\">\n* c\n</observation-group>",
   "a <thread " + "q".repeat(1100) + ">b</thread>",
+  "<thread " + "\u{1F642}".repeat(511) + ">obs</thread>",
+  "<thread " + "\u{1F642}".repeat(512) + ">obs</thread>",
+  "<thread " + "\u{1F642}".repeat(513) + ">obs</thread>",
+  "<thread " + "\u{1F642}".repeat(511) + "\u{1F642}>obs</thread>",
 ];
 const stripThreadTags = STRIP_INPUTS.map((input) => ({ input, output: f.stripThreadTags(input) }));
 
