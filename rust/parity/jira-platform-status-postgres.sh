@@ -1,7 +1,9 @@
 # Sourced by record-jira-platform-status.sh and replay-jira-platform-status.sh.
 # Starts a disposable PostgreSQL cluster in a fresh initdb directory, listening on a loopback
 # port chosen at run time. Callers run inside a loopback-only network namespace, so the port is
-# private. Sets JIRA_STATUS_DATABASE_URL and JIRA_STATUS_PG_ROOT.
+# private. Sets JIRA_STATUS_DATABASE_URL and JIRA_STATUS_PG_ROOT. Fails closed: no createdb or
+# app start happens unless this cluster's own pg_ctl status confirms it is running.
+set -euo pipefail
 
 JIRA_STATUS_PG_ROOT=
 JIRA_STATUS_DATABASE_URL=
@@ -23,6 +25,7 @@ jira_status_pg_start() {
     port=$((20000 + RANDOM % 20000))
     if pg_ctl -D "$data" -w -t 30 -o "-h 127.0.0.1 -p $port -k $JIRA_STATUS_PG_ROOT" \
       -l "$JIRA_STATUS_PG_ROOT/postgres.log" start >/dev/null 2>&1; then
+      pg_ctl -D "$data" status >/dev/null 2>&1 || return 1
       createdb -h 127.0.0.1 -p "$port" -U factory scarlett_rust_parity || return 1
       JIRA_STATUS_DATABASE_URL=postgres://factory:factory@127.0.0.1:$port/scarlett_rust_parity
       return 0
