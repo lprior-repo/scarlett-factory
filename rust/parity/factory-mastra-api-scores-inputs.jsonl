@@ -26,3 +26,5 @@
 {"name":"scores-populated-entity","method":"GET","path":"/api/scores/entity/AGENT/agent-alpha?page=0&perPage=10"}
 {"name":"scores-populated-entity-beta","method":"GET","path":"/api/scores/entity/TRAJECTORY/tool-beta?page=0&perPage=10"}
 {"name":"scores-populated-run-beta","method":"GET","path":"/api/scores/run/run-beta"}
+{"name":"scores-entity-private-foreign-owner","method":"GET","path":"/api/scores/entity/AGENT/private-agent?page=0&perPage=10"}
+{"name":"scores-entity-published-private-foreign-owner","method":"GET","path":"/api/scores/entity/AGENT/published-private-agent?page=0&perPage=10"}

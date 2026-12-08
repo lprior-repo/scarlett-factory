@@ -213,12 +213,15 @@ async fn entity_error(
                 .await
                 .map_err(|error| error.to_string())?
             {
-                None => Ok(Some((
+                Some(agent)
+                    if agent.get("resolvedVersionId").is_some() && local_user_can_read(&agent) =>
+                {
+                    Ok(None)
+                }
+                _ => Ok(Some((
                     StatusCode::NOT_FOUND,
                     format!("Agent with id {entity_id} not found"),
                 ))),
-                Some(agent) if local_user_can_read(&agent) => Ok(None),
-                Some(_) => Ok(Some((StatusCode::NOT_FOUND, "Not found".to_owned()))),
             }
         }
 
