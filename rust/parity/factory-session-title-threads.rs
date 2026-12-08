@@ -72,6 +72,24 @@ pub(super) async fn newest_namable_thread(
         .await
 }
 
+// memory-settings base.js `get`: the owner's row, read only for its `observerModelId`. A missing
+// row and an empty value both mean the title uses the configured observer model.
+const STORED_OBSERVER_MODEL: &str = "SELECT observer_model_id FROM memory_settings \
+    WHERE org_id = $1 AND user_id = $2";
+
+pub(super) async fn stored_observer_model(
+    connection: &mut PgConnection,
+    org: &str,
+    user: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let observer = sqlx::query_scalar::<_, Option<String>>(STORED_OBSERVER_MODEL)
+        .bind(org)
+        .bind(user)
+        .fetch_optional(connection)
+        .await?;
+    Ok(observer.flatten().filter(|model| !model.is_empty()))
+}
+
 /// The original's `TITLE_WINDOW_MESSAGES`: the newest messages the title is generated from.
 pub(super) const TITLE_WINDOW_MESSAGES: i64 = 20;
 
