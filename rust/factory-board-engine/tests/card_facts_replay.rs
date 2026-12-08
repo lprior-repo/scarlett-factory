@@ -49,21 +49,22 @@ fn first_diff(a: &Value, b: &Value, path: String) -> Option<String> {
     match (a, b) {
         (Value::Number(na), Value::Number(nb)) => {
             if na.as_f64() != nb.as_f64() {
-                Some(format!("{}: expected {} got {}", path, na, nb))
+                Some(format!("{}: expected {} got {}", path, nb, na))
             } else {
                 None
             }
         }
         (Value::Object(oa), Value::Object(ob)) => {
-            // Check keys in both objects
-            for k in oa.keys() {
-                if !ob.contains_key(k) {
-                    return Some(format!("{}: expected missing key {} in actual", path, k));
-                }
-            }
+            // Check for missing keys in actual
             for k in ob.keys() {
                 if !oa.contains_key(k) {
-                    return Some(format!("{}: actual has extra key {}", path, k));
+                    return Some(format!("{}: expected has key {} with value {}, actual missing", path, k, ob.get(k).unwrap()));
+                }
+            }
+            // Check for extra keys in actual
+            for k in oa.keys() {
+                if !ob.contains_key(k) {
+                    return Some(format!("{}: actual has extra key {} with value {}", path, k, oa.get(k).unwrap()));
                 }
             }
             // Check values for each key

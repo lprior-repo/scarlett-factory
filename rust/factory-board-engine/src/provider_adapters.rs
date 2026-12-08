@@ -287,7 +287,13 @@ impl ProviderAdapter for GitlabAdapter {
         metadata
             .and_then(|m| m.get("gitlabIssueIid"))
             .and_then(Value::as_f64)
-            .map(|n| format!("#{:.0}", n))
+            .map(|n| {
+                if n.fract() == 0.0 {
+                    format!("#{}", n as i64)
+                } else {
+                    format!("#{}", n)
+                }
+            })
     }
 
     fn state(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
@@ -529,7 +535,11 @@ impl ProviderAdapter for IncidentioAdapter {
     }
 
     fn author(&self, metadata: Option<&Map<String, Value>>) -> Option<String> {
-        string_value(metadata.and_then(|m| m.get("author")))
+        string_value(
+            metadata
+                .and_then(|m| m.get("author"))
+                .or_else(|| metadata.and_then(|m| m.get("creator"))),
+        )
     }
 
     fn repository(
