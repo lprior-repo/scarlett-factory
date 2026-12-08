@@ -359,6 +359,65 @@ mod tests {
     use super::super::factory_work_item_split_migration::plan_card;
     use super::{backfill_legacy_cards, watch};
 
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct OracleMarker {
+        id: String,
+        legacy_id: Option<String>,
+        legacy_updated_at: Option<String>,
+    }
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct OracleState {
+        #[serde(rename = "boardItemIds")]
+        board_item_ids: Vec<String>,
+        #[serde(rename = "workItemCount")]
+        work_item_count: i64,
+        #[serde(rename = "markerRows")]
+        marker_rows: Vec<OracleMarker>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct OracleFixture {
+        aborted: OracleState,
+        resumed: OracleState,
+    }
+
+    /// Snapshots recorded by node 24 driving the shipped `WorkItemsStorage`
+    /// (rust/parity/split-abort-oracle.mjs), the same states this test reaches natively.
+    fn oracle_fixture() -> Result<OracleFixture, Box<dyn Error>> {
+        Ok(serde_json::from_str(include_str!(
+            "split-abort-oracle.json"
+        ))?)
+    }
+
+    /// The state the oracle snapshots, read with the same queries and text forms.
+    async fn split_state(pool: &sqlx::PgPool) -> Result<OracleState, sqlx::Error> {
+        let board_item_ids: Vec<String> =
+            sqlx::query_scalar("SELECT id::text FROM factory_board_items ORDER BY id")
+                .fetch_all(pool)
+                .await?;
+        let work_item_count: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_work_items")
+            .fetch_one(pool)
+            .await?;
+        let marker_rows = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+            "SELECT id, legacy_id, to_char(legacy_updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM factory_work_item_split_state ORDER BY id",
+        )
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|(id, legacy_id, legacy_updated_at)| OracleMarker {
+            id,
+            legacy_id,
+            legacy_updated_at,
+        })
+        .collect();
+        Ok(OracleState {
+            board_item_ids,
+            work_item_count,
+            marker_rows,
+        })
+    }
+
     #[test]
     fn already_split_card_is_not_copied_again() {
         assert_eq!(plan_card(true, Some(1), false), None);
@@ -481,18 +540,11 @@ mod tests {
             window.pending(),
             "an aborted pass must leave the split pending"
         );
-        let marker: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_work_item_split_state")
-            .fetch_one(&pool)
-            .await?;
-        assert_eq!(marker, 0, "an aborted pass must not record the marker");
-        let copied_ids: Vec<String> =
-            sqlx::query_scalar("SELECT id::text FROM factory_board_items ORDER BY id")
-                .fetch_all(&pool)
-                .await?;
+        let expected = oracle_fixture()?;
         assert_eq!(
-            copied_ids,
-            vec!["d6000000-0000-4000-8000-000000000201".to_owned()],
-            "the in-flight card finishes and the next card is not written"
+            split_state(&pool).await?,
+            expected.aborted,
+            "the in-flight card finishes, the next is not written, and no marker is recorded"
         );
 
         let (_resume_stop, resume_rx) = watch::channel(false);
@@ -503,10 +555,11 @@ mod tests {
             "the resumed pass copies only the card left behind"
         );
         assert!(!window.pending());
-        let marker: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_work_item_split_state")
-            .fetch_one(&pool)
-            .await?;
-        assert_eq!(marker, 1, "the resumed pass records the marker");
+        assert_eq!(
+            split_state(&pool).await?,
+            expected.resumed,
+            "the resumed pass records the marker at the newest legacy row"
+        );
         Ok(())
     }
 }
