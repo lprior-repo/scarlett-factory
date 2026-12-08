@@ -140,16 +140,20 @@ mod tests {
     /// Node 20 `localeCompare` over 30000 pairs drawn from every in-scope class.
     const NODE_FULL_PAIRS: &str = include_str!("../tests/fixtures/locale_order_pairs_full.tsv");
 
-    /// Node 20 `localeCompare` over pairs in the known-gap classes (astral, Arabic):
+    /// Node 20 `localeCompare` over pairs in the known-gap classes (astral, Arabic, mark-only pairs):
     /// `left TAB right TAB sign TAB class`.
     const NODE_GAP_PAIRS: &str = include_str!("../tests/fixtures/locale_order_gap_pairs.tsv");
 
     const GAP_ARABIC: usize = 88;
     const GAP_ASTRAL: usize = 44;
+    const GAP_MARK_ONLY: usize = 50;
 
     /// Measured mismatches per known-gap class (see MAP.md "Locale order").
-    const KNOWN_GAP_MISMATCHES: [(&str, usize); 2] =
-        [("arabic", GAP_ARABIC), ("astral", GAP_ASTRAL)];
+    const KNOWN_GAP_MISMATCHES: [(&str, usize); 3] = [
+        ("arabic", GAP_ARABIC),
+        ("astral", GAP_ASTRAL),
+        ("mark_only", GAP_MARK_ONLY),
+    ];
 
     fn sign_of(ordering: std::cmp::Ordering) -> i8 {
         ordering as i8
