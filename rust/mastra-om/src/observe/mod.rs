@@ -4,6 +4,7 @@
 pub mod attachments;
 pub mod commit;
 pub mod index;
+pub mod js_text;
 pub mod prompt;
 pub mod prompt_consts;
 pub mod temporal;

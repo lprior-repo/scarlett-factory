@@ -169,7 +169,7 @@ fn thread_title_updates_match_dist() -> TestResult {
 fn temporal_gap_text_matches_dist() -> TestResult {
     let vectors = vectors()?;
     for entry in array(&vectors, "formatTemporalGap")? {
-        let gap = entry.get("gapMs").and_then(Value::as_i64).ok_or("gapMs")?;
+        let gap = entry.get("gapMs").and_then(Value::as_f64).ok_or("gapMs")?;
         let expected = entry.get("gapText").and_then(Value::as_str);
         assert_eq!(format_temporal_gap(gap).as_deref(), expected, "gap {gap}");
     }
@@ -185,7 +185,7 @@ fn temporal_message(value: &Value) -> Result<TemporalMessage, String> {
             .to_owned(),
         created_at_ms: value
             .get("createdAt")
-            .and_then(Value::as_i64)
+            .and_then(Value::as_f64)
             .ok_or("createdAt")?,
         part_created_at_ms: value
             .pointer("/content/parts")
@@ -193,7 +193,7 @@ fn temporal_message(value: &Value) -> Result<TemporalMessage, String> {
             .map(|parts| {
                 parts
                     .iter()
-                    .filter_map(|part| part.get("createdAt").and_then(Value::as_i64))
+                    .filter_map(|part| part.get("createdAt").and_then(Value::as_f64))
                     .collect()
             })
             .unwrap_or_default(),
@@ -228,7 +228,7 @@ fn temporal_gap_signals_match_dist() -> TestResult {
             .and_then(|signal| signal.pointer("/attributes/timestamp"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let got = plan_temporal_gap(&all, latest, &|_: i64| expected_text.to_owned());
+        let got = plan_temporal_gap(&all, latest, &|_: f64| expected_text.to_owned());
         match (got, expected) {
             (None, None) => {}
             (Some(signal), Some(expected)) => {
@@ -239,12 +239,12 @@ fn temporal_gap_signals_match_dist() -> TestResult {
                 );
                 assert_eq!(
                     Some(signal.created_at_ms),
-                    expected.get("createdAt").and_then(Value::as_i64),
+                    expected.get("createdAt").and_then(Value::as_f64),
                     "{name}"
                 );
                 assert_eq!(
                     Some(signal.accepted_at_ms),
-                    expected.get("acceptedAt").and_then(Value::as_i64),
+                    expected.get("acceptedAt").and_then(Value::as_f64),
                     "{name}"
                 );
                 assert_eq!(
