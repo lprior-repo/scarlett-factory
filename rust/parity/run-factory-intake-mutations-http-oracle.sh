@@ -2,8 +2,8 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  local server='' database_url=postgres://factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -16,14 +16,14 @@ run_inner() {
     if [[ $kind == original ]]; then
       local gitlab_token=''
       [[ $scenario != gitlab ]] || gitlab_token=fake-offline-token
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only GITLAB_ACCESS_TOKEN="$gitlab_token" PORT=4127 HOST=127.0.0.1 \
         MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       local -a native_env=(PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127)
       [[ $scenario != gitlab ]] || native_env+=(SCARLETT_PARITY_SOURCE_CONTROL=gitlab)
@@ -53,13 +53,13 @@ run_inner() {
     done <"$ROOT/factory-intake-mutations-inputs.jsonl"
   }
   dump_rows() {
-    psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XqAt -v ON_ERROR_STOP=1 -c \
+    psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XqAt -v ON_ERROR_STOP=1 -c \
       "SELECT (jsonb_build_object('config',(SELECT COALESCE(jsonb_agg(jsonb_build_object('org_id',org_id,'config',config) ORDER BY org_id),'[]'::jsonb) FROM intake_org_settings),'bindings',(SELECT COALESCE(jsonb_agg(jsonb_build_object('org_id',org_id,'integration_id',integration_id,'source_id',source_id,'factory_project_id',factory_project_id,'labels',labels) ORDER BY org_id,integration_id,source_id,factory_project_id),'[]'::jsonb) FROM intake_source_subscriptions),'audit',(SELECT COALESCE(jsonb_agg(jsonb_build_object('action',action,'targets',targets,'metadata',metadata,'factory_project_id',factory_project_id) ORDER BY action,targets::text),'[]'::jsonb) FROM audit_events WHERE action LIKE 'factory.intake.%')))::text" >"$LAB/$kind-$scenario.rows.json"
   }
   for scenario in default gitlab; do
     for kind in original native; do
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-      createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
       if [[ $kind == original ]]; then
         start_app original "$scenario"
         curl -fsS --max-time 10 http://127.0.0.1:4127/web/factory/projects >/dev/null
@@ -68,7 +68,7 @@ run_inner() {
         curl -fsS --max-time 10 http://127.0.0.1:4127/web/factory/projects >/dev/null
         stop_app
       fi
-      psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c \
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c \
         "INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at) VALUES ('00000000-0000-4000-8000-000000000099','local','local','intake oracle project','org',statement_timestamp(),statement_timestamp())"
       if [[ $kind == native ]]; then
         stop_app

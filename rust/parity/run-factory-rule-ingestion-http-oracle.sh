@@ -2,11 +2,11 @@
 set -euo pipefail
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  local server='' database_url=postgres://factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
-  dropdb -h 127.0.0.1 -p 54339 -U factory -f ${SCARLETT_PARITY_DB:-scarlett_rust_parity} 2>/dev/null || true
-  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -f ${SCARLETT_PARITY_DB:-scarlett_rust_parity} 2>/dev/null || true
+  createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
@@ -16,14 +16,14 @@ run_inner() {
   start_app() {
     local kind=$1 scenario=$2 log="$LAB/$1-$2.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
         MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=4127 \
         "$BINARY" >"$log" 2>&1 &
@@ -65,10 +65,10 @@ run_inner() {
   dump_rows() {
     local table=$1 where=$2 file=$3 order=${4:-id}
     if [[ -n "$where" ]]; then
-      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -t -A -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         -c "SELECT $table.* FROM $table WHERE $where ORDER BY $table.factory_project_id, $table.$order;" > "$file"
     else
-      psql -q -t -A -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -t -A -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         -c "SELECT $table.* FROM $table ORDER BY $table.factory_project_id, $table.$order;" > "$file"
     fi
   }
@@ -91,16 +91,16 @@ run_inner() {
     echo "$scenario: running migrations" >&2
     start_app original "$scenario"
     stop_app
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       -c "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
          ('a1000000-0000-4000-8000-000000000001', 'local', 'local', 'Rule Test Project', '2026-01-01', '2026-01-01'),
          ('a1000000-0000-4000-8000-000000000002', 'local', 'local', 'Second Project', '2026-01-01', '2026-01-01');"
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       -c "INSERT INTO factory_boards (id, org_id, factory_project_id, board_key, name, position, revision, created_by, created_at, updated_by, updated_at)
          VALUES
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'backlog', 'Backlog', 0, 1, 'local', '2026-01-01', 'local', '2026-01-01'),
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'work', 'Work', 1, 1, 'local', '2026-01-01', 'local', '2026-01-01');"
-    psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+    psql -q -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       -c "INSERT INTO factory_board_phases (id, org_id, factory_project_id, board_key, phase_key, position, name, kind, next_phases, tools)
          VALUES
          (gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000001', 'backlog', 'todo', 0, 'Todo', 'resting', '[]', '[]'),
@@ -118,7 +118,7 @@ run_inner() {
       dump_rows "factory_intake_routes" "factory_project_id = 'a1000000-0000-4000-8000-000000000001'" "$LAB/$kind-routes.sql" position
       # Reset the seeded-defaults manifest with the routes: a lock row left behind would
       # (correctly) stop the next app from re-seeding defaults it believes the user deleted.
-      psql -q -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      psql -q -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         -c "DELETE FROM factory_intake_routes WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');" \
         -c "DELETE FROM factory_intake_route_locks WHERE factory_project_id IN ('a1000000-0000-4000-8000-000000000001', 'a1000000-0000-4000-8000-000000000002');"
     done

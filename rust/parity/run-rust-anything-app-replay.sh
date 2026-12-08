@@ -92,7 +92,7 @@ if [[ $schema_mode == sql-fallback ]]; then
   fi
   reset=$(jq -er '.effects.db_reset' "$case_dir/repo/rust/app-cases/rust-anything.json")
   printf -v quoted_schema '%q' "$schema_sql"
-  reset+=" && psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -f $quoted_schema"
+  reset+=" && psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -f $quoted_schema"
   jq --arg reset "$reset" '.effects.db_reset = $reset' \
     "$case_dir/repo/rust/app-cases/rust-anything.json" \
     >"$case_dir/rust-anything.json.tmp"
@@ -110,8 +110,8 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv LAB "$case_dir" --setenv CASES_REPO "$case_dir/repo" \
   --setenv CANDIDATE "$build" --setenv RECORDER "$recorder" \
   --setenv PORT "$port" \
-  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
-  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes \
   --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
   --setenv FACTORY_CREDENTIAL_ENCRYPTION_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
@@ -120,7 +120,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   /bin/bash -s -- "${replay_args[@]}" <<'INNER'
 set -euo pipefail
 pg_ctl -D "$LAB/pgdata" -w -t 15 \
-  -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" \
+  -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" \
   -l "$LAB/pg.log" start >/dev/null
 cleanup() { pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true; }
 trap cleanup EXIT

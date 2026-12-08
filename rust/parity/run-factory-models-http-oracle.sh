@@ -3,9 +3,9 @@ set -euo pipefail
 
 run_inner() {
   local server=''
-  local database_url=postgres://factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  local database_url=postgres://factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
   local encryption_key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
   pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
@@ -13,20 +13,20 @@ run_inner() {
   }
   trap cleanup EXIT
   if [[ $MODE == --custom-provider-readiness ]]; then
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_custom_provider_readiness
+    createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory scarlett_custom_provider_readiness
     local fixture="$LAB/readiness-v1"
     cp "$ROOT/factory-custom-provider-readiness-v1-fixture.txt" "$fixture"
-    SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:54339/scarlett_custom_provider_readiness \
+    SCARLETT_CUSTOM_PROVIDER_READINESS_DB=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/scarlett_custom_provider_readiness \
       SCARLETT_CUSTOM_PROVIDER_READINESS_V1_FIXTURE="$fixture" \
       "$PROBE" --exact units::factory_custom_provider_readiness::tests::pg_schemas_commit_and_org_rows_survive_corrupt_user_retry --ignored
     return
   fi
 
-  createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 
   start_app() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 60))
-    env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+    env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
       DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
       FACTORY_STATE_SECRET=oracle-local-only PORT=4127 HOST=127.0.0.1 \
@@ -50,7 +50,7 @@ run_inner() {
   start_native() {
     local log="$LAB/$1.app.log" deadline=$((SECONDS + 30))
     setsid env -i PATH=/nonexistent HOME="$HOME" \
-      DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+      DATABASE_URL=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
       SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
       FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" PORT=4127 \
       "$PROBE" >"$log" 2>&1 &
@@ -103,13 +103,13 @@ run_inner() {
       '{"name":"options-preflight","method":"OPTIONS","path":"/web/config/custom-providers","headers":{"Origin":"http://localhost:4173","Access-Control-Request-Method":"GET"}}' \
       >"$inputs"
     reset_db() {
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-      createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     }
     local corrupt_sql="update user_custom_providers set api_key = 'mastra:factory-secret:v1:not-an-envelope' where provider_id = 'offline-http-user'"
     local repair_sql="update user_custom_providers set api_key = null where provider_id = 'offline-http-user'"
     run_sql() {
-      psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c "$1"
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -c "$1"
     }
     head -n 2 "$inputs" >"$LAB/custom-provider-get.jsonl"
     seed() {
@@ -117,7 +117,7 @@ run_inner() {
       # reset_db leaves no schema: bootstrap it with an empty-start original, then seed.
       start_app "bootstrap-$1"
       stop_app
-      psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
+      psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-custom-provider-http-seed.sql"
       [[ $1 == corrupt ]] && run_sql "$corrupt_sql"
       return 0
     }
@@ -165,13 +165,13 @@ run_inner() {
   if [[ $MODE == --models-http ]]; then
     local inputs="$LAB/models-http-inputs.jsonl" server_kind user_project org_project
     reset_db() {
-      dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-      createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+      createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
     }
     seed_models() {
       SCARLETT_PARITY_DISPOSABLE_DB=yes DATABASE_URL="$database_url" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY="$encryption_key" \
-        psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
+        psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 -f "$ROOT/factory-models-http-seed.sql"
     }
         echo '{"user":"00000000-0000-4000-8000-000000000068","org":"00000000-0000-4000-8000-000000000067"}' > "$LAB/model-project-ids.json"
     check_receipt_hash() {
@@ -270,11 +270,11 @@ run_inner() {
   replay_inputs "$ROOT/factory-models-cold-inputs.jsonl" cold
   stop_app
 
-  psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 \
+  psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 \
     -f "$ROOT/factory-models-fixtures.sql"
   start_app seeded
   replay_inputs "$ROOT/factory-models-seeded-inputs.jsonl" seeded
-  [[ $(psql -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAtc \
+  [[ $(psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAtc \
     "select count(*) from model_provider_credentials where data::text like '%mastra:factory-secret:v1:%'") == 2 ]]
 }
 

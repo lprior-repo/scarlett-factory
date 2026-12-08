@@ -7,7 +7,7 @@ if (($# != 3)); then
   printf 'Usage: %s ORIGINAL_LAB RECORDER NATIVE_CANDIDATE\n' "$0" >&2
   exit 2
 fi
-db_port=${SCARLETT_PARITY_DB_PORT:-54339}
+db_port=${SCARLETT_PARITY_PG_PORT:?}
 original_port=${SCARLETT_PARITY_ORIGINAL_PORT:-4137}
 native_port=${SCARLETT_PARITY_NATIVE_PORT:-4138}
 expected_db=postgres://factory:factory@127.0.0.1:$db_port/${SCARLETT_PARITY_DB:-scarlett_rust_parity}

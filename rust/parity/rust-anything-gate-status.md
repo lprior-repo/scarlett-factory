@@ -24,13 +24,13 @@ mise exec node@20.20.2 -- rust-anything log . --json
 mise exec node@20.20.2 -- rust-anything report rust/review-approval-rs --json --out /tmp/scarlett-rust-anything-gate-report
 ```
 
-The native app replay was run inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster at `127.0.0.1:54339`; only the synthetic `scarlett_rust_parity` database was reset. Replay environment: `SCARLETT_PARITY_DISPOSABLE_DB=yes`, `DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity`, `PGHOST=127.0.0.1`, `PGPORT=54339`, `PGUSER=factory`, `PGPASSWORD=factory`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`, `FACTORY_STATE_SECRET=scarlett-isolated-recording`, `SCARLETT_PARITY_NATIVE_ONLY=yes`, `MASTRA_TELEMETRY_DISABLED=1`. The exact replay command inside that isolated environment was:
+The native app replay was run inside `bwrap --unshare-net` with a fresh disposable PostgreSQL cluster at `127.0.0.1:$SCARLETT_PARITY_PG_PORT`; only the synthetic `scarlett_rust_parity` database was reset. Replay environment: `SCARLETT_PARITY_DISPOSABLE_DB=yes`, `DATABASE_URL=postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/scarlett_rust_parity`, `PGHOST=127.0.0.1`, `PGPORT=$SCARLETT_PARITY_PG_PORT`, `PGUSER=factory`, `PGPASSWORD=factory`, `FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`, `FACTORY_STATE_SECRET=scarlett-isolated-recording`, `SCARLETT_PARITY_NATIVE_ONLY=yes`, `MASTRA_TELEMETRY_DISABLED=1`. The exact replay command inside that isolated environment was:
 
 ```sh
 mise exec node@20.20.2 -- rust-anything app replay . --build "$CARGO_TARGET_DIR/debug/dev" --port 43119 --json
 ```
 
-The cluster was initialized with `initdb -D "$HOME/.cache/scarlett-rust-anything-gate-pg" -U factory --pwfile=<(printf factory) --auth-local=trust --auth-host=scram-sha-256`, started with `pg_ctl` bound to `127.0.0.1:54339` and a private socket directory, then stopped after replay. An initial replay attempt without the required disposable-DB opt-in was refused by the recorded `db_reset` guard and is not counted as a replay result.
+The cluster was initialized with `initdb -D "$HOME/.cache/scarlett-rust-anything-gate-pg" -U factory --pwfile=<(printf factory) --auth-local=trust --auth-host=scram-sha-256`, started with `pg_ctl` bound to `127.0.0.1:$SCARLETT_PARITY_PG_PORT` and a private socket directory, then stopped after replay. An initial replay attempt without the required disposable-DB opt-in was refused by the recorded `db_reset` guard and is not counted as a replay result.
 
 ## Unit gate checks
 

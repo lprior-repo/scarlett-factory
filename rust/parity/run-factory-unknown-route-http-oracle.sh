@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+PG_PORT=${SCARLETT_PARITY_PG_PORT:?}
 APP_PORT=${SCARLETT_PARITY_APP_PORT:-4127}
 
 run_inner() {

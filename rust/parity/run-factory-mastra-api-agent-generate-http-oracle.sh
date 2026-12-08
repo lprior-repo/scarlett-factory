@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Fail closed: refuse unless already inside netns-run.sh (only lo visible), so 127.0.0.1:54339 is this run's private cluster.
+# Fail closed: refuse unless already inside netns-run.sh (only lo visible), so 127.0.0.1:${SCARLETT_PARITY_PG_PORT:?} is this run's private cluster.
 if [[ -n $(awk 'NR>2{sub(/:.*/,""); gsub(/ /,""); if ($0!="lo") print}' /proc/net/dev) ]]; then printf 'Refusing to run outside netns-run.sh\n' >&2; exit 2; fi
 
 run_inner() {
-  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
+  local server='' fake='' tls='' database_url=postgres://factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/scarlett_rust_parity
   local -a provider_env=() tls_env=()
   case "$PROVIDER_ENDPOINTS" in
     loopback) provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1) ;;
@@ -15,7 +15,7 @@ run_inner() {
   if [[ $PROVIDER_ENDPOINTS != loopback ]]; then
     tls_env=(NODE_EXTRA_CA_CERTS="$LAB/ca.pem" SSL_CERT_FILE="$LAB/ca.pem")
   fi
-  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
+  if ! pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null; then
     cat "$LAB/pg.log" >&2
     return 1
   fi
@@ -67,7 +67,7 @@ run_inner() {
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only "${provider_env[@]}" "${tls_env[@]}" \
@@ -75,7 +75,7 @@ run_inner() {
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         SCARLETT_MASTRA_NODE_MAJOR="$NODE_MAJOR" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
@@ -126,8 +126,8 @@ run_inner() {
   local -a kinds=(original native)
   [[ ${ORIGINAL_ONLY:-no} != yes ]] || kinds=(original)
   for kind in "${kinds[@]}"; do
-    dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists scarlett_rust_parity
-    createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
+    dropdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory --if-exists scarlett_rust_parity
+    createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory scarlett_rust_parity
     start_fake "$kind"
     if [[ $PROVIDER_ENDPOINTS != loopback ]]; then start_tls "$kind"; fi
     start_app "$kind"

@@ -9,7 +9,7 @@ if (($# != 3)); then
   printf 'usage: %s LAB RUST_ANYTHING FRONT_DOOR\n' "${0##*/}" >&2
   exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Use the disposable Scarlett database in a loopback-only namespace.\n' >&2
   exit 2
@@ -35,7 +35,7 @@ for env_file in "$lab"/.env*; do
 done
 recording_root=$(mktemp -d "$lab/session-activity-shapes-replay.XXXXXX")
 printf 'Private session-activity shapes replay: %s\n' "$recording_root"
-export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
 export SCARLETT_PARITY_COLD_SESSIONS=yes SCARLETT_PARITY_SOURCE_CONTROL=github
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

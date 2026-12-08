@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then printf 'usage: %s LAB RECORDER CANDIDATE\n' "${0##*/}" >&2; exit 2; fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
   printf 'Refusing: exact disposable parity DB opt-in and URL are required.\n' >&2; exit 2
 fi
@@ -22,7 +22,7 @@ for env_file in "$lab"/.env*; do
   [[ ! -e $env_file || ${env_file##*/} == .env.example ]] || { printf 'Refusing: original lab contains a runtime env file.\n' >&2; exit 2; }
 done
 mkdir -p "$root/home"
-export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
 export DATABASE_URL="$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=work-item-starters-private-oracle HOME="$root/home"
@@ -36,7 +36,7 @@ printf 'Private legacy work-item starters oracle: %s\n' "$root"
 # Dry-run init refuses any migrated board row, so clear them before warming the legacy schema.
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF to_regclass('factory_board_items') IS NOT NULL THEN DELETE FROM factory_board_items; END IF; END \$\$"
 cd "$lab"
-env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PORT=4128 HOST=127.0.0.1 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev >"$root/original.log" 2>&1 &
+env -i PATH="$PATH" HOME="$HOME" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PORT=4128 HOST=127.0.0.1 setsid env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev >"$root/original.log" 2>&1 &
 server=$!
 stop_server() { kill -TERM -- "-$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; }
 trap stop_server EXIT
@@ -70,7 +70,7 @@ printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes MA
 chmod +x "$native"
 inputs="$source_dir/work-item-starters-replay-inputs.jsonl"
 # Capture original bodies only after fixtures are stable; no provider calls or dispatcher actions occur.
-env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name work-item-starters --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
+env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run FACTORY_CREDENTIAL_ENCRYPTION_KEY="$FACTORY_CREDENTIAL_ENCRYPTION_KEY" FACTORY_STATE_SECRET="$FACTORY_STATE_SECRET" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory PORT=4128 HOST=127.0.0.1 "$recorder" app record "$root" --name work-item-starters --http --no-traps --inputs "$inputs" --ready 'GET /health' --ready-timeout 30 -- env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
 "$recorder" app replay "$root" --build "$native" --json >"$root/replay.json" || { cat "$root/replay.json"; exit 1; }
 count=$(wc -l <"$inputs")
 jq -e --argjson count "$count" '.total == $count and .passed == .total and .fallback.names == []' "$root/replay.json" >/dev/null

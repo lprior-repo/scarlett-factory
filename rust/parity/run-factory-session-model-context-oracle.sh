@@ -12,14 +12,14 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
     --setenv PATH "$PATH" --setenv HOME "$lab/home" --setenv TMPDIR "$lab" \
     --setenv TZ UTC --setenv MASTRA_TELEMETRY_DISABLED 1 \
     --setenv SCARLETT_SESSION_POLICY_DISPOSABLE_DB yes \
-    --setenv SCARLETT_SESSION_POLICY_TEST_URL postgres://factory:factory@127.0.0.1:54339/scarlett_session_policy \
+    --setenv SCARLETT_SESSION_POLICY_TEST_URL postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/scarlett_session_policy \
     --setenv SCARLETT_SESSION_POLICY_RECEIPTS "$lab/receipts.jsonl" \
     /usr/bin/bash -euo pipefail -c '
         initdb -D "$TMPDIR/data" -U factory -A trust --locale=C.UTF-8 >"$TMPDIR/initdb.log"
-        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p 54339 -h 127.0.0.1 -k $TMPDIR" start >/dev/null || exit 1
+        pg_ctl -D "$TMPDIR/data" -w -l "$TMPDIR/pg.log" -o "-p "$SCARLETT_PARITY_PG_PORT" -h 127.0.0.1 -k $TMPDIR" start >/dev/null || exit 1
         pg_ctl -D "$TMPDIR/data" status >/dev/null || exit 1
         trap '\''pg_ctl -D "$TMPDIR/data" -m fast -w stop >/dev/null'\'' EXIT
-        createdb -h 127.0.0.1 -p 54339 -U factory scarlett_session_policy
+        createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory scarlett_session_policy
         cp "$1/factory-session-model-context-receipts.jsonl" "$SCARLETT_SESSION_POLICY_RECEIPTS"
         count=$(jq -s length "$SCARLETT_SESSION_POLICY_RECEIPTS")
         [[ "$count" == "$(jq length "$1/factory-session-model-context-fixtures.json")" ]]

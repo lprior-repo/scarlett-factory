@@ -6,7 +6,7 @@ if (($# != 2)); then
     printf 'usage: %s ORIGINAL_PROOF_DIR CANDIDATE\n' "${0##*/}" >&2
     exit 2
 fi
-expected_db=postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+expected_db=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 if [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != "$expected_db" ]]; then
     printf 'Refusing: exact disposable parity DB opt-in and URL are required.\n' >&2
     exit 2
@@ -73,7 +73,7 @@ restore_subscriptions_table() {
 trap 'restore_subscriptions_table; stop_candidate' EXIT
 
 app_env=(env -i "PATH=$work/bin" "HOME=$work/home" "TMPDIR=$work/tmp" LANG=C.UTF-8 TZ=UTC
-    "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+    "DATABASE_URL=$expected_db" SCARLETT_PARITY_DISPOSABLE_DB=yes PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
     PGOPTIONS='-c timezone=UTC' MASTRA_TELEMETRY_DISABLED=1 MASTRA_OFFLINE=1 MASTRA_AUTO_REFRESH_PROVIDERS=false
     "FACTORY_CREDENTIAL_ENCRYPTION_KEY=$FACTORY_CREDENTIAL_ENCRYPTION_KEY" "FACTORY_STATE_SECRET=$FACTORY_STATE_SECRET"
     SCARLETT_PARITY_LOCAL_GITLAB_STATUS=yes HOST=127.0.0.1 PORT=4131

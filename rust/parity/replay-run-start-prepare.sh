@@ -28,17 +28,17 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --bind "$run_root" "$run_root" "${tmp_mount_args[@]}" --proc /proc --dev /dev \
   --setenv PATH "$node_bin:/usr/local/bin:/usr/bin:/bin" \
   --setenv HOME "$run_root/home" --setenv TMPDIR "$run_root/tmp" \
-  --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
-  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+  --setenv PGHOST 127.0.0.1 --setenv PGPORT "$SCARLETT_PARITY_PG_PORT" --setenv PGUSER factory --setenv PGPASSWORD factory \
+  --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
   --setenv RUN_ROOT "$run_root" --setenv LAB "$lab" \
   --setenv MASTRA_TELEMETRY_DISABLED 1 --setenv MASTRA_OFFLINE true \
   /bin/bash -s <<'INNER'
 set -euo pipefail
 pgdata="$RUN_ROOT/pgdata"
 initdb -D "$pgdata" --auth=trust --username=factory --no-locale --encoding=UTF8 >/dev/null
-pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p 54339 -k $RUN_ROOT" -l "$RUN_ROOT/postgres.log" start >/dev/null
+pg_ctl -D "$pgdata" -w -t 30 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $RUN_ROOT" -l "$RUN_ROOT/postgres.log" start >/dev/null
 trap 'pg_ctl -D "$pgdata" -w -m fast stop >/dev/null 2>&1 || true' EXIT
-createdb -h 127.0.0.1 -p 54339 -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
 cd "$LAB"
 node "$RUN_ROOT/gen/run-start-prepare-oracle.mjs" "$RUN_ROOT/vectors.json"
 INNER

@@ -24,7 +24,13 @@ use std::time::{Duration, Instant};
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+/// PostgreSQL URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
+fn lab_database() -> Res<String> {
+    let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+        .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
+    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"))
+}
+
 mod fixtures {
     pub mod transcript;
 }
@@ -45,7 +51,7 @@ fn guard() -> Res<(u16, Option<String>)> {
     {
         return Err("requires SCARLETT_PARITY_DISPOSABLE_DB=yes (isolated parity lab)".into());
     }
-    if std::env::var("DATABASE_URL").ok().as_deref() != Some(DATABASE) {
+    if std::env::var("DATABASE_URL").ok() != Some(lab_database()?) {
         return Err("requires the disposable parity DATABASE_URL".into());
     }
     let mut args = std::env::args().skip(1);
@@ -893,9 +899,10 @@ fn intake_rule_names(s: &Session<'_>) -> Res<Vec<String>> {
 }
 
 fn verify_transcript(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
+    let database = lab_database()?;
     let status = Command::new("psql")
         .args([
-            DATABASE,
+            database.as_str(),
             "-X",
             "-q",
             "-v",

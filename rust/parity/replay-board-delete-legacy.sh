@@ -2,7 +2,7 @@
 # Record a legacy dry-run board delete refusal from the original, then replay it native-only.
 set -euo pipefail
 if (($# != 2)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes ||
-      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
+      ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
   printf 'Usage in disposable lab: %s <shipped-factory-app> <native-dev-binary>\n' "$0" >&2
   exit 2
 fi
@@ -20,7 +20,7 @@ chmod 700 "$LAB" "$LAB/home"
 PROJECT=a1000000-0000-4000-8000-000000000001
 BOARD=legacy-occupied
 CARD=d5000000-0000-4000-8000-000000000061
-ORIGINAL_ENV=(env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
+ORIGINAL_ENV=(env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
   DATABASE_URL="$DATABASE_URL" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1
   MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run
   FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

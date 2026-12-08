@@ -60,9 +60,7 @@ free_port() {
   done
   return 1
 }
-export SCARLETT_PARITY_PG_PORT=${SCARLETT_PARITY_PG_PORT:-$(free_port)}
-# A pinned port must be free: this run starts its own cluster there, and a stray listener would answer its guards.
-ss -Htln "sport = :$SCARLETT_PARITY_PG_PORT" | grep -q . && { printf 'PG port %s already has a listener; refusing to start a second cluster on it.\n' "$SCARLETT_PARITY_PG_PORT" >&2; exit 2; }
+export SCARLETT_PARITY_PG_PORT=$(free_port)
 export SCARLETT_PARITY_HTTP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 export SCARLETT_PARITY_WARMUP_PORT=$(free_port "$SCARLETT_PARITY_PG_PORT")
 [[ -n $SCARLETT_PARITY_PG_PORT && -n $SCARLETT_PARITY_HTTP_PORT && -n $SCARLETT_PARITY_WARMUP_PORT ]] || { printf 'No free loopback ports for this run.\n' >&2; exit 2; }

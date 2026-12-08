@@ -85,11 +85,11 @@ The service check also omits `FACTORY_URL`: merge must reach the listener on `12
 
 ## HTTP baseline
 
-Inside the isolated namespace, initialize a fresh PostgreSQL cluster and have it listen on `127.0.0.1:54339`, with a test-only `factory` role allowed to create databases. Set the following **synthetic** configuration there, not in your shell profile or Scarlett's production config:
+Inside the isolated namespace, initialize a fresh PostgreSQL cluster and have it listen on `127.0.0.1:$SCARLETT_PARITY_PG_PORT`, with a test-only `factory` role allowed to create databases. Set the following **synthetic** configuration there, not in your shell profile or Scarlett's production config:
 
 ```sh
-export PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory
-export DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity
+export PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory
+export DATABASE_URL=postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/scarlett_rust_parity
 export FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FACTORY_STATE_SECRET=scarlett-isolated-recording
 export SCARLETT_PARITY_DISPOSABLE_DB=yes
@@ -98,7 +98,7 @@ export SCARLETT_PARITY_DISPOSABLE_DB=yes
 The reset drops and recreates only `scarlett_rust_parity` and refuses to run without the exact opt-in and test URL above. The saved `rust/app-cases/rust-anything.json` invokes it on replay. Leave replay's `PORT` available for the tool to set.
 
 ```sh
-reset='test "$SCARLETT_PARITY_DISPOSABLE_DB" = yes && test "$DATABASE_URL" = postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity'
+reset='test "$SCARLETT_PARITY_DISPOSABLE_DB" = yes && test "$DATABASE_URL" = postgres://factory:factory@127.0.0.1:$SCARLETT_PARITY_PG_PORT/scarlett_rust_parity && dropdb --if-exists -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory scarlett_rust_parity && createdb -h 127.0.0.1 -p $SCARLETT_PARITY_PG_PORT -U factory scarlett_rust_parity'
 # Re-record only when deliberately refreshing the baseline.
 rust-anything app record . --name scarlett --http --inputs rust/parity/http-inputs.jsonl \
   --ready-timeout 30 --db-reset "$reset" -- npm run dev

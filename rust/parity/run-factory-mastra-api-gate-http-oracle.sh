@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
+PG_PORT=${SCARLETT_PARITY_PG_PORT:?}
 set -euo pipefail
 run_inner() {
   local server='' database_url=postgres://factory@127.0.0.1:$PG_PORT/${SCARLETT_PARITY_DB:-scarlett_rust_parity}

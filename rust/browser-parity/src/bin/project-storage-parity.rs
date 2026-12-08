@@ -12,7 +12,13 @@ use serde_json::{Value, json};
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
-const DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity";
+/// PostgreSQL URL on the port the runner picked for this run (`SCARLETT_PARITY_PG_PORT`).
+fn lab_database() -> Result<String> {
+    let port = std::env::var("SCARLETT_PARITY_PG_PORT")
+        .map_err(|_| "SCARLETT_PARITY_PG_PORT names the runner's PostgreSQL port")?;
+    Ok(format!("postgres://factory:factory@127.0.0.1:{port}/scarlett_rust_parity"))
+}
+
 #[path = "../fixtures/project_storage.rs"]
 mod project_storage;
 
@@ -28,9 +34,10 @@ const PROJECT_IDS: [&str; 6] = [
 ];
 
 fn load_fixtures() -> Result<()> {
+    let database = lab_database()?;
     let status = Command::new("psql")
         .args([
-            DATABASE,
+            database.as_str(),
             "-X",
             "-q",
             "-v",
@@ -445,8 +452,9 @@ fn metrics(client: &Client, port: u16) -> Result<Vec<Value>> {
 }
 
 fn main() -> Result<()> {
+    let database = lab_database()?;
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("DATABASE_URL").as_deref() != Ok(DATABASE)
+        || std::env::var("DATABASE_URL").as_deref() != Ok(database.as_str())
     {
         return Err("project storage parity requires the isolated Scarlett database".into());
     }

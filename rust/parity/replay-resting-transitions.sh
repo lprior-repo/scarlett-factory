@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run only after the shipped server has initialized the disposable lab schema.
 set -euo pipefail
-if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:54339/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
+if (($# != 3)) || [[ ${SCARLETT_PARITY_DISPOSABLE_DB:-} != yes || ${DATABASE_URL:-} != postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} ]]; then
     printf 'Usage: %s LAB RUST_ANYTHING CANDIDATE (in the disposable lab)\n' "$0" >&2; exit 2
 fi
 while IFS=: read -r interface _; do
