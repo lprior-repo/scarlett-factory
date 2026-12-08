@@ -439,6 +439,113 @@ mod tests {
         assert_eq!(written[1].2["totalTokens"], json!(10));
     }
 
+    /// One Anthropic message stream carrying `text`, in the event order the provider sends.
+    fn anthropic_stream(text: &str) -> String {
+        let events = [
+            ("message_start", json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test-model", "content": [], "stop_reason": null, "usage": {"input_tokens": 3, "output_tokens": 0}}})),
+            ("content_block_start", json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+            ("content_block_delta", json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})),
+            ("content_block_stop", json!({"type": "content_block_stop", "index": 0})),
+            ("message_delta", json!({"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 2}})),
+            ("message_stop", json!({"type": "message_stop"})),
+        ];
+        events
+            .iter()
+            .map(|(name, data)| format!("event: {name}\ndata: {data}\n\n"))
+            .collect()
+    }
+
+    /// Serves one `POST` to a local listener with `text` as an Anthropic stream. Resolves to the
+    /// base URL to send to and the request head the listener received.
+    async fn serve_anthropic_once(text: &str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let base_url = format!(
+            "http://{}",
+            listener.local_addr().unwrap_or_else(|e| panic!("{e}"))
+        );
+        let body = anthropic_stream(text);
+        let served = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap_or_else(|e| panic!("{e}"));
+            let mut received = Vec::new();
+            let head_end = loop {
+                let mut chunk = [0u8; 4096];
+                let n = socket.read(&mut chunk).await.unwrap_or_else(|e| panic!("{e}"));
+                assert!(n > 0, "the request ended before its head");
+                received.extend_from_slice(&chunk[..n]);
+                if let Some(at) = received.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break at + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&received[..head_end]).into_owned();
+            let length: usize = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())?
+                })
+                .unwrap_or(0);
+            while received.len() < head_end + length {
+                let mut chunk = [0u8; 4096];
+                let n = socket.read(&mut chunk).await.unwrap_or_else(|e| panic!("{e}"));
+                assert!(n > 0, "the request ended before its body");
+                received.extend_from_slice(&chunk[..n]);
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            head
+        });
+        (base_url, served)
+    }
+
+    #[tokio::test]
+    async fn a_turn_sends_its_resolved_key_to_the_provider_and_streams_the_reply() {
+        let (base_url, served) = serve_anthropic_once("pong from provider").await;
+        let registry = test_registry();
+        let runs = Arc::new(LiveRunRegistry::default());
+        let session = session_on(&registry, "t1");
+        let runtime = crate::session_runtime::harness_runtime(
+            mastra_harness::request::Model::new(
+                "claude-test-model",
+                "anthropic",
+                mastra_harness::request::Wire::Anthropic,
+            ),
+            base_url,
+            "key-123",
+            runs.clone(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let turn = send_message(
+            &session,
+            &runs,
+            &runtime,
+            &Metadata::default(),
+            &StartupPrompt::default(),
+            &UserTurn::text("ping"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let head = served.await.unwrap_or_else(|e| panic!("{e}")).to_ascii_lowercase();
+        assert!(head.starts_with("post /v1/messages "), "{head}");
+        assert!(head.contains("x-api-key: key-123\r\n"), "{head}");
+        assert!(
+            turn.events
+                .iter()
+                .any(|event| event.to_string().contains("pong from provider")),
+            "{:?}",
+            turn.events
+        );
+    }
+
     #[test]
     fn a_switch_restores_the_saved_tally_of_the_new_thread() {
         let registry = test_registry();
