@@ -47,14 +47,23 @@ pub(crate) async fn run_exists(
     workflow_id: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let exists = sqlx::query_scalar::<_, bool>(
+    Ok(stored_run_exists(pool, workflow_id, run_id).await? || ephemeral_run_exists(workflow_id, run_id))
+}
+
+/// Snapshot-only existence: a run a stream created but did not persist (a failed processor run)
+/// is not visible to `observe`, as the original answers 404 for it.
+async fn stored_run_exists(
+    pool: &PgPool,
+    workflow_id: &str,
+    run_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2)",
     )
     .bind(workflow_id)
     .bind(run_id)
     .fetch_one(pool)
-    .await?;
-    Ok(exists || ephemeral_run_exists(workflow_id, run_id))
+    .await
 }
 
 use super::factory_mastra_api_workflow_resume;
@@ -544,12 +553,9 @@ async fn restart_async_terminal_result(
             }
             Some(native_json(StatusCode::OK, Value::Object(result), headers))
         }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
+        // `None` is a run that only the stream route created (its processor failed, so nothing was
+        // persisted); the caller already established that the run exists.
+        Ok(Some(_)) | Ok(None) => None,
         Err(_) => Some(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Error getting workflow run",
@@ -583,12 +589,9 @@ async fn terminal_stream_error(
                 headers,
             ))
         }
-        Ok(Some(_)) => None,
-        Ok(None) => Some(error(
-            StatusCode::NOT_FOUND,
-            "Workflow run not found",
-            headers,
-        )),
+        // `None` is a run that only the stream route created (its processor failed, so nothing was
+        // persisted); the caller already established that the run exists.
+        Ok(Some(_)) | Ok(None) => None,
         Err(_) => Some(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Error getting workflow run",
@@ -776,9 +779,28 @@ fn processor_output(
         supplied => js_truthy(supplied),
     };
     if !processor_phase_matches(workflow_id, input) {
-        // A gated-in hook echoes its input. A gated-out hook on a plain object leaves `{}`;
-        // a non-object input (string, array) is echoed (capture-verified in the schema lab).
-        return Ok(if message_list || !input.is_object() { input.clone() } else { json!({}) });
+        // `if (!hasPhaseMethod(phase)) return input` (run-registry-CCh16a_c.js:7749) echoes the input.
+        // A plain object without a message list then passes the step output schema, which strips
+        // keys it does not declare (ProcessorStepOutputSchema, run-registry-CCh16a_c.js:752).
+        const OUTPUT_SCHEMA_KEYS: &[&str] = &[
+            "phase", "messages", "messageList", "systemMessages", "stepNumber", "runId", "part",
+            "streamParts", "state", "result", "finishReason", "providerMetadata", "toolCalls", "text",
+            "usage", "toolName", "toolCallId", "args", "toolResultValue", "modelOutput",
+            "providerExecuted", "retryCount", "model", "tools", "toolChoice", "activeTools",
+            "providerOptions", "modelSettings", "structuredOutput", "steps", "messageId",
+            "rotateResponseMessageId",
+        ];
+        if message_list || !input.is_object() {
+            return Ok(input.clone());
+        }
+        let kept: serde_json::Map<String, Value> = input
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| OUTPUT_SCHEMA_KEYS.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        return Ok(Value::Object(kept));
     }
     if !message_list {
         let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
@@ -1173,7 +1195,12 @@ pub(super) async fn handle(
                         );
                     }
                 };
-                let mut exists = run_exists(&storage.pool, workflow_id, run_id).await;
+                let mut exists = match segments.get(1).copied() {
+                    Some("observe" | "observe-stream-legacy") => {
+                        stored_run_exists(&storage.pool, workflow_id, run_id).await
+                    }
+                    _ => run_exists(&storage.pool, workflow_id, run_id).await,
+                };
                 // Original createRun({runId}) without a lookup for these routes
                 // (workflows-BgvRRJka.js:458-500, :546-574, :1103-1140).
                 if matches!(exists, Ok(false))

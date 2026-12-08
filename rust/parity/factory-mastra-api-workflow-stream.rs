@@ -40,32 +40,75 @@ pub(super) fn frame(events: &[String]) -> String {
     events.iter().map(|event| framed(event)).collect()
 }
 
-fn executed_steps(run: &Value) -> impl Iterator<Item = (&str, &Value)> {
+// Each executed step with its input: the workflow input for the first step, then the previous
+// step's output. The original stream reports that input as the step's `payload`.
+fn executed_steps(run: &Value) -> impl Iterator<Item = (&str, Option<&Value>, &Value)> {
+    let mut previous = run.get("input");
     run["stepExecutionPath"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|id| (id, &run["steps"][id]))
+        .map(move |id| {
+            let record = &run["steps"][id];
+            let input = previous;
+            previous = record.get("output");
+            (id, input, record)
+        })
 }
 
-fn step_result(id: &str, call_id: &str, record: &Value, named: bool) -> Value {
-    let mut payload = Map::new();
-    if named {
-        payload.insert("stepName".to_owned(), json!(id));
+fn step_fields(
+    id: &str,
+    call_id: &str,
+    input: Option<&Value>,
+    record: &Value,
+    workflow: bool,
+) -> Map<String, Value> {
+    let mut fields = Map::new();
+    if workflow {
+        fields.insert("stepName".to_owned(), json!(id));
     }
-    payload.insert("id".to_owned(), json!(id));
-    payload.insert("stepCallId".to_owned(), json!(call_id));
-    payload.insert("startedAt".to_owned(), record["startedAt"].clone());
-    payload.insert("status".to_owned(), record["status"].clone());
+    fields.insert("id".to_owned(), json!(id));
+    fields.insert("stepCallId".to_owned(), json!(call_id));
+    if let Some(input) = input {
+        fields.insert("payload".to_owned(), input.clone());
+    }
+    fields.insert("startedAt".to_owned(), record["startedAt"].clone());
+    fields
+}
+
+fn step_start(
+    id: &str,
+    call_id: &str,
+    input: Option<&Value>,
+    record: &Value,
+    workflow: bool,
+) -> Value {
+    let mut fields = step_fields(id, call_id, input, record, workflow);
+    fields.insert("status".to_owned(), json!("running"));
+    if !workflow {
+        fields.insert("request".to_owned(), json!({}));
+    }
+    Value::Object(fields)
+}
+
+fn step_result(
+    id: &str,
+    call_id: &str,
+    input: Option<&Value>,
+    record: &Value,
+    workflow: bool,
+) -> Value {
+    let mut fields = step_fields(id, call_id, input, record, workflow);
+    fields.insert("status".to_owned(), record["status"].clone());
     let key = if record["status"] == "failed" {
         "error"
     } else {
         "output"
     };
-    payload.insert(key.to_owned(), record[key].clone());
-    payload.insert("endedAt".to_owned(), record["endedAt"].clone());
-    Value::Object(payload)
+    fields.insert(key.to_owned(), record[key].clone());
+    fields.insert("endedAt".to_owned(), record["endedAt"].clone());
+    Value::Object(fields)
 }
 
 fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
@@ -78,20 +121,14 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
         })
         .to_string(),
     ];
-    for (id, record) in executed_steps(run) {
+    for (id, input, record) in executed_steps(run) {
         let call_id = uuid::Uuid::new_v4().to_string();
         events.push(
             json!({
                 "type": "workflow-step-start",
                 "runId": run_id,
                 "from": "WORKFLOW",
-                "payload": {
-                    "stepName": id,
-                    "id": id,
-                    "stepCallId": call_id,
-                    "startedAt": record["startedAt"],
-                    "status": "running"
-                }
+                "payload": step_start(id, &call_id, input, record, true)
             })
             .to_string(),
         );
@@ -100,7 +137,7 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
                 "type": "workflow-step-result",
                 "runId": run_id,
                 "from": "WORKFLOW",
-                "payload": step_result(id, &call_id, record, true)
+                "payload": step_result(id, &call_id, input, record, true)
             })
             .to_string(),
         );
@@ -127,25 +164,19 @@ fn new_events(workflow_id: &str, run_id: &str, run: &Value) -> Vec<String> {
 
 fn legacy_events(run_id: &str, run: &Value) -> Vec<String> {
     let mut events = vec![json!({"type": "start", "payload": {"runId": run_id}}).to_string()];
-    for (id, record) in executed_steps(run) {
+    for (id, input, record) in executed_steps(run) {
         let call_id = uuid::Uuid::new_v4().to_string();
         events.push(
             json!({
                 "type": "step-start",
-                "payload": {
-                    "id": id,
-                    "stepCallId": call_id,
-                    "startedAt": record["startedAt"],
-                    "status": "running",
-                    "request": {}
-                }
+                "payload": step_start(id, &call_id, input, record, false)
             })
             .to_string(),
         );
         events.push(
             json!({
                 "type": "step-result",
-                "payload": step_result(id, &call_id, record, false)
+                "payload": step_result(id, &call_id, input, record, false)
             })
             .to_string(),
         );
