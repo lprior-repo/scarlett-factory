@@ -15,15 +15,17 @@ use super::{
 };
 
 const VERSIONS: &str = include_str!("factory-status-voice-versions.json");
+#[path = "factory-status-voice-transcribe.rs"]
+mod transcribe;
 
 #[derive(Clone, Copy)]
-struct SttModel {
-    provider: &'static str,
-    model: &'static str,
-    label: &'static str,
+pub(super) struct SttModel {
+    pub(super) provider: &'static str,
+    pub(super) model: &'static str,
+    pub(super) label: &'static str,
 }
 
-const MODELS: &[SttModel] = &[
+pub(super) const MODELS: &[SttModel] = &[
     SttModel {
         provider: "openai",
         model: "whisper-1",
@@ -101,7 +103,7 @@ const MODELS: &[SttModel] = &[
     },
 ];
 
-const PROVIDERS: &[(&str, &str)] = &[
+pub(super) const PROVIDERS: &[(&str, &str)] = &[
     ("openai", "OPENAI_API_KEY"),
     ("groq", "GROQ_API_KEY"),
     ("deepgram", "DEEPGRAM_API_KEY"),
@@ -115,9 +117,9 @@ const PROVIDERS: &[(&str, &str)] = &[
 ];
 
 #[derive(sqlx::FromRow)]
-struct SavedVoice {
-    provider: String,
-    model: String,
+pub(super) struct SavedVoice {
+    pub(super) provider: String,
+    pub(super) model: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -159,6 +161,12 @@ pub(super) async fn handle(
     }
     if path == "/web/voice/settings" && (method == Method::GET || method == Method::PUT) {
         return voice_settings(&storage, method, request).await;
+    }
+    if method == Method::POST && path == "/web/voice/transcribe" {
+        return transcribe::transcribe(&storage, request).await;
+    }
+    if method == Method::POST && path == "/web/voice/live-session" {
+        return transcribe::live_session(&storage, request).await;
     }
     // Only the registered method/path pairs above reach this handler (the gate rejects the rest).
     native_json(
@@ -266,7 +274,7 @@ fn javascript_number(text: &str) -> Value {
         .map_or(Value::Null, std::convert::identity)
 }
 
-fn internal_error(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn internal_error(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::INTERNAL_SERVER_ERROR,
         json!({"error":"Internal Server Error"}),
@@ -279,11 +287,11 @@ const LOCAL: &str = "local";
 /// The credential rows and settings row a voice request uses. Without `factoryId`, or for a Factory
 /// project whose `modelScope` is not `factory`, these are the local user's. A `factory` project uses
 /// its organization's shared credentials and its own settings row (`voicePolicy`).
-struct Scope {
-    name: &'static str,
-    user_keys: bool,
-    org_id: String,
-    user_id: String,
+pub(super) struct Scope {
+    pub(super) name: &'static str,
+    pub(super) user_keys: bool,
+    pub(super) org_id: String,
+    pub(super) user_id: String,
 }
 
 impl Scope {
@@ -291,6 +299,16 @@ impl Scope {
         Self {
             name: "user",
             user_keys: true,
+            org_id: LOCAL.to_owned(),
+            user_id: LOCAL.to_owned(),
+        }
+    }
+
+    /// The shared (`user_id IS NULL`) credential rows of the local org.
+    fn shared() -> Self {
+        Self {
+            name: "factory",
+            user_keys: false,
             org_id: LOCAL.to_owned(),
             user_id: LOCAL.to_owned(),
         }
@@ -355,10 +373,8 @@ fn has_key(keys: &[ApiKey], provider: &str) -> bool {
         .any(|key| key.provider == id && key.key.as_deref().is_some_and(|value| !value.is_empty()))
 }
 
-fn query_factory_id(request: &axum::extract::Request) -> Option<String> {
-    request
-        .uri()
-        .query()
+pub(super) fn query_factory_id(uri: &axum::http::Uri) -> Option<String> {
+    uri.query()
         .and_then(|query| {
             form_urlencoded::parse(query.as_bytes())
                 .find_map(|(key, value)| (key == "factoryId").then(|| value.into_owned()))
@@ -368,7 +384,7 @@ fn query_factory_id(request: &axum::extract::Request) -> Option<String> {
 
 /// A non-empty `factoryId` resolves the Factory project for the local tenant; a missing project,
 /// including another organization's, is a 404 before any voice storage is touched.
-async fn factory_scope(
+pub(super) async fn factory_scope(
     storage: &ProjectReads,
     headers: &axum::http::HeaderMap,
     id: &str,
@@ -445,7 +461,7 @@ async fn voice_settings(
 ) -> Response {
     let headers = request.headers().clone();
     let (factory_id, body) = if method == Method::GET {
-        (query_factory_id(&request), None)
+        (query_factory_id(request.uri()), None)
     } else {
         let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
             Ok(bytes) => bytes,
@@ -529,7 +545,7 @@ fn bad_voice_body(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
-fn unavailable(headers: &axum::http::HeaderMap) -> Response {
+pub(super) fn unavailable(headers: &axum::http::HeaderMap) -> Response {
     native_json(
         StatusCode::SERVICE_UNAVAILABLE,
         json!({
@@ -568,7 +584,7 @@ fn validate_body(value: Value) -> Result<Option<(String, String)>, String> {
     }
 }
 
-async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("CREATE TABLE IF NOT EXISTS voice_settings (id uuid PRIMARY KEY, org_id text NOT NULL, user_id text NOT NULL, provider text NOT NULL, model text NOT NULL, updated_at timestamptz NOT NULL)")
         .execute(pool)
         .await?;
@@ -578,7 +594,7 @@ async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-fn valid_model(provider: &str, model: &str) -> bool {
+pub(super) fn valid_model(provider: &str, model: &str) -> bool {
     MODELS
         .iter()
         .any(|entry| entry.provider == provider && entry.model == model)
