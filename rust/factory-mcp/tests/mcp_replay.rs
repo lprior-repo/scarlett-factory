@@ -233,6 +233,26 @@ fn gate_matches_original() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn empty_org_is_required_and_whitespace_is_preserved() {
+    let tenant = |org_id: &str| Tenant {
+        user_id: "user".to_owned(),
+        org_id: Some(org_id.to_owned()),
+    };
+    assert_eq!(
+        check_tenant(Some(tenant("")), true, Some("required")),
+        Err(Refusal::OrganizationRequired)
+    );
+    assert_eq!(
+        check_tenant(Some(tenant(" ")), true, Some(" ")),
+        Ok(tenant(" "))
+    );
+    assert_eq!(
+        check_tenant(Some(tenant(" ")), true, Some("required")),
+        Err(Refusal::OrganizationForbidden)
+    );
+}
+
 /// Recorded refusal output as `{status, body, wwwAuthenticate}`.
 fn normalize(output: &Value) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::json!({

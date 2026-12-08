@@ -398,9 +398,11 @@ The tool metadata replay checks all 18 shipped annotation entries and the exact 
 
 The search and fetch replay compares shared-work-item filtering and the 20-result limit, URL encoding, exact pretty-printed details, and missing inspect/error paths in seven installed-JS cases.
 
+The admitted-request replay checks eight installed-JS cases through token verification, organization and project selection, connector-session lookup, and construction of the tool scope, server options, and activity viewer. The WorkOS caller replay checks eight installed-JS cases for parallel user and active membership lookup, error precedence, and the canonical caller profile.
+
 Open dependencies (not ported, no behavior stubbed):
 - JWT signature verification and JWKS fetching (`token.js`): the crate takes the verified `Tenant` (`user_id`, optional `org_id`) as input; the verifier is an external dependency.
-- WorkOS caller resolution (`caller.js`): owned by the auth slice.
+- The live WorkOS SDK adapter for the caller resolver.
 - Streamable HTTP MCP server (`@mastra/mcp`): the crate provides decisions and replies, not the transport.
 - The live shared-work-item and inspect adapters for `search` and `fetch`, and the Factory tool slice whose names feed `visible_tool_names`.
 - `events.js` (`factoryActivityEvent`), the live source-session adapter for `ensureConnectorSession`, and the MCP handler wiring.

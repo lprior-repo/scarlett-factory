@@ -50,15 +50,21 @@ pub fn check_tenant(
     let tenant = tenant.ok_or(Refusal::Unauthorized {
         invalid_token: token_presented,
     })?;
-    let Some(org_id) = tenant.org_id.as_deref() else {
-        return Err(Refusal::OrganizationRequired);
-    };
-    match configured_org {
-        Some(expected) if !expected.is_empty() && expected != org_id => {
-            Err(Refusal::OrganizationForbidden)
-        }
-        _ => Ok(tenant),
+    check_organization(tenant.org_id.as_deref(), configured_org)?;
+    Ok(tenant)
+}
+
+pub(crate) fn check_organization<'a>(
+    org_id: Option<&'a str>,
+    configured_org: Option<&str>,
+) -> Result<&'a str, Refusal> {
+    let org_id = org_id
+        .filter(|org_id| !org_id.is_empty())
+        .ok_or(Refusal::OrganizationRequired)?;
+    if configured_org.is_some_and(|expected| !expected.is_empty() && expected != org_id) {
+        return Err(Refusal::OrganizationForbidden);
     }
+    Ok(org_id)
 }
 
 /// The earliest-created project, keeping the first listed on a tie. `None` is `NotFound`.

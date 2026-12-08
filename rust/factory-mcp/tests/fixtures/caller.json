@@ -1,0 +1,376 @@
+{
+  "cases": [
+    {
+      "name": "active_membership_uses_canonical_user_and_profile",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": {
+          "id": "canonical-user",
+          "firstName": "Ada",
+          "lastName": "Lovelace",
+          "email": "ada@example.test",
+          "profilePictureUrl": "https://example.test/ada.png"
+        },
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          },
+          {
+            "organizationId": "org-2"
+          }
+        ],
+        "userError": null,
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": {
+          "userId": "canonical-user",
+          "orgId": "org-1",
+          "profile": {
+            "name": "Ada Lovelace",
+            "email": "ada@example.test",
+            "avatarUrl": "https://example.test/ada.png"
+          }
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "membership_for_another_org_returns_no_caller",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": {
+          "id": "canonical-user"
+        },
+        "memberships": [
+          {
+            "organizationId": "org-2"
+          }
+        ],
+        "userError": null,
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": null,
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed_user_not_found_returns_no_caller",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": null,
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          }
+        ],
+        "userError": {
+          "name": "Error",
+          "message": "user missing",
+          "status": 404
+        },
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": null,
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "other_user_error_propagates",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": null,
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          }
+        ],
+        "userError": {
+          "name": "Error",
+          "message": "user service unavailable",
+          "status": 503
+        },
+        "membershipsError": null
+      },
+      "oracle": {
+        "error": {
+          "name": "Error",
+          "message": "user service unavailable",
+          "status": 503
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "membership_error_precedes_user_error",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": null,
+        "memberships": [],
+        "userError": {
+          "name": "Error",
+          "message": "user service unavailable",
+          "status": 503
+        },
+        "membershipsError": {
+          "name": "Error",
+          "message": "membership service unavailable",
+          "status": 502
+        }
+      },
+      "oracle": {
+        "error": {
+          "name": "Error",
+          "message": "membership service unavailable",
+          "status": 502
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "absent_profile_fields_stay_absent",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": {
+          "id": "canonical-user"
+        },
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          }
+        ],
+        "userError": null,
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": {
+          "userId": "canonical-user",
+          "orgId": "org-1",
+          "profile": {}
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty_profile_fields_are_omitted",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": {
+          "id": "canonical-user",
+          "firstName": "",
+          "lastName": "",
+          "email": "",
+          "profilePictureUrl": ""
+        },
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          }
+        ],
+        "userError": null,
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": {
+          "userId": "canonical-user",
+          "orgId": "org-1",
+          "profile": {}
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty_first_name_is_filtered_without_trimming",
+      "input": {
+        "request": {
+          "userId": "request-user",
+          "orgId": "org-1"
+        },
+        "user": {
+          "id": "canonical-user",
+          "firstName": "",
+          "lastName": " Roe",
+          "email": "",
+          "profilePictureUrl": "https://example.test/roe.png"
+        },
+        "memberships": [
+          {
+            "organizationId": "org-1"
+          }
+        ],
+        "userError": null,
+        "membershipsError": null
+      },
+      "oracle": {
+        "result": {
+          "userId": "canonical-user",
+          "orgId": "org-1",
+          "profile": {
+            "name": " Roe",
+            "avatarUrl": "https://example.test/roe.png"
+          }
+        },
+        "calls": [
+          {
+            "method": "getUser",
+            "input": {
+              "userId": "request-user"
+            }
+          },
+          {
+            "method": "listOrganizationMemberships",
+            "input": {
+              "userId": "request-user",
+              "organizationId": "org-1",
+              "statuses": [
+                "active"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
