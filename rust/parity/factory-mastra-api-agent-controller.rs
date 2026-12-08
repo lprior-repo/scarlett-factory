@@ -404,8 +404,8 @@ fn session_integrations(
 /// Mastra's `transferOwnership` for a thread. Without a viewer the auth middleware answers first; the
 /// session resolves to its thread's resource or to `sessionId`; the owner is the viewer. A stored owner that
 /// is not a string falls back to the controller identity (`mastra-code`); a thread the viewer already owns
-/// is left untouched. A failed owner write answers Mastra's `Failed to persist owner` 500; a failed read
-/// answers the driver's message as a 500, as Mastra's `handleError` does.
+/// is left untouched. A zero-row owner write answers Mastra's `Failed to persist owner` 500; a failed read or
+/// write answers the driver's message as a 500, as Mastra's `handleError` does.
 async fn owner_transfer(
     storage: &ProjectReads,
     author: Option<&str>,
@@ -453,24 +453,21 @@ async fn owner_transfer(
         .bind(author)
         .execute(&storage.pool)
         .await;
-        let persisted = match updated {
-            Ok(result) => result.rows_affected() == 1,
-            Err(error) => {
-                eprintln!("Native controller owner fallback: {error}");
-                false
+        match updated {
+            Ok(result) if result.rows_affected() == 1 => {}
+            Ok(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
+                );
             }
-        };
-        if !persisted {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":format!("Failed to persist owner for thread: {thread_id}")}),
-            );
+            Err(error) => return owner_read_failure(&error),
         }
     }
     (StatusCode::OK, json!({"ok":true,"ownerId":author}))
 }
 
-/// The driver's message for a failed owner read, answered as a 500 like Mastra's `handleError`.
+/// The driver's message for a failed owner read or write, answered as a 500 like Mastra's `handleError`.
 fn owner_read_failure(error: &sqlx::Error) -> (StatusCode, Value) {
     let message = match error {
         sqlx::Error::Database(database) => database.message().to_owned(),
