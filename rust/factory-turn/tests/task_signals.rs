@@ -33,7 +33,7 @@ fn first_call_publishes_snapshot_and_next_call_publishes_delta() {
         stored: Some(vec![task("a", "pending")]),
         carried: None,
     };
-    provider.before_call(&mut transcript).expect("first call");
+    assert!(provider.before_call(&mut transcript).is_ok(), "first call");
     assert_eq!(signal_tags(&transcript), ["current-task-list"]);
     assert_eq!(transcript.last().map(|m| m.role), Some(Role::User));
 
@@ -41,7 +41,7 @@ fn first_call_publishes_snapshot_and_next_call_publishes_delta() {
         stored: Some(vec![task("a", "completed")]),
         carried: None,
     };
-    provider.before_call(&mut transcript).expect("second call");
+    assert!(provider.before_call(&mut transcript).is_ok(), "second call");
     assert_eq!(
         signal_tags(&transcript),
         ["current-task-list", "task-list-update"]
@@ -55,8 +55,8 @@ fn unchanged_list_publishes_nothing_after_snapshot() {
         stored: Some(vec![task("a", "pending")]),
         carried: None,
     };
-    provider.before_call(&mut transcript).expect("first call");
-    provider.before_call(&mut transcript).expect("second call");
+    assert!(provider.before_call(&mut transcript).is_ok(), "first call");
+    assert!(provider.before_call(&mut transcript).is_ok(), "second call");
     assert_eq!(signal_tags(&transcript), ["current-task-list"]);
 }
 

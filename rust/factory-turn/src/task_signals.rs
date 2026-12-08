@@ -77,13 +77,11 @@ fn task_records(transcript: &[Message]) -> Result<Vec<TaskRecord>, FactoryError>
     let mut records = Vec::new();
     for message in transcript {
         for part in &message.parts {
-            if let Part::Signal {
-                state_id, record, ..
-            } = part
-            {
-                if state_id == TASKS_STATE_ID {
-                    records.push(decode_record(record)?);
-                }
+            match part {
+                Part::Signal {
+                    state_id, record, ..
+                } if state_id == TASKS_STATE_ID => records.push(decode_record(record)?),
+                _ => {}
             }
         }
     }
