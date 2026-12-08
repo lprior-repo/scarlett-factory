@@ -4,6 +4,7 @@
 //! Run with `SCARLETT_PG_TEST_URL=postgres://user:pass@127.0.0.1:PORT/db cargo test -- --ignored`.
 //! The variable must be set: the test is `#[ignore]`d and fails loudly without it. Each run uses its own schema.
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Mutex;
 
@@ -247,4 +248,92 @@ async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i6
     let already = binding_from_row(already_revoked)?;
     assert!(!revoke_run_binding(pool, &already, now_ms).await?);
     Ok(())
+}
+
+const LIVE_FIXTURE: &str = include_str!("../parity/factory-run-bindings-live-cards.json");
+
+/// Keeps only the `keep-me` role and answers card reads from the fixture's cards. A card is terminal
+/// when it sits in the `done` stage, the predicate the capture installed with `useTerminalPhasePredicate`.
+struct LiveCardJudge {
+    cards: HashMap<(String, String), CardState>,
+    keep_calls: Mutex<Vec<String>>,
+}
+
+impl RunBindingJudge for LiveCardJudge {
+    type CardError = std::convert::Infallible;
+
+    async fn keep(&self, binding: &RunBinding) -> bool {
+        if let Ok(mut calls) = self.keep_calls.lock() {
+            calls.push(binding.id.clone());
+        }
+        binding.role == "keep-me"
+    }
+
+    async fn card(
+        &self,
+        org_id: &str,
+        work_item_id: &str,
+    ) -> Result<Option<CardState>, Self::CardError> {
+        Ok(self
+            .cards
+            .get(&(org_id.to_owned(), work_item_id.to_owned()))
+            .cloned())
+    }
+}
+
+fn live_card_judge(fixture: &Value) -> Result<LiveCardJudge, Box<dyn Error>> {
+    let mut cards = HashMap::new();
+    for card in fixture["cards"].as_array().ok_or("fixture cards")? {
+        let stages = card["stages"].as_array().ok_or("card stages")?;
+        let state = CardState {
+            factory_project_id: str_field(card, "factoryProjectId")?.to_owned(),
+            stage_count: stages.len(),
+            terminal: stages.iter().any(|stage| stage == "done"),
+        };
+        cards.insert(
+            (
+                str_field(card, "orgId")?.to_owned(),
+                str_field(card, "id")?.to_owned(),
+            ),
+            state,
+        );
+    }
+    Ok(LiveCardJudge {
+        cards,
+        keep_calls: Mutex::new(Vec::new()),
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
+async fn sweep_keeps_live_cards_and_matches_shipped_card_rules() -> TestResult {
+    let pool = fresh_pool("run_bindings_live").await?;
+    let fixture: Value = serde_json::from_str(LIVE_FIXTURE)?;
+    let older_than_ms = fixture["olderThanMs"].as_i64().ok_or("olderThanMs")?;
+    let now_ms = fixture["nowMs"].as_i64().ok_or("nowMs")?;
+    seed_rows(&pool, &fixture).await?;
+
+    let judge = live_card_judge(&fixture)?;
+    let mut revoked_ids = Vec::new();
+    let revoked = revoke_stale_run_bindings(&pool, &judge, older_than_ms, now_ms, |binding| {
+        revoked_ids.push(binding.id.clone());
+    })
+    .await?;
+
+    let expected = &fixture["expected"];
+    assert_eq!(
+        revoked,
+        expected["revokedCount"].as_u64().ok_or("revokedCount")? as usize
+    );
+    revoked_ids.sort();
+    assert_eq!(revoked_ids, sorted_strings(&expected["revokedIds"])?);
+
+    let mut keep_calls = judge
+        .keep_calls
+        .lock()
+        .map_err(|_| "keep calls lock poisoned")?
+        .clone();
+    keep_calls.sort();
+    assert_eq!(keep_calls, sorted_strings(&expected["keepCalls"])?);
+    assert_expected_rows(&pool, expected).await
 }

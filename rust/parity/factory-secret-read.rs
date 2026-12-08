@@ -21,7 +21,6 @@ pub(in crate::units) struct ReadSecret {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::units) enum ReadError {
     InvalidEnvelope,
-    MissingKey,
     WrongKey,
     UnknownKeyId(String),
 }
@@ -32,9 +31,6 @@ impl ReadError {
             Self::InvalidEnvelope => {
                 Cow::Borrowed("[FactorySecretEncryption] Invalid encrypted value.")
             }
-            Self::MissingKey => Cow::Borrowed(
-                "[FactorySecretEncryption] Value is encrypted, but this instance has no secret encryption key configured. Configure 'secretEncryption' with the same key on every Factory instance.",
-            ),
             Self::WrongKey => {
                 Cow::Borrowed("[FactorySecretEncryption] Unable to decrypt encrypted value.")
             }
@@ -46,40 +42,27 @@ impl ReadError {
 }
 
 pub(in crate::units) fn read_secret(
-    key: Option<&SecretKey>,
+    key: &SecretKey,
     stored: Value,
 ) -> Result<ReadSecret, ReadError> {
     read_at_depth(key, stored, 0)
 }
 
-fn read_at_depth(
-    key: Option<&SecretKey>,
-    stored: Value,
-    depth: usize,
-) -> Result<ReadSecret, ReadError> {
+fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSecret, ReadError> {
     let Value::String(text) = stored else {
         return Ok(ReadSecret {
             value: stored,
-            needs_reencryption: key.is_some(),
+            needs_reencryption: true,
         });
     };
     if let Some(encoded) = text.strip_prefix(ENVELOPE_PREFIX) {
-        return match (parse_envelope(encoded), key) {
-            (Err(_), None) => Ok(ReadSecret {
-                value: Value::String(text),
-                needs_reencryption: true,
-            }),
-            (Err(error), Some(_)) => Err(error),
-            (Ok(_), None) => Err(ReadError::MissingKey),
-            (Ok(envelope), Some(key)) => {
-                let value = decrypt_envelope(key, &envelope)?;
-                let nested = unwrap_nested(key, &value, depth);
-                Ok(ReadSecret {
-                    needs_reencryption: nested.is_some(),
-                    value: nested.unwrap_or(value),
-                })
-            }
-        };
+        let envelope = parse_envelope(encoded)?;
+        let value = decrypt_envelope(key, &envelope)?;
+        let nested = unwrap_nested(key, &value, depth);
+        return Ok(ReadSecret {
+            needs_reencryption: nested.is_some(),
+            value: nested.unwrap_or(value),
+        });
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
         return Ok(ReadSecret {
@@ -87,12 +70,10 @@ fn read_at_depth(
             needs_reencryption: true,
         });
     };
-    let nested = key
-        .and_then(|key| unwrap_nested(key, &parsed, depth))
-        .filter(|value| !value.is_null());
+    let nested = unwrap_nested(key, &parsed, depth).filter(|value| !value.is_null());
     Ok(ReadSecret {
         value: nested.unwrap_or(parsed),
-        needs_reencryption: key.is_some(),
+        needs_reencryption: true,
     })
 }
 
@@ -170,7 +151,7 @@ fn matches_installed_factory_secret_reads() {
     #[derive(Deserialize)]
     struct Case {
         name: String,
-        key: Option<String>,
+        key: String,
         input: Value,
         expected: Value,
     }
@@ -181,16 +162,12 @@ fn matches_installed_factory_secret_reads() {
     assert!(!cases.is_empty());
     let count = cases.len();
     for case in cases {
-        let key = case
-            .key
-            .as_deref()
-            .map(|encoded| SecretKey::from_config(encoded).expect("synthetic 32 byte key"));
-        let actual = match read_secret(key.as_ref(), case.input) {
+        let key = SecretKey::from_config(&case.key).expect("synthetic 32 byte key");
+        let actual = match read_secret(&key, case.input) {
             Ok(result) => {
                 json!({"value": result.value, "needsReencryption": result.needs_reencryption})
             }
             Err(ReadError::InvalidEnvelope) => json!({"error": "invalid_envelope"}),
-            Err(ReadError::MissingKey) => json!({"error": "missing_key"}),
             Err(ReadError::WrongKey | ReadError::UnknownKeyId(_)) => json!({"error": "wrong_key"}),
         };
         assert_eq!(actual, case.expected, "{}", case.name);

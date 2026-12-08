@@ -5,7 +5,8 @@
 use std::error::Error;
 
 use factory_boards::decl::{
-    BoardDecl, Callable, ExitToolDecl, Flag, OutcomeDecl, PhaseDecl, RunnerDecl, SourceClosedDecl,
+    BoardDecl, Callable, EventRulesDecl, ExitToolDecl, Flag, GoalDecl, Handler, OutcomeDecl,
+    PhaseDecl, RunnerDecl, SourceClosedDecl, ToolRuleDecl,
 };
 use factory_boards::{Board, BoardFlow, Phase, board_flow};
 use serde_json::{Value, json};
@@ -83,11 +84,59 @@ fn decl_from_json(value: &Value) -> Result<BoardDecl, Box<dyn Error>> {
         id: id.to_owned(),
         name: optional_string(value, "name"),
         title: optional_string(value, "title"),
+        description: optional_string(value, "description"),
         transition_policy: callable_of(value, "transitionPolicy"),
         initial_phase: str_of(value, "initialPhase")?.to_owned(),
         source_closed,
         phases,
+        tools: tools_of(value),
+        events: events_of(value),
     })
+}
+
+/// `tools`: each tool name maps to `{ onResult }`; any other key is kept as unknown.
+fn tools_of(value: &Value) -> Option<Vec<ToolRuleDecl>> {
+    let map = value.get("tools")?.as_object()?;
+    Some(
+        map.iter()
+            .map(|(name, rule)| ToolRuleDecl {
+                name: name.clone(),
+                on_result: callable_of(rule, "onResult"),
+                unknown_keys: rule
+                    .as_object()
+                    .is_some_and(|keys| keys.keys().any(|key| key != "onResult")),
+            })
+            .collect(),
+    )
+}
+
+/// `events`: each integration maps event names to handlers; a non-object integration is `undefined`.
+fn events_of(value: &Value) -> Option<Vec<EventRulesDecl>> {
+    let map = value.get("events")?.as_object()?;
+    Some(
+        map.iter()
+            .map(|(integration, handlers)| EventRulesDecl {
+                integration: integration.clone(),
+                handlers: handlers.as_object().map(|events| {
+                    events
+                        .iter()
+                        .map(|(event, handler)| (event.clone(), handler_of(handler)))
+                        .collect()
+                }),
+            })
+            .collect(),
+    )
+}
+
+fn handler_of(value: &Value) -> Option<Handler> {
+    match value {
+        Value::Null => Some(Handler::Null),
+        Value::Object(_) if matches!(value.get("__function"), Some(Value::Bool(true))) => {
+            Some(Handler::Function)
+        }
+        Value::Object(_) => Some(Handler::Other),
+        _ => None,
+    }
 }
 
 fn phases_of(value: &Value) -> Result<Vec<(String, PhaseDecl)>, Box<dyn Error>> {
@@ -154,6 +203,7 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
     };
     Ok(PhaseDecl {
         name: optional_string(value, "name"),
+        description: optional_string(value, "description"),
         title: optional_string(value, "title"),
         kind: str_of(value, "kind")?.to_owned(),
         next: optional_string(value, "next"),
@@ -165,6 +215,12 @@ fn phase_from_json(value: &Value) -> Result<PhaseDecl, Box<dyn Error>> {
         role: optional_string(value, "role"),
         runner: value.get("runner").map(|runner| RunnerDecl {
             context: optional_string(runner, "context"),
+            skill: optional_string(runner, "skill"),
+            instructions: optional_string(runner, "instructions"),
+            goal: runner.get("goal").map(|goal| GoalDecl {
+                objective: optional_string(goal, "objective"),
+                max_runs: goal.get("maxRuns").and_then(Value::as_f64),
+            }),
         }),
         auto_start: flag_of(value, "autoStart"),
         auto_start_when: present(value, "autoStartWhen").is_some(),

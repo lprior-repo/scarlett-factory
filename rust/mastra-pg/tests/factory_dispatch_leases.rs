@@ -935,3 +935,71 @@ async fn cycle_delay_polls_when_busy_and_waits_for_next_due_when_idle() -> TestR
     assert_eq!(cycle_delay_ms(&pool, T0, false, None).await?, 5_000);
     drop_schema(pool, &schema).await
 }
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn with_lease_keeps_a_claimed_decision_leased_while_it_runs() -> TestResult {
+    let Some((pool, schema)) = fresh_pool("with-lease-renews").await? else {
+        return Ok(());
+    };
+    // `with_lease` reads the wall clock itself, so this test runs on real time.
+    let now = wall_clock_ms();
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: json!({"kind": "start"}),
+            causal_chain: json!([]),
+            actor: Some(root_actor()),
+            status: "pending",
+            available_ms: now - 1_000,
+        },
+    )
+    .await?;
+    let claimed = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("owner-a", now, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    let id = uuid(1);
+    assert_eq!(ids(&claimed), vec![id.clone()]);
+
+    let renewed = std::sync::atomic::AtomicU32::new(0);
+    let renew = |expires: i64| {
+        let pool = pool.clone();
+        let id = id.clone();
+        let renewed = &renewed;
+        async move {
+            let ok =
+                renew_deferred_decision(&pool, identity(&id, "owner-a"), expires, wall_clock_ms())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            renewed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok::<bool, String>(ok)
+        }
+    };
+    // Lease of 60 ms renews every 20 ms; the effect runs 150 ms.
+    mastra_pg::factory_dispatch_lease_renewal::with_lease(60, renew, async {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("{e:?}"))?;
+    assert!(renewed.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+
+    let done = complete_deferred_decision(&pool, identity(&id, "owner-a"), wall_clock_ms())
+        .await?
+        .is_some();
+    assert!(done, "owner must still hold the lease after renewals");
+    drop_schema(pool, &schema).await
+}

@@ -66,7 +66,7 @@ impl GitLabMemberAccess for FakeGitLab {
     fn member_access_level(
         &self,
         connection_id: &str,
-        project_id: i64,
+        project_id: &str,
         username: &str,
     ) -> Result<Option<i64>, Failure> {
         self.calls
@@ -109,7 +109,7 @@ fn trusted_gitlab_sender_matches_fixtures() -> TestResult {
         let subscription = GitLabSubscription {
             installation_external_id: "conn_1",
             host: "gitlab.example.com",
-            project_id: 7,
+            project_id: "7",
         };
         let trusted = is_trusted_gitlab_sender(client.as_ref(), kind, sender, &subscription);
         let calls = gitlab.calls.lock().map_err(|_| "poisoned lock")?.clone();

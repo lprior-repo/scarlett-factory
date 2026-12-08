@@ -10,6 +10,7 @@ pub mod channel_announcements;
 pub mod member_access;
 pub mod pull_request_contract;
 pub mod pull_request_head;
+pub mod session_resolve;
 pub mod subscription_session;
 
 /// A failure reported by a storage, session, tenant or provider dependency.
