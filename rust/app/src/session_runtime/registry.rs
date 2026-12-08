@@ -18,6 +18,8 @@ pub struct SessionSpec {
     pub resource_id: String,
     pub resource_explicit: bool,
     pub org_id: Option<String>,
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
     pub initial_state: Map<String, Value>,
 }
 
@@ -56,13 +58,21 @@ impl SessionRegistry {
             resource_id,
             resource_explicit,
             org_id,
+            thread_id,
+            project_id,
             initial_state,
         } = spec;
         if let Some(existing) = self.get_session(&id) {
             return check_resource(existing, &resource_id, resource_explicit);
         }
-        let mut session =
-            LiveSession::new(id.clone(), owner_id, resource_id.clone(), initial_state);
+        let mut session = LiveSession::new(
+            id.clone(),
+            owner_id,
+            resource_id.clone(),
+            thread_id,
+            project_id,
+            initial_state,
+        );
         seed_session_org(&mut session, org_id.as_deref()).unwrap_or_else(|never| match never {});
         let mut sessions = self.lock();
         if let Some(existing) = sessions.get(&id) {
@@ -103,6 +113,8 @@ mod tests {
             resource_id: resource_id.to_owned(),
             resource_explicit: true,
             org_id: org_id.map(str::to_owned),
+            thread_id: None,
+            project_id: None,
             initial_state: Map::new(),
         }
     }

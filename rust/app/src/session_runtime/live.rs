@@ -1,7 +1,9 @@
 //! One live session: identity, thread binding, and state. Mirrors the session record `createSession` builds.
 
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use factory_live_sessions::live_sessions::PendingSuspension;
 use factory_live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
 use serde_json::{Map, Value};
 
@@ -14,6 +16,9 @@ pub struct LiveSession {
     id: String,
     owner_id: String,
     resource_id: String,
+    thread_id: Option<String>,
+    project_id: Option<String>,
+    running: AtomicBool,
     state: LiveSessionState,
 }
 
@@ -22,12 +27,17 @@ impl LiveSession {
         id: String,
         owner_id: String,
         resource_id: String,
+        thread_id: Option<String>,
+        project_id: Option<String>,
         initial_state: Map<String, Value>,
     ) -> Self {
         Self {
             id,
             owner_id,
             resource_id,
+            thread_id,
+            project_id,
+            running: AtomicBool::new(false),
             state: LiveSessionState::new(initial_state),
         }
     }
@@ -46,6 +56,34 @@ impl LiveSession {
 
     pub fn state(&self) -> &LiveSessionState {
         &self.state
+    }
+
+    /// Set while a turn is in flight; `send_message` holds it for the turn's duration.
+    pub(super) fn set_running(&self, running: bool) {
+        self.running.store(running, Ordering::Release);
+    }
+}
+
+impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
+    fn thread_id(&self) -> Option<&str> {
+        self.thread_id.as_deref()
+    }
+
+    fn project_id(&self) -> Option<&str> {
+        self.project_id.as_deref()
+    }
+
+    /// The approval stream that parks a run is not on this branch yet, so no suspension is recorded.
+    fn pending_suspensions(&self) -> Vec<PendingSuspension> {
+        Vec::new()
     }
 }
 
