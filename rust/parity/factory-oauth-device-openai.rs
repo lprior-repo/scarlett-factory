@@ -11,7 +11,7 @@ use super::factory_oauth_device::{
     Started, Step, f64_field, number, post_form, post_json, read_json, send, text,
 };
 
-const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+pub(super) const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ISSUER: &str = "https://auth.openai.com";
 const VERIFY_URL: &str = "https://auth.openai.com/codex/device";
 const CALLBACK_URL: &str = "https://auth.openai.com/deviceauth/callback";
@@ -24,7 +24,7 @@ const UA: &str = "mastracode";
 
 /// The issuer origin. A loopback override is honored only in the disposable parity lab, so the
 /// fake upstream can stand in for `auth.openai.com` there and nowhere else.
-fn endpoint(path: &str) -> String {
+pub(super) fn endpoint(path: &str) -> String {
     let issuer = if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
         && let Ok(raw) = std::env::var("SCARLETT_PARITY_OPENAI_AUTH_URL")
         && reqwest::Url::parse(&raw)
@@ -192,7 +192,7 @@ fn parse_int(text: &str) -> Option<f64> {
 
 /// The claims of a JWT, unverified. `None` where the token is not a three-part JWT with JSON
 /// claims.
-fn decode_jwt(token: &str) -> Option<Value> {
+pub(super) fn decode_jwt(token: &str) -> Option<Value> {
     let parts: Vec<&str> = token.split('.').collect();
     let [_, payload, _] = parts.as_slice() else {
         return None;
@@ -206,12 +206,12 @@ fn decode_jwt(token: &str) -> Option<Value> {
 }
 
 /// `payload.chatgpt_account_id ?? payload[claim].chatgpt_account_id`, non-empty strings only.
-fn account_id(claims: &Value) -> Option<String> {
+pub(super) fn account_id(claims: &Value) -> Option<String> {
     claim_string(claims, "chatgpt_account_id").map(str::to_owned)
 }
 
 /// `payload.email ?? payload[claim].email`, non-empty strings only.
-fn email(claims: &Value) -> Option<String> {
+pub(super) fn email(claims: &Value) -> Option<String> {
     claim_string(claims, "email").map(str::to_owned)
 }
 

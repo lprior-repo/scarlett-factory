@@ -1,0 +1,42 @@
+{
+  "name": "copilot-success",
+  "provider": "github-copilot",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "gho_old",
+    "expires": 1799999999999
+  },
+  "upstream": {
+    "url": "https://api.github.com/copilot_internal/v2/token",
+    "method": "GET",
+    "headers": {
+      "accept": "application/json",
+      "authorization": "Bearer gho_old",
+      "copilot-integration-id": "vscode-chat",
+      "editor-plugin-version": "copilot-chat/0.35.0",
+      "editor-version": "vscode/1.107.0",
+      "user-agent": "GitHubCopilotChat/0.35.0"
+    },
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "token": "tid=1;exp=9999;proxy-ep=proxy.example.test",
+      "expires_at": 1800003600
+    },
+    "raw": null
+  },
+  "timeoutMs": null,
+  "outcome": {
+    "ok": true,
+    "value": {
+      "refresh": "gho_old",
+      "access": "tid=1;exp=9999;proxy-ep=proxy.example.test",
+      "expires": 1800003300000
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "openai-missing-refresh-token",
+  "provider": "openai",
+  "nowMs": 1800000000000,
+  "credential": {
+    "type": "oauth",
+    "access": "old",
+    "refresh": "rt-old",
+    "expires": 1799999999999,
+    "accountId": "acct-prev"
+  },
+  "upstream": {
+    "url": "https://auth.openai.com/oauth/token",
+    "method": "POST",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body": "grant_type=refresh_token&refresh_token=rt-old&client_id=app_EMoamEEZ73f0CkXaXp7hrann"
+  },
+  "response": {
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "access_token": "opaque-access"
+    },
+    "raw": null
+  },
+  "timeoutMs": null,
+  "outcome": {
+    "ok": false,
+    "error": "Failed to refresh OpenAI Codex token"
+  }
+}

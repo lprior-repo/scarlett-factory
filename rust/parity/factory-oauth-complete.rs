@@ -8,11 +8,11 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 const TOKEN_URL: &str = "https://console.anthropic.com/v1/oauth/token";
-const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+pub(super) const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const REDIRECT_URI: &str = "https://console.anthropic.com/oauth/code/callback";
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Refresh slightly before the server's expiry, as the installed SDK does.
-const EXPIRY_SKEW_MS: f64 = 300_000.0;
+pub(super) const EXPIRY_SKEW_MS: f64 = 300_000.0;
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
@@ -64,7 +64,7 @@ fn from_query(query: &str) -> AuthorizationInput {
 
 /// The token endpoint. A loopback override is honored only in the disposable parity lab, so the
 /// fake upstream can stand in for `console.anthropic.com` there and nowhere else.
-fn token_endpoint() -> String {
+pub(super) fn token_endpoint() -> String {
     if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")
         && let Ok(raw) = std::env::var("SCARLETT_PARITY_ANTHROPIC_TOKEN_URL")
         && reqwest::Url::parse(&raw)

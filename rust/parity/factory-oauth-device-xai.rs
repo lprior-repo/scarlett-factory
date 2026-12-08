@@ -9,16 +9,16 @@ use super::factory_oauth_device::{
     Started, Step, f64_field, number, post_form, read_json, send, text,
 };
 
-const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
+pub(super) const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const DEVICE_CODE_URL: &str = "https://auth.x.ai/oauth2/device/code";
-const TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
+pub(super) const TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
 const SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
 const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const DEFAULT_TOKEN_EXPIRES_IN_SECONDS: f64 = 3_600.0;
 const DEFAULT_EXPIRES_IN_SECONDS: f64 = 600.0;
 const DEFAULT_INTERVAL_SECONDS: f64 = 5.0;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const REFRESH_SKEW_MS: f64 = 300_000.0;
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const REFRESH_SKEW_MS: f64 = 300_000.0;
 const MIN_INTERVAL_MS: f64 = 1_000.0;
 const INITIAL_POLL_INTERVAL_MULTIPLIER: f64 = 1.2;
 const SLOW_DOWN_POLL_INTERVAL_MULTIPLIER: f64 = 1.4;

@@ -255,6 +255,8 @@ mod factory_oauth_device_openai;
 mod factory_oauth_device_xai;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
+#[path = "factory-oauth-refresh.rs"]
+mod factory_oauth_refresh;
 #[path = "factory-oauth-routes.rs"]
 mod factory_oauth_routes;
 #[path = "factory-oauth-sessions.rs"]

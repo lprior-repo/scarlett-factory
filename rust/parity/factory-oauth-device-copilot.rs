@@ -139,27 +139,30 @@ pub(super) async fn poll(pending: &Value, now_ms: f64) -> Result<Step, String> {
     })
 }
 
-/// Exchanges the GitHub OAuth token for a Copilot bearer token (`refreshGitHubCopilotToken`).
-async fn copilot_credentials(github_token: &str) -> Result<Step, String> {
-    let response = send(
-        CLIENT
-            .get(COPILOT_TOKEN_URL)
-            .timeout(TIMEOUT)
-            .header(ACCEPT, "application/json")
-            .header(AUTHORIZATION, format!("Bearer {github_token}"))
-            .header(USER_AGENT, COPILOT_UA)
-            .header("Editor-Version", "vscode/1.107.0")
-            .header("Editor-Plugin-Version", "copilot-chat/0.35.0")
-            .header("Copilot-Integration-Id", "vscode-chat"),
-    )
-    .await?;
-    let raw = fetch_json(response).await?;
+/// The Copilot token request for `github_token` against `url` (`refreshGitHubCopilotToken`).
+pub(super) fn token_request(github_token: &str, url: &str) -> reqwest::RequestBuilder {
+    CLIENT
+        .get(url)
+        .timeout(TIMEOUT)
+        .header(ACCEPT, "application/json")
+        .header(AUTHORIZATION, format!("Bearer {github_token}"))
+        .header(USER_AGENT, COPILOT_UA)
+        .header("Editor-Version", "vscode/1.107.0")
+        .header("Editor-Plugin-Version", "copilot-chat/0.35.0")
+        .header("Copilot-Integration-Id", "vscode-chat")
+}
+
+/// The credential fields a Copilot token reply yields for `github_token`.
+pub(super) fn token_credentials(
+    github_token: &str,
+    raw: &Value,
+) -> Result<Map<String, Value>, String> {
     if !raw.is_object() {
         return Err("Invalid Copilot token response".into());
     }
     let (Some(token), Some(expires_at)) = (
         raw.get("token").and_then(Value::as_str),
-        f64_field(&raw, "expires_at"),
+        f64_field(raw, "expires_at"),
     ) else {
         return Err("Invalid Copilot token response fields".into());
     };
@@ -170,17 +173,28 @@ async fn copilot_credentials(github_token: &str) -> Result<Step, String> {
         "expires".into(),
         number(expires_at * 1_000.0 - TOKEN_EXPIRY_MARGIN_MS),
     );
-    Ok(Step::Complete(credentials))
+    Ok(credentials)
+}
+
+/// Exchanges the GitHub OAuth token for a Copilot bearer token (`refreshGitHubCopilotToken`).
+async fn copilot_credentials(github_token: &str) -> Result<Step, String> {
+    let response = send(token_request(github_token, COPILOT_TOKEN_URL)).await?;
+    let raw = fetch_json(response).await?;
+    Ok(Step::Complete(token_credentials(github_token, &raw)?))
+}
+
+/// The non-2xx status line the SDK's `fetchJson` throws with, e.g. `401 Unauthorized`.
+pub(super) fn status_error(status: reqwest::StatusCode) -> String {
+    let reason = status.canonical_reason().unwrap_or_default();
+    format!("{} {reason}", status.as_u16())
+        .trim_end()
+        .to_owned()
 }
 
 /// `fetchJson`: a non-2xx status throws with its status line; otherwise the body parses as JSON.
 async fn fetch_json(response: reqwest::Response) -> Result<Value, String> {
-    let status = response.status();
-    if !status.is_success() {
-        let reason = status.canonical_reason().unwrap_or_default();
-        return Err(format!("{} {reason}", status.as_u16())
-            .trim_end()
-            .to_owned());
+    if !response.status().is_success() {
+        return Err(status_error(response.status()));
     }
     read_json(response).await
 }
