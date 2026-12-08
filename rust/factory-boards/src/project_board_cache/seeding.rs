@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::cache::Inner;
+use super::flight::YieldNow;
 use super::types::{
     AdoptOptions, BeforeAdopt, BeforeSeed, BoardMigration, CodePhases, ContextFn, MigrationContext,
     Ops, PortResult, ProjectRef, Scope, SeedOptions,
@@ -23,10 +24,9 @@ const BOARD_MIGRATIONS: [(&str, Option<&str>); 4] = [
 impl Inner {
     /// Stores the boards Factory hasn't stored in the project yet, once per process. A failure is
     /// logged and retried on the next load; the boards it didn't store aren't served meanwhile.
-    /// Returns whether there was anything to do: a project seeded before settles at once.
-    pub(super) async fn seed(self: &Rc<Self>, scope: &Scope, key: &str) -> bool {
+    pub(super) async fn seed(self: &Rc<Self>, scope: &Scope, key: &str) {
         if self.state.borrow().seeded.contains(key) {
-            return false;
+            return;
         }
         match self.store_boards(scope).await {
             Ok(()) => {
@@ -41,7 +41,6 @@ impl Inner {
                 false,
             ),
         }
-        true
     }
 
     async fn store_boards(self: &Rc<Self>, scope: &Scope) -> PortResult<()> {
@@ -71,7 +70,10 @@ impl Inner {
             };
             storage.adopt_seed(scope.clone(), review, options).await?;
         }
-        self.migrate(scope, seeded).await
+        let migrated = self.migrate(scope, seeded).await;
+        // `await this.#migrate(...)`: the original resumes a turn after the migrations settle.
+        YieldNow::default().await;
+        migrated
     }
 
     fn release_before_seed(&self, scope: &Scope) -> BeforeSeed {

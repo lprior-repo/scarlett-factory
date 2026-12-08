@@ -5,8 +5,6 @@ warn-once-never-dedups @@@ src/project_board_cache/cache.rs @@@ if !self\.state\
 warn-once-debug-goes-to-warn @@@ src/project_board_cache/cache.rs @@@ if debug \{ @@@ if !debug {
 lookup-fresh-boundary-inclusive @@@ src/project_board_cache/cache.rs @@@ entry\.checked_at\.get\(\) < self\.cfg\.recheck_ms @@@ entry.checked_at.get() <= self.cfg.recheck_ms
 lookup-ignores-running-load @@@ src/project_board_cache/cache.rs @@@ state\.loading\.get\(&key\) \{ @@@ state.loading.get(&key).filter(|_| false) {
-finish-flight-removes-any @@@ src/project_board_cache/cache.rs @@@ \.is_some_and\(\|running\| running\.id\(\) == id\) @@@ .is_some_and(|running| running.id() != u64::MAX)
-seed-turn-yield-dropped @@@ src/project_board_cache/cache.rs @@@ if !self\.seed\(scope, key\)\.await \{\s*YieldNow::default\(\)\.await;\s*\} @@@ self.seed(scope, key).await;
 reuse-ignores-version @@@ src/project_board_cache/cache.rs @@@ && entry\.version == version @@@ && true
 reuse-ignores-review-in-use @@@ src/project_board_cache/cache.rs @@@ && entry\.review_in_use == review_in_use @@@ && true
 reuse-ignores-skills-revision @@@ src/project_board_cache/cache.rs @@@ && entry\.skills_revision == skills_revision @@@ && true
@@ -25,11 +23,10 @@ seed-for-new-project-gets-triage @@@ src/project_board_cache/cache.rs @@@ create
 seed-for-app-board-last @@@ src/project_board_cache/cache.rs @@@ if app\.is_some\(\) \{ @@@ if false {
 remember-board-never-replaces @@@ src/project_board_cache/cache.rs @@@ Some\(known\) => \*known = board, @@@ Some(_) => {}
 new-project-seed-without-actor @@@ src/project_board_cache/cache.rs @@@ actor: Some\(NEW_PROJECT_SEED_ACTOR\.to_owned\(\)\), @@@ actor: None,
-new-project-work-not-only-into-empty @@@ src/project_board_cache/cache.rs @@@ only_into_empty: self\.inner\.only_into_empty\(\), @@@ only_into_empty: Vec::new(),
-new-project-seeds-ignore-code-boards @@@ src/project_board_cache/cache.rs @@@ if !self\.inner\.seeds\.is_empty\(\) \|\| !into_empty\.is_empty\(\) \{ @@@ if !into_empty.is_empty() {
+new-project-work-not-only-into-empty @@@ src/project_board_cache/cache.rs @@@ only_into_empty: self\.only_into_empty\(\), @@@ only_into_empty: Vec::new(),
+new-project-seeds-ignore-code-boards @@@ src/project_board_cache/cache.rs @@@ if !self\.seeds\.is_empty\(\) \|\| !into_empty\.is_empty\(\) \{ @@@ if !into_empty.is_empty() {
 for-project-blank-scope-needs-both @@@ src/project_board_cache/cache.rs @@@ scope\.org_id\.is_empty\(\) \|\| scope\.factory_project_id\.is_empty\(\) @@@ scope.org_id.is_empty()
 for-project-cold-warns-loudly @@@ src/project_board_cache/cache.rs @@@ true,\s*\);\s*ForProject \{\s*registry: code,\s*warm_up, @@@ false,\n );\n ForProject {\n registry: code,\n warm_up,
-for-project-cold-never-drives-load @@@ src/project_board_cache/cache.rs @@@ flight\.drive\(\); @@@ 
 invalidate-keeps-generation @@@ src/project_board_cache/cache.rs @@@ state\.generations\.insert\(key\.clone\(\), next\); @@@ let _ = next;
 invalidate-keeps-running-load @@@ src/project_board_cache/cache.rs @@@ state\.loading\.remove\(&key\);\s*if let Some\(entry\) @@@ if let Some(entry)
 invalidate-keeps-entry-fresh @@@ src/project_board_cache/cache.rs @@@ entry\.checked_at\.set\(f64::NEG_INFINITY\); @@@ entry.checked_at.set(entry.checked_at.get());
@@ -74,8 +71,6 @@ occupied-phases-read-without-settings @@@ src/project_board_cache/seeding.rs @@@
 migration-warning-dedup-key @@@ src/project_board_cache/seeding.rs @@@ format!\("migration:\{\}:\{message\}", scope\.key\(\)\) @@@ format!("migration:{message}")
 migration-warning-lacks-project @@@ src/project_board_cache/seeding.rs @@@ &format!\("\{message\} \(project \{\}\)", scope\.factory_project_id\), @@@ message,
 migration-code-phases-skip-first @@@ src/project_board_cache/seeding.rs @@@ \.map\(\|phase\| phase\.key\.clone\(\)\) @@@ .skip(1).map(|phase| phase.key.clone())
-load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*Ok\(Rc::clone\(&description\.registry\)\) @@@ Ok(Rc::clone(&description.registry))
-preload-of-a-fresh-project-fails @@@ src/project_board_cache/cache.rs @@@ Lookup::Fresh\(_\) => Ok\(\(\)\), @@@ Lookup::Fresh(_) => Err(String::new()),
 invalidate-does-not-advance-generation @@@ src/project_board_cache/cache.rs @@@ \.unwrap_or\(0\) \+ 1; @@@ .unwrap_or(0);
 review-seed-revision @@@ src/review_board.rs @@@ revision: 1, @@@ revision: 0,
 review-seed-created-by @@@ src/review_board.rs @@@ created_by: "factory"\.to_owned\(\), @@@ created_by: "someone".to_owned(),
@@ -102,8 +97,6 @@ report-dedup-key-ignores-message @@@ src/project_board_cache/compile.rs @@@ "row
 merged-code-board-reports-nothing @@@ src/project_board_cache/compile.rs @@@ self\.report\(row, problems\.clone\(\)\); @@@ let _ = &problems;
 untouched-review-row-keeps-code-details @@@ src/project_board_cache/compile.rs @@@ self\.details\.delete\(id\);\s*continue;\s*\}\s*let row = row\.clone\(\); @@@ continue;\n }\n let row = row.clone();
 details-set-never-overwrites @@@ src/project_board_cache/compile.rs @@@ Some\(slot\) => slot\.1 = details, @@@ Some(_) => {}
-# mutant (wake_all dropped): flight-completion-wakes-nobody @@@ src/project_board_cache/flight.rs @@@ self\.shared\.waiters\.wake_all\(\);\s*Some\(done\) @@@ Some(done)
-flight-never-remembers-its-result @@@ src/project_board_cache/flight.rs @@@ \*self\.shared\.result\.borrow_mut\(\) = Some\(done\.clone\(\)\); @@@ let _ = &done;
 occupied-phases-keep-repeats @@@ src/project_boards.rs @@@ if !occupied\[at\]\.1\.contains\(stage\) \{ @@@ if true {
 occupied-phases-board-repeats-restart @@@ src/project_boards.rs @@@ \.position\(\|\(board, _\)\| \*board == item\.board\) @@@ .position(|(board, _)| *board == item.board && false)
 untouched-seed-ignores-revision @@@ src/project_boards.rs @@@ row\.revision != seed\.revision \|\| @@@ false ||
@@ -113,6 +106,36 @@ review-only-list-lacks-factory-gitlab-review @@@ src/skill_problems.rs @@@ \[&st
 review-only-list-lacks-factory-rereview @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-review",\n "factory-self-review",
 review-only-list-lacks-factory-review @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-rereview",\n "factory-self-review",
 review-only-list-lacks-factory-self-review @@@ src/skill_problems.rs @@@ \[&str; 5\] = \[\s*"factory-gitlab-rereview",\s*"factory-gitlab-review",\s*"factory-rereview",\s*"factory-review",\s*"factory-self-review", @@@ [&str; 4] = [\n "factory-gitlab-rereview",\n "factory-gitlab-review",\n "factory-rereview",\n "factory-review",
+finish-flight-removes-any @@@ src/project_board_cache/cache.rs @@@ \.is_some_and\(\|running\| running\.id == id\) @@@ .is_some_and(|running| running.id != u64::MAX)
+seed-turn-yield-dropped @@@ src/project_board_cache/cache.rs @@@ self\.seed\(scope, key\)\.await;\s*YieldNow::default\(\)\.await; @@@ self.seed(scope, key).await;
+flight-finally-callback-runs-at-once @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*inner\.finish_flight\(&flight_key, id\); @@@ inner.finish_flight(&flight_key, id);
+review-hook-absent-is-instant @@@ src/project_board_cache/cache.rs @@@ None => \{\s*YieldNow::default\(\)\.await;\s*false\s*\} @@@ None => false,
+snapshot-read-returns-instantly @@@ src/project_board_cache/cache.rs @@@ let snapshot = self\.consistent_snapshot\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let snapshot = self.consistent_snapshot(scope).await;
+skills-revision-returns-instantly @@@ src/project_board_cache/cache.rs @@@ \.unwrap_or\(UNREAD_SKILLS_REVISION\),\s*\};\s*YieldNow::default\(\)\.await; @@@ .unwrap_or(UNREAD_SKILLS_REVISION),\n };
+skill-names-first-layer-instant @@@ src/project_board_cache/cache.rs @@@ let read = self\.project_skill_names\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let read = self.project_skill_names(scope).await;
+load-without-its-own-turn @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await; @@@ let described = self.describe(scope).await;
+describe-of-a-fresh-project-fails @@@ src/project_board_cache/cache.rs @@@ Lookup::Fresh\(boards\) => Ok\(boards\), @@@ Lookup::Fresh(_) => Err(String::new()),
+preload-worker-resume-turn-dropped @@@ src/project_board_cache/cache.rs @@@ \}\s*YieldNow::default\(\)\.await;\s*\}\s*\}\s*$ @@@ }\n }\n}\n
+preload-does-not-wait-for-workers @@@ src/project_board_cache/cache.rs @@@ worker\.wait\(\)\.await; @@@ let _ = &worker;
+for-project-warm-up-never-loads @@@ src/project_board_cache/cache.rs @@@ let _ = inner\.load\(&scope\)\.await; @@@ let _ = (&inner, &scope);
+migrate-resumes-at-once @@@ src/project_board_cache/seeding.rs @@@ YieldNow::default\(\)\.await;\s*migrated @@@ migrated
+queue-runs-newest-wake-first @@@ src/project_board_cache/flight.rs @@@ queue\.pop_front\(\) @@@ queue.pop_back()
+spawn-waits-for-first-wake @@@ src/project_board_cache/flight.rs @@@ self\.poll_entry\(entry\);\s*Handle \{ @@@ Handle {
+yield-is-never-pending @@@ src/project_board_cache/flight.rs @@@ if self\.yielded \{ @@@ if true {
+wake-queues-the-task-twice @@@ src/project_board_cache/flight.rs @@@ && !queue\.contains\(&self\.entry\) @@@ && true
+stale-wake-reaches-reused-slot @@@ src/project_board_cache/flight.rs @@@ \.filter\(\|slot\| slot\.live && slot\.generation == generation\) @@@ .filter(|slot| slot.live)
+caller-line-ignores-finish-order @@@ src/project_board_cache/flight.rs @@@ != Some\(ticket\) \{\s*return false; @@@ != Some(ticket) && false {\n return false;
+caller-line-leaves-the-next-caller-asleep @@@ src/project_board_cache/flight.rs @@@ \}\s*true\s*\}\s*/// A caller gave up @@@ }\n true\n }\n /// A caller gave up
+caller-line-forfeit-never-wakes-next @@@ src/project_board_cache/flight.rs @@@ if was_first && let Some @@@ if false && let Some
+caller-line-keeps-places-of-dropped-callers @@@ src/project_board_cache/flight.rs @@@ self\.handle\.sched\.forfeit\(ticket\); @@@ let _ = ticket;
+caller-line-queues-dropped-callers @@@ src/project_board_cache/flight.rs @@@ if Rc::strong_count\(&slot\) > 1 \{ @@@ if true {
+flight-finally-all-dropped @@@ src/project_board_cache/cache.rs @@@ YieldNow::default\(\)\.await;\s*inner\.finish_flight\(&flight_key, id\);\s*YieldNow::default\(\)\.await;\s*YieldNow::default\(\)\.await; @@@ inner.finish_flight(&flight_key, id);
+seed-new-project-adoption-turn-dropped @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*described @@@ let described = self.describe(scope).await;\n described
+waiters-resume-newest-first @@@ src/project_board_cache/flight.rs @@@ finished\.waiters\.borrow_mut\(\)\.drain\(\.\.\)\.collect\(\); @@@ finished.waiters.borrow_mut().drain(..).rev().collect();
+wake-queues-at-the-front @@@ src/project_board_cache/flight.rs @@@ queue\.push_back\(self\.entry\) @@@ queue.push_front(self.entry)
+load-awaits-describe-two-turns @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*described\.map @@@ let described = self.describe(scope).await;\n YieldNow::default().await;\n YieldNow::default().await;\n described.map
+seed-new-project-adoption-turn-doubled @@@ src/project_board_cache/cache.rs @@@ let described = self\.describe\(scope\)\.await;\s*YieldNow::default\(\)\.await;\s*described\s*\} @@@ let described = self.describe(scope).await;\n YieldNow::default().await;\n YieldNow::default().await;\n described\n }
+flight-completion-wakes-in-queue-callers-never @@@ src/project_board_cache/flight.rs @@@ \(_, _\) => waiter\.waker\.wake\(\), @@@ (_, _) => {}
 # Equivalent mutants (no input the port is given can tell them apart from the original):
 # - invalidate: `+ 1` vs `+ 2` (cache.rs): a generation is only ever compared for equality with the value a load
 #   read when it started, so any value different from the old one behaves the same.
@@ -127,7 +150,34 @@ review-only-list-lacks-factory-self-review @@@ src/skill_problems.rs @@@ \[&str;
 #   so an id is never present twice.
 # - skill_problems.rs: dropping `phase.kind == PhaseKind::Working` from the runner filter: a resting or terminal phase
 #   has no runner (`resolve_phase`), so the filter never removes anything.
-# - flight.rs `will_wake` dedupe of a waiter that registers twice: a waker woken twice schedules one more poll of the same
-#   task, which finds the same state; the replay executor and the JS promise reactions cannot tell one wake from two.
+# - preload with no `projects` source: the original awaits `undefined` once before it finds nothing to load; no call,
+#   warning or object follows, and the capture records a call's result when its step settles it, so the turn is not
+#   seen, and the port does not spend it.
 # - skill_problems.rs `!skill.is_empty()`: both definition compilers (`runner.skill must be a skill name`) refuse an
 #   empty skill name, so no board reaches the check with one.
+
+# - Timing-only mutants of the cache's tail turns (listed here because no input the port is given separated them; the
+#   argument is structural and backed by a search, it is not a machine proof). Each one moves the end of a load, or a
+#   worker's resume, by one turn (or by several: a worker delayed by six turns survived too):
+#     flight-finally-promise-settles-early, flight-finally-promise-one-turn-late, flight-finally-callback-one-turn-late,
+#     skill-names-second-layer-instant, names-second-layer-one-late, preload-worker-catch-turn-dropped,
+#     worker-catch-turn-one-late.
+#   A turn only matters when another event of the same microtask drain falls between the two positions. The ports answer
+#   a macrotask after they are called, so a drain starts at a gate release (or a step) and holds only chains that were
+#   parked on that gate. Every journalled event of such a chain (a port call, a warning, a hook) either happens before the
+#   chain's last port answer's tail or is made by a worker/caller that resumes after the load settled. Two loads end in
+#   one drain only when their last parked port is the same gate, and then their tails differ by at most the short-path
+#   versus long-path difference (a few turns), while a waiter resumes at least five turns after the load settles (two
+#   for the `.finally` promise, one for `load`'s await, two for `.catch` and the worker's `await`) - so a waiter never
+#   lands between the settle of one load and the finish of another, and uniform shifts keep the order of the waiters. The
+#   one in-drain observers of the exact turn of `finally`'s callback are calls made from inside the drain at the same
+#   depth (`seedNewProject` after its seed, a worker's next project): those separate `callback-runs-at-once` and
+#   `all-dropped`, which the kept scenarios `drain-*` catch, but no generated call ever landed in the one-turn-late callback's window (an
+#   unproven claim that the earliest call from the drain is later than that).
+#   Evidence: about 60 000 generated scenarios (tests/fuzz_board_cache.mjs, profiles with dense gates, failures,
+#   duplicate project ids, recheck 0, two preloads, seedNewProject races) replayed against each of them without a
+#   difference, while the same search separates every other turn mutant above within a few hundred scenarios.
+# - `wake_all dropped` (flight completion wakes nobody; the old `waiters.wake_all()` of the first scheduler, removed
+#   with it): the current waiters are woken by the finishing task itself (`flight-completion-wakes-in-queue-callers-never`
+#   above hangs every waiting task and is caught) and by `line_up`/`take_turn`/`forfeit` for callers outside the queue
+#   (`flight_tests.rs` counts those wakes), so there is nothing left to drop; the old line cannot be applied.
