@@ -8,11 +8,11 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
+use rig_core::completion::CompletionRequest;
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, Message as RigMessage, ToolChoice, ToolName,
     ToolResult, ToolResultContent,
 };
-use rig_core::completion::CompletionRequest;
 use rig_core::providers::anthropic::{AnthropicConfig, ToolInputStreaming};
 use rig_core::wire::{Body, Mode, Wire};
 use serde_json::{Map, Value, json};

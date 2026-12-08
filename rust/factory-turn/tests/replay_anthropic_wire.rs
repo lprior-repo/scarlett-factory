@@ -6,7 +6,7 @@
 use std::error::Error;
 
 use factory_turn::FactoryError;
-use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
+use factory_turn::turn_messages::{Message, Part, Role, ToolOutput, upsert};
 use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet};
 use factory_turn::turn_wire::{ModelConfig, build_request};
 use serde_json::{Value, json};
@@ -73,27 +73,32 @@ fn replays_every_captured_anthropic_request() -> TestResult {
     Ok(())
 }
 
-/// One assistant step that calls `id`, then a tool message answering it.
-fn tool_step(id: &str, output: ToolOutput) -> [Message; 2] {
-    [
-        Message {
-            role: Role::Assistant,
-            parts: vec![Part::ToolCall {
-                id: id.to_owned(),
+/// One assistant step calling `calls`, then a tool message answering them.
+fn tool_batch(calls: Vec<(&str, ToolOutput)>) -> [Message; 2] {
+    let assistant = Message {
+        role: Role::Assistant,
+        parts: calls
+            .iter()
+            .map(|(id, _)| Part::ToolCall {
+                id: (*id).to_owned(),
                 name: "lookup".to_owned(),
                 input: json!({}),
-            }],
-        },
-        Message {
-            role: Role::Tool,
-            parts: vec![Part::ToolResult {
+            })
+            .collect(),
+    };
+    let tool = Message {
+        role: Role::Tool,
+        parts: calls
+            .into_iter()
+            .map(|(id, output)| Part::ToolResult {
                 id: id.to_owned(),
                 name: "lookup".to_owned(),
                 input: json!({}),
                 output,
-            }],
-        },
-    ]
+            })
+            .collect(),
+    };
+    [assistant, tool]
 }
 
 fn tool_result_blocks(request: &factory_turn::provider::WireRequest) -> Vec<Value> {
@@ -108,6 +113,8 @@ fn tool_result_blocks(request: &factory_turn::provider::WireRequest) -> Vec<Valu
         .collect()
 }
 
+/// `toolu_b` is not the leading id of either batch, so `upsert` keeps both
+/// batches and the id appears twice with different results.
 #[test]
 fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
     let config = ModelConfig {
@@ -117,20 +124,30 @@ fn reused_tool_use_id_keeps_each_result_in_order() -> TestResult {
         api_key: Some(CAPTURED_KEY.to_owned()),
     };
     let mut history = Vec::new();
-    history.extend(tool_step("toolu_same", ToolOutput::Json(json!({"n": 1}))));
-    history.extend(tool_step(
-        "toolu_same",
-        ToolOutput::ErrorText("boom".to_owned()),
-    ));
+    for message in tool_batch(vec![
+        ("toolu_a", ToolOutput::Json(json!({"n": 1}))),
+        ("toolu_b", ToolOutput::Json(json!("first"))),
+    ]) {
+        upsert(&mut history, message);
+    }
+    for message in tool_batch(vec![
+        ("toolu_c", ToolOutput::Json(json!("third"))),
+        ("toolu_b", ToolOutput::ErrorText("boom".to_owned())),
+    ]) {
+        upsert(&mut history, message);
+    }
+    assert_eq!(history.len(), 4, "upsert must keep both batches");
     let tools = ToolSet::new(Vec::new());
     let request = build_request(&config, CAPTURED_KEY, "go", &history, &tools)?;
     assert_eq!(
         tool_result_blocks(&request),
         vec![
-            json!({"type": "tool_result", "tool_use_id": "toolu_same", "content": "{\"n\":1}"}),
+            json!({"type": "tool_result", "tool_use_id": "toolu_a", "content": "{\"n\":1}"}),
+            json!({"type": "tool_result", "tool_use_id": "toolu_b", "content": "\"first\""}),
+            json!({"type": "tool_result", "tool_use_id": "toolu_c", "content": "\"third\""}),
             json!({
                 "type": "tool_result",
-                "tool_use_id": "toolu_same",
+                "tool_use_id": "toolu_b",
                 "content": "boom",
                 "is_error": true,
             }),
