@@ -25,7 +25,7 @@ use std::time::Duration;
 use axum::serve::ListenerExt;
 use axum::{
     extract::{Request, State},
-    http::{StatusCode, Uri, header, uri::Authority},
+    http::{Method, StatusCode, Uri, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -261,11 +261,17 @@ async fn serve_ui(
     match served {
         Ok(Some(mut response)) => {
             if !local_ui_request(&request) {
-                response = (
-                    StatusCode::UNAUTHORIZED,
-                    axum::Json(serde_json::json!({"error": "unauthorized"})),
-                )
-                    .into_response();
+                // Hono serves `GET /api` before its auth gate (auth.js:664-683 runs later).
+                if request.uri().path() == "/api"
+                    && matches!(*request.method(), Method::GET | Method::HEAD)
+                {
+                    return next.run(request).await;
+                }
+                // Same navigation redirect / 401 split as the original gate; `None` means an
+                // exempt path (assets, favicons, sign-in) that the original serves openly.
+                if let Some(gated) = units::native_request_gate(&request) {
+                    return gated;
+                }
             }
             units::add_cors(request.headers(), response.headers_mut());
             response

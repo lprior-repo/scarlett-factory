@@ -51,6 +51,13 @@ pub(super) async fn fallback(State(original): State<Original>, request: Request)
     {
         return api_root_html(request.headers());
     }
+    if matches!(&original, Original::Disabled)
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.uri().path() == "/swagger-ui"
+        && !explicitly_accepts_html(request.headers())
+    {
+        return swagger_ui_html(request.headers());
+    }
     if matches!(&original, Original::Disabled) && !is_registered(request.method(), &routed) {
         if request.method() == Method::OPTIONS {
             return preflight(request.headers());
@@ -84,6 +91,19 @@ fn api_root_html(request_headers: &HeaderMap) -> Response {
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
         html,
+    )
+        .into_response();
+    super::factory_health::add_cors(request_headers, response.headers_mut());
+    response
+}
+
+/// Exact `GET /swagger-ui` body from the shipped lab's deployer docs route (`isDev` enabled;
+/// lab index.mjs:6826, deployer server/index.js:5178). Captured byte-for-byte from the original.
+fn swagger_ui_html(request_headers: &HeaderMap) -> Response {
+    let mut response = (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
+        include_str!("factory-swagger-ui-template.html"),
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
