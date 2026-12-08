@@ -4,26 +4,42 @@ PG_PORT=${SCARLETT_PARITY_PG_PORT:-54339}
 HTTP_PORT=${SCARLETT_PARITY_HTTP_PORT:-4127}
 
 run_inner() {
-  local server='' database_url=postgres://factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null || exit 1
-  pg_ctl -D "$LAB/pgdata" status >/dev/null || exit 1
+  local server='' database_url=postgres://factory@127.0.0.1:${PG_PORT}/${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  local fake='' deadline=0
+  local -a provider_env=()
+  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p ${PG_PORT} -k $SOCK" -l "$LAB/pg.log" start >/dev/null
+  pg_ctl -D "$LAB/pgdata" status >/dev/null || { printf "oracle: own cluster at %s is not running; aborting\n" "$LAB/pgdata" >&2; exit 1; }
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
+    [[ -z ${fake:-} ]] || kill -TERM -- -"$fake" 2>/dev/null || true
     pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  createdb -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity}
+  if [[ ${PROVIDER_MODE:-} == fake ]]; then
+    setsid env -i PATH="$PATH" HOME="$LAB/home" FAKE_PROVIDER_PORT=4131 FAKE_PROVIDER_LOG="$LAB/provider.jsonl" "$FAKE_PROVIDER_SERVER" >"$LAB/provider.log" 2>&1 &
+    fake=$!
+    provider_env=(OPENAI_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1)
+    deadline=$((SECONDS + 15))
+    until curl -fsS --max-time 1 http://127.0.0.1:4131/health >/dev/null 2>&1; do
+      kill -0 "$fake" 2>/dev/null || { cat "$LAB/provider.log" >&2; printf 'Fake provider exited before ready\n' >&2; return 1; }
+      (( SECONDS < deadline )) || { printf 'Fake provider was not ready\n' >&2; return 1; }
+      sleep .1
+    done
+  fi
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=$SCARLETT_PARITY_PG_PORT PGUSER=factory \
+      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=${PG_PORT} PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
+        "${provider_env[@]}" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only PORT=${HTTP_PORT} HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
       setsid env -i PATH=/nonexistent HOME="$LAB/home" \
-        DATABASE_URL=postgres://factory:factory@127.0.0.1:${SCARLETT_PARITY_PG_PORT:?}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
+        DATABASE_URL=postgres://factory:factory@127.0.0.1:${PG_PORT}/${SCARLETT_PARITY_DB:-scarlett_rust_parity} \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
+        "${provider_env[@]}" \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= PORT=${HTTP_PORT} \
         "$BINARY" >"$log" 2>&1 &
     fi
@@ -43,7 +59,7 @@ run_inner() {
     server=''
   }
   seed_snapshot() {
-    psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 <<'SQL'
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -Xq -v ON_ERROR_STOP=1 <<'SQL'
 TRUNCATE mastra_workflow_snapshot;
 INSERT INTO mastra_workflow_snapshot
   (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -60,7 +76,7 @@ VALUES
 SQL
   }
   capture_snapshots() {
-    psql -h 127.0.0.1 -p "$SCARLETT_PARITY_PG_PORT" -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAt -v ON_ERROR_STOP=1 \
+    psql -h 127.0.0.1 -p ${PG_PORT} -U factory ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -XAt -v ON_ERROR_STOP=1 \
       -c "SELECT COALESCE(jsonb_agg(jsonb_build_object('workflowName', workflow_name, 'runId', run_id, 'resourceId', \"resourceId\", 'snapshot', snapshot) ORDER BY workflow_name, run_id), '[]'::jsonb) FROM mastra_workflow_snapshot"
   }
   normalize_json() {
@@ -160,6 +176,8 @@ else
   for tool in bwrap initdb pg_ctl createdb psql curl jq npm node; do
     command -v "$tool" >/dev/null || { printf 'Missing required tool: %s\n' "$tool" >&2; exit 2; }
   done
+  FAKE_PROVIDER_SERVER=''
+  if [[ ${PROVIDER_MODE:-} == fake ]]; then FAKE_PROVIDER_SERVER=$("$ROOT/build-fake-provider.sh"); fi
   LAB=$(mktemp -d "${TMPDIR:-/tmp}/factory-mastra-api-workflows.XXXXXX")
   chmod 700 "$LAB"
   mkdir -p "$LAB/home" "$LAB/mastra"
@@ -172,5 +190,6 @@ else
     --setenv PATH "$PATH" --setenv HOME "$LAB/home" \
     --setenv ORACLE_RECORD_ONLY "${ORACLE_RECORD_ONLY:-}" --setenv INPUTS "${INPUTS:-factory-mastra-api-workflows-inputs.jsonl}" \
     --setenv PG_PORT "$PG_PORT" --setenv HTTP_PORT "$HTTP_PORT" --setenv SCARLETT_PARITY_DB "${SCARLETT_PARITY_DB:-scarlett_rust_parity}" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" --setenv SOCK "$SOCK" --setenv ROOT "$ROOT" \
+    --setenv PROVIDER_MODE "${PROVIDER_MODE:-}" --setenv FAKE_PROVIDER_SERVER "$FAKE_PROVIDER_SERVER" \
     /bin/bash "$ROOT/run-factory-mastra-api-workflows-http-oracle.sh" --inner
 fi

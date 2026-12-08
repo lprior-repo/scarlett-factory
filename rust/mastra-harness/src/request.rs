@@ -1,5 +1,7 @@
 //! Request bodies for one harness turn, one per provider wire.
 
+use factory_turn::FactoryError;
+use factory_turn::state_signal::signal_to_xml;
 use factory_turn::turn_messages::{Message, Part, Role, ToolOutput};
 use serde_json::{Value, json};
 
@@ -58,16 +60,16 @@ pub fn turn_body(
     model: &Model,
     user_text: &str,
     history: &[Message],
-) -> Result<Value, serde_json::Error> {
+) -> Result<Value, FactoryError> {
     match model.wire {
         Wire::Responses => {
-            let tools: Value = serde_json::from_str(BUILTIN_TOOLS)?;
+            let tools = parse_tools(BUILTIN_TOOLS)?;
             let mut input = vec![
                 json!({ "content": SYSTEM_PROMPT, "role": "system" }),
                 json!({ "content": [{ "text": user_text, "type": "input_text" }], "role": "user" }),
             ];
             for message in history {
-                responses_items(message, &mut input);
+                responses_items(message, &mut input)?;
             }
             Ok(json!({
                 "input": input,
@@ -78,13 +80,13 @@ pub fn turn_body(
             }))
         }
         Wire::Anthropic => {
-            let tools: Value = serde_json::from_str(ANTHROPIC_TOOLS)?;
+            let tools = parse_tools(ANTHROPIC_TOOLS)?;
             let mut messages = vec![json!({
                 "content": [{ "text": user_text, "type": "text" }],
                 "role": "user"
             })];
             for message in history {
-                messages.push(anthropic_message(message));
+                messages.push(anthropic_message(message)?);
             }
             Ok(json!({
                 "max_tokens": ANTHROPIC_MAX_TOKENS,
@@ -100,12 +102,16 @@ pub fn turn_body(
 }
 
 /// The Responses input items of one transcript message. A refused call's output is its refusal text.
-fn responses_items(message: &Message, input: &mut Vec<Value>) {
+fn responses_items(message: &Message, input: &mut Vec<Value>) -> Result<(), FactoryError> {
     for part in &message.parts {
         match part {
             Part::Text(text) => input.push(json!({
                 "content": [{ "text": text, "type": "output_text" }],
                 "role": "assistant"
+            })),
+            Part::Signal { signal, .. } => input.push(json!({
+                "content": [{ "text": signal_to_xml(signal)?, "type": "input_text" }],
+                "role": "user"
             })),
             Part::ToolCall {
                 id,
@@ -124,30 +130,36 @@ fn responses_items(message: &Message, input: &mut Vec<Value>) {
             })),
         }
     }
+    Ok(())
 }
 
 /// One Anthropic message of a transcript message.
-fn anthropic_message(message: &Message) -> Value {
+fn anthropic_message(message: &Message) -> Result<Value, FactoryError> {
     let role = match message.role {
         Role::Assistant => "assistant",
-        Role::Tool => "user",
+        Role::User | Role::Tool => "user",
     };
-    let content: Vec<Value> = message
+    let content = message
         .parts
         .iter()
-        .map(|part| match part {
-            Part::Text(text) => json!({ "text": text, "type": "text" }),
-            Part::ToolCall { id, name, input } => {
-                json!({ "id": id, "input": input, "name": name, "type": "tool_use" })
-            }
-            Part::ToolResult { id, output, .. } => json!({
-                "content": [{ "text": tool_output_text(output), "type": "text" }],
-                "tool_use_id": id,
-                "type": "tool_result"
-            }),
-        })
-        .collect();
-    json!({ "content": content, "role": role })
+        .map(anthropic_part)
+        .collect::<Result<Vec<Value>, FactoryError>>()?;
+    Ok(json!({ "content": content, "role": role }))
+}
+
+fn anthropic_part(part: &Part) -> Result<Value, FactoryError> {
+    Ok(match part {
+        Part::Text(text) => json!({ "text": text, "type": "text" }),
+        Part::Signal { signal, .. } => json!({ "text": signal_to_xml(signal)?, "type": "text" }),
+        Part::ToolCall { id, name, input } => {
+            json!({ "id": id, "input": input, "name": name, "type": "tool_use" })
+        }
+        Part::ToolResult { id, output, .. } => json!({
+            "content": [{ "text": tool_output_text(output), "type": "text" }],
+            "tool_use_id": id,
+            "type": "tool_result"
+        }),
+    })
 }
 
 /// The text the model reads as a call's output.
@@ -156,4 +168,9 @@ fn tool_output_text(output: &ToolOutput) -> String {
         ToolOutput::Json(value) => value.to_string(),
         ToolOutput::ErrorText(text) | ToolOutput::Denied(text) => text.clone(),
     }
+}
+
+/// Parses one embedded tool list.
+fn parse_tools(json: &str) -> Result<Value, FactoryError> {
+    serde_json::from_str(json).map_err(|error| FactoryError::new(error.to_string()))
 }
