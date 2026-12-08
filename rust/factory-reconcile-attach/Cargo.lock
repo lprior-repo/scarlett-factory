@@ -110,7 +110,17 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mastra-contracts",
+ "regex",
  "ryu-js",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "factory-boards"
+version = "0.1.0"
+dependencies = [
+ "factory-board-engine",
  "serde",
  "serde_json",
 ]
@@ -130,6 +140,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
+ "regex",
  "serde_json",
 ]
 
@@ -139,6 +150,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "factory-board-engine",
+ "factory-boards",
  "factory-jira",
  "factory-reconcile",
  "serde_json",

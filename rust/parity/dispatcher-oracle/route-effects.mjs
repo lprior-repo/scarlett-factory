@@ -119,6 +119,37 @@ async function commitDecision(decision, actor = null) {
   });
 }
 
+const resumeRouted = async ({ enabled }) => {
+  const { externalSourceForWorkItem } = await import(
+    new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
+  );
+  const route = await s.storedBoards.createIntakeRoute(
+    { orgId: ORG, factoryProjectId: project.id },
+    { name: "Issues to planning", enabled, target: { boardKey: "work", phaseKey: "planning" } },
+    USER,
+  );
+  const sourceKey = "acme/widgets#21";
+  await storage.upsert({
+    orgId: ORG,
+    userId: USER,
+    factoryProjectId: project.id,
+    input: {
+      externalSource: externalSourceForWorkItem("github-issue", sourceKey, undefined),
+      title: "Routed issue",
+      board: "work",
+      stages: ["intake"],
+      sessions: {},
+      metadata: { intakeRouteId: route.id, factoryRuleMaterializationKey: "k-resume" },
+    },
+    reuseMode: "preserve",
+  });
+  await commitDecision(
+    { type: "upsertLinkedWorkItem", idempotencyKey: "k-resume", board: "work", stage: "planning", source: "github-issue", sourceKey, title: "Routed issue", url: null },
+    ACTOR_SYSTEM,
+  );
+  return { clock: [0] };
+};
+
 const SEEDS = {
   // A rule transition with no event: the dispatcher applies it through the real board engine.
   "transition-applies": async () => {
@@ -172,6 +203,11 @@ const SEEDS = {
     );
     return { clock: [0] };
   },
+  // A retry of the decision that filed a card an intake route placed: the dispatcher resumes the card on
+  // its own board at the route's phase (`#resumeRoutedCard`), keeping the route id in its metadata.
+  "resume-routed": () => resumeRouted({ enabled: true }),
+  // The same retry after the route was disabled: the card resumes at the board's first phase.
+  "resume-routed-disabled": () => resumeRouted({ enabled: false }),
   "linear-renamed": async () => {
     const { externalSourceForWorkItem } = await import(
       new URL(`file://${labDir}/node_modules/@mastra/factory/dist/packages/_internals/factory-contract/dist/index.js`).href
