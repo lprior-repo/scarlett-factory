@@ -4,7 +4,8 @@
 //! the original `TaskStateProcessor.computeStateSignal`.
 //!
 //! The hook is synchronous, so the `threadState` store's list and the list the
-//! task tools carried this turn are read by the caller and passed in as values.
+//! task tools carried this turn come from a `TaskStateSource` the caller supplies;
+//! the source is read again before every model call.
 
 use serde_json::{Value, json};
 
@@ -15,17 +16,26 @@ use crate::task_state::{
 };
 use crate::turn_messages::{Message, Part, Role};
 
-/// The task provider's inputs for one turn.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TaskSignals {
+/// Where the task lists come from at each call. The original `computeStateSignal` reads the
+/// `threadState` store and the within-turn request context every time it runs, so a provider
+/// asks its source again before each model call instead of holding a list from construction.
+pub trait TaskStateSource {
     /// The `threadState` store's list for the thread, if it has one.
-    pub stored: Option<Vec<Task>>,
+    fn stored(&self) -> Result<Option<Vec<Task>>, FactoryError>;
     /// The list the task tools carried this turn, if a tool ran.
-    pub carried: Option<Vec<Task>>,
+    fn carried(&self) -> Result<Option<Vec<Task>>, FactoryError>;
 }
 
-impl StateSignals<Vec<Message>> for TaskSignals {
+/// The task provider: one instance serves every model call of a turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskSignals<S> {
+    pub source: S,
+}
+
+impl<S: TaskStateSource> StateSignals<Vec<Message>> for TaskSignals<S> {
     fn before_call(&self, transcript: &mut Vec<Message>) -> Result<(), FactoryError> {
+        let stored = self.source.stored()?;
+        let carried = self.source.carried()?;
         let window = task_records(transcript)?;
         let last_snapshot_at = window
             .iter()
@@ -49,8 +59,8 @@ impl StateSignals<Vec<Message>> for TaskSignals {
         let input = TaskSignalInput {
             last_snapshot,
             deltas_since_snapshot: &deltas,
-            carried: self.carried.as_deref(),
-            stored: self.stored.as_deref(),
+            carried: carried.as_deref(),
+            stored: stored.as_deref(),
             has_snapshot: last_snapshot.is_some(),
         };
         if let Some(signal) = compute_task_signal(&input) {
