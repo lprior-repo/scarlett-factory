@@ -6,7 +6,7 @@
 //! The list handler serializes these configured modes
 //! (`agent-controller-iTmSe1qY.js:1290-1316`).
 //!
-//! Native-only Scarlett has no live Mastra session. This module reproduces
+//! Native-only Scarlett has no live Mastra session of its own. This module reproduces
 //! controller initialization reads, empty thread listings, request validation,
 //! and the original not-started/not-found error branches. Successful operations
 //! against an existing live session remain on Mastra: session recovery maps
@@ -444,24 +444,72 @@ fn session_not_started(session_id: &str) -> Value {
     )})
 }
 
-/// Records a created session with its thread so later routes on the session find it.
-static STARTED_SESSIONS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// Mastra's process-local live sessions (`#sessionsById`): a session this process created
+/// resolves without storage recovery. Filled from successful session creates only.
+static LIVE_SESSIONS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Cap on a create response buffered to record its session; larger bodies are rejected.
+const LIVE_RESPONSE_LIMIT: usize = 1 << 20;
 
 fn record_started(response: &Value) {
     let session = response
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
-    let thread = response.get("threadId").and_then(Value::as_str);
+    let thread = response
+        .get("threadId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
     if let (Some(session), Some(thread)) = (session, thread)
-        && let Ok(mut started) = STARTED_SESSIONS.lock()
+        && let Ok(mut live) = LIVE_SESSIONS.lock()
     {
-        started.insert(session.to_owned(), thread.to_owned());
+        live.insert(session.to_owned(), thread.to_owned());
     }
 }
 
-fn started_thread(session_id: &str) -> Option<String> {
-    STARTED_SESSIONS.lock().ok()?.get(session_id).cloned()
+/// Relays a session-create response unchanged, recording the session it created.
+async fn record_created(response: Response) -> Response {
+    let (head, body) = response.into_parts();
+    let Ok(bytes) = to_bytes(body, LIVE_RESPONSE_LIMIT).await else {
+        return native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":"error reading controller session response"}),
+            &head.headers,
+        );
+    };
+    if head.status.is_success()
+        && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+    {
+        record_started(&value);
+    }
+    Response::from_parts(head, Body::from(bytes))
+}
+
+/// The thread a session resolves to, as Mastra's `getExistingSession`: a session this process
+/// created, else recovery from storage (the resource of the thread named by the session id, else
+/// the session id, and that resource's most recently updated thread). `None` is Mastra's
+/// `SESSION_NOT_STARTED`. Read-only: nothing is created.
+async fn resolve_session_thread(
+    pool: &PgPool,
+    session_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let live = LIVE_SESSIONS
+        .lock()
+        .ok()
+        .and_then(|live| live.get(session_id).cloned());
+    if live.is_some() {
+        return Ok(live);
+    }
+    let resource = thread_resource(pool, session_id)
+        .await?
+        .unwrap_or_else(|| session_id.to_owned());
+    sqlx::query_scalar(
+        r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
+           ORDER BY "updatedAtZ" DESC LIMIT 1"#,
+    )
+    .bind(resource)
+    .fetch_optional(pool)
+    .await
 }
 
 fn invalid_body(field: &str, message: String) -> Value {
@@ -688,6 +736,23 @@ pub(super) async fn handle(
 ) -> Response {
     let path = request.uri().path().to_owned();
     let segments = path.split('/').collect::<Vec<_>>();
+    // A session resumes from storage on every request, as Mastra's `getExistingSession` does.
+    let session_thread = match segments.get(5) {
+        Some(session) if !session.is_empty() && path.starts_with("/api/agent-controller/") => {
+            match resolve_session_thread(&storage.pool, session).await {
+                Ok(thread) => thread,
+                Err(error) => {
+                    eprintln!("Native session lookup failed: {error}");
+                    return native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"error reading controller session"}),
+                        request.headers(),
+                    );
+                }
+            }
+        }
+        _ => None,
+    };
     let static_route = request.method() == Method::GET
         && (path == "/api/agent-controller"
             || matches!(
@@ -700,7 +765,7 @@ pub(super) async fn handle(
             || (segments.len() == 7
                 && segments[1..5] == ["api", "agent-controller", "code", "sessions"]
                 && segments[6] == "threads"
-                && started_thread(segments[5]).is_none()));
+                && session_thread.is_none()));
     let no_session_route = recognized_session_path(request.method(), &segments);
     let controller_read_route = request.method() == Method::GET
         && segments.len() == 5
@@ -849,6 +914,7 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             };
+            record_started(&response);
             return native_json(StatusCode::OK, response, &parts.headers);
         }
         let thread_id = addressed("threadId");
@@ -861,13 +927,15 @@ pub(super) async fn handle(
         )
         .await
         {
-            if status == StatusCode::OK {
+            if status.is_success() {
                 record_started(&response);
             }
             return native_json(status, response, &parts.headers);
         }
         let body = raw_body.map_or_else(Body::empty, Body::from);
-        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
+        let response =
+            original::proxy(State(original_state), Request::from_parts(parts, body)).await;
+        return record_created(response).await;
     }
     if goal_write
         && parts.method == Method::POST
@@ -875,7 +943,7 @@ pub(super) async fn handle(
     {
         return native_json(StatusCode::BAD_REQUEST, error, &parts.headers);
     }
-    if let Some(thread_id) = segments.get(5).and_then(|id| started_thread(id))
+    if let Some(thread_id) = session_thread.as_deref()
         && let Some((status, response)) = started_goal(
             &storage.pool,
             &thread_id,
@@ -887,6 +955,11 @@ pub(super) async fn handle(
         .await
     {
         return native_json(status, response, &parts.headers);
+    }
+    if session_thread.is_some() {
+        // A live session is Mastra's to answer; only goal routes are native.
+        let body = raw_body.map_or_else(Body::empty, Body::from);
+        return original::proxy(State(original_state), Request::from_parts(parts, body)).await;
     }
     let session_id = segments.get(5).copied().map_or("", |value| value);
     let (status, error) = if path.ends_with("/owner") {
