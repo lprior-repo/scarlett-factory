@@ -73,7 +73,7 @@ run_inner() {
       path=$(jq -r '.path' <<<"$line")
       local -a args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w '%{http_code}')
       while IFS= read -r -d '' header; do args+=(-H "$header"); done \
-        < <(jq -j '(.headers // {}) | to_entries[] | "\(.key): \(.value)\u0000"' <<<"$line")
+        < <(jq -j '(.headers // {}) | to_entries[] | .key as $k | (.value | if type == "array" then .[] else . end) | "\($k): \(.)\u0000"' <<<"$line")
       status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
       jq -nc --arg stage "$stage" --arg name "$name" --argjson status "$status" \
         --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" '
@@ -208,6 +208,10 @@ run_inner() {
           '{"name":"models-untrusted-origin","method":"GET","path":"/web/config/models","headers":{"Origin":"https://untrusted.invalid"}}' \
           '{"name":"models-post-method","method":"POST","path":"/web/config/models","headers":{"Origin":"http://localhost:4173"}}' \
           '{"name":"models-foreign-host","method":"GET","path":"/web/config/models","headers":{"Host":"factory.example.test:4127"}}'
+        printf '%s\n' \
+          '{"name":"models-repeated-origin-trusted-first","method":"GET","path":"/web/config/models","headers":{"Origin":["http://localhost:4173","https://untrusted.invalid"]}}' \
+          '{"name":"models-repeated-origin-untrusted-first","method":"GET","path":"/web/config/models","headers":{"Origin":["https://untrusted.invalid","http://localhost:4173"]}}' \
+          '{"name":"models-repeated-origin-both-loopback","method":"GET","path":"/web/config/models","headers":{"Origin":["http://localhost:4173","http://localhost:4173"]}}'
         jq -nc --arg id "$user_project" \
           '{name:"models-project-user",method:"GET",path:("/web/config/models?factoryId="+$id),headers:{Origin:"http://localhost:4173"}}'
         jq -nc --arg id "$org_project" \
