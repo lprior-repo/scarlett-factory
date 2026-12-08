@@ -11,6 +11,8 @@ mod factory_spa;
 mod generated_original;
 #[path = "../../parity/factory-units.rs"]
 mod units;
+#[path = "../../parity/factory-host-gate.rs"]
+mod host_gate;
 
 #[path = "../../parity/factory-fresh-schema.rs"]
 mod fresh_schema;
@@ -525,6 +527,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         app
     };
     let app = tower::ServiceBuilder::new()
+        .layer(middleware::from_fn(host_gate::host_gate))
         .map_request(units::route_on_hono_path)
         .service(app);
     let serving = axum::serve(listener, axum::ServiceExt::into_make_service(app))
