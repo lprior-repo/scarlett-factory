@@ -58,27 +58,10 @@ load_fixtures
 PORT=$original_port "$recorder" app record "$root" --name user-session-detail --http --no-traps \
   --inputs "$root/inputs.jsonl" --ready 'GET /health' --ready-timeout 120 -- \
   env HOME="$ORIGINAL_HOME" MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$lab" run dev
-http="$root/rust/app-cases/http"
-caps() { jq -c '.session.capabilities' "$http/$1.body"; }
-for n in detail-owner detail-peer-org detail-peer-factory detail-peer-slack detail-peer-side detail-peer-card detail-peer-noproject detail-peer-private detail-other-org detail-missing; do
-  printf 'DUMP %s %s %s\n' "$n" "$(grep -h '^status' "$http/$n.toml" 2>/dev/null)" "$(jq -c '{c:.session.capabilities,l:.session.ownershipLock,p:.session.factoryProjectId,o:.session.userId,v:.session.visibility}' "$http/$n.body" 2>/dev/null)"
-done >&2
-assert_caps() {
-  local name=$1 expected=$2 actual
-  actual=$(caps "$name")
-  if ! grep -Fxq "status = 200" "$http/$name.toml" || [[ $actual != "$expected" ]]; then
-    printf 'MISMATCH %s: status=%s caps=%s expected=%s\n' "$name" "$(grep -h '^status' "$http/$name.toml")" "$actual" "$expected" >&2
-    return 1
-  fi
-}
-assert_caps detail-owner '{"recreateSandbox":false,"takeOwnership":false,"switchModel":true}'
-assert_caps detail-peer-org '{"recreateSandbox":false,"takeOwnership":true,"switchModel":false}'
-assert_caps detail-peer-factory '{"recreateSandbox":false,"takeOwnership":true,"switchModel":true}'
-assert_caps detail-peer-slack '{"recreateSandbox":false,"takeOwnership":false,"switchModel":false,"ownershipLock":"slack-thread"}'
-assert_caps detail-peer-side '{"recreateSandbox":false,"takeOwnership":false,"switchModel":false,"ownershipLock":"side-session"}'
-assert_caps detail-peer-card '{"recreateSandbox":false,"takeOwnership":false,"switchModel":false,"ownershipLock":"card"}'
-assert_caps detail-peer-noproject '{"recreateSandbox":false,"takeOwnership":true,"switchModel":false}'
-grep -Fxq "status = 404" "$http/detail-peer-private.toml"
-grep -Fxq "status = 404" "$http/detail-other-org.toml"
-grep -Fxq "status = 404" "$http/detail-missing.toml"
-printf 'Recorded %s detail cases in %s\n' "$(wc -l <"$root/inputs.jsonl")" "$root"
+wrapper="$root/native-only"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_COLD_SESSIONS=yes\nexec %q "$@"\n' "$candidate" >"$wrapper"
+chmod +x "$wrapper"
+"$recorder" app replay "$root" --build "$wrapper" --json >"$root/replay.json" || { cat -- "$root/replay.json"; exit 1; }
+jq -e --argjson count "$(wc -l <"$root/inputs.jsonl")" \
+  '.passed == $count and .total == $count and .fallback.names == []' "$root/replay.json" >/dev/null
+printf 'Replayed %s detail cases against native in %s\n' "$(wc -l <"$root/inputs.jsonl")" "$root"
