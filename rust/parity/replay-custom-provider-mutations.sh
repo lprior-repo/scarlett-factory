@@ -117,5 +117,20 @@ jq -e '.error == "custom_endpoint_url_refused"' "$root/hosted/rust/app-cases/htt
 jq -e '.error == "custom_endpoint_url_refused"' "$root/hosted/rust/app-cases/http/check-http-draft-hosted.body"
 jq -e '.error == "custom_endpoint_url_refused"' "$root/hosted/rust/app-cases/http/check-saved-legacy-hosted.body"
 test "$(psql_db "SELECT count(*) FROM user_custom_providers WHERE provider_id = 'hosted'" | tr -d '[:space:]')" = 0
+
+# Scenario 3: methods the bare collection path must not admit. The original
+# answers these with its global 404 (or the auth gate); native must match.
+truncate_state
+start_original keyed_env bare-seed
+save '{"name":"Alpha","scope":"user","url":"https://fixture.example.invalid/v1","models":["a"],"apiKey":"synthetic-provider-key","check":false}'
+stop_original
+cat > "$root/bare.jsonl" <<'JSON'
+{"name":"delete-bare-local","method":"DELETE","path":"/web/config/custom-providers"}
+{"name":"head-bare-local","method":"HEAD","path":"/web/config/custom-providers"}
+{"name":"options-bare-local","method":"OPTIONS","path":"/web/config/custom-providers","headers":{"origin":"http://127.0.0.1:4153","access-control-request-method":"DELETE"}}
+{"name":"put-bare-local","method":"PUT","path":"/web/config/custom-providers"}
+{"name":"delete-bare-nonlocal","method":"DELETE","path":"/web/config/custom-providers","headers":{"host":"fixture.example.invalid","origin":"https://fixture.example.invalid"}}
+JSON
+record keyed_env bare 5
 truncate_state
 printf 'Custom provider mutation replay passed: %s\n' "$root"

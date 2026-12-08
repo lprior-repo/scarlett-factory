@@ -41,7 +41,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/config/custom-providers",
-        methods: &["GET", "POST", "DELETE"],
+        methods: &["GET", "POST"],
     },
     Route {
         path: "/web/linear/status",

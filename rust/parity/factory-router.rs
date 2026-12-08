@@ -1140,7 +1140,7 @@ pub fn router(
         )
         .route(
             "/web/config/custom-providers",
-            any(factory_catalog_routes::custom_providers).post(factory_custom_providers::save),
+            get(factory_catalog_routes::custom_providers).post(factory_custom_providers::save),
         )
         .route(
             "/web/config/custom-providers/{id}",

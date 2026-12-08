@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::{
     Extension,
     body::Body,
-    extract::{Request, State},
+    extract::Request,
     http::{HeaderMap, Method, StatusCode, header},
     response::Response,
 };
@@ -19,12 +19,12 @@ use tokio::{
 };
 
 use super::{
-    Original, SandboxEnvKey, factory_catalog_custom_reads as reads,
+    SandboxEnvKey, factory_catalog_custom_reads as reads,
     factory_custom_provider_readiness::{self as readiness, FactorySecretCrypto, ReadinessOwner},
     factory_health,
     factory_model_credential_readiness::{self as credential_readiness, ReadinessGate},
     factory_model_credential_reads::CredentialCatalog,
-    native_json, original,
+    native_json,
 };
 
 const LOCAL: &str = "local";
@@ -197,15 +197,11 @@ pub(super) fn local_origin(headers: &HeaderMap) -> bool {
 }
 
 pub(super) async fn custom_providers(
-    State(original): State<Original>,
     Extension(domain): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     if request.method() == Method::OPTIONS {
         return factory_health::options(request.headers());
-    }
-    if !matches!(request.method(), &Method::GET | &Method::HEAD) {
-        return original::proxy(State(original), request).await;
     }
     let head = request.method() == Method::HEAD;
     let local = super::factory_request_gate::local_request(&request);
