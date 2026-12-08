@@ -113,31 +113,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -238,31 +230,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": false,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -362,31 +346,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": false,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -484,30 +460,22 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "authorTrusted": false,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -600,31 +568,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "closed"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "closed",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -725,31 +685,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -849,33 +801,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -975,33 +915,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -1101,33 +1029,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "closed",
-        "draft": false,
-        "merged": true,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "merged",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -1227,33 +1143,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "closed",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "closed",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -1353,33 +1257,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": true,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -1480,33 +1372,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2023,31 +1903,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2148,31 +2020,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2273,31 +2137,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2486,31 +2342,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC0yIiwiaXNzdWVJaWQiOjd9",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2757,33 +2605,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "",
-        "gitlabProjectId": null,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiIiwicHJvamVjdElkIjpudWxsLCJtZXJnZVJlcXVlc3RJaWQiOjl9",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -2883,33 +2719,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": 42,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjo0MiwibWVyZ2VSZXF1ZXN0SWlkIjo5fQ",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3009,33 +2833,21 @@
      "title": "Add thing",
      "url": "https://gitlab.example.com/grp/app/-/merge_requests/9",
      "facts": {
-      "__cardFacts": {
-       "title": "Add thing",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": 26,
-        "author": "carol",
-        "authorTrusted": true,
-        "assignees": [],
-        "labels": [],
-        "gitlabMergeRequestIid": 9,
-        "state": "open",
-        "draft": false,
-        "merged": false,
-        "requestedReviewers": [
-         "dave"
-        ],
-        "headBranch": "feat/x",
-        "baseBranch": "main"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-pr",
-         "gitlab-pr:eyJ2ZXJzaW9uIjoxLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoyNiwibWVyZ2VSZXF1ZXN0SWlkIjo5fQ",
-         "https://gitlab.example.com/grp/app/-/merge_requests/9"
-        ]
-       }
-      }
+      "item.labels": [],
+      "item.title": "Add thing",
+      "item.author": "carol",
+      "item.key": "grp/app!9",
+      "item.state": "open",
+      "item.assignees": [],
+      "item.trusted": true,
+      "pullRequest.trusted": true,
+      "pullRequest.fromFactory": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "pull_request",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3136,31 +2948,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": 0,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoiIiwiaXNzdWVJaWQiOjd9",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3261,31 +3065,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": 1000,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoiMWUzIiwiaXNzdWVJaWQiOjd9",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3386,31 +3182,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3511,31 +3299,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3768,30 +3548,22 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "authorTrusted": false,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": false,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -3884,31 +3656,22 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": 5,
-        "authorTrusted": true,
-        "assignees": [
-         "bob"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "bob"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
@@ -4098,31 +3861,23 @@
      "title": "Fix login",
      "url": "https://gitlab.example.com/grp/app/-/issues/7",
      "facts": {
-      "__cardFacts": {
-       "title": "Fix login",
-       "metadata": {
-        "gitlabHost": "gitlab.example.com",
-        "gitlabProjectId": null,
-        "author": "alice",
-        "authorTrusted": true,
-        "assignees": [
-         "x"
-        ],
-        "labels": [
-         "bug"
-        ],
-        "gitlabIssueIid": 7,
-        "identifier": "grp/app#7",
-        "state": "open"
-       },
-       "externalSource": {
-        "__externalSource": [
-         "gitlab-issue",
-         "gitlab-issue:eyJ2ZXJzaW9uIjoyLCJob3N0IjoiZ2l0bGFiLmV4YW1wbGUuY29tIiwicHJvamVjdElkIjoicC00MiIsImlzc3VlSWlkIjo3fQ",
-         "https://gitlab.example.com/grp/app/-/issues/7"
-        ]
-       }
-      }
+      "item.labels": [
+       "bug"
+      ],
+      "item.title": "Fix login",
+      "item.author": "alice",
+      "item.key": "grp/app#7",
+      "item.state": "open",
+      "item.assignees": [
+       "x"
+      ],
+      "item.trusted": true,
+      "item.hasPullRequest": false,
+      "item.hasIssue": false,
+      "source.kind": "issue",
+      "source.integration": "gitlab",
+      "source.provider": "gitlab",
+      "source.repository": "grp/app"
      }
     }
    },
