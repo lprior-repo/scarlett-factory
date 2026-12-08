@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::error::Error;
 
 use factory_turn::FactoryError;
+use factory_turn::default_model::ProviderDefaults;
 use factory_turn::ports::CredentialScope;
 use factory_turn::provider_resolution::{
     CredentialRows, ResolveError, ResolvedCredential, ResolvedProvider, StoredCredential,
-    resolve_provider,
+    TenantProviderDefaults, resolve_provider,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -181,5 +182,84 @@ fn a_mastra_gateway_model_authenticates_with_the_gateway_credential() -> TestRes
 
     assert_eq!(resolved.provider, "mastra-gateway");
     assert_eq!(resolved.credential, ResolvedCredential::ApiKey("gateway-key".into()));
+    Ok(())
+}
+
+#[test]
+fn a_usable_current_model_is_kept() -> TestResult {
+    let table = Table::default().put(ORG, Some(ALICE), "anthropic", key("alice"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, Some(MODEL))?;
+
+    assert_eq!(chosen, None);
+    Ok(())
+}
+
+#[test]
+fn an_unusable_current_model_takes_the_first_saved_provider_default() -> TestResult {
+    let table = Table::default().put(ORG, Some(ALICE), "openai-codex", key("alice-codex"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, Some(MODEL))?;
+
+    assert_eq!(chosen.as_deref(), Some("openai/gpt-5.6-sol"));
+    Ok(())
+}
+
+#[test]
+fn the_provider_default_order_follows_the_source_table() -> TestResult {
+    let table = Table::default()
+        .put(ORG, Some(ALICE), "xai", key("alice-xai"))
+        .put(ORG, Some(ALICE), "anthropic", key("alice-anthropic"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, None)?;
+
+    assert_eq!(chosen.as_deref(), Some("anthropic/claude-fable-5"));
+    Ok(())
+}
+
+#[test]
+fn a_deployment_opt_in_keeps_the_current_model_without_a_row() -> TestResult {
+    let table = Table::default().put(ORG, Some(ALICE), "xai", key("alice-xai"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &["anthropic"] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, Some(MODEL))?;
+
+    assert_eq!(chosen, None);
+    Ok(())
+}
+
+#[test]
+fn a_default_never_comes_from_another_scope_row() -> TestResult {
+    let table = Table::default().put(ORG, None, "anthropic", key("org-shared"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, Some(MODEL))?;
+
+    assert_eq!(chosen, None);
+    Ok(())
+}
+
+#[test]
+fn a_gateway_row_selects_the_gateway_default() -> TestResult {
+    let table = Table::default().put(ORG, None, "mastra-gateway", key("gateway-key"));
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::Factory, Some(MODEL))?;
+
+    assert_eq!(chosen.as_deref(), Some("mastra/anthropic/claude-opus-5.5"));
+    Ok(())
+}
+
+#[test]
+fn no_saved_row_leaves_the_model_unchanged() -> TestResult {
+    let table = Table::default();
+    let defaults = TenantProviderDefaults { rows: &table, deployment_providers: &[] };
+
+    let chosen = defaults.resolve(ORG, ALICE, CredentialScope::User, Some(MODEL))?;
+
+    assert_eq!(chosen, None);
     Ok(())
 }

@@ -10,6 +10,7 @@
 
 use crate::FactoryError;
 use crate::ports::CredentialScope;
+use crate::default_model::ProviderDefaults;
 use crate::provider_ids::get_auth_provider_id;
 
 /// One decrypted `model_provider_credentials` row, as the resolver needs it.
@@ -133,3 +134,58 @@ impl std::fmt::Display for ResolveError {
 }
 
 impl std::error::Error for ResolveError {}
+
+/// `PROVIDER_DEFAULT_MODELS` from `@mastra/code-sdk/auth/storage`, in source order: the
+/// first provider with a saved row supplies the default.
+const PROVIDER_DEFAULT_MODELS: [(&str, &str); 5] = [
+    ("anthropic", "anthropic/claude-fable-5"),
+    ("openai-codex", "openai/gpt-5.6-sol"),
+    ("github-copilot", "github-copilot/gpt-4.1"),
+    ("kimi-for-coding", "kimi-code-plan-cn/kimi-for-coding"),
+    ("xai", "xai/grok-4.5"),
+];
+
+/// `MASTRA_GATEWAY_PREFIX` and the gateway default from `resolveTenantProviderDefaultModel`.
+const GATEWAY_PROVIDER: &str = "mastra-gateway";
+const GATEWAY_DEFAULT_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
+
+/// `resolveTenantProviderDefaultModel` over the same scoped rows as `resolve_provider`.
+/// Returns `None` to keep the current model. Presence of a row is enough here, as in the
+/// original's `store.get(...) !== undefined`; an expired OAuth row still counts, and only
+/// `resolve_provider` reports that it cannot authenticate.
+pub struct TenantProviderDefaults<'a> {
+    pub rows: &'a dyn CredentialRows,
+    pub deployment_providers: &'a [&'a str],
+}
+
+impl ProviderDefaults for TenantProviderDefaults<'_> {
+    fn resolve(
+        &self,
+        org_id: &str,
+        user_id: &str,
+        scope: CredentialScope,
+        current_model: Option<&str>,
+    ) -> Result<Option<String>, FactoryError> {
+        let owner = stored_owner_user_id(scope, user_id);
+        let has_row = |provider: &str| -> Result<bool, FactoryError> {
+            Ok(self.rows.get(org_id, owner, provider)?.is_some())
+        };
+        if let Some(model) = current_model.filter(|model| !model.is_empty()) {
+            let prefix = model.split('/').next().unwrap_or_default();
+            let usable = has_row(get_auth_provider_id(prefix))?
+                || self.deployment_providers.contains(&prefix);
+            if usable {
+                return Ok(None);
+            }
+        }
+        for (provider, default_model) in PROVIDER_DEFAULT_MODELS {
+            if has_row(provider)? {
+                return Ok(Some(default_model.to_owned()));
+            }
+        }
+        if has_row(GATEWAY_PROVIDER)? {
+            return Ok(Some(GATEWAY_DEFAULT_MODEL.to_owned()));
+        }
+        Ok(None)
+    }
+}
