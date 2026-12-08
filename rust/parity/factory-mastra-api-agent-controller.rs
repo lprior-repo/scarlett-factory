@@ -23,6 +23,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
+use mastra_pg::thread_session_store::load_thread;
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
 use sqlx::PgPool;
@@ -301,10 +302,9 @@ async fn create_addressed_thread(
 }
 
 async fn thread_resource(pool: &PgPool, thread_id: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>(r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#)
-        .bind(thread_id)
-        .fetch_optional(pool)
-        .await
+    Ok(load_thread(pool, thread_id)
+        .await?
+        .and_then(|thread| thread.resource_id))
 }
 
 /// `#create`'s metadata for a session's first thread (2337-2395): startup mode, the model under
