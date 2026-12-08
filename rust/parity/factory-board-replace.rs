@@ -133,7 +133,7 @@ pub(super) async fn handle(
             }
         }
     };
-    if split_requires_original() {
+    if split_requires_original() && (key == "review" || key == WORK_BOARD_KEY) {
         return fallback(parts, bytes).await;
     }
     match replace(pool, &project, &key, edit).await {
