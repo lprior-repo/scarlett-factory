@@ -58,6 +58,7 @@ pub mod observability_span_ids;
 pub mod observability_usage;
 pub mod pg_observability;
 pub mod provider_capability;
+pub mod provider_merge;
 pub mod provider_registry;
 pub mod provider_model_id;
 pub mod rag_prompt_format;
