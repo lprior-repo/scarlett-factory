@@ -2,24 +2,32 @@
 
 use serde_json::{Map, Value};
 
-/// Writes an object with canonical array-index keys first, then ordinary insertion order.
-pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
+/// `Object.entries` order: canonical array-index keys ascending, then the remaining keys in insertion order.
+pub fn ordered_entries(map: &Map<String, Value>) -> Vec<(&String, &Value)> {
     let mut indices: Vec<_> = map
         .iter()
         .filter_map(|(key, value)| array_index(key).map(|index| (index, key, value)))
         .collect();
     indices.sort_unstable_by_key(|&(index, _, _)| index);
-    out.push('{');
-    let mut first = true;
-    for (key, value) in indices
+    indices
         .into_iter()
         .map(|(_, key, value)| (key, value))
         .chain(map.iter().filter(|(key, _)| array_index(key).is_none()))
-    {
-        if !first {
+        .collect()
+}
+
+/// `Array.prototype.sort()` on strings: UTF-16 code unit order.
+pub fn sort_js_strings(values: &mut [String]) {
+    values.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+}
+
+/// Writes an object with canonical array-index keys first, then ordinary insertion order.
+pub fn write_js_object(map: &Map<String, Value>, out: &mut String) {
+    out.push('{');
+    for (index, (key, value)) in ordered_entries(map).into_iter().enumerate() {
+        if index > 0 {
             out.push(',');
         }
-        first = false;
         write_js_string(key, out);
         out.push(':');
         write_js_value(value, out);
