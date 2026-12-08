@@ -4,11 +4,15 @@
 
 use std::{
     cell::{Cell, RefCell},
+    convert::Infallible,
     error::Error,
     future::Future,
     io,
     str::FromStr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +20,11 @@ use mastra_memory::om::observation_groups::ObservationGroup;
 use mastra_memory::om::record::ObservationalMemoryRecord;
 use mastra_om::observe::commit::{Composed, HeadCommit, commit_to_head};
 use mastra_om::observe::compose::ProcessedObservations;
+use mastra_om::observe::cycle::{
+    CycleInput, CycleOutcome, NotCommitted, persist_observation_cycle,
+};
+use mastra_om::observe::index::{IndexEntry, ObservationIndexer, RetryPolicy};
+use mastra_om::observe::temporal::TemporalMessage;
 use mastra_pg::{
     om_lifecycle::{
         CommitInput, FixedClock, ReflectionInput, clear_observational_memory,
@@ -31,6 +40,20 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 const LAB_MARKER_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 const ADMIN_URL: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
 const SCHEMA: &str = include_str!("../../mastra-pg/tests/fixtures/om_lifecycle/schema.sql");
+
+/// `mastra_threads` as `@mastra/pg` creates it (same DDL as `mastra-pg/tests/thread_store.rs`).
+const THREAD_SCHEMA: &str = r#"
+CREATE TABLE public.mastra_threads (
+    id text NOT NULL PRIMARY KEY,
+    "resourceId" text NOT NULL,
+    title text,
+    metadata jsonb,
+    "createdAt" timestamp without time zone NOT NULL,
+    "updatedAt" timestamp without time zone NOT NULL,
+    "createdAtZ" timestamp with time zone DEFAULT now(),
+    "updatedAtZ" timestamp with time zone DEFAULT now()
+);
+"#;
 
 const THREAD: &str = "thread-observe";
 const RESOURCE: &str = "resource-observe";
@@ -70,6 +93,7 @@ where
         .await?;
     let outcome: Result<(), Box<dyn Error>> = async {
         sqlx::raw_sql(SCHEMA).execute(&pool).await?;
+        sqlx::raw_sql(THREAD_SCHEMA).execute(&pool).await?;
         body(pool.clone()).await
     }
     .await;
@@ -492,6 +516,303 @@ async fn already_covered_retry_drops_the_group_and_keeps_head_observations()
         );
         assert!(expected["newObservationGroupId"].is_null());
         assert_eq!(record.active_observations, "* other");
+        Ok(())
+    })
+    .await
+}
+
+/// Index rows as `(group_id, thread_id, resource_id, observed_at, record_id)`.
+type IndexedRow = (String, String, String, String, String);
+
+#[derive(Default)]
+struct RecordingIndexer {
+    calls: Mutex<Vec<IndexedRow>>,
+}
+
+impl RecordingIndexer {
+    fn indexed(&self) -> Vec<IndexedRow> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl ObservationIndexer for RecordingIndexer {
+    type Error = Infallible;
+
+    fn index(&self, entry: IndexEntry<'_>) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                entry.group_id.to_owned(),
+                entry.thread_id.to_owned(),
+                entry.resource_id.to_owned(),
+                entry.observed_at.to_owned(),
+                entry.record_id.to_owned(),
+            ));
+        std::future::ready(Ok(()))
+    }
+
+    fn is_transient(&self, _error: &Self::Error) -> bool {
+        false
+    }
+}
+
+/// `m1` at 2025-12-07T15:06:40Z and `m2` five seconds later, as in the dist vectors.
+fn cycle_messages() -> Vec<TemporalMessage> {
+    vec![
+        TemporalMessage {
+            id: "m1".to_owned(),
+            created_at_ms: 1_765_120_000_000.0,
+            part_created_at_ms: Vec::new(),
+            metadata: json!({}),
+        },
+        TemporalMessage {
+            id: "m2".to_owned(),
+            created_at_ms: 1_765_120_005_000.0,
+            part_created_at_ms: Vec::new(),
+            metadata: json!({}),
+        },
+    ]
+}
+
+/// The observer output the dist's `compose` produced for the applied vector.
+fn cycle_processed(observations: &str) -> ProcessedObservations<'static> {
+    ProcessedObservations {
+        new_observation_group: Some(group("anchor0000000000", "m1:m2", "* 🙂 observed\n* b")),
+        last_observed_at_iso: "2025-12-07T15:06:45.000Z".to_owned(),
+        thread_title: Some("Queue triage".to_owned()),
+        current_task: Some("triage the queue".to_owned()),
+        suggested_continuation: Some("keep going".to_owned()),
+        ..processed(observations, &["m1", "m2"])
+    }
+}
+
+async fn seed_thread(pool: &PgPool) -> Result<(), Box<dyn Error>> {
+    sqlx::query(
+        r#"INSERT INTO public.mastra_threads (id, "resourceId", "createdAt", "updatedAt")
+           VALUES ($1, $2, now(), now())"#,
+    )
+    .bind(THREAD)
+    .bind(RESOURCE)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn thread_row(pool: &PgPool) -> Result<(Option<String>, Option<Value>), Box<dyn Error>> {
+    let (title, metadata): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT title, metadata::text FROM public.mastra_threads WHERE id = $1")
+            .bind(THREAD)
+            .fetch_one(pool)
+            .await?;
+    Ok((
+        title,
+        metadata
+            .map(|text| serde_json::from_str(&text))
+            .transpose()?,
+    ))
+}
+
+#[tokio::test]
+async fn applied_cycle_commits_indexes_and_patches_the_thread_like_dist()
+-> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        let expected = vector("applied-same-head")?;
+        let committed = expected["commitObservations"][0]
+            .as_str()
+            .ok_or_else(|| io::Error::other("commitObservations[0] is not a string"))?;
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        let indexer = RecordingIndexer::default();
+        let messages = cycle_messages();
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed(
+                "recompose must not run",
+                &[],
+            ))
+        };
+        let outcome = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            CycleInput {
+                origin: &r1,
+                composed_from: "",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                messages: &messages,
+                config_extractors: &[],
+            },
+            cycle_processed(committed),
+            recompose,
+        )
+        .await?;
+        let CycleOutcome::Committed {
+            record,
+            already_covered,
+            index,
+            thread,
+            ..
+        } = outcome
+        else {
+            return Err(io::Error::other("expected Committed").into());
+        };
+        assert!(!already_covered);
+        assert_eq!(record.id, r1.id);
+        assert_eq!(head(&pool).await?.active_observations, committed);
+        let summary = index.ok_or_else(|| io::Error::other("expected an index summary"))?;
+        assert_eq!((summary.total, summary.failed), (1, 0));
+        assert_eq!(
+            indexer.indexed(),
+            vec![(
+                "anchor0000000000".to_owned(),
+                THREAD.to_owned(),
+                RESOURCE.to_owned(),
+                "2025-12-07T15:06:45.000Z".to_owned(),
+                record.id.clone(),
+            )]
+        );
+        let thread = thread.ok_or_else(|| io::Error::other("expected a patched thread"))?;
+        assert_eq!(
+            thread.patch.title.as_deref(),
+            expected["threadTitle"].as_str()
+        );
+        assert_eq!(
+            Value::Object(thread.patch.metadata.clone()),
+            expected["patch"]["metadata"]
+        );
+        let (title, metadata) = thread_row(&pool).await?;
+        assert_eq!(title.as_deref(), Some("Queue triage"));
+        assert_eq!(metadata, Some(expected["patch"]["metadata"].clone()));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn already_covered_cycle_skips_the_index_and_the_thread_patch() -> Result<(), Box<dyn Error>>
+{
+    with_database(|pool| async move {
+        let expected = vector("applied-same-head")?;
+        let committed = expected["commitObservations"][0]
+            .as_str()
+            .ok_or_else(|| io::Error::other("commitObservations[0] is not a string"))?;
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        let indexer = RecordingIndexer::default();
+        let messages = cycle_messages();
+        let input = || CycleInput {
+            origin: &r1,
+            composed_from: "",
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            messages: &messages,
+            config_extractors: &[],
+        };
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed(
+                "recompose must not run",
+                &[],
+            ))
+        };
+        let first = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            input(),
+            cycle_processed(committed),
+            recompose,
+        )
+        .await?;
+        assert!(matches!(
+            first,
+            CycleOutcome::Committed {
+                already_covered: false,
+                ..
+            }
+        ));
+        let mut again = cycle_processed("* other");
+        again.thread_title = Some("Other title".to_owned());
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed(
+                "recompose must not run",
+                &[],
+            ))
+        };
+        let second = persist_observation_cycle(
+            &pool,
+            &FixedClock(6_000),
+            &indexer,
+            RetryPolicy::default(),
+            input(),
+            again,
+            recompose,
+        )
+        .await?;
+        let CycleOutcome::Committed {
+            record,
+            already_covered,
+            index,
+            thread,
+            ..
+        } = second
+        else {
+            return Err(io::Error::other("expected Committed").into());
+        };
+        assert!(already_covered);
+        assert!(index.is_none());
+        assert!(thread.is_none());
+        assert_eq!(record.active_observations, committed);
+        assert_eq!(indexer.indexed().len(), 1);
+        let (title, _) = thread_row(&pool).await?;
+        assert_eq!(title.as_deref(), Some("Queue triage"));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cycle_reports_not_committed_when_the_record_was_cleared() -> Result<(), Box<dyn Error>> {
+    with_database(|pool| async move {
+        let r1 = init_r1(&pool).await?;
+        seed_thread(&pool).await?;
+        clear_observational_memory(&pool, Some(THREAD), RESOURCE).await?;
+        let indexer = RecordingIndexer::default();
+        let messages = cycle_messages();
+        let recompose = async |_head: &ObservationalMemoryRecord| {
+            Ok::<ProcessedObservations<'static>, io::Error>(processed(
+                "recompose must not run",
+                &[],
+            ))
+        };
+        let outcome = persist_observation_cycle(
+            &pool,
+            &FixedClock(4_000),
+            &indexer,
+            RetryPolicy::default(),
+            CycleInput {
+                origin: &r1,
+                composed_from: "",
+                thread_id: THREAD,
+                resource_id: RESOURCE,
+                messages: &messages,
+                config_extractors: &[],
+            },
+            cycle_processed("orphan"),
+            recompose,
+        )
+        .await?;
+        assert!(matches!(
+            outcome,
+            CycleOutcome::NotCommitted(NotCommitted::RecordCleared)
+        ));
+        assert!(indexer.indexed().is_empty());
+        assert_eq!(thread_row(&pool).await?, (None, None));
         Ok(())
     })
     .await
