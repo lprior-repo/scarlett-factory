@@ -1,0 +1,14 @@
+{"name":"create-live-session","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"live-s1\",\"resourceId\":\"local\",\"threadId\":\"live-t1\"}","headers":{"content-type":"application/json"}}
+{"name":"get-idle-before-turn","method":"GET","path":"/api/agent-controller/code/sessions/live-s1"}
+{"name":"t1-message-in-flight","action":"background","method":"POST","path":"/api/agent-controller/code/sessions/live-s1/messages","body":"{\"message\":\"hello\"}","headers":{"content-type":"application/json"}}
+{"action":"sleep","seconds":0.5}
+{"name":"get-running-t1","method":"GET","path":"/api/agent-controller/code/sessions/live-s1"}
+{"name":"t2-same-resource-during-t1","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"live-s1\",\"resourceId\":\"local\",\"threadId\":\"live-t2\"}","headers":{"content-type":"application/json"}}
+{"name":"get-running-after-t2","method":"GET","path":"/api/agent-controller/code/sessions/live-s1"}
+{"name":"t2-foreign-resource-during-t1","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"live-s1\",\"resourceId\":\"foreign\",\"threadId\":\"foreign-t1\"}","headers":{"content-type":"application/json"}}
+{"name":"get-missing-session","method":"GET","path":"/api/agent-controller/code/sessions/no-such-session"}
+{"action":"await"}
+{"name":"get-idle-after-t1","method":"GET","path":"/api/agent-controller/code/sessions/live-s1"}
+{"action":"restart"}
+{"name":"get-restored-first-step","method":"GET","path":"/api/agent-controller/code/sessions/live-s1"}
+{"name":"get-restored-thread-missing","method":"GET","path":"/api/agent-controller/code/sessions/live-s1?threadId=no-such-thread"}

@@ -831,10 +831,16 @@ async fn respond(
         _ => None,
     };
     let (text, call) = match scripted {
-        Some(step) => match scripted_reply(&step, request_id) {
-            Ok(reply) => reply,
-            Err(response) => return response,
-        },
+        Some(step) => {
+            // `delayMs` holds the reply so a parity run can observe a turn still in flight.
+            if let Some(delay) = step["delayMs"].as_u64() {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            match scripted_reply(&step, request_id) {
+                Ok(reply) => reply,
+                Err(response) => return response,
+            }
+        }
         None => {
             let prompt = response_text(body);
             let text = structured_text(body, &prompt).unwrap_or(prompt);

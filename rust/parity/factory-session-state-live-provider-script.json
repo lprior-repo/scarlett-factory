@@ -1,0 +1,6 @@
+[
+  {"kind":"text","text":"first reply","delayMs":1500},
+  {"kind":"text","text":"second reply"},
+  {"kind":"text","text":"third reply"},
+  {"kind":"text","text":"fourth reply"}
+]
