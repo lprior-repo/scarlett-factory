@@ -10,6 +10,7 @@ use factory_live_sessions::session_sandbox_start::{HostError, StartLive};
 use mastra_sandbox::local_sandbox::LocalSandboxSpec;
 use serde_json::{Map, Value};
 
+use super::display_state::DisplayState;
 use super::start_hook::{RepoPlan, RepoStartHooks};
 use super::state::LiveSessionState;
 use super::workspace::{LocalWorkspace, NoStartHooks};
@@ -27,6 +28,7 @@ pub struct LiveSession {
     pending: Mutex<Vec<PendingSuspension>>,
     state: LiveSessionState,
     workspace: Mutex<Option<Attached>>,
+    display: Mutex<DisplayState>,
 }
 
 /// The attached workspace and the hooks its start runs: the repository hooks when the session has a
@@ -56,6 +58,7 @@ impl LiveSession {
             pending: Mutex::new(Vec::new()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
+            display: Mutex::new(DisplayState::default()),
         }
     }
 
@@ -96,6 +99,15 @@ impl LiveSession {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn display_slot(&self) -> MutexGuard<'_, DisplayState> {
+        self.display.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The display state folded from this session's events, as `GET /sessions/:id` projects it.
+    pub fn display_state(&self) -> DisplayState {
+        self.display_slot().clone()
+    }
+
     /// Attach the session's workspace host, built from the sandbox spec the session runs in.
     pub fn attach_workspace(&self, spec: &LocalSandboxSpec, repo: Option<RepoPlan>) {
         *self.workspace_slot() = Some(Attached {
@@ -107,6 +119,7 @@ impl LiveSession {
     /// Bind the session to `thread_id`, as `session.thread.switch` does.
     pub(super) fn switch_thread(&self, thread_id: &str) {
         *self.thread_slot() = Some(thread_id.to_owned());
+        self.display_slot().reset_om();
     }
 
     /// Count a turn as in flight; the session is running while any turn is.
@@ -121,6 +134,10 @@ impl LiveSession {
     /// Fold one turn's events into the pending approvals, as the dist's event reducer does:
     /// `tool_approval_required` adds the call (once, in arrival order) and `tool_end` drops it.
     pub(super) fn record_events(&self, events: &[Value]) {
+        let mut display = self.display_slot();
+        for event in events {
+            display.apply(event);
+        }
         let mut pending = self.pending_slot();
         for event in events {
             let Some(tool_call_id) = event.get("toolCallId").and_then(Value::as_str) else {
@@ -170,13 +187,20 @@ impl LiveSession {
     }
 }
 
+impl LiveSession {
+    /// Whether a turn is in flight: the session is running while any turn is.
+    pub fn turn_running(&self) -> bool {
+        self.active_turns.load(Ordering::Acquire) > 0
+    }
+}
+
 impl factory_live_sessions::live_sessions::LiveSession for LiveSession {
     fn id(&self) -> &str {
         &self.id
     }
 
     fn is_running(&self) -> bool {
-        self.active_turns.load(Ordering::Acquire) > 0
+        self.turn_running()
     }
 
     fn thread_id(&self) -> Option<String> {

@@ -22,7 +22,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
-use dev::session_runtime::{SessionError, SessionRegistry, SessionSpec};
+use dev::session_runtime::{DisplayState, SessionError, SessionRegistry, SessionSpec};
 use serde_json::{Map, Value, json};
 
 use mastra_contracts::v8_json_diagnostic::json_parse_error;
@@ -31,6 +31,7 @@ use mastra_pg::memory_thread_list::{
 };
 use mastra_pg::thread_session_store::load_thread;
 use mastra_pg::thread_state::{ThreadStateError, ThreadStateStore};
+use mastra_pg::mastra_memory::thread_exists;
 use mastra_pg::workflow_summary_list::PerPage;
 use ring::error::Unspecified;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -528,6 +529,155 @@ async fn resolve_session_thread(
     .bind(resource)
     .fetch_optional(pool)
     .await
+}
+
+const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
+const NOTIFICATION_MODES: [&str; 4] = ["off", "bell", "system", "both"];
+
+/// The stored thread's `metadata` object: the session state of a session that is not live, as
+/// Mastra resumes it from storage.
+async fn thread_metadata(pool: &PgPool, thread_id: &str) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar::<_, Option<Value>>("SELECT metadata FROM mastra_threads WHERE id = $1")
+        .bind(thread_id)
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+}
+
+/// One stored task, projected to the fields `taskSnapshotSchema` keeps; `None` when any is
+/// missing or ill-typed.
+fn task_snapshot(item: &Value) -> Option<Value> {
+    let object = item.as_object()?;
+    let field = |name: &str| object.get(name).and_then(Value::as_str);
+    let status = field("status")?;
+    if !matches!(status, "pending" | "in_progress" | "completed") {
+        return None;
+    }
+    let (id, content, active_form) = (field("id")?, field("content")?, field("activeForm")?);
+    Some(json!({"id": id, "content": content, "status": status, "activeForm": active_form}))
+}
+
+/// The durable task list. Mastra parses the whole stored list and answers `[]` when any item
+/// fails, so a partly valid list is never shown.
+fn session_tasks(stored: Option<Value>) -> Value {
+    let Some(Value::Array(items)) = stored else {
+        return json!([]);
+    };
+    items
+        .iter()
+        .map(task_snapshot)
+        .collect::<Option<Vec<_>>>()
+        .map_or_else(|| json!([]), Value::Array)
+}
+
+fn session_state_failure(error: &impl std::fmt::Display, headers: &HeaderMap) -> Response {
+    eprintln!("Native session state failed: {error}");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"error reading controller session state"}),
+        headers,
+    )
+}
+
+/// `GET .../sessions/:id`: the session's mode, model, thread, durable tasks, display state and
+/// settings, as Mastra's `getAgentControllerSessionState` projects them. A live session answers
+/// from its own state, turn and reducer; a stored one from its thread's metadata, with no turn
+/// running and a fresh reducer.
+async fn session_state_response(
+    pool: &PgPool,
+    sessions: &SessionRegistry,
+    controller_id: &str,
+    session_id: &str,
+    own_thread: Option<String>,
+    requested_thread: Option<&str>,
+    headers: &HeaderMap,
+) -> Response {
+    let live = sessions.get_session(session_id);
+    let resource_id = match (&live, &own_thread) {
+        (Some(live), _) => live.resource_id().to_owned(),
+        (None, Some(thread)) => match thread_resource(pool, thread).await {
+            Ok(resource) => resource.unwrap_or_else(|| session_id.to_owned()),
+            Err(error) => return session_state_failure(&error, headers),
+        },
+        (None, None) => session_id.to_owned(),
+    };
+    if let Some(requested) = requested_thread {
+        match thread_exists(pool, requested, &resource_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error": format!("thread \"{requested}\" not found")}),
+                    headers,
+                );
+            }
+            Err(error) => return session_state_failure(&error, headers),
+        }
+    }
+    let thread_id = requested_thread.map(str::to_owned).or_else(|| own_thread.clone());
+    let (state, display, running) = match &live {
+        Some(live) => (live.state().get(), live.display_state(), live.turn_running()),
+        None => {
+            let metadata = match &own_thread {
+                Some(thread) => match thread_metadata(pool, thread).await {
+                    Ok(metadata) => metadata,
+                    Err(error) => return session_state_failure(&error, headers),
+                },
+                None => None,
+            };
+            let state = metadata.and_then(|m| m.as_object().cloned()).unwrap_or_default();
+            (state, DisplayState::default(), false)
+        }
+    };
+    let stored_tasks = match &thread_id {
+        Some(thread) => match ThreadStateStore::new(pool.clone(), "public") {
+            Ok(store) => match store.get_state(thread, "task").await {
+                Ok(tasks) => tasks,
+                Err(error) => return session_state_failure(&error, headers),
+            },
+            Err(error) => return session_state_failure(&error, headers),
+        },
+        None => None,
+    };
+    let mut settings = Map::new();
+    settings.insert(
+        "yolo".to_owned(),
+        json!(state.get("yolo") == Some(&Value::Bool(true))),
+    );
+    if let Some(level) = state
+        .get("thinkingLevel")
+        .and_then(Value::as_str)
+        .filter(|level| THINKING_LEVELS.contains(level))
+    {
+        settings.insert("thinkingLevel".to_owned(), json!(level));
+    }
+    let notifications = state
+        .get("notifications")
+        .and_then(Value::as_str)
+        .filter(|mode| NOTIFICATION_MODES.contains(mode))
+        .unwrap_or("off");
+    settings.insert("notifications".to_owned(), json!(notifications));
+    settings.insert(
+        "smartEditing".to_owned(),
+        json!(state.get("smartEditing") != Some(&Value::Bool(false))),
+    );
+    native_json(
+        StatusCode::OK,
+        json!({
+            "controllerId": controller_id,
+            "sessionId": session_id,
+            "resourceId": resource_id,
+            "threadId": thread_id,
+            "modeId": state.get("currentModeId").and_then(Value::as_str),
+            "modelId": state.get("currentModelId").and_then(Value::as_str),
+            "running": running,
+            "tasks": session_tasks(stored_tasks),
+            "omProgress": display.om_progress(),
+            "tokenUsage": display.token_usage(),
+            "settings": Value::Object(settings),
+        }),
+        headers,
+    )
 }
 
 /// `GET .../sessions/:id/threads`: the session's resource's threads, newest first, narrowed by a
@@ -1116,6 +1266,27 @@ pub(super) async fn handle(
     {
         return native_json(status, response, &parts.headers);
     }
+    if parts.method == Method::GET
+        && segments.len() == 6
+        && (session_thread.is_some() || storage.sessions.get_session(segments[5]).is_some())
+    {
+        let requested = parts.uri.query().and_then(|query| {
+            form_urlencoded::parse(query.as_bytes())
+                .find(|(key, _)| &**key == "threadId")
+                .map(|(_, value)| value.into_owned())
+                .filter(|value| !value.is_empty())
+        });
+        return session_state_response(
+            &storage.pool,
+            &storage.sessions,
+            segments[3],
+            segments[5],
+            session_thread,
+            requested.as_deref(),
+            &parts.headers,
+        )
+        .await;
+    }
     if session_thread.is_some() {
         // A live session is Mastra's to answer; only goal routes are native.
         let body = raw_body.map_or_else(Body::empty, Body::from);
@@ -1130,4 +1301,40 @@ pub(super) async fn handle(
         (StatusCode::NOT_FOUND, session_not_started(session_id))
     };
     native_json(status, error, &parts.headers)
+}
+
+#[cfg(test)]
+mod session_state_tests {
+    use super::session_tasks;
+    use serde_json::json;
+
+    #[test]
+    fn a_valid_list_projects_only_the_task_snapshot_fields() {
+        let stored = json!([
+            {"id": "1", "content": "a", "status": "pending", "activeForm": "A", "extra": 1},
+            {"id": "2", "content": "b", "status": "completed", "activeForm": "B"}
+        ]);
+        assert_eq!(
+            session_tasks(Some(stored)),
+            json!([
+                {"id": "1", "content": "a", "status": "pending", "activeForm": "A"},
+                {"id": "2", "content": "b", "status": "completed", "activeForm": "B"}
+            ])
+        );
+    }
+
+    #[test]
+    fn one_ill_typed_item_hides_the_whole_list() {
+        let stored = json!([
+            {"id": "1", "content": "a", "status": "pending", "activeForm": "A"},
+            {"id": "2", "content": "b", "status": "blocked", "activeForm": "B"}
+        ]);
+        assert_eq!(session_tasks(Some(stored)), json!([]));
+    }
+
+    #[test]
+    fn a_missing_or_non_array_store_answers_an_empty_list() {
+        assert_eq!(session_tasks(None), json!([]));
+        assert_eq!(session_tasks(Some(json!({"id": "1"}))), json!([]));
+    }
 }

@@ -2,6 +2,7 @@
 //! org seed that runs when a session is created.
 
 mod harness_runner;
+mod display_state;
 mod live;
 mod prompt_context;
 mod registry;
@@ -13,6 +14,7 @@ mod workspace;
 
 pub use harness_runner::{HarnessRuntime, harness_runtime};
 pub use live::LiveSession;
+pub use display_state::DisplayState;
 pub use prompt_context::StartupPrompt;
 #[cfg(test)]
 pub(crate) use registry::test_registry;
