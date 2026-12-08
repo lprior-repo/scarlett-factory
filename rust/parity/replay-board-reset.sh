@@ -197,6 +197,22 @@ SQL
     dump_state "$dir/after-occupied.tsv"
     diff -u "$dir/before-occupied.tsv" "$dir/after-occupied.tsv"
     [[ $(pg -c "SELECT version FROM factory_board_definition_versions WHERE org_id='$org' AND factory_project_id='$project'") == "$version_before" ]]
+    status=$(curl -sS --max-time 15 -o "$dir/missing-reset.body" -w '%{http_code}' \
+        -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"expectedRevision":1}' "$base$project_path/boards/reset-oracle-missing/reset")
+    [[ $status == 404 ]]
+    jq -e '.error=="board_not_found"' "$dir/missing-reset.body" >/dev/null
+    curl -fsS --max-time 15 -o "$dir/custom-create.body" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"key":"reset-oracle-custom","name":"Reset Oracle Custom","description":null,"phases":[{"key":"todo","name":"Todo","kind":"resting"}]}' \
+        "$base$project_path/boards"
+    dump_state "$dir/before-custom-reset.tsv"
+    status=$(curl -sS --max-time 15 -o "$dir/custom-reset.body" -w '%{http_code}' \
+        -H 'Accept: application/json' -H 'Content-Type: application/json' \
+        --data '{"expectedRevision":1}' "$base$project_path/boards/reset-oracle-custom/reset")
+    [[ $status == 409 ]]
+    jq -e '.error=="not_code_board"' "$dir/custom-reset.body" >/dev/null
+    dump_state "$dir/after-custom-reset.tsv"
+    diff -u "$dir/before-custom-reset.tsv" "$dir/after-custom-reset.tsv"
     stop_server
 }
 [[ -z $(pg -c "SELECT id FROM factory_projects WHERE id='$project'") ]] || {
@@ -208,7 +224,7 @@ original_command="env HOME=$(printf '%q' "$ORIGINAL_HOME") MASTRA_AUTO_REFRESH_P
 native_command=$(printf '%q' "$wrapper")
 exercise_edges original-edges "$original_command"
 exercise_edges native-edges "$native_command"
-for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body; do
+for artifact in identity.body after-identity.tsv before-rollback.tsv after-rollback.tsv before-occupied.tsv after-occupied.tsv rollback.body occupied.body modern.body missing-reset.body custom-reset.body; do
     cmp "$root/original-edges/$artifact" "$root/native-edges/$artifact"
 done
 cold_reset original-cold "$original_command"
