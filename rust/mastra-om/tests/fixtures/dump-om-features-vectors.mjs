@@ -29,10 +29,12 @@ const ROOTS = [
   "resolveThreadTitleUpdate", "parseObserverOutput", "parseMultiThreadObserverOutput", "OBSERVER_IMAGE_FILE_EXTENSIONS",
   "insertTemporalGapMarkers", "getTemporalGapReminderText", "getTemporalGapReminderMetadata",
   "getTemporalGapReminderAttributes", "isTemporalGapMarkerForMessage",
+  "buildObserverSystemPrompt", "OBSERVER_EXTRACTION_INSTRUCTIONS", "OBSERVER_GUIDELINES",
+  "currentTaskInstructions", "suggestedResponseInstructions", "threadTitleInstructions",
 ];
-// Not copied: replaced by the shim, or huge prompt assembly that is out of this feature's scope.
+// Not copied: replaced by the shim, or the OBSERVER_SYSTEM_PROMPT default constant (unused by vectors).
 const STUBS = new Set([
-  "OBSERVER_SYSTEM_PROMPT", "buildObserverSystemPrompt", "isThreadTitlePinned", "formatTemporalTimestamp",
+  "OBSERVER_SYSTEM_PROMPT", "isThreadTitlePinned", "formatTemporalTimestamp",
   "getDateTimeFormat", "getObservableMessages",
 ]);
 
@@ -181,6 +183,42 @@ for (const sc of TEMPORAL_SCENARIOS) {
   });
 }
 
+// Observer system prompts: the dist's buildObserverSystemPrompt over every config axis the runtime uses.
+// Extractor sets follow the dist's built-in Extractor shape (dist 24432) and composeObservationExtractors (dist 33429).
+const SCARLETT_OM = JSON.parse(readFileSync(new URL("scarlett-factory-om-config.json", import.meta.url), "utf8"))[0].observationalMemory;
+const BUILT_INS = [
+  { slug: "current-task", mode: "inline", required: false, instructions: f.currentTaskInstructions },
+  { slug: "suggested-response", mode: "inline", required: false, instructions: f.suggestedResponseInstructions },
+  { slug: "thread-title", mode: "inline", required: false, instructions: f.threadTitleInstructions },
+];
+const EXTRACTOR_SETS = {
+  undefined: undefined,
+  none: [],
+  builtIns: BUILT_INS,
+  currentTaskOnly: [BUILT_INS[0]],
+  threadTitleOnly: [BUILT_INS[2]],
+  requiredCurrentTask: [{ ...BUILT_INS[0], required: true }, BUILT_INS[1], BUILT_INS[2]],
+  withStructured: [...BUILT_INS, { slug: "custom-field", mode: "structured", required: false, instructions: "Custom field" }],
+};
+const INSTRUCTIONS = {
+  undefined: undefined,
+  empty: "",
+  scarlett: SCARLETT_OM.observation.instruction,
+};
+const observerPrompts = [];
+for (const [multiThread, multiName] of [[false, "single"], [true, "multi"]])
+  for (const [instrName, instruction] of Object.entries(INSTRUCTIONS))
+    for (const includeThreadTitle of [false, true])
+      for (const [setName, extractors] of Object.entries(EXTRACTOR_SETS))
+        observerPrompts.push({
+          multiThread: multiName,
+          instructionName: instrName,
+          instruction: instruction ?? null,
+          includeThreadTitle,
+          extractorSet: setName,
+          extractors: extractors?.map(({ slug, mode, required, instructions }) => ({ slug, mode, required, instructions })) ?? null,
+          prompt: f.buildObserverSystemPrompt(multiThread, instruction, includeThreadTitle, extractors),
+        });
 const out = {
   source: "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
   timezone: process.env.TZ ?? "",
@@ -194,6 +232,7 @@ const out = {
   multiThread,
   titleUpdates,
   temporalGaps,
+  observerPrompts,
 };
 const here = new URL(".", import.meta.url).pathname;
 writeFileSync(join(here, "om-features-dist-vectors.json"), JSON.stringify(out, null, 2) + "\n");

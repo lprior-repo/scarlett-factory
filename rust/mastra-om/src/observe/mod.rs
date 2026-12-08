@@ -4,5 +4,7 @@
 pub mod attachments;
 pub mod commit;
 pub mod index;
+pub mod prompt;
+pub mod prompt_consts;
 pub mod temporal;
 pub mod thread_title;
