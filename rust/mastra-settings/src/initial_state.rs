@@ -230,6 +230,11 @@ impl BootSnapshot {
         Self { global_seed }
     }
 
+    /// The `globalInitialState` object every session starts from, before its own `initialState`.
+    pub fn global_seed(&self) -> &Obj {
+        &self.global_seed
+    }
+
     /// The `initialState` literal for one session: project and plugin facts, then this snapshot,
     /// then `config_initial`, then `configDir`.
     pub fn initial_state(
