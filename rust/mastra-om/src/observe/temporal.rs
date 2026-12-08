@@ -11,6 +11,7 @@
 //! The planner then still emits a signal (`gapMs` is `NaN`, the text `NaN years later`) with an
 //! `Invalid Date` timestamp, so NaN flows through here exactly as in the dist.
 
+use super::js_text::js_number_text;
 use serde_json::{Value, json};
 
 const MINUTE_MS: f64 = 60_000.0;
@@ -94,26 +95,6 @@ pub fn format_timestamp_text(ms: f64, render: &dyn Fn(i64) -> String) -> String 
         return "Invalid Date".to_owned();
     }
     render(clipped as i64)
-}
-
-/// JavaScript `Number` to string for the integral and non-finite values the planner formats:
-/// `NaN`, `Infinity`, plain digits below 1e21 and `1e+21`-style exponent form above.
-fn js_number_text(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    if value.abs() < 1e21 {
-        return format!("{value:.0}");
-    }
-    let exponent = format!("{value:e}");
-    match exponent.split_once('e') {
-        Some((mantissa, exp)) if !exp.starts_with('-') => format!("{mantissa}e+{exp}"),
-        Some((mantissa, exp)) => format!("{mantissa}e{exp}"),
-        None => exponent,
-    }
 }
 
 /// A JS number as `JSON.stringify` writes it: integral values in safe range as integers, `NaN` and
