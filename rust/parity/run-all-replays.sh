@@ -51,8 +51,11 @@ rustc --edition=2024 "$repo/rust/parity/gitlab-projects-fixture.rs" -o "$run_roo
 rustc --edition=2024 "$repo/rust/parity/gitlab-status-fixture.rs" -o "$run_root/output/gitlab-status-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-issue-read-fixture.rs" -o "$run_root/output/gitlab-issue-read-fixture"
 rustc --edition=2024 "$repo/rust/parity/gitlab-merge-request-read-fixture.rs" -o "$run_root/output/gitlab-merge-request-read-fixture"
-cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks
+cargo build -q --manifest-path "$repo/rust/parity-harness-rs/Cargo.toml" --bin factory-feed-checks --bin generate-factory-request-gate-routes
 feed_checks_bin="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/factory-feed-checks"
+route_generator="${CARGO_TARGET_DIR:-$repo/rust/parity-harness-rs/target}/debug/generate-factory-request-gate-routes"
+units_test=$(cargo test --no-run --manifest-path "$repo/rust/app/Cargo.toml" --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .profile.test and (.target.kind | index("bin"))) | .executable' | sed -n '1p')
+[[ -x $units_test ]] || { printf 'Could not build the app unit-test binary.\n' >&2; exit 2; }
 lab="$run_root/lab/original"
 mkdir "$lab"
 # A writable directory tree with links to the read-only shipped source files.
@@ -89,6 +92,7 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / \
   --setenv LAB "$lab" --setenv RECORDER "$recorder" --setenv CANDIDATE "$candidate" \
   --setenv REPLAY_ONLY "$replay_only" \
   --setenv DIOXUS_PUBLIC_DIR "$public_dir" --setenv RUN_ROOT "$run_root" \
+  --setenv ROUTE_GENERATOR "$route_generator" --setenv UNITS_TEST "$units_test" \
   --setenv PGHOST 127.0.0.1 --setenv PGPORT 54339 --setenv PGUSER factory --setenv PGPASSWORD factory \
   --setenv DATABASE_URL postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
   --setenv SCARLETT_PARITY_DISPOSABLE_DB yes --setenv SCARLETT_PARITY_NATIVE_ONLY yes \
@@ -273,6 +277,21 @@ run_case() {
       SCARLETT_PARITY_SOURCE_CONTROL=github,gitlab \
         bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
+    run-factory-models-http-oracle.sh)
+      case ${1:-} in
+        --authenticated | --custom-provider-readiness) bash "$script" "$LAB" "$1" "$UNITS_TEST" ;;
+        *) bash "$script" "$LAB" "$1" "$CANDIDATE" ;;
+      esac
+      ;;
+    run-factory-request-gate-http-oracle.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$ROUTE_GENERATOR" "$@"
+      ;;
+    run-factory-unknown-route-http-oracle.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$DIOXUS_PUBLIC_DIR" "$@"
+      ;;
+    run-*-http-oracle.sh)
+      bash "$script" "$LAB" "$CANDIDATE" "$@"
+      ;;
     *)
       bash "$script" "$LAB" "$RECORDER" "$CANDIDATE" "$@"
       ;;
@@ -287,9 +306,11 @@ run_invocation() {
   local setup_rc=0 run_rc=0
   invocations=$((invocations + 1))
   stop_server
-  reset_database >"$setup_log" 2>&1 || setup_rc=$?
-  if ((setup_rc == 0)) && ! grep -Fq 'project-storage-fixtures.sql' "$script"; then
-    psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$PARITY_DIR/project-storage-fixtures.sql" >>"$setup_log" 2>&1 || setup_rc=$?
+  if [[ ${script##*/} == replay-*.sh ]]; then
+    reset_database >"$setup_log" 2>&1 || setup_rc=$?
+    if ((setup_rc == 0)) && ! grep -Fq 'project-storage-fixtures.sql' "$script"; then
+      psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$PARITY_DIR/project-storage-fixtures.sql" >>"$setup_log" 2>&1 || setup_rc=$?
+    fi
   fi
   run_case "$script" "$label" "$@" >"$run_log" 2>&1 || run_rc=$?
   stop_server
@@ -312,9 +333,9 @@ prepare_template || {
   exit 1
 }
 
-mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- 'rust/parity/replay-*.sh')
+mapfile -d '' -t scripts < <(git -C "$REPO" ls-files -z -- 'rust/parity/replay-*.sh' 'rust/parity/run-*-http-oracle.sh')
 if ((${#scripts[@]} == 0)); then
-  printf 'No checked-in replay-*.sh scripts found.\n' >&2
+  printf 'No checked-in replay or HTTP oracle scripts found.\n' >&2
   exit 2
 fi
 selected_count=0
@@ -325,7 +346,7 @@ for rel in "${scripts[@]}"; do
   fi
 done
 if ((selected_count == 0)); then
-  printf 'No checked-in replay scripts match SCARLETT_REPLAY_ONLY=%s\n' "$REPLAY_ONLY" >&2
+  printf 'No checked-in replay or oracle scripts match SCARLETT_REPLAY_ONLY=%s\n' "$REPLAY_ONLY" >&2
   exit 2
 fi
 for rel in "${scripts[@]}"; do
@@ -334,18 +355,28 @@ for rel in "${scripts[@]}"; do
     continue
   fi
   script="$REPO/$rel"
-  run_invocation "$script" "${base%.sh}"
   case $base in
-    replay-factory-intake-dry-run.sh)
-      run_invocation "$script" "${base%.sh}-test" test
+    run-factory-models-http-oracle.sh)
+      run_invocation "$script" "${base%.sh}-models" --models-http
+      run_invocation "$script" "${base%.sh}-custom-provider" --custom-provider-http
+      run_invocation "$script" "${base%.sh}-authenticated" --authenticated
+      run_invocation "$script" "${base%.sh}-custom-provider-readiness" --custom-provider-readiness
       ;;
-    replay-factory-intake-order.sh)
-      run_invocation "$script" "${base%.sh}-catalog" --catalog
+    *)
+      run_invocation "$script" "${base%.sh}"
+      case $base in
+        replay-factory-intake-dry-run.sh)
+          run_invocation "$script" "${base%.sh}-test" test
+          ;;
+        replay-factory-intake-order.sh)
+          run_invocation "$script" "${base%.sh}-catalog" --catalog
+          ;;
+      esac
       ;;
   esac
 done
 
-printf '\nSummary: %d checked-in replay scripts, %d invocations, %d passed, %d failed.\n' \
+printf '\nSummary: %d checked-in replay and oracle scripts, %d invocations, %d passed, %d failed.\n' \
   "${#scripts[@]}" "$invocations" "$passed" "$failed"
 printf 'Detailed summary: %s\n' "$summary"
 ((failed == 0))
