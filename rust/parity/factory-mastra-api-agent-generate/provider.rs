@@ -6,8 +6,15 @@ use factory_turn::provider::WireRequest;
 use factory_turn::rig_http::{RawReply, RigHttp};
 use serde_json::Value;
 
-const OPENAI_USER_AGENT: &str =
-    "mastra/1.87.0-alpha.12 ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/24";
+const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
+
+// Use the replaced Node runtime's major without requiring Node on the native server.
+static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
+    std::env::var("SCARLETT_MASTRA_NODE_MAJOR")
+        .ok()
+        .and_then(|major| major.parse().ok())
+        .unwrap_or(24)
+});
 
 #[derive(Clone, Copy)]
 pub(super) enum Provider {
@@ -85,10 +92,8 @@ pub(super) fn provider_http(
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
     let base = provider.configured_base()?;
-    if matches!(provider, Provider::OpenAi) {
-        wire.headers
-            .insert("user-agent".to_owned(), OPENAI_USER_AGENT.to_owned());
-    }
+    wire.headers
+        .insert("user-agent".to_owned(), provider.user_agent());
     // The configured base already names the API version root (`.../v1`); Rig's wire paths
     // carry that `/v1` themselves, so the root-relative path drops it.
     if let Some(rest) = wire.path.strip_prefix("/v1").map(str::to_owned) {
