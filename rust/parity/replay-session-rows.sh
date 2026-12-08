@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run inside the disposable network namespace after warming the project schema and fixtures.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -27,7 +30,7 @@ done </proc/net/dev
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 app=$(realpath -e -- "${SCARLETT_SHIPPED_APP:-$lab}")
-recordings=$(realpath -e -- "${SCARLETT_PARITY_RECORDINGS_DIR:-$lab}")
+recordings=$(realpath -e -- "${SCARLETT_PARITY_RECORDINGS_DIR:-${TMPDIR:-/tmp}}")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 recording=$(mktemp -d "$recordings/session-rows-replay.XXXXXX")

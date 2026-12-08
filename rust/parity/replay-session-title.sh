@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare shipped PUT /web/user-sessions/:sessionId/title responses and storage effects.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 if (($# != 3)); then
@@ -30,7 +33,7 @@ for env_file in "$lab"/.env*; do
     printf 'Refusing runtime env file in original lab.\n' >&2; exit 2;
   }
 done
-root=$(mktemp -d "$lab/session-title-replay.XXXXXX")
+root=$(mktemp -d "${TMPDIR:-/tmp}/session-title-replay.XXXXXX")
 mkdir -p "$root/home"
 printf 'Session title replay: %s\n' "$root"
 export TZ=UTC PGOPTIONS='-c timezone=UTC' PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory

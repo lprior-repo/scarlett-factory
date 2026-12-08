@@ -52,6 +52,9 @@ fi
 
 binary=${1:?usage: run-ui-native-only-smoke.sh APP_BINARY UI_DIST}
 dist=${2:?usage: run-ui-native-only-smoke.sh APP_BINARY UI_DIST}
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 APP=$(realpath -e -- "${SCARLETT_SHIPPED_APP:-/tmp/scarlett-rust-anything.DigTexDv}")
 BINARY=$(realpath -e -- "$binary")
 DIST=$(realpath -e -- "$dist")
@@ -71,7 +74,7 @@ for tool in bwrap initdb pg_ctl createdb curl node git; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
 [[ -x /usr/bin/chromium && -x /usr/bin/chromedriver ]] || { echo 'Missing /usr/bin/chromium or /usr/bin/chromedriver' >&2; exit 2; }
-LAB=$(mktemp -d "${TMPDIR:-/tmp}/ui-native-only.XXXXXX")
+LAB=$(mktemp -d "$TMPDIR/ui-native-only.XXXXXX")
 chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/tmp"
 initdb -D "$LAB/pgdata" --auth=trust --username=factory >/dev/null
@@ -81,6 +84,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
   --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv DIST "$DIST" --setenv LAB "$LAB" --setenv ROOT "$ROOT" --setenv SCARLETT_SOURCE_REV "$SOURCE_REV" \
   --setenv BP_BIN_DIR "$BP_BIN_DIR" \
   /bin/bash "$ROOT/run-ui-native-only-smoke.sh" --inner
-out=${UI_GAPS_OUT:-$(mktemp "${TMPDIR:-/tmp}/ui-native-only-gaps.XXXXXX.md")}
+out=${UI_GAPS_OUT:-"${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}/ui-native-only-gaps.md"}
 cp "$LAB/ui-native-only-gaps.md" "$out"
 printf 'UI native-only gap report: %s\n' "$out" >&2

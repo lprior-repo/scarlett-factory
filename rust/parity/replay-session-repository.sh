@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare Factory session-repository responses against the shipped original in the isolated parity lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -27,7 +30,7 @@ recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
 psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f <(. "$source_dir/sql/session-repository-fixtures.sh"; session_repository_fixtures_sql)
 
-replay=$(mktemp -d "$lab/session-repository-replay.XXXXXX")
+replay=$(mktemp -d "${TMPDIR:-/tmp}/session-repository-replay.XXXXXX")
 project=a1000000-0000-4000-8000-000000000031
 unlinked_project=a1000000-0000-4000-8000-000000000032
 no_environment_project=a1000000-0000-4000-8000-000000000033

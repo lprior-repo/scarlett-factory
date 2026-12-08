@@ -2,6 +2,9 @@
 # Captures POST /attention/read-all and the database snapshot after each case.
 # The server must use the same disposable database in this network namespace.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 if (($# != 1)); then
     printf 'usage: %s OUTDIR\n' "${0##*/}" >&2
     exit 2

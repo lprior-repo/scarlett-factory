@@ -104,7 +104,11 @@ run_inner() {
 if [[ ${1:-} == --inner ]]; then APP=$APP BINARY=$BINARY LAB=$LAB run_inner; exit; fi
 
 APP_SRC=$(realpath -e -- "$1"); BINARY=$(realpath -e -- "$2")
-LAB=$(mktemp -d "${TMPDIR:-/tmp}/webhook-4case.XXXXXX"); chmod 700 "$LAB"
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" \
+    run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
+LAB=$(mktemp -d "${TMPDIR:-/tmp}/pg.XXXXXX"); chmod 700 "$LAB"
 mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra"
 # Original runs from a copy of the shipped app with runtime .env* files excluded (dotenv would load them).
 rsync -a --exclude node_modules --exclude '.env*' --exclude pgdata --exclude tmp --exclude '*-db.*' --exclude '*-replay.*' --exclude '*.log' "$APP_SRC/" "$LAB/app/"
@@ -140,4 +144,6 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --uid 0 --gid 0 -
   --ro-bind "$LAB/hosts" /etc/hosts --ro-bind "$LAB/nsswitch.conf" /etc/nsswitch.conf \
   --setenv PATH "$PATH" --setenv HOME "$LAB/home" --setenv APP "$APP" --setenv BINARY "$BINARY" --setenv LAB "$LAB" \
   /bin/bash "$SCRIPT" --inner
-printf 'LAB=%s\n' "$LAB"
+evidence=${TARGET_REAPER_ARTIFACT_DIR:?missing scratch evidence directory}
+cp -- "$LAB/original.out" "$LAB/native.out" "$evidence"
+printf 'Webhook comparison evidence: %s\n' "$evidence"

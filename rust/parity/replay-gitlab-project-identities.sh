@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Compare original/native GitLab project identity reconciliation against synthetic loopback GitLab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 
 if (($# != 3)); then
   printf 'usage: %s ORIGINAL_LAB NATIVE_BINARY GITLAB_PROJECTS_FIXTURE\n' "${0##*/}" >&2

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Start with the project storage fixtures loaded in the disposable network namespace.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -25,7 +28,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/work-item-scopes-replay.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/work-item-scopes-replay.XXXXXX")
 printf 'Scoped card recording: %s\n' "$recording"
 export TZ=UTC
 path=/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items

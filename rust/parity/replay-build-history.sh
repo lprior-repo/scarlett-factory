@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run after project-storage-fixtures.sql in the isolated PostgreSQL lab.
 set -euo pipefail
+if [[ -z ${TARGET_REAPER_RUN_ROOT:-} ]]; then
+  exec "${TARGET_REAPER_SCRATCH_LAUNCHER:-$HOME/.local/bin/target-reaper-scratch}" run -- /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 source "$(dirname -- "${BASH_SOURCE[0]}")/original-home.sh"
 ORIGINAL_HOME=$(original_home)
 
@@ -25,7 +28,7 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 lab=$(realpath -e -- "$1")
 recorder=$(realpath -e -- "$2")
 candidate=$(realpath -e -- "$3")
-recording=$(mktemp -d "$lab/build-history-replay.XXXXXX")
+recording=$(mktemp -d "${TMPDIR:-/tmp}/build-history-replay.XXXXXX")
 printf 'Local build recording: %s\n' "$recording"
 
 snapshot() {
