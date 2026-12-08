@@ -18,11 +18,12 @@ use rig_core::tool::{ToolContext, ToolExecutionError, ToolResult};
 use serde_json::{Value, json};
 
 use crate::FactoryError;
-use crate::provider::{Provider, ProviderReply};
-use crate::turn_messages::{Message, Part, Role, ToolOutput, to_outcome, upsert};
-use crate::turn_tools::{ToolSet, unknown_tool_message};
-use crate::turn_wire::{ModelConfig, ModelStep, build_request, parse_step};
-use rig_core::wire::Mode;
+use crate::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
+use crate::reply_source::ReplySource;
+use crate::turn_messages::{Message, Part, ToolOutput, to_outcome};
+use crate::turn_registry::TurnTools;
+use crate::turn_tools::unknown_tool_message;
+use crate::turn_wire::{AnthropicWire, ModelConfig, ModelStep, TurnWire};
 
 /// The most model steps one turn may take.
 pub const MAX_STEPS: usize = 5;
@@ -31,11 +32,21 @@ const MISSING_KEY_MESSAGE: &str = "Anthropic API key is missing. Pass it using t
 
 /// A finished turn.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TurnOutput {
+pub struct TurnOutput<T = Vec<Message>> {
     pub text: String,
     pub finish_reason: &'static str,
     pub steps: usize,
-    pub messages: Vec<Message>,
+    pub transcript: T,
+    /// The call the turn stopped at, if it is waiting for an answer.
+    pub parked: Option<ParkedCall>,
+}
+
+/// A call the turn stopped at. Its step is in the transcript, without results.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParkedCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
 }
 
 /// Why a turn did not finish.
@@ -46,43 +57,144 @@ pub enum TurnFailure {
     Other(FactoryError),
 }
 
+/// Whether a call the model made may run.
+pub enum Authorization {
+    Allow,
+    /// The handler does not run; the model receives `reason` as the tool output.
+    Deny {
+        reason: String,
+    },
+    /// The call waits for an answer from outside this turn. No call in the step
+    /// runs; the turn ends with this call as [`TurnOutput::parked`].
+    Park,
+}
+
+/// Decides, per call, whether the tool runs.
+pub trait ToolAuthorizer {
+    fn authorize(&self, name: &str, input: &Value) -> Authorization;
+}
+
+/// The caller's hooks into a running turn.
+pub trait RunLifecycle {
+    /// Called after each step's tool results join the transcript.
+    fn checkpoint(&self, steps: usize, messages: &[Message]);
+    /// Checked before each model call; a cancelled turn stops there.
+    fn is_cancelled(&self) -> bool;
+}
+
+/// Allows every call, never cancels, and keeps no checkpoints.
+pub struct Unrestricted;
+
+impl ToolAuthorizer for Unrestricted {
+    fn authorize(&self, _name: &str, _input: &Value) -> Authorization {
+        Authorization::Allow
+    }
+}
+
+impl RunLifecycle for Unrestricted {
+    fn checkpoint(&self, _steps: usize, _messages: &[Message]) {}
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// Adapts a blocking [`Provider`] to the async driver.
+struct Blocking<'a>(&'a dyn Provider);
+
+impl AsyncProvider for Blocking<'_> {
+    fn send(
+        &self,
+        request: &WireRequest,
+    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
+        std::future::ready(self.0.send(request))
+    }
+}
+
 /// Runs one turn for `prompt` with `tools` available to the model.
 pub fn run_turn(
     provider: &dyn Provider,
     config: &ModelConfig,
     prompt: &str,
-    tools: &ToolSet,
+    tools: &TurnTools,
 ) -> Result<TurnOutput, TurnFailure> {
+    block_on(drive_turn(
+        &Blocking(provider),
+        &Unrestricted,
+        &Unrestricted,
+        config,
+        prompt,
+        tools,
+    ))
+}
+
+/// Runs one turn over an async provider, consulting `authorizer` before each
+/// call and `lifecycle` between steps.
+pub async fn drive_turn<P, A, L>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    config: &ModelConfig,
+    prompt: &str,
+    tools: &TurnTools,
+) -> Result<TurnOutput, TurnFailure>
+where
+    P: AsyncProvider,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+{
     let api_key = config
         .api_key
         .as_deref()
         .ok_or(TurnFailure::MissingApiKey)?;
+    let wire = AnthropicWire {
+        config,
+        api_key,
+        prompt,
+    };
+    drive_turn_with(provider, authorizer, lifecycle, &wire, prompt, tools).await
+}
+
+/// Runs one turn over `wire`. The loop is the same for every provider wire;
+/// only the request, the reading of a reply and the transcript differ.
+pub async fn drive_turn_with<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
-    let mut messages: Vec<Message> = Vec::new();
+    let mut transcript = W::Transcript::default();
     let mut text = String::new();
     let mut finish_reason = "stop";
     let mut steps = 0;
     loop {
         match run.next_step() {
             Ok(AgentRunStep::CallModel { .. }) => {
-                let request = build_request(config, api_key, prompt, &messages, tools, Mode::Unary)
+                if lifecycle.is_cancelled() {
+                    return Err(TurnFailure::Other(FactoryError::new("turn was cancelled")));
+                }
+                let request = wire
+                    .request(&transcript, &tools.set)
                     .map_err(TurnFailure::Other)?;
-                let reply = provider.send(&request).map_err(TurnFailure::Other)?;
+                let reply = provider.reply(&request).await.map_err(TurnFailure::Other)?;
                 if !(200..300).contains(&reply.status) {
                     return Err(api_error(reply));
                 }
-                let step = parse_step(&reply.body).map_err(TurnFailure::Other)?;
+                let step = wire.read(&reply.body).map_err(TurnFailure::Other)?;
                 steps += 1;
                 text = step_text(&step);
                 finish_reason = step.stop.finish_reason();
                 let turn = model_turn(&step, &reply.body)?;
-                upsert(
-                    &mut messages,
-                    Message {
-                        role: Role::Assistant,
-                        parts: step.parts,
-                    },
-                );
+                wire.record_step(&mut transcript, &request, &reply.body, step);
                 match run.model_response(turn).map_err(run_error)? {
                     ModelTurnOutcome::Continue { .. } => {}
                     ModelTurnOutcome::NeedsResolution(_) | ModelTurnOutcome::TurnRetried => {
@@ -93,8 +205,7 @@ pub fn run_turn(
                 }
             }
             Ok(AgentRunStep::CallTools { calls }) => {
-                let mut answers = Vec::with_capacity(calls.len());
-                let mut parts = Vec::with_capacity(calls.len());
+                let mut decided = Vec::with_capacity(calls.len());
                 for call in calls {
                     let PendingToolCall::Execute(call) = call else {
                         return Err(TurnFailure::Other(FactoryError::new(
@@ -102,46 +213,72 @@ pub fn run_turn(
                         )));
                     };
                     let input = call.arguments();
-                    let result = run_tool(tools, call.name(), &input);
+                    match authorizer.authorize(call.name().as_str(), &input) {
+                        Authorization::Allow => decided.push((call, input, None)),
+                        Authorization::Deny { reason } => {
+                            decided.push((call, input, Some(reason)));
+                        }
+                        Authorization::Park => {
+                            let parked = ParkedCall {
+                                id: call.id().to_string(),
+                                name: call.name().to_string(),
+                                input,
+                            };
+                            let mut output = finished(text, finish_reason, steps, transcript);
+                            output.parked = Some(parked);
+                            return Ok(output);
+                        }
+                    }
+                }
+                let mut answers = Vec::with_capacity(decided.len());
+                let mut parts = Vec::with_capacity(decided.len());
+                for (call, input, denial) in decided {
+                    let (result, output) = match denial {
+                        None => {
+                            let result = run_tool(tools, call.name(), &input).await;
+                            let output = to_output(&result);
+                            (result, output)
+                        }
+                        Some(reason) => (
+                            ToolResult::skipped(reason.as_str()),
+                            ToolOutput::Denied(reason),
+                        ),
+                    };
                     parts.push(Part::ToolResult {
                         id: call.id().to_string(),
                         name: call.name().to_string(),
                         input,
-                        output: to_output(&result),
+                        output,
                     });
                     answers.push(call.answer(result));
                 }
                 run.answer_all(answers).map_err(run_error)?;
-                upsert(
-                    &mut messages,
-                    Message {
-                        role: Role::Tool,
-                        parts,
-                    },
-                );
+                wire.record_results(&mut transcript, parts);
+                lifecycle.checkpoint(steps, W::messages(&transcript));
             }
             Ok(AgentRunStep::Done(_)) => {
-                return Ok(finished(text, finish_reason, steps, messages));
+                return Ok(finished(text, finish_reason, steps, transcript));
             }
             Err(PromptError::MaxTurns { .. }) => {
-                return Ok(finished(text, "tool-calls", steps, messages));
+                return Ok(finished(text, "tool-calls", steps, transcript));
             }
             Err(error) => return Err(run_error(error)),
         }
     }
 }
 
-fn finished(
+fn finished<T>(
     text: String,
     finish_reason: &'static str,
     steps: usize,
-    messages: Vec<Message>,
-) -> TurnOutput {
+    transcript: T,
+) -> TurnOutput<T> {
     TurnOutput {
         text,
         finish_reason,
         steps,
-        messages,
+        transcript,
+        parked: None,
     }
 }
 
@@ -205,17 +342,20 @@ fn model_turn(step: &ModelStep, raw: &Value) -> Result<ModelTurn, TurnFailure> {
 
 /// Runs one call through the registry. A name nothing is registered under is
 /// answered with the model-facing text the original gives for it.
-fn run_tool(tools: &ToolSet, name: &ToolName, input: &Value) -> ToolResult {
+async fn run_tool(tools: &TurnTools, name: &ToolName, input: &Value) -> ToolResult {
     let name = name.as_str();
-    if !tools.contains(name) {
-        let available: Vec<&str> = tools.names().collect();
+    if !tools.set.contains(name) {
+        let available: Vec<&str> = tools.available.iter().map(String::as_str).collect();
         return ToolResult::failed(
             ToolExecutionError::not_found(format!("no tool named `{name}` is registered"))
                 .with_model_feedback(unknown_tool_message(name, &available)),
         );
     }
     let mut context = ToolContext::default();
-    block_on(tools.execute(name, input.to_string(), &mut context))
+    tools
+        .set
+        .execute(name, input.to_string(), &mut context)
+        .await
 }
 
 /// The tool result as the transcript records it.
@@ -237,7 +377,7 @@ pub fn outcome_json(result: &Result<TurnOutput, TurnFailure>) -> Result<Value, F
             "text": output.text,
             "finishReason": output.finish_reason,
             "steps": output.steps,
-            "responseMessages": output.messages.iter().map(to_outcome).collect::<Vec<_>>(),
+            "responseMessages": output.transcript.iter().map(to_outcome).collect::<Vec<_>>(),
         })),
         Err(TurnFailure::MissingApiKey) => Ok(json!({
             "ok": false,

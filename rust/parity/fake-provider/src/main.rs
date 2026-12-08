@@ -31,6 +31,8 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 #[derive(Clone)]
 struct ProviderState {
     log_path: Option<String>,
+    /// `FAKE_PROVIDER_SCRIPT`: ordered steps, one consumed per model request.
+    script: Option<std::sync::Arc<std::sync::Mutex<std::vec::IntoIter<Value>>>>,
 }
 
 fn digest(value: &str) -> String {
@@ -281,14 +283,6 @@ fn tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
     }))
 }
 
-// Anthropic Messages tool_use block for a marked call; the marked arguments become its object input.
-fn anthropic_tool_call(request: &Value, request_id: &str, text: &str) -> Option<Value> {
-    let (name, args) = marked_tool_call(text)?;
-    request["tools"].as_array()?.iter().find(|t| t["name"] == name)?;
-    let input = serde_json::from_str::<Value>(args).unwrap_or_else(|_| Value::String(args.to_string()));
-    Some(json!({"id": format!("toolu_{request_id}"), "name": name, "input": input}))
-}
-
 fn model_of(request: &Value) -> &str {
     request["model"].as_str().unwrap_or("oracle-model")
 }
@@ -363,14 +357,6 @@ fn message_object(request: &Value, request_id: &str, text: &str) -> Value {
     })
 }
 
-// Anthropic Messages answer carrying one marked tool_use block instead of text.
-fn message_tool_object(request: &Value, request_id: &str, call: &Value) -> Value {
-    let mut message = message_object(request, request_id, "");
-    message["content"] = json!([{"type": "tool_use", "id": call["id"], "name": call["name"], "input": call["input"]}]);
-    message["stop_reason"] = json!("tool_use");
-    message
-}
-
 // Gemini generateContent answer: one candidate whose single text part carries the model text.
 fn gemini_object(text: &str) -> Value {
     json!({
@@ -406,43 +392,6 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
     events.push_str(&format!("event: {name}\ndata: {data}\n\n"));
 }
 
-fn messages_stream(mut message: Value, text: &str) -> String {
-    message["content"] = json!([]);
-    message["stop_reason"] = Value::Null;
-    message["usage"]["output_tokens"] = json!(0);
-    let mut events = String::new();
-    for (name, value) in [
-        ("message_start", json!({"type":"message_start","message":message})),
-        ("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}})),
-        ("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}})),
-        ("content_block_stop", json!({"type":"content_block_stop","index":0})),
-        ("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}})),
-        ("message_stop", json!({"type":"message_stop"})),
-    ] {
-        sse_event(&mut events, name, &value);
-    }
-    events
-}
-
-// Streamed Anthropic tool_use: the block opens empty, its input arrives as one input_json_delta.
-fn messages_tool_stream(mut message: Value, call: &Value) -> String {
-    message["content"] = json!([]);
-    message["stop_reason"] = Value::Null;
-    message["usage"]["output_tokens"] = json!(0);
-    let mut events = String::new();
-    for (name, value) in [
-        ("message_start", json!({"type":"message_start","message":message})),
-        ("content_block_start", json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":call["id"],"name":call["name"],"input":{}}})),
-        ("content_block_delta", json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":call["input"].to_string()}})),
-        ("content_block_stop", json!({"type":"content_block_stop","index":0})),
-        ("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":2}})),
-        ("message_stop", json!({"type":"message_stop"})),
-    ] {
-        sse_event(&mut events, name, &value);
-    }
-    events
-}
-
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
     let mut full = response_object(request, request_id, text, call);
     let terminal = match text {
@@ -466,6 +415,11 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
             full["error"] = json!({"code": "invalid_request_error", "message": "Provider rejected the input"});
             "response.failed"
         }
+        "oracle:[stream-failed-no-error]" => {
+            full["status"] = json!("failed");
+            "response.failed"
+        }
+        "oracle:[stream-no-terminal]" => "response.completed",
         _ => "response.completed",
     };
     let id = full["id"].clone();
@@ -523,6 +477,10 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         }
         None => json!({"type":terminal,"sequence_number":9,"response":full}),
     };
+    // A stream that is cut off after its last output item: no terminal event, no [DONE].
+    if text == "oracle:[stream-no-terminal]" {
+        return events;
+    }
     sse_event(&mut events, frame["type"].as_str().unwrap_or(terminal), &frame);
     events.push_str("data: [DONE]\n\n");
     events
@@ -554,10 +512,41 @@ fn chat_stream(request: &Value, request_id: &str, text: &str, call: Option<&Valu
     events
 }
 
-async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
-    let (head, request_body) = request.into_parts();
+// Scripted step -> (assistant text, tool call). Tool steps render on OpenAI shapes only.
+fn scripted_reply(step: &Value, request_id: &str) -> Result<(String, Option<Value>), Response> {
+    match step["kind"].as_str() {
+        Some("text") => Ok((step["text"].as_str().unwrap_or_default().to_string(), None)),
+        Some("tool") => Ok((
+            String::new(),
+            Some(json!({
+                "id": format!("call_{request_id}"),
+                "name": step["name"].clone(),
+                "arguments": step["arguments"].to_string(),
+            })),
+        )),
+        Some("error") => {
+            let status = StatusCode::from_u16(step["status"].as_u64().unwrap_or(500) as u16)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            Err(json_response(status, step["body"].clone()))
+        }
+        _ => Err(json_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("unknown fake-provider script step: {step}")}),
+        )),
+    }
+}
 
-    let body_bytes = match axum::body::to_bytes(request_body, MAX_BODY).await {
+async fn handle_request(State(state): State<ProviderState>, request: Request) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+
+    let user_agent: Vec<Vec<u8>> = request
+        .headers()
+        .get_all(axum::http::header::USER_AGENT)
+        .iter()
+        .map(|value| value.as_bytes().to_vec())
+        .collect();
+    let body_bytes = match axum::body::to_bytes(request.into_body(), MAX_BODY).await {
         Ok(bytes) => bytes,
         Err(_) => {
             return json_response(StatusCode::BAD_REQUEST, json!({"error": "request body exceeds fake provider limit"}));
@@ -572,58 +561,99 @@ async fn handle_request(State(state): State<ProviderState>, request: Request) ->
         }
     };
 
-    let path = head.uri.path();
     let request_id = digest(&format!("{}\n{}", path, canonical_json(&body)));
-    if let Some(log_path) = &state.log_path {
-        if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log_path).await {
-            let user_agent: Vec<_> = head
-                .headers
-                .get_all(axum::http::header::USER_AGENT)
-                .iter()
-                .map(|value| value.as_bytes())
-                .collect();
-            let entry = json!({"method": head.method.as_str(), "path": path, "body": body, "userAgent": user_agent});
-            let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
-        }
-    }
+    let response = respond(&state, &method, &path, &body, &request_id).await;
+    log_exchange(&state, &method, &path, &user_agent, &body, response).await
+}
 
-    let prompt = response_text(&body);
-    let text = structured_text(&body, &prompt).unwrap_or(prompt);
+// Logs one exchange as request plus the exact response bytes, so recorders can replay it.
+async fn log_exchange(
+    state: &ProviderState,
+    method: &axum::http::Method,
+    path: &str,
+    user_agent: &[Vec<u8>],
+    body: &Value,
+    response: Response,
+) -> Response {
+    let Some(log_path) = &state.log_path else {
+        return response;
+    };
+    let (parts, response_body) = response.into_parts();
+    let bytes = axum::body::to_bytes(response_body, MAX_BODY)
+        .await
+        .unwrap_or_default();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let entry = json!({
+        "method": method.as_str(),
+        "path": path,
+        "body": body,
+        "userAgent": user_agent,
+        "response": {
+            "status": parts.status.as_u16(),
+            "headers": {"content-type": header("content-type"), "content-length": header("content-length")},
+            "body": String::from_utf8_lossy(&bytes),
+        },
+    });
+    if let Ok(mut file) = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_path)
+        .await
+    {
+        let _ = file.write_all(format!("{entry}\n").as_bytes()).await;
+    }
+    Response::from_parts(parts, bytes.into())
+}
+
+async fn respond(
+    state: &ProviderState,
+    method: &axum::http::Method,
+    path: &str,
+    body: &Value,
+    request_id: &str,
+) -> Response {
+    let scripted = match (&state.script, *method == axum::http::Method::POST) {
+        (Some(script), true) => match script.lock().expect("script lock").next() {
+            Some(step) => Some(step),
+            None => {
+                return json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": "fake-provider script exhausted"}),
+                );
+            }
+        },
+        _ => None,
+    };
+    let (text, call) = match scripted {
+        Some(step) => match scripted_reply(&step, &request_id) {
+            Ok(reply) => reply,
+            Err(response) => return response,
+        },
+        None => {
+            let prompt = response_text(&body);
+            let text = structured_text(&body, &prompt).unwrap_or(prompt);
+            let call = tool_call(&body, &request_id, &text);
+            (text, call)
+        }
+    };
 
     if path.ends_with(":generateContent") {
         json_response(StatusCode::OK, gemini_object(&text))
     } else if path.ends_with("/messages") {
-        let latest = body["messages"].as_array()
-            .and_then(|messages| messages.iter().rev().find(|message| message["role"] == "user"))
-            .and_then(|message| message["content"].as_array())
-            .and_then(|parts| parts.iter().rev().find_map(|part| part["text"].as_str()));
-        let last_user = body["messages"].as_array().and_then(|messages| messages.iter().rev().find(|message| message["role"] == "user"));
-        let user_text = match last_user.map(|message| &message["content"]) {
-            Some(Value::String(text)) => text.clone(),
-            Some(Value::Array(parts)) => parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
-            _ => String::new(),
-        };
-        if let Some(call) = anthropic_tool_call(&body, &request_id, &user_text) {
-            if body["stream"] == true {
-                sse_response(messages_tool_stream(message_object(&body, &request_id, ""), &call))
-            } else {
-                json_response(StatusCode::OK, message_tool_object(&body, &request_id, &call))
-            }
-        } else if body["stream"] == true && let Some(prompt) = latest.filter(|text| text.contains("[anthropic-sse]")) {
-            let answer = format!("oracle:{prompt}");
-            sse_response(messages_stream(message_object(&body, &request_id, &answer), &answer))
-        } else {
-            json_response(StatusCode::OK, message_object(&body, &request_id, &text))
-        }
+        json_response(StatusCode::OK, message_object(&body, &request_id, &text))
     } else if path.ends_with("/responses") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(responses_stream(&body, &request_id, &text, call.as_ref()))
         } else {
             json_response(StatusCode::OK, response_object(&body, &request_id, &text, call.as_ref()))
         }
     } else if path.ends_with("/chat/completions") {
-        let call = tool_call(&body, &request_id, &text);
         if body["stream"] == true {
             sse_response(chat_stream(&body, &request_id, &text, call.as_ref()))
         } else {
@@ -642,7 +672,14 @@ async fn main() {
         .unwrap_or(4131);
     let log_path = env::var("FAKE_PROVIDER_LOG").ok();
 
-    let state = ProviderState { log_path };
+    let script = env::var("FAKE_PROVIDER_SCRIPT").ok().map(|path| {
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        let steps: Vec<Value> = serde_json::from_str(&raw)
+            .unwrap_or_else(|error| panic!("parse FAKE_PROVIDER_SCRIPT {path}: {error}"));
+        std::sync::Arc::new(std::sync::Mutex::new(steps.into_iter()))
+    });
+    let state = ProviderState { log_path, script };
     // Every provider path (`/v1/chat/completions`, `/v1/messages`, `/v1beta/models/<m>:generateContent`,
     // `/v1/responses`, ...) reaches the handler, which dispatches on the path suffix.
     let app = Router::new()
