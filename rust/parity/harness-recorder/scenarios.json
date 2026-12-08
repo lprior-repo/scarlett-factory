@@ -86,5 +86,96 @@
     "action": "decline"
    }
   ]
+ },
+ {
+  "name": "park-submit-plan-cold",
+  "prompt": "Plan it.",
+  "script": [
+   {
+    "kind": "tool",
+    "name": "submit_plan",
+    "arguments": {
+     "path": "plans/a.md",
+     "plan": "Do the thing"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Done."
+   }
+  ],
+  "resume": [
+   {
+    "action": "approve",
+    "restart": true
+   },
+   {
+    "action": "answer",
+    "resumeData": {
+     "action": "approved"
+    }
+   }
+  ]
+ },
+ {
+  "name": "park-ask-user-cold",
+  "prompt": "Ask me.",
+  "resume": [
+   {
+    "action": "approve",
+    "restart": true
+   },
+   {
+    "action": "answer",
+    "resumeData": "Blue"
+   }
+  ],
+  "script": [
+   {
+    "kind": "tool",
+    "name": "ask_user",
+    "arguments": {
+     "question": "Pick a colour",
+     "options": [
+      {
+       "label": "Red"
+      },
+      {
+       "label": "Blue",
+       "recommended": true
+      }
+     ],
+     "selectionMode": "single_select"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Thanks."
+   }
+  ]
+ },
+ {
+  "name": "park-submit-plan-decline-cold",
+  "prompt": "Plan it.",
+  "script": [
+   {
+    "kind": "tool",
+    "name": "submit_plan",
+    "arguments": {
+     "path": "plans/a.md",
+     "plan": "Do the thing"
+    }
+   },
+   {
+    "kind": "text",
+    "text": "Done."
+   }
+  ],
+  "resume": [
+   {
+    "action": "decline",
+    "restart": true
+   }
+  ]
  }
 ]

@@ -26,7 +26,7 @@ use crate::env::Env;
 use crate::messages::{provider_error_row, user_row, user_signal_event};
 use crate::provider::{Provider, ProviderResponse, is_retryable, retry_delay_ms};
 use crate::request::{Model, Wire, turn_body};
-use crate::resume::DECLINED_OUTPUT;
+use crate::resume::{DECLINED_OUTPUT, PersistedFollowUp, approved_output, persisted_follow_up};
 use crate::stream::Recorder;
 use crate::suspend_tools::suspend_tools;
 use crate::sync_cell::SyncCell;
@@ -332,11 +332,100 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
         prompt: &str,
         parked: &ParkedCall,
     ) -> Result<Turn, FactoryError> {
+        let output = ToolOutput::Denied(DECLINED_OUTPUT.to_owned());
+        self.continue_parked(run_id, thread, resource, prompt, parked, output)
+            .await
+    }
+
+    /// Answers a parked call that is no longer live (a restart replayed it from storage). An
+    /// approve re-parks the same call with no model call; a decline posts the refusal to the
+    /// model. `persisted_follow_up` decides which.
+    pub async fn follow_up_persisted(
+        &self,
+        run_id: &str,
+        thread: &str,
+        resource: &str,
+        prompt: &str,
+        parked: &ParkedCall,
+        approved: bool,
+    ) -> Result<Turn, FactoryError> {
+        match persisted_follow_up(approved) {
+            PersistedFollowUp::RePark => Ok(self.repark(run_id, thread, parked)),
+            PersistedFollowUp::Refuse(refusal) => {
+                let output = ToolOutput::Denied(refusal.to_owned());
+                self.continue_parked(run_id, thread, resource, prompt, parked, output)
+                    .await
+            }
+        }
+    }
+
+    /// The re-park: `agent_start` then `tool_approval_required` for the same call, and the run
+    /// stays suspended. Recorded in `park-approval-cold.json`.
+    fn repark(&self, run_id: &str, thread: &str, parked: &ParkedCall) -> Turn {
         let mut guard = OpenRun {
             guard: self.lifecycle.begin_run(thread, run_id),
             open: true,
         };
-        let seed = declined_transcript(parked);
+        guard.agent_end(true);
+        Turn {
+            events: vec![
+                json!({"type": "agent_start"}),
+                json!({
+                    "type": "tool_approval_required",
+                    "threadId": thread,
+                    "toolCallId": parked.id,
+                    "toolName": parked.name,
+                    "args": parked.input,
+                }),
+            ],
+            messages: Vec::new(),
+            parked: Some(parked.clone()),
+        }
+    }
+
+    /// Answers a parked call with its approval and runs the continuation with the output the
+    /// original returns for the tool: `submit_plan` answers at approval, `ask_user` with `answer`.
+    pub async fn approve_parked(
+        &self,
+        run_id: &str,
+        thread: &str,
+        resource: &str,
+        prompt: &str,
+        parked: &ParkedCall,
+        answer: Option<&str>,
+    ) -> Result<Turn, FactoryError> {
+        let output = approved_output(&parked.name, answer).ok_or_else(|| {
+            FactoryError::new(format!(
+                "tool {} has no approved output for this answer",
+                parked.name
+            ))
+        })?;
+        self.continue_parked(
+            run_id,
+            thread,
+            resource,
+            prompt,
+            parked,
+            ToolOutput::Json(output),
+        )
+        .await
+    }
+
+    /// Runs the continuation of a parked call with `output` as the call's result.
+    pub async fn continue_parked(
+        &self,
+        run_id: &str,
+        thread: &str,
+        resource: &str,
+        prompt: &str,
+        parked: &ParkedCall,
+        output: ToolOutput,
+    ) -> Result<Turn, FactoryError> {
+        let mut guard = OpenRun {
+            guard: self.lifecycle.begin_run(thread, run_id),
+            open: true,
+        };
+        let seed = continued_transcript(parked, output);
         self.drive(
             &mut guard,
             (run_id, thread, resource),
@@ -459,9 +548,9 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
     }
 }
 
-/// The transcript a parked turn leaves once its call is declined: the parked step, then the
-/// refusal as its result.
-fn declined_transcript(parked: &ParkedCall) -> Vec<Message> {
+/// The transcript a parked turn leaves once its call is continued: the parked step, then
+/// `output` as its result.
+fn continued_transcript(parked: &ParkedCall, output: ToolOutput) -> Vec<Message> {
     vec![
         Message {
             role: Role::Assistant,
@@ -477,7 +566,7 @@ fn declined_transcript(parked: &ParkedCall) -> Vec<Message> {
                 id: parked.id.clone(),
                 name: parked.name.clone(),
                 input: parked.input.clone(),
-                output: ToolOutput::Denied(DECLINED_OUTPUT.to_owned()),
+                output,
             }],
         },
     ]
