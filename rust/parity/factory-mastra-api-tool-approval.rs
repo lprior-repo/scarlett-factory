@@ -1,8 +1,10 @@
 //! Native tool-approval routes for the Workflow Builder and Code Agent.
 //!
-//! Neither agent registers approval-gated tools (Scarlett's source has no `requireApproval`),
-//! so no run is ever suspended. The handlers reproduce the original's body validation, the
-//! run-id check, and the not-found and network-tool responses for that state.
+//! Code Agent runs can suspend without any `requireApproval` tool: the built-in `ask_user` and
+//! `submit_plan` tools call `suspend()` and are registered for `code-agent` (Scarlett never sets
+//! `disableBuiltinTools`). The original's approve, decline and send paths resume such a run by
+//! `runId`, so the native not-found responses are correct only when no suspended run exists.
+//! The suspended-run lookup is NOT ported yet; it waits on ThreadMoveH2's park-snapshot reader.
 
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
