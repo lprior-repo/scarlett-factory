@@ -1,0 +1,83 @@
+//! The production [`Provider`]: each [`WireRequest`] goes out through rig's
+//! reqwest transport, with the native app's provider client policy.
+//!
+//! The policy matches the app's provider check client: no proxy, no redirect
+//! following, no retries. A redirect or error status comes back as the reply
+//! rather than being followed or turned into a failure.
+
+use bytes::Bytes;
+use http::Request;
+use rig_core::http_client::{Error as HttpError, HttpClientExt};
+use rig_reqwest::ReqwestClient;
+use rig_reqwest::reqwest;
+
+use crate::FactoryError;
+use crate::provider::{Provider, ProviderReply, WireRequest};
+
+/// Sends wire requests to one provider base URL, blocking the caller until the
+/// reply arrives. Must not be called from inside a tokio runtime.
+pub struct RigProvider {
+    base_url: String,
+    client: ReqwestClient,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl RigProvider {
+    pub fn new(base_url: impl Into<String>) -> Result<Self, FactoryError> {
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        Ok(Self {
+            base_url: base_url.into(),
+            client: ReqwestClient::from(http),
+            runtime,
+        })
+    }
+}
+
+fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, FactoryError> {
+    serde_json::from_slice(bytes).map_err(|error| FactoryError::new(error.to_string()))
+}
+
+impl Provider for RigProvider {
+    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        let body = serde_json::to_vec(&request.body)
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let mut builder = Request::post(format!("{}{}", self.base_url, request.path));
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        let http_request = builder
+            .body(Bytes::from(body))
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        let client = self.client.clone();
+        self.runtime.block_on(async move {
+            match client.send(http_request).await {
+                Ok(response) => {
+                    let (parts, lazy) = response.into_parts();
+                    let bytes = lazy
+                        .await
+                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    Ok(ProviderReply {
+                        status: parts.status.as_u16(),
+                        body: parse_json(&bytes)?,
+                    })
+                }
+                Err(HttpError::InvalidStatusCodeWithDetails { status, body, .. }) => {
+                    Ok(ProviderReply {
+                        status: status.as_u16(),
+                        body: parse_json(body.as_bytes())?,
+                    })
+                }
+                Err(error) => Err(FactoryError::new(error.to_string())),
+            }
+        })
+    }
+}

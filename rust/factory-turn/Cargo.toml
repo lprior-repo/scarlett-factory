@@ -10,6 +10,10 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 rig-core = { version = "=0.47.1", default-features = false }
 rig-agent = { version = "=0.47.1", default-features = false }
 futures-executor = "0.3.34"
+rig-reqwest = "=0.47.1"
+http = "1.6.0"
+bytes = "1.12.2"
+tokio = { version = "1.54.1", features = ["rt", "net", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"
