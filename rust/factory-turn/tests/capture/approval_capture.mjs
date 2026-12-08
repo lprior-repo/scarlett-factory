@@ -36,6 +36,8 @@ const SCENARIOS = [
   { name: "resume-deletes-suspension", susp: [["call-1", "run-1"]], ops: [["resume", { resumeData: { action: "approved" }, toolCallId: "call-1", runId: "run-1" }], ["hasSusp", { toolCallId: "call-1", runId: "run-1" }]] },
   { name: "resume-without-selector-two-pending", susp: [["call-1", "run-1"], ["call-2", "run-1"]], ops: [["resume", { resumeData: { action: "approved" } }], ["hasSusp", { toolCallId: "call-1", runId: "run-1" }]] },
   { name: "resume-after-claim-still-delivers", susp: [["call-1", "run-1"]], ops: [["claim", { toolCallId: "call-1", runId: "run-1" }], ["resume", { resumeData: { action: "declined" }, toolCallId: "call-1", runId: "run-1" }], ["hasSusp", { toolCallId: "call-1", runId: "run-1" }]] },
+  { name: "no-id-one-gate-declines", arm: [["call-1", "run-1"]], ops: [["ctrlRespond", { decision: "decline" }], ["list", {}]] },
+  { name: "no-id-two-gates-stale", arm: [["call-1", "run-1"], ["call-2", "run-1"]], ops: [["ctrlRespond", { decision: "approve" }], ["list", {}]] },
 ];
 
 /** Keeps the scenario-visible fields of a claim result; the real thread id is masked away. */

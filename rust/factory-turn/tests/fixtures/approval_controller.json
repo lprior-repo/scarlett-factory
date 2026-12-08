@@ -730,6 +730,83 @@
         }
       ],
       "errors": []
+    },
+    {
+      "name": "no-id-one-gate-declines",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "decline"
+          },
+          "out": {
+            "accepted": true
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": []
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "decline"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
+    },
+    {
+      "name": "no-id-two-gates-stale",
+      "suspensions": [],
+      "ops": [
+        {
+          "op": "ctrlRespond",
+          "args": {
+            "decision": "approve"
+          },
+          "out": {
+            "accepted": false,
+            "reason": "stale_tool_call"
+          }
+        },
+        {
+          "op": "list",
+          "args": {},
+          "out": [
+            {
+              "toolCallId": "call-1",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            },
+            {
+              "toolCallId": "call-2",
+              "toolName": "echo",
+              "threadId": "<thread>",
+              "runId": "run-1"
+            }
+          ]
+        }
+      ],
+      "gates": [
+        {
+          "toolCallId": "call-1",
+          "runId": "run-1",
+          "decision": "pending"
+        },
+        {
+          "toolCallId": "call-2",
+          "runId": "run-1",
+          "decision": "pending"
+        }
+      ],
+      "resumeCalls": [],
+      "errors": []
     }
   ]
 }

@@ -1,20 +1,31 @@
 //! Port of the session's tool-approval gates and tool suspensions from the
 //! installed `AgentController` (`approval` and `suspensions` stores).
 //!
-//! The JS gate parks a promise that a UI response resolves. This port keeps the
-//! same state transitions without blocking: a gate is parked by `arm`, a UI
-//! response moves it to a resolved decision, and the turn reads that decision
-//! through `ParkingApprovalGate::decide`. A turn whose decision has not been
-//! delivered fails with a pending error and runs no tool; resuming a parked turn
-//! is not ported (see rust/MAP.md).
+//! The JS gate parks a promise that a UI response resolves, and the turn awaits
+//! it. `ParkingApprovalGate::decide` keeps that wait: it parks the gate in the
+//! shared `ApprovalHub` and blocks on the hub's condvar until
+//! `ApprovalHub::respond_to_approval` delivers a decision for the gate. A parked
+//! suspension is resumed the same way through `respond_to_suspension`, and
+//! `await_resume` blocks until that resume arrives. Neither wait has a timeout:
+//! the JS promise has none, so a gate waits for a response or for nothing.
 //!
 //! Decision mapping matches the JS `respond`: only the string `"decline"`
 //! declines; `approve`, `always_allow_category`, an unknown string, and an
-//! absent decision all approve.
+//! absent decision all approve. A decline's reason is the decline context's
+//! `reason` when it is not blank, else the JS default.
 
 use crate::FactoryError;
 use crate::controller_turn::{ApprovalDecision, ApprovalGate};
 use serde_json::{Value, json};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+
+/// The reason a decline carries when the response names none (JS
+/// `DEFAULT_TOOL_DECLINE_REASON`).
+pub const DEFAULT_DECLINE_REASON: &str = "Tool call was not approved by the user";
+
+fn poisoned() -> FactoryError {
+    FactoryError::new("approval state lock poisoned")
+}
 
 /// The thread and run that own a gate or suspension, plus its tool call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +42,14 @@ impl Owner {
         call.is_none_or(|c| c == self.call)
             && thread.is_none_or(|t| t == self.thread)
             && run.is_none_or(|r| r == self.run)
+    }
+}
+
+fn owner(call: &str, thread: &str, run: &str) -> Owner {
+    Owner {
+        call: call.to_owned(),
+        thread: thread.to_owned(),
+        run: run.to_owned(),
     }
 }
 
@@ -55,6 +74,18 @@ pub struct Resume {
     pub data: Value,
 }
 
+/// A UI approval response, as the JS `respond` takes it. A missing `call`
+/// imposes no constraint on the gate's tool call id.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Response<'a> {
+    pub decision: Option<&'a str>,
+    pub call: Option<&'a str>,
+    pub thread: Option<&'a str>,
+    pub run: Option<&'a str>,
+    /// The decline context's `reason`.
+    pub decline_reason: Option<&'a str>,
+}
+
 /// The approval and suspension state of one session.
 #[derive(Default)]
 pub struct ApprovalRegistry {
@@ -63,6 +94,7 @@ pub struct ApprovalRegistry {
     always_allow: Vec<(String, String)>,
     suspensions: Vec<Suspension>,
     resumes: Vec<Resume>,
+    closed: bool,
 }
 
 impl ApprovalRegistry {
@@ -80,11 +112,25 @@ impl ApprovalRegistry {
         });
     }
 
+    /// The number of parked gates.
+    pub fn gate_count(&self) -> usize {
+        self.gates.len()
+    }
+
     /// Whether a gate matching every supplied filter is parked.
     pub fn is_armed(&self, call: Option<&str>, thread: Option<&str>, run: Option<&str>) -> bool {
         self.gates
             .iter()
             .any(|g| g.owner.matches(call, thread, run))
+    }
+
+    /// The decision delivered to an exact gate and not yet taken by its turn.
+    pub fn decision_for(&self, call: &str, thread: &str, run: &str) -> Option<&ApprovalDecision> {
+        let key = owner(call, thread, run);
+        self.resolved
+            .iter()
+            .find(|(o, _)| *o == key)
+            .map(|(_, d)| d)
     }
 
     /// The parked gates as (call, tool, thread, run, args).
@@ -105,18 +151,15 @@ impl ApprovalRegistry {
 
     /// Applies a UI response. The response must match exactly one parked gate;
     /// a missing or ambiguous match is rejected and changes nothing.
-    pub fn respond(
-        &mut self,
-        decision: Option<&str>,
-        call: &str,
-        thread: Option<&str>,
-        run: Option<&str>,
-    ) -> Value {
+    pub fn respond(&mut self, response: Response<'_>) -> Value {
         let matched: Vec<usize> = self
             .gates
             .iter()
             .enumerate()
-            .filter(|(_, g)| g.owner.matches(Some(call), thread, run))
+            .filter(|(_, g)| {
+                g.owner
+                    .matches(response.call, response.thread, response.run)
+            })
             .map(|(i, _)| i)
             .collect();
         let [index] = matched[..] else {
@@ -128,13 +171,13 @@ impl ApprovalRegistry {
             return json!({ "accepted": false, "reason": reason });
         };
         let gate = self.gates.remove(index);
-        if decision == Some("always_allow_category") {
+        if response.decision == Some("always_allow_category") {
             self.always_allow
                 .push((gate.tool.clone(), gate.owner.thread.clone()));
         }
-        let resolved = if decision == Some("decline") {
+        let resolved = if response.decision == Some("decline") {
             ApprovalDecision::Denied {
-                reason: "Tool call was not approved by the user".to_owned(),
+                reason: decline_reason(response.decline_reason),
             }
         } else {
             ApprovalDecision::Approved
@@ -143,25 +186,12 @@ impl ApprovalRegistry {
         json!({ "accepted": true })
     }
 
-    /// The decision delivered to an exact gate, if one was delivered.
-    pub fn take_decision(
-        &mut self,
-        call: &str,
-        thread: &str,
-        run: &str,
-    ) -> Option<ApprovalDecision> {
+    /// The decision delivered to an exact gate, if one was delivered. Taking it
+    /// consumes it.
+    fn take_decision(&mut self, call: &str, thread: &str, run: &str) -> Option<ApprovalDecision> {
         let key = owner(call, thread, run);
         let index = self.resolved.iter().position(|(o, _)| *o == key)?;
         Some(self.resolved.remove(index).1)
-    }
-
-    /// The decision delivered to an exact gate, without consuming it.
-    pub fn decision_for(&self, call: &str, thread: &str, run: &str) -> Option<&ApprovalDecision> {
-        let key = owner(call, thread, run);
-        self.resolved
-            .iter()
-            .find(|(o, _)| *o == key)
-            .map(|(_, d)| d)
     }
 
     /// The (tool, thread) pairs a response asked to always allow.
@@ -241,60 +271,163 @@ impl ApprovalRegistry {
     pub fn resumes(&self) -> &[Resume] {
         &self.resumes
     }
-}
 
-fn owner(call: &str, thread: &str, run: &str) -> Owner {
-    Owner {
-        call: call.to_owned(),
-        thread: thread.to_owned(),
-        run: run.to_owned(),
+    /// Removes and returns the delivered resume for the exact suspension.
+    fn take_resume(&mut self, call: &str, run: &str) -> Option<Resume> {
+        let index = self
+            .resumes
+            .iter()
+            .position(|r| r.call == call && r.run == run)?;
+        Some(self.resumes.remove(index))
     }
 }
 
-/// The approval gate a turn uses for one thread and run.
+/// The reason a decline carries: the response's reason when it is not blank,
+/// else the JS default.
+fn decline_reason(reason: Option<&str>) -> String {
+    match reason {
+        Some(r) if !r.trim().is_empty() => r.to_owned(),
+        _ => DEFAULT_DECLINE_REASON.to_owned(),
+    }
+}
+
+/// The shared approval state, with a condvar that wakes every waiter whenever
+/// a gate parks, a response lands, or a resume is delivered.
+#[derive(Default)]
+pub struct ApprovalHub {
+    state: Mutex<ApprovalRegistry>,
+    changed: Condvar,
+}
+
+impl ApprovalHub {
+    fn lock(&self) -> Result<MutexGuard<'_, ApprovalRegistry>, FactoryError> {
+        self.state.lock().map_err(|_| poisoned())
+    }
+
+    /// Blocks on the condvar until the state changes, then returns the guard.
+    fn wait<'a>(
+        &self,
+        guard: MutexGuard<'a, ApprovalRegistry>,
+    ) -> Result<MutexGuard<'a, ApprovalRegistry>, FactoryError> {
+        self.changed.wait(guard).map_err(|_| poisoned())
+    }
+
+    /// Runs `f` on the locked state and wakes every waiter, since `f` may
+    /// change the state.
+    pub fn with_state<T>(
+        &self,
+        f: impl FnOnce(&mut ApprovalRegistry) -> T,
+    ) -> Result<T, FactoryError> {
+        let out = f(&mut *self.lock()?);
+        self.changed.notify_all();
+        Ok(out)
+    }
+
+    /// Applies a UI approval response and wakes the parked gates.
+    pub fn respond_to_approval(&self, response: Response<'_>) -> Result<Value, FactoryError> {
+        self.with_state(|state| state.respond(response))
+    }
+
+    /// Marks the hub closed, so a waiter for a gate that will never park is
+    /// released rather than blocked forever.
+    pub fn close(&self) -> Result<(), FactoryError> {
+        self.with_state(|state| state.closed = true)
+    }
+
+    /// Blocks until at least `count` gates are parked (`true`), or until the
+    /// hub is closed with fewer parked (`false`).
+    pub fn wait_for_parked(&self, count: usize) -> Result<bool, FactoryError> {
+        let mut state = self.lock()?;
+        loop {
+            if state.gate_count() >= count {
+                return Ok(true);
+            }
+            if state.closed {
+                return Ok(false);
+            }
+            state = self.wait(state)?;
+        }
+    }
+
+    /// Blocks until the exact suspension is parked.
+    pub fn wait_for_suspension(
+        &self,
+        call: &str,
+        thread: &str,
+        run: &str,
+    ) -> Result<(), FactoryError> {
+        let mut state = self.lock()?;
+        while !state.has_suspension(call, thread, run) {
+            state = self.wait(state)?;
+        }
+        Ok(())
+    }
+
+    /// Resumes the suspension the call and run name, waking its waiter. Returns
+    /// the delivered resume, or `None` when no unique suspension matches.
+    pub fn respond_to_suspension(
+        &self,
+        data: Value,
+        call: Option<&str>,
+        run: Option<&str>,
+    ) -> Result<Option<Resume>, FactoryError> {
+        self.with_state(|state| state.respond_to_suspension(data, call, run))
+    }
+
+    /// Parks the exact suspension and blocks until a resume is delivered to it,
+    /// then returns that resume.
+    pub fn await_resume(
+        &self,
+        call: &str,
+        thread: &str,
+        run: &str,
+    ) -> Result<Resume, FactoryError> {
+        let mut state = self.lock()?;
+        state.register_suspension(call, thread, run);
+        self.changed.notify_all();
+        loop {
+            if let Some(resume) = state.take_resume(call, run) {
+                return Ok(resume);
+            }
+            state = self.wait(state)?;
+        }
+    }
+}
+
+/// The approval gate a turn uses for one thread and run. Parking blocks the
+/// turn until a response for this call arrives through the shared hub.
 pub struct ParkingApprovalGate {
-    registry: ApprovalRegistry,
+    hub: Arc<ApprovalHub>,
     thread: String,
     run: String,
 }
 
 impl ParkingApprovalGate {
-    pub fn new(registry: ApprovalRegistry, thread: &str, run: &str) -> Self {
+    pub fn new(hub: Arc<ApprovalHub>, thread: &str, run: &str) -> Self {
         Self {
-            registry,
+            hub,
             thread: thread.to_owned(),
             run: run.to_owned(),
         }
     }
-
-    pub fn registry(&self) -> &ApprovalRegistry {
-        &self.registry
-    }
-
-    pub fn registry_mut(&mut self) -> &mut ApprovalRegistry {
-        &mut self.registry
-    }
 }
 
 impl ApprovalGate for ParkingApprovalGate {
-    /// Returns the delivered decision for this call. If none was delivered the
-    /// gate is parked and the call fails pending; no decision is assumed.
+    /// Parks the gate, then blocks until a decision is delivered for this call.
     fn decide(
         &mut self,
         call_id: &str,
         name: &str,
         args: &Value,
     ) -> Result<ApprovalDecision, FactoryError> {
-        if let Some(decision) = self
-            .registry
-            .take_decision(call_id, &self.thread, &self.run)
-        {
-            return Ok(decision);
+        let mut state = self.hub.lock()?;
+        state.arm(call_id, name, &self.thread, &self.run, args);
+        self.hub.changed.notify_all();
+        loop {
+            if let Some(decision) = state.take_decision(call_id, &self.thread, &self.run) {
+                return Ok(decision);
+            }
+            state = self.hub.wait(state)?;
         }
-        self.registry
-            .arm(call_id, name, &self.thread, &self.run, args);
-        Err(FactoryError::new(format!(
-            "approval for tool call {call_id} is pending"
-        )))
     }
 }

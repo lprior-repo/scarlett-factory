@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use factory_turn::FactoryError;
+use factory_turn::approval_park::{ApprovalHub, ParkingApprovalGate, Response};
 use factory_turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use factory_turn::controller_turn::{
-    ApprovalDecision, ApprovalGate, Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps,
-    TurnRecord, send,
+    Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps, TurnRecord, send,
 };
 use factory_turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -120,61 +120,126 @@ impl ToolRunner for EchoTools {
     }
 }
 
-/// Answers every approval request with the case's captured decision, validating
-/// the call id, tool name, and args match what the case captured. A mismatch
-/// fails the turn with an error rather than panicking.
-struct CaseDecision {
-    decline: Option<String>,
-    expected_call_id: Option<String>,
-    expected_name: Option<String>,
-    expected_args: Option<Value>,
+/// The gates a case's turn parks, in capture order, and the decision each one
+/// is answered with.
+struct CaseApprovals {
+    parks: Vec<(String, String, Value)>,
+    decision: String,
+    reason: Option<String>,
 }
 
-impl ApprovalGate for CaseDecision {
-    fn decide(
-        &mut self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError> {
-        check_expected("call id", call_id, self.expected_call_id.as_deref())?;
-        check_expected("tool name", name, self.expected_name.as_deref())?;
-        if let Some(expected) = &self.expected_args
-            && args != expected
-        {
-            return Err(FactoryError::new(format!(
-                "approval args mismatch: got {args}, expected {expected}"
+fn case_approvals(case: &Value) -> CaseApprovals {
+    let empty = Vec::new();
+    let parks = case["events"]
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .filter(|e| e["type"] == json!("tool_approval_required"))
+        .map(|e| {
+            (
+                e["toolCallId"].as_str().unwrap_or_default().to_owned(),
+                e["toolName"].as_str().unwrap_or_default().to_owned(),
+                e["args"].clone(),
+            )
+        })
+        .collect();
+    CaseApprovals {
+        parks,
+        decision: case["decision"].as_str().unwrap_or("approve").to_owned(),
+        reason: case["reason"].as_str().map(str::to_owned),
+    }
+}
+
+/// Checks one parked gate against the capture's gate at the same position.
+fn check_gate(
+    expected: Option<&(String, String, Value)>,
+    call: &str,
+    name: &str,
+    args: &Value,
+) -> Result<(), FactoryError> {
+    let Some((exp_call, exp_name, exp_args)) = expected else {
+        return Err(FactoryError::new(format!(
+            "turn parked an approval the capture did not (call {call}, tool {name})"
+        )));
+    };
+    if call != exp_call {
+        return Err(FactoryError::new(format!(
+            "approval call id mismatch: got {call}, expected {exp_call}"
+        )));
+    }
+    if name != exp_name {
+        return Err(FactoryError::new(format!(
+            "approval tool name mismatch: got {name}, expected {exp_name}"
+        )));
+    }
+    if args != exp_args {
+        return Err(FactoryError::new(format!(
+            "approval args mismatch: got {args}, expected {exp_args}"
+        )));
+    }
+    Ok(())
+}
+
+/// Answers every gate the turn parks, in capture order, with the case's
+/// decision. A mismatch is recorded and the gate is still answered, so the turn
+/// never stays parked on a responder that stopped early.
+fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(), FactoryError> {
+    let mut failure: Option<FactoryError> = None;
+    let mut answered = 0;
+    while hub.wait_for_parked(1)? {
+        let Some((call, name, thread, run, args)) =
+            hub.with_state(|state| state.parked())?.into_iter().next()
+        else {
+            continue;
+        };
+        let checked = check_gate(approvals.parks.get(answered), &call, &name, &args);
+        answered += 1;
+        let accepted = hub.respond_to_approval(Response {
+            decision: Some(approvals.decision.as_str()),
+            call: Some(call.as_str()),
+            thread: Some(thread.as_str()),
+            run: Some(run.as_str()),
+            decline_reason: approvals.reason.as_deref(),
+        })?;
+        if accepted != json!({ "accepted": true }) {
+            failure.get_or_insert(FactoryError::new(format!(
+                "approval response not accepted: {accepted}"
             )));
         }
-        Ok(match &self.decline {
-            Some(reason) => ApprovalDecision::Denied {
-                reason: reason.clone(),
-            },
-            None => ApprovalDecision::Approved,
-        })
+        if let Err(e) = checked {
+            failure.get_or_insert(e);
+        }
+    }
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(()),
     }
 }
 
-fn check_expected(what: &str, got: &str, expected: Option<&str>) -> Result<(), FactoryError> {
-    match expected {
-        Some(expected) if got != expected => Err(FactoryError::new(format!(
-            "approval {what} mismatch: got {got}, expected {expected}"
-        ))),
-        _ => Ok(()),
-    }
-}
+const GATE_THREAD: &str = "thread";
+const GATE_RUN: &str = "run";
 
-/// The decline reason a case captured, or the reason the default capture uses.
-fn decline_reason(case: &Value) -> Option<String> {
-    match case["decision"].as_str()? {
-        "decline" => Some(
-            case["reason"]
-                .as_str()
-                .unwrap_or("Tool call was not approved by the user")
-                .to_owned(),
-        ),
-        _ => None,
-    }
+/// Runs one turn against the real `ParkingApprovalGate`. The turn runs on this
+/// thread while a scoped responder answers each gate it parks, waiting on the
+/// hub's condvar rather than sleeping. The hub closes when the turn ends, which
+/// releases a responder with no gate left to answer.
+fn run_gated<T>(
+    case: &Value,
+    turn: impl FnOnce(&mut ParkingApprovalGate) -> Result<T, FactoryError>,
+) -> Result<T, Box<dyn Error>> {
+    let approvals = case_approvals(case);
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), GATE_THREAD, GATE_RUN);
+    let outcome = std::thread::scope(|scope| -> Result<T, FactoryError> {
+        let responder = scope.spawn(|| answer_parked_gates(&hub, &approvals));
+        let turned = turn(&mut gate);
+        let closed = hub.close();
+        let answered = responder
+            .join()
+            .map_err(|_| FactoryError::new("approval responder panicked"))?;
+        closed.and(answered).and(turned)
+    });
+    Ok(outcome?)
 }
 
 #[derive(Default)]
@@ -592,35 +657,32 @@ fn replay_case(fixture: &Value, case: &Value) -> TestResult {
         next: 0,
     };
     let mut tools = EchoTools::default();
-    let mut approval = CaseDecision {
-        decline: decline_reason(case),
-        expected_call_id: None,
-        expected_name: None,
-        expected_args: None,
-    };
     let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
-    for input in inputs {
-        abort_flag.store(false, Ordering::Relaxed);
-        let history = StoredRows(stored.clone());
-        let mut sink = SavedRows::default();
-        let record = send(
-            &config,
-            input,
-            TurnDeps {
-                provider: &provider,
-                ids: &mut ids,
-                clock: &FixedClock,
-                tools: &mut tools,
-                approval: &mut approval,
-                cancel: Arc::clone(&abort_flag),
-                history: &history,
-                sink: &mut sink,
-            },
-        )?;
-        events.extend(record.events);
-        rows.extend(record.rows);
-        stored.extend(sink.0);
-    }
+    run_gated(case, |gate| {
+        for input in inputs {
+            abort_flag.store(false, Ordering::Relaxed);
+            let history = StoredRows(stored.clone());
+            let mut sink = SavedRows::default();
+            let record = send(
+                &config,
+                input,
+                TurnDeps {
+                    provider: &provider,
+                    ids: &mut ids,
+                    clock: &FixedClock,
+                    tools: &mut tools,
+                    approval: &mut *gate,
+                    cancel: Arc::clone(&abort_flag),
+                    history: &history,
+                    sink: &mut sink,
+                },
+            )?;
+            events.extend(record.events);
+            rows.extend(record.rows);
+            stored.extend(sink.0);
+        }
+        Ok(())
+    })?;
     check_tool_runs(case, tools.runs)?;
     check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
 }
@@ -689,28 +751,24 @@ fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
     let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
     let mut ids = CountingIds::default();
     let mut tools = EchoTools::default();
-    let mut approval = CaseDecision {
-        decline: None,
-        expected_call_id: None,
-        expected_name: None,
-        expected_args: None,
-    };
     let cancel = Arc::clone(&abort_flag);
     let mut sink = SavedRows::default();
-    send(
-        &config,
-        input,
-        TurnDeps {
-            provider: &provider,
-            ids: &mut ids,
-            clock: &FixedClock,
-            tools: &mut tools,
-            approval: &mut approval,
-            cancel,
-            history: &history,
-            sink: &mut sink,
-        },
-    )?;
+    run_gated(case, |gate| {
+        send(
+            &config,
+            input,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut tools,
+                approval: gate,
+                cancel,
+                history: &history,
+                sink: &mut sink,
+            },
+        )
+    })?;
     let bodies = provider.bodies.borrow();
     if bodies.len() != requests.len() {
         return Err(format!(
@@ -742,8 +800,8 @@ fn replays_thread_history() -> TestResult {
 
 /// Approve, decline, and suspend-then-respond turns captured from the real
 /// controller. The suspend capture stores a parked `call` row before the
-/// answer arrives; the replay answers at once and compares only the turn's
-/// final events, bodies and stored rows. See rust/MAP.md for that gap.
+/// answer arrives; the replay parks on the real gate and a responder answers
+/// it, then compares the turn's events, bodies and stored rows.
 #[test]
 fn replays_approval_turns() -> TestResult {
     let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
@@ -756,24 +814,6 @@ fn replays_approval_turns() -> TestResult {
         replay_approval_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
     }
     Ok(())
-}
-
-/// Extracts the expected approval gate inputs from the capture's events.
-fn approval_expectations(case: &Value) -> (Option<String>, Option<String>, Option<Value>) {
-    let empty = Vec::new();
-    let events = case["events"].as_array().unwrap_or(&empty);
-    let mut call_id = None;
-    let mut tool_name = None;
-    let mut args = None;
-    for event in events {
-        if event["type"] == json!("tool_approval_required") {
-            call_id = Some(event["toolCallId"].as_str().unwrap_or_default().to_owned());
-            tool_name = Some(event["toolName"].as_str().unwrap_or_default().to_owned());
-            args = Some(event["args"].clone());
-            break;
-        }
-    }
-    (call_id, tool_name, args)
 }
 
 /// What one approval turn produced, before the comparison with the capture.
@@ -805,27 +845,22 @@ fn run_approval_case(
         next: 0,
     };
     let mut tools = EchoTools::default();
-    let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
-    let mut approval = CaseDecision {
-        decline: decline_reason(case),
-        expected_call_id,
-        expected_name,
-        expected_args,
-    };
-    let record = send(
-        &config,
-        input,
-        TurnDeps {
-            provider: &provider,
-            ids: &mut ids,
-            clock: &FixedClock,
-            tools: &mut tools,
-            approval: &mut approval,
-            cancel: Arc::clone(&abort_flag),
-            history,
-            sink,
-        },
-    )?;
+    let record = run_gated(case, |gate| {
+        send(
+            &config,
+            input,
+            TurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut tools,
+                approval: gate,
+                cancel: Arc::clone(&abort_flag),
+                history,
+                sink,
+            },
+        )
+    })?;
     Ok(ApprovalRun {
         record,
         bodies: provider.bodies.into_inner(),
@@ -906,46 +941,10 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
     let case = &cases[0]; // "approve"
 
     // Run the case normally to get actual outputs.
-    let config = case_config(&fixture, case)?;
-    let input = case["input"].as_str().ok_or("input is not a string")?;
-    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
-        steps: case["steps"].as_array().cloned().unwrap_or_default(),
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
-        abort: Arc::clone(&abort_flag),
-    };
-    let mut ids = QueueIds {
-        queue: id_draws(case)?,
-        next: 0,
-    };
-    let mut tools = EchoTools::default();
-    let (expected_call_id, expected_name, expected_args) = approval_expectations(case);
-    let mut approval = CaseDecision {
-        decline: decline_reason(case),
-        expected_call_id,
-        expected_name,
-        expected_args,
-    };
-    let (events, rows, stored) = {
-        let history = StoredRows(Vec::new());
-        let mut sink = SavedRows::default();
-        let record = send(
-            &config,
-            input,
-            TurnDeps {
-                provider: &provider,
-                ids: &mut ids,
-                clock: &FixedClock,
-                tools: &mut tools,
-                approval: &mut approval,
-                cancel: Arc::clone(&abort_flag),
-                history: &history,
-                sink: &mut sink,
-            },
-        )?;
-        (record.events, record.rows, sink.0)
-    };
+    let mut sink = SavedRows::default();
+    let run = run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink)?;
+    let (events, rows, stored) = (run.record.events, run.record.rows, sink.0);
+    let (bodies, ids) = (run.bodies, run.ids);
 
     // Mutation 1: Update targets user message (wrong message id).
     {
@@ -957,14 +956,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
                 break;
             }
         }
-        let result = check_outputs(
-            case,
-            &provider.bodies.borrow(),
-            mutated_events,
-            rows.clone(),
-            &stored,
-            &ids,
-        );
+        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
         assert!(result.is_err(), "mutation 1 (wrong message id) should fail");
     }
 
@@ -977,14 +969,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
                 break;
             }
         }
-        let result = check_outputs(
-            case,
-            &provider.bodies.borrow(),
-            mutated_events,
-            rows.clone(),
-            &stored,
-            &ids,
-        );
+        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
         assert!(
             result.is_err(),
             "mutation 2 (wrong thread uuid) should fail"
@@ -1003,14 +988,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
                 event["message"]["id"] = json!(first_assistant_id);
             }
         }
-        let result = check_outputs(
-            case,
-            &provider.bodies.borrow(),
-            mutated_events,
-            rows.clone(),
-            &stored,
-            &ids,
-        );
+        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
         assert!(
             result.is_err(),
             "mutation 3 (shared message ids) should fail"
@@ -1023,7 +1001,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
         mutated_stored.pop();
         let result = check_outputs(
             case,
-            &provider.bodies.borrow(),
+            &bodies,
             events.clone(),
             rows.clone(),
             &mutated_stored,
@@ -1039,7 +1017,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
         mutated_stored.swap(0, len - 1);
         let result = check_outputs(
             case,
-            &provider.bodies.borrow(),
+            &bodies,
             events.clone(),
             rows.clone(),
             &mutated_stored,
@@ -1057,14 +1035,7 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
                 break;
             }
         }
-        let result = check_outputs(
-            case,
-            &provider.bodies.borrow(),
-            mutated_events,
-            rows.clone(),
-            &stored,
-            &ids,
-        );
+        let result = check_outputs(case, &bodies, mutated_events, rows.clone(), &stored, &ids);
         assert!(result.is_err(), "mutation 6 (wrong tool name) should fail");
     }
 
