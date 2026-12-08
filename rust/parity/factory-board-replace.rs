@@ -352,14 +352,14 @@ async fn replace(
     if takes_review_key {
         // takeReviewKey runs after checkRevision in storage.replace (base.js:184-192): open cards
         // refuse, then the retired Review placements are released (board-writes.js:240-242).
-        let cards = open_review_cards(&mut tx, LOCAL, project).await?;
-        if cards > 0 {
+        let locked = open_review_cards(&mut tx, LOCAL, project).await?;
+        if locked.open > 0 {
             return Ok(Replacement::Refuse(
                 StatusCode::CONFLICT,
-                review_in_use_body(cards),
+                review_in_use_body(locked.open),
             ));
         }
-        if release_review_rows(&mut tx, LOCAL, project).await? > 0 {
+        if release_review_rows(&mut tx, LOCAL, project, &locked.ids).await? > 0 {
             bump_board_version(&mut *tx, LOCAL, project).await?;
         }
     }

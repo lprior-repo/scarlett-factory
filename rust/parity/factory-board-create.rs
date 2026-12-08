@@ -231,24 +231,31 @@ fn internal(error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
 
 const OPEN_REVIEW_CARDS_SQL: &str = "WITH review_rows AS (SELECT b.id, b.stages FROM factory_board_items b \
      WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.board = 'review' FOR UPDATE) \
-     SELECT count(*) FROM review_rows b \
-     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
-                 WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)";
+     SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(to_jsonb(b.stages)) AS s(stage) \
+                 WHERE s.stage NOT IN ('done', 'canceled') OR s.stage IS NULL)), \
+     COALESCE(array_agg(b.id::text), ARRAY[]::text[]) FROM review_rows b";
+
+/// The Review rows one transaction locked, and how many of them still hold open cards.
+pub(super) struct LockedReviewRows {
+    pub(super) open: i64,
+    pub(super) ids: Vec<String>,
+}
 
 /// Open cards left on the retired Review board: the vendor counts placements whose stage is
 /// not Done or Canceled, a null stage included (legacy-review.js:21-23, :83). The statement locks
-/// every Review row it counts, so the release that follows in the same transaction acts only on
-/// the rows checked, as legacy-review.js's atomic update does.
+/// every Review row it sees and returns their ids, so the release that follows in the same
+/// transaction acts only on the rows checked, as legacy-review.js's snapshot-and-update does.
 pub(super) async fn open_review_cards(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,
-) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(OPEN_REVIEW_CARDS_SQL)
+) -> Result<LockedReviewRows, sqlx::Error> {
+    let (open, ids): (i64, Vec<String>) = sqlx::query_as(OPEN_REVIEW_CARDS_SQL)
         .bind(org)
         .bind(project)
         .fetch_one(connection)
-        .await
+        .await?;
+    Ok(LockedReviewRows { open, ids })
 }
 
 /// Stores the Work placement of every card on the retired Review board, the way
@@ -262,16 +269,18 @@ const RELEASE_REVIEW_ROWS_SQL: &str = "UPDATE factory_board_items SET board = 'w
          THEN jsonb_set(h.entry, '{stage}', to_jsonb('pr-review'::text)) ELSE h.entry END \
          ORDER BY h.ord) \
        FROM jsonb_array_elements(stage_history) WITH ORDINALITY AS h(entry, ord)), '[]'::jsonb) \
-     WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review'";
+     WHERE org_id = $1 AND factory_project_id = $2 AND board = 'review' AND id::text = ANY($3)";
 
 pub(super) async fn release_review_rows(
     connection: &mut sqlx::PgConnection,
     org: &str,
     project: &str,
+    locked: &[String],
 ) -> Result<u64, sqlx::Error> {
     let released = sqlx::query(RELEASE_REVIEW_ROWS_SQL)
         .bind(org)
         .bind(project)
+        .bind(locked)
         .execute(connection)
         .await?;
     Ok(released.rows_affected())
@@ -301,11 +310,11 @@ async fn take_review_key(
         Some(stored) if !stored.untouched_review() => return Ok(ReviewTake::Exists),
         stored => stored,
     };
-    let cards = open_review_cards(&mut tx, org, project).await?;
-    if cards > 0 {
-        return Ok(ReviewTake::InUse(cards));
+    let locked = open_review_cards(&mut tx, org, project).await?;
+    if locked.open > 0 {
+        return Ok(ReviewTake::InUse(locked.open));
     }
-    if release_review_rows(&mut tx, org, project).await? > 0 {
+    if release_review_rows(&mut tx, org, project, &locked.ids).await? > 0 {
         bump_board_version(&mut *tx, org, project).await?;
     }
     let written = match outcome {
