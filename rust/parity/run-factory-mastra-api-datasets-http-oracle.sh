@@ -3,13 +3,10 @@ set -euo pipefail
 
 run_inner() {
   local server='' database_url=postgres://factory@127.0.0.1:54339/scarlett_rust_parity
-  pg_ctl -D "$LAB/pgdata" -w -t 10 -o "-h 127.0.0.1 -p 54339 -k $LAB/pgsock" -l "$LAB/pg.log" start >/dev/null
   cleanup() {
     [[ -z ${server:-} ]] || kill -TERM -- -"$server" 2>/dev/null || true
-    pg_ctl -D "$LAB/pgdata" -w stop -m fast >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
-  createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
