@@ -7,6 +7,7 @@
 
 pub mod classify;
 pub mod dispatch;
+pub mod github_rest;
 pub mod identity;
 pub mod js;
 pub mod metadata;

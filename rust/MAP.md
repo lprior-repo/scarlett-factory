@@ -392,6 +392,22 @@ Open dependencies (adapter-owned; not ported here, no stubs):
 - The 5 s webhook race timeout (`PERMISSION_CHECK_TIMEOUT_MS`) around the permission lookup.
 - Route wiring, body reading, and the `ingestFactoryEvent` hook.
 
+## factory-github: native REST adapter (issue and pull-request reads)
+
+Module `rust/factory-github/src/github_rest/` ports the GitHub REST reads from `integration.js`: `fetchIssueState`, `listOpenIssueStates`, `listPullRequests`, `getPullRequest`, and `parsePullRequest`. It is a transport-backed adapter: `GithubTransport` is the only I/O seam, so the crate still opens no sockets. `GithubRest<T>` (`ops.rs`) owns request building and response translation; `error.rs` reproduces the shipped error translation (`GithubError` for plain, type, and HTTP failures, with `decode_body` for JSON and text bodies); `value.rs` holds the JS-compatible `truthy`, `js_string`, and `json_string` helpers.
+
+- `fetch_issue_state` returns `None` on any failure, matching the shipped try/catch.
+- `list_open_issue_states` caps at five pages and applies the same filter and cursor as the shipped loop.
+- `list_pull_requests` and `get_pull_request` translate PR bodies with the shipped `parsePullRequest` field rules. Title and url pass through as `Value`.
+- Auth is supplied by the caller (`Auth`, `Connection`). The adapter mints no tokens.
+
+Fixture: `tests/fixtures/github_rest_capture.jsonl` (40 rows). Replay: `tests/github_rest_replay.rs`. Each row's `remaining` count (responses the shipped run queued but never requested, for example after the page cap) is replayed as unreachable sentinel responses, so a request that reaches one fails the row.
+
+Not done (honest):
+- No `GithubRules` port and no tick wiring. The no-tick replay is not a parity pass for the full GitHub integration.
+- Non-string `state` query values are not encoded to match JS. Only string states are covered.
+- Route wiring and the live `GithubTransport` (private local server, real HTTP) are adapter-owned and not in this crate.
+
 ## factory-integration-core: shared provider-integration helpers
 
 Crate `rust/factory-integration-core` ports the pure helpers that the GitHub, GitLab, Slack and Linear webhook paths share: `integrations/subscription-session.js`, `integrations/pull-request-head.js`, `integrations/channel-thread-announcements.js`, and the GitLab sender gate `isTrustedGitLabSender` from `integrations/gitlab/webhook-dispatch.js`. `integrations/base.js` compiles to `export {};` and has no runtime behavior to port. The crate owns no I/O.
