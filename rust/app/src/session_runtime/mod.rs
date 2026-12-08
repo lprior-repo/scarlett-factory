@@ -7,6 +7,7 @@ mod live;
 mod prompt_context;
 mod registry;
 mod send_message;
+pub mod signal_port;
 mod start_controller;
 mod start_hook;
 mod state;
