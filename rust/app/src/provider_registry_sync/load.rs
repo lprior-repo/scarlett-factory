@@ -4,7 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use mastra_contracts::js_json::{JsonParseError, parse_js_json};
+use mastra_contracts::js_json::parse_js_json;
 use serde_json::Value;
 
 /// The paths `loadRegistry` tries, in order: the installed `dist/`, the package's `src/`, then the working directory's
@@ -35,7 +35,7 @@ pub fn load_registry(candidates: &[PathBuf]) -> Option<Value> {
         };
         match parse_js_json(&content) {
             Ok(value) => return Some(value),
-            Err(JsonParseError::Syntax(_)) => {
+            Err(_) => {
                 eprintln!(
                     "[GatewayRegistry] Detected corrupted provider-registry.json at {}. Deleting corrupted file and falling back to static registry.",
                     path.display()
@@ -43,7 +43,6 @@ pub fn load_registry(candidates: &[PathBuf]) -> Option<Value> {
                 let _ = std::fs::remove_file(path);
                 return None;
             }
-            Err(error) => errors.push(format!("{}: {error}", path.display())),
         }
     }
     eprintln!(
