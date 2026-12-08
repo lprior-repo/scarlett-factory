@@ -23,6 +23,7 @@ pub mod rig_http;
 pub mod routed_model_defaults;
 pub mod turn_loop;
 pub mod turn_messages;
+pub mod turn_registry;
 pub mod turn_tools;
 pub mod turn_wire;
 

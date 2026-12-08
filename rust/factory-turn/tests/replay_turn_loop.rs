@@ -13,7 +13,8 @@ use std::error::Error;
 use factory_turn::FactoryError;
 use factory_turn::provider::{Provider, ProviderReply, WireRequest};
 use factory_turn::turn_loop::{outcome_json, run_turn};
-use factory_turn::turn_tools::{Tool, ToolHandler, ToolSet, tool_set as build_tool_set};
+use factory_turn::turn_registry::{Registry, TurnTools};
+use factory_turn::turn_tools::{Tool, ToolHandler};
 use factory_turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
@@ -115,7 +116,7 @@ fn captured_schema(case: &Value, name: &str) -> Result<Value, Box<dyn Error>> {
         .ok_or_else(|| format!("no captured schema for {name}").into())
 }
 
-fn tool_set(case: &Value) -> Result<ToolSet, Box<dyn Error>> {
+fn tool_set(case: &Value) -> Result<TurnTools, Box<dyn Error>> {
     let mut tools = Vec::new();
     for tool in case["input"]["tools"].as_array().into_iter().flatten() {
         let name = tool["name"].as_str().ok_or("tool without name")?;
@@ -126,7 +127,7 @@ fn tool_set(case: &Value) -> Result<ToolSet, Box<dyn Error>> {
             handler: handler_for(name)?,
         });
     }
-    Ok(build_tool_set(tools)?)
+    Ok(Registry::new(tools)?.for_turn(None)?)
 }
 
 fn model_config(case: &Value) -> ModelConfig {
