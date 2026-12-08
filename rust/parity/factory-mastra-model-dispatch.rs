@@ -78,19 +78,34 @@ pub(super) async fn structured_output_text(
         return gemini_generate_content(model_id, system, user, schema, &api_key).await;
     }
     let base_url = models_dev_base_url(provider).ok_or_else(provider_failed)?;
-    let body = if provider == "deepseek" {
-        deepseek_chat_body(model_id, system, user, schema)
+    let (body, user_agent) = if provider == "deepseek" {
+        (
+            deepseek_chat_body(model_id, system, user, schema),
+            DEEPSEEK_USER_AGENT,
+        )
     } else {
-        json_schema_chat_body(model_id, system, user, schema)
+        (
+            json_schema_chat_body(model_id, system, user, schema),
+            OPENAI_COMPATIBLE_USER_AGENT,
+        )
     };
-    post_chat_completions(&base_url, &api_key, &body).await
+    post_chat_completions(&base_url, &api_key, &body, user_agent).await
 }
+
+/// User agents the original `ai-sdk` packages send per route (fixture log `user-agent`; the
+/// generic openai-compatible value is pinned by `@mastra/core` and has no fixture case yet).
+const DEEPSEEK_USER_AGENT: &str =
+    "mastra/1.87.0-alpha.12 ai-sdk-deepseek/3.0.77 ai-sdk-provider-utils/5.0.81 node.js/24";
+const OPENAI_COMPATIBLE_USER_AGENT: &str = "mastra/1.87.0-alpha.12 ai-sdk/openai-compatible/2.0.88 ai-sdk/provider-utils/4.0.23 runtime/node.js/24";
+const MASTRA_GATEWAY_USER_AGENT: &str =
+    "mastra/1.87.0-alpha.12 ai-sdk/provider-utils/4.0.23 runtime/node.js/24";
 
 /// POSTs a chat completions body and returns the first choice's message content, if any.
 async fn post_chat_completions(
     base_url: &str,
     api_key: &str,
     body: &Value,
+    user_agent: &str,
 ) -> Result<Option<String>, DispatchError> {
     let bearer = format!("Bearer {api_key}");
     let response = post_json(
@@ -99,6 +114,7 @@ async fn post_chat_completions(
         &[
             ("authorization", bearer.as_str()),
             ("content-type", "application/json"),
+            ("user-agent", user_agent),
         ],
         body.clone(),
     )
@@ -128,7 +144,7 @@ async fn mastra_gateway_text(
     let gateway = gateway.trim_end_matches('/');
     let base_url = format!("{}/v1", gateway.strip_suffix("/v1").unwrap_or(gateway));
     let body = openrouter_chat_body(model_id, system, user, schema);
-    post_chat_completions(&base_url, api_key, &body).await
+    post_chat_completions(&base_url, api_key, &body, MASTRA_GATEWAY_USER_AGENT).await
 }
 
 /// The OpenRouter-style body the Mastra gateway receives: the system prompt as a text part.
@@ -149,6 +165,10 @@ fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value
 
 /// Default `@ai-sdk/google` base url, used when `GOOGLE_BASE_URL` is unset.
 const GOOGLE_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+
+/// `@ai-sdk/google` user agent (fixture log `user-agent` on `:generateContent`).
+const GEMINI_USER_AGENT: &str =
+    "mastra/1.87.0-alpha.12 ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/24";
 
 /// `@ai-sdk/google` generateContent: `x-goog-api-key` auth, the system prompt as
 /// `systemInstruction`, and json output constrained by an OpenAPI-converted `responseSchema`.
@@ -180,6 +200,7 @@ async fn gemini_generate_content(
         &[
             ("x-goog-api-key", api_key),
             ("content-type", "application/json"),
+            ("user-agent", GEMINI_USER_AGENT),
         ],
         body,
     )
@@ -380,6 +401,9 @@ fn json_schema_chat_body(model_id: &str, system: &str, user: &str, schema: &Valu
 /// Default `@ai-sdk/anthropic` base url, used when the registry has none.
 const ANTHROPIC_DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
 
+/// `@ai-sdk/anthropic` user agent (fixture log `user-agent` on `/v1/messages`).
+const ANTHROPIC_USER_AGENT: &str = "mastra/1.87.0-alpha.12 ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/24";
+
 /// `@ai-sdk/anthropic` Messages API: `x-api-key` auth, the system prompt as a top-level field, and
 /// json_schema output through `output_config.format`.
 async fn anthropic_messages(
@@ -409,6 +433,7 @@ async fn anthropic_messages(
             ("x-api-key", api_key),
             ("anthropic-version", "2023-06-01"),
             ("content-type", "application/json"),
+            ("user-agent", ANTHROPIC_USER_AGENT),
         ],
         body,
     )
