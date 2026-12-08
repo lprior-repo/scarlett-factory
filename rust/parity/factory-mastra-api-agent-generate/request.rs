@@ -33,19 +33,18 @@ pub(super) fn active_tool_definitions(input: &Value, agent: &Value) -> Option<Ve
     };
     let mut definitions = Vec::new();
     let tools = agent.get("tools").and_then(Value::as_object);
-    for tool in tools.into_iter().flat_map(|tools| tools.values()) {
-        let id = tool.get("id")?.as_str()?;
-        if active.as_ref().is_some_and(|names| !names.contains(&id)) {
+    for (name, tool) in tools.into_iter().flatten() {
+        if active.as_ref().is_some_and(|names| !names.contains(&name.as_str())) {
             continue;
         }
-        definitions.push(empty_tool_definition(tool)?);
+        definitions.push(empty_tool_definition(name, tool)?);
     }
     Some(definitions)
 }
 
 /// The Responses definition of an agent tool whose input schema has no
 /// properties and no required fields, or `None` for any other schema.
-fn empty_tool_definition(tool: &Value) -> Option<Value> {
+fn empty_tool_definition(name: &str, tool: &Value) -> Option<Value> {
     let schema: Value = serde_json::from_str(tool.get("inputSchema")?.as_str()?).ok()?;
     let schema = schema.get("json")?;
     let empty_object = schema.get("type").and_then(Value::as_str) == Some("object")
@@ -59,7 +58,7 @@ fn empty_tool_definition(tool: &Value) -> Option<Value> {
     }
     Some(json!({
         "type": "function",
-        "name": tool.get("id")?.as_str()?,
+        "name": name,
         "description": tool.get("description")?.as_str()?,
         "parameters": {
             "$schema": "http://json-schema.org/draft-07/schema#",
