@@ -136,3 +136,4 @@
 {"name":"owner-missing-thread","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-absent/owner"}
 {"name":"owner-db-fault","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-fault/owner"}
 {"name":"owner-session-is-thread","method":"POST","path":"/api/agent-controller/code/sessions/owner-t-same/threads/owner-t-other/owner"}
+{"name":"owner-read-fault","method":"POST","path":"/api/agent-controller/code/sessions/local/threads/owner-t-readfault/owner"}
