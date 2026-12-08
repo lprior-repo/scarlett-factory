@@ -10,17 +10,13 @@ use mastra_contracts::factory_dispatch_errors::FailureCode;
 use serde_json::json;
 
 use crate::StartError;
-use crate::kickoff::{
-    KickoffRecord, classify_delivery, initial_dedupe_key, kickoff_run_id, retry_dedupe_key,
-    run_kickoff,
-};
 use crate::request_context::{ContextInput, factory_request_context};
 use crate::run_watch::{
     self, RunWatch, WatchConfig, is_permanent_provider_rejection, run_error_failure,
 };
 use crate::session::{
     AutoApproving, EndReason, KickoffSignal, RunError, RunHost, SendError, SignalAccepted,
-    SignalAction, WatchEvent,
+    WatchEvent,
 };
 
 /// The fake's futures never pend, so one poll resolves each; the loop only guards against a
@@ -116,25 +112,12 @@ impl RunHost for FakeHost {
     }
 }
 
-fn accepted(action: SignalAction, has_output: bool) -> Option<SignalAccepted> {
-    Some(SignalAccepted { action, has_output })
-}
-
 fn exit_watch(timeout_ms: u64) -> RunWatch {
     RunWatch::new(WatchConfig {
         label: "Factory kickoff run".into(),
         timeout_ms,
         auto_approved_tool: Some("exit".into()),
     })
-}
-
-fn record() -> KickoffRecord {
-    KickoffRecord {
-        id: "sig-1".into(),
-        message: "go".into(),
-        kickoff_key: "K".into(),
-        attempts: 2,
-    }
 }
 
 fn suspended(call: &str) -> WatchEvent {
@@ -155,117 +138,6 @@ fn claimed() -> WatchEvent {
         http_status: None,
         provider_auth: false,
     }))
-}
-
-#[test]
-fn dedupe_and_run_keys_match_dispatcher() {
-    assert_eq!(initial_dedupe_key("K"), "factory-kickoff:K");
-    assert_eq!(retry_dedupe_key("K", 2, 1), "factory-kickoff:K:retry:2:1");
-    assert_eq!(kickoff_run_id("K", 2), "factory-kickoff:K:2");
-}
-
-#[test]
-fn kickoff_redelivers_under_retry_key_after_deliver_then_wakes() {
-    let mut host = FakeHost {
-        events: VecDeque::from([(5, end())]),
-        sends: VecDeque::from([
-            Ok(accepted(SignalAction::Deliver, false)),
-            Ok(accepted(SignalAction::Wake, true)),
-        ]),
-        ..FakeHost::default()
-    };
-    let mut watch = exit_watch(1_000_000);
-    let id = run(run_kickoff(&mut host, &mut watch, &record(), &json!({}))).ok();
-    assert_eq!(id.as_deref(), Some("factory-kickoff:K:2"));
-    assert_eq!(
-        host.log,
-        [
-            "clear",
-            "send:factory-kickoff:K",
-            "clear",
-            "send:factory-kickoff:K:retry:2:1",
-            "consume",
-        ]
-    );
-}
-
-#[test]
-fn wake_without_output_is_delivery_failure() {
-    let mut host = FakeHost::default();
-    let result = run(classify_delivery(
-        &mut host,
-        Ok(accepted(SignalAction::Wake, false)),
-    ));
-    assert_eq!(
-        result,
-        Err(StartError::failed(
-            FailureCode::NotificationDeliveryFailed,
-            "Factory notification wake had no output.",
-        ))
-    );
-}
-
-#[test]
-fn unpersisted_delivery_and_unknown_action_fail_distinctly() {
-    let mut host = FakeHost::default();
-    assert_eq!(
-        run(classify_delivery(&mut host, Ok(None))),
-        Err(StartError::failed(
-            FailureCode::NotificationDeliveryFailed,
-            "Factory notification was persisted without agent delivery.",
-        ))
-    );
-    assert_eq!(
-        run(classify_delivery(
-            &mut host,
-            Ok(accepted(SignalAction::Other("queued".into()), false)),
-        )),
-        Err(StartError::failed(
-            FailureCode::NotificationDeliveryFailed,
-            "Factory notification did not reach the agent (queued).",
-        ))
-    );
-}
-
-#[test]
-fn send_errors_are_sanitized_or_passed_through() {
-    let mut host = FakeHost::default();
-    assert_eq!(
-        run(classify_delivery(
-            &mut host,
-            Err(SendError::Raw("boom".into()))
-        )),
-        Err(StartError::failed(
-            FailureCode::NotificationDeliveryFailed,
-            "Factory notification delivery failed: boom",
-        ))
-    );
-    let gone = StartError::failed(FailureCode::SessionUnavailable, "gone");
-    assert_eq!(
-        run(classify_delivery(
-            &mut host,
-            Err(SendError::Dispatch(gone.clone())),
-        )),
-        Err(gone)
-    );
-}
-
-#[test]
-fn wake_output_failure_is_sanitized_delivery_failure() {
-    let mut host = FakeHost {
-        wake_output_error: Some("stream broke".into()),
-        ..FakeHost::default()
-    };
-    assert_eq!(
-        run(classify_delivery(
-            &mut host,
-            Ok(accepted(SignalAction::Wake, true)),
-        )),
-        Err(StartError::failed(
-            FailureCode::NotificationDeliveryFailed,
-            "Factory notification delivery failed: stream broke",
-        ))
-    );
 }
 
 #[test]

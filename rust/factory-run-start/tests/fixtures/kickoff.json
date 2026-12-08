@@ -1,0 +1,610 @@
+{
+  "source": {
+    "package": "@mastra/factory",
+    "version": "0.32.0-alpha.12",
+    "node": "v26.13.1"
+  },
+  "cases": [
+    {
+      "name": "deliver_then_wake_completes",
+      "input": {
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          },
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        },
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1:retry:0:1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "wake_completes",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "wake_without_output",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": false,
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification wake had no output.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "wake_output_stream_fails",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "consumeError": "stream broke",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification delivery failed: stream broke",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "persisted_without_delivery",
+      "input": {
+        "sends": [
+          {
+            "reply": "persisted-false",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification was persisted without agent delivery.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "send_rejects",
+      "input": {
+        "sends": [
+          {
+            "reply": "throw",
+            "message": "upstream down",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification delivery failed: upstream down",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "send_dispatch_error",
+      "input": {
+        "sends": [
+          {
+            "reply": "throw_factory",
+            "code": "session_unavailable",
+            "message": "gone",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "gone",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "unexpected_action",
+      "input": {
+        "sends": [
+          {
+            "reply": "other",
+            "action": "queued",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification did not reach the agent (queued).",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_error_terminal",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "error",
+                "errorMessage": "bad model",
+                "statusCode": 400
+              },
+              {
+                "type": "agent_end",
+                "reason": "error"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_failed",
+        "terminal": false,
+        "lastError": "Factory kickoff run ended in error: bad model",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "aborted_with_stop_requested",
+      "input": {
+        "stopRequested": true,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": true
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "aborted_without_stop",
+      "input": {
+        "sends": [
+          {
+            "reply": "wake",
+            "output": true,
+            "events": [
+              {
+                "type": "agent_end",
+                "reason": "aborted"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "consume_stream"
+        },
+        {
+          "op": "stop_requested",
+          "value": false
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory kickoff run was aborted before it finished.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "stop_requested_during_redelivery_loop",
+      "input": {
+        "stopRequested": true,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": [
+              {
+                "type": "agent_start"
+              },
+              {
+                "type": "agent_end",
+                "reason": "complete"
+              }
+            ]
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        },
+        {
+          "op": "stop_requested",
+          "value": true
+        }
+      ],
+      "outcome": {
+        "outcome": "complete"
+      }
+    },
+    {
+      "name": "run_overdue",
+      "input": {
+        "timeoutMs": 50,
+        "runStillActive": true,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "run_overdue",
+        "terminal": true,
+        "lastError": "Factory kickoff run is still in flight after 0 hours and needs a person.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "run_not_ended",
+      "input": {
+        "timeoutMs": 50,
+        "sends": [
+          {
+            "reply": "deliver",
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory kickoff is waiting on a run that has not ended.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "session_missing",
+      "input": {
+        "sessionMissing": true,
+        "sends": []
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "Bound Factory session not found.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "binding_missing",
+      "input": {
+        "bindingMissing": true,
+        "sends": []
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "session_unavailable",
+        "terminal": false,
+        "lastError": "Prepared Factory binding is unavailable or revoked.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "no_owner",
+      "input": {
+        "noOwner": true,
+        "sends": []
+      },
+      "trace": [],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "unknown",
+        "terminal": false,
+        "lastError": "Factory binding b1 has no authenticated session owner.",
+        "availableAtDeltaMs": 1000
+      }
+    },
+    {
+      "name": "wake_without_output_on_retry",
+      "input": {
+        "attempts": 3,
+        "sends": [
+          {
+            "reply": "wake",
+            "output": false,
+            "events": []
+          }
+        ]
+      },
+      "trace": [
+        {
+          "op": "clear_stop_request"
+        },
+        {
+          "op": "send",
+          "sourceId": "ps1",
+          "dedupeKey": "factory-kickoff:k1",
+          "ifActive": "deliver",
+          "ifIdle": "wake"
+        }
+      ],
+      "outcome": {
+        "outcome": "fail",
+        "failureCode": "notification_delivery_failed",
+        "terminal": false,
+        "lastError": "Factory notification wake had no output.",
+        "availableAtDeltaMs": 4000
+      }
+    }
+  ]
+}

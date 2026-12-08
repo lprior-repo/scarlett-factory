@@ -87,14 +87,30 @@ async fn send_kickoff<H: RunHost>(
     classify_delivery(host, sent).await
 }
 
-/// `sendKickoff` + the redelivery loop: while the agent accepts a `deliver`, wait for the run to end,
-/// stop if a client asked to, re-arm, and resend under a retry key. Returns the run-start id.
+/// `sendKickoff` + the redelivery loop, then `settle` and `close` (the `try`/`finally` of
+/// dispatcher.js:2590-2656). Returns the run-start id.
 pub async fn run_kickoff<H: RunHost>(
     host: &mut H,
     watch: &mut RunWatch,
     record: &KickoffRecord,
     request_context: &serde_json::Value,
 ) -> Result<String, StartError> {
+    let result = match redeliver(host, watch, record, request_context).await {
+        Ok(()) => run_watch::settle(host, watch).await,
+        Err(error) => Err(error),
+    };
+    run_watch::close(host, watch);
+    result.map(|()| kickoff_run_id(&record.kickoff_key, record.attempts))
+}
+
+/// The send-and-redeliver loop: while the agent accepts a `deliver`, wait for the run to end, stop
+/// if a client asked to, re-arm, and resend under a retry key.
+async fn redeliver<H: RunHost>(
+    host: &mut H,
+    watch: &mut RunWatch,
+    record: &KickoffRecord,
+    request_context: &serde_json::Value,
+) -> Result<(), StartError> {
     let mut accepted = send_kickoff(
         host,
         record,
@@ -117,5 +133,5 @@ pub async fn run_kickoff<H: RunHost>(
         let key = retry_dedupe_key(&record.kickoff_key, record.attempts, generation);
         accepted = send_kickoff(host, record, key, request_context).await?;
     }
-    Ok(kickoff_run_id(&record.kickoff_key, record.attempts))
+    Ok(())
 }
