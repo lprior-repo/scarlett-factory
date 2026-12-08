@@ -935,10 +935,10 @@ pub(super) fn processor_chain_run<'a>(
                 *slot = final_list.clone();
             }
         }
-        if let Ok(Value::Object(output)) = &mut run.outcome {
-            if let Some(slot) = output.get_mut("messageList") {
-                *slot = final_list;
-            }
+        if let Ok(Value::Object(output)) = &mut run.outcome
+            && let Some(slot) = output.get_mut("messageList")
+        {
+            *slot = final_list;
         }
     }
     run
