@@ -82,24 +82,7 @@ stop_group "$app_pid"
 app_pid=
 source_id=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740"}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 source_id="gitlab-project:$source_id"
-psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -v project="$project" -v unbound="$unbound_project" \
-    -v binding="$binding_id" -v settings="$settings_id" -v source_id="$source_id" <<'SQL'
-BEGIN;
-DELETE FROM intake_source_subscriptions WHERE id = :'binding';
-DELETE FROM factory_projects WHERE id IN (:'project', :'unbound');
-INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at)
-VALUES (:'project', 'local', 'local', 'Synthetic GitLab read fixture', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
-       (:'unbound', 'local', 'local', 'Synthetic GitLab unbound fixture', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-INSERT INTO intake_org_settings (id, org_id, config, created_at, updated_at)
-VALUES (:'settings', 'local', jsonb_build_object('gitlab', jsonb_build_object('enabled', true, 'sourceIds', jsonb_build_array(:'source_id'))),
-        '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-ON CONFLICT (org_id) DO UPDATE SET config = jsonb_set(COALESCE(intake_org_settings.config, '{}'::jsonb),
-  '{gitlab}', EXCLUDED.config->'gitlab', true), updated_at = EXCLUDED.updated_at;
-INSERT INTO intake_source_subscriptions
-  (id, org_id, integration_id, source_id, factory_project_id, labels, created_at, updated_at)
-VALUES (:'binding', 'local', 'gitlab', :'source_id', :'project', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-COMMIT;
-SQL
+psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/gitlab-issue-read-seed.sql"
 
 issue17=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":17,"custom":true}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')
 issue18=$(printf '{"version":2,"host":"127.0.0.1:%s","projectId":"740","issueIid":18}' "$gitlab_port" | base64 -w0 | tr '+/' '-_' | tr -d '=')

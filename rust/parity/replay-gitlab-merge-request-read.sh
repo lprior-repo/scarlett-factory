@@ -83,6 +83,8 @@ restore_connections_table() {
 }
 trap 'restore_connections_table; stop_processes' EXIT
 
+# Same synthetic repository rows the recording DB received; candidate must read them from its own DB.
+sql -f "$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")/gitlab-merge-request-read-seed.sql" >"$work/seed.log" 2>&1 || { cat "$work/seed.log" >&2; exit 1; }
 env -i "PATH=$work/bin" "HOME=$work/home" "$fixture" "$fixture_log" >"$work/fixture.stdout" 2>"$work/fixture.stderr" &
 fixture_pid=$!
 fixture_ready=false
