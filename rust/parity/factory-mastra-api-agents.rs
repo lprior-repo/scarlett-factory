@@ -1202,10 +1202,30 @@ pub(super) async fn get_agent_plan(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(response) = route_gate_failure(&request) {
-        return response;
+    let registry = registry();
+    let agent = registry
+        .get("agents")
+        .and_then(|agents| agents.get(&agent_id));
+    match plan_route(agent, &agent_id, &request) {
+        PlanRoute::Respond(response) => response,
+        PlanRoute::Read { root, path } => read_plan_file(root.as_deref(), &path, request.headers()).await,
+        PlanRoute::Proxy => original::proxy(State(original), request).await,
     }
-    let query = normalized_query(&request);
+}
+
+/// What the plan route does with one request: answer it here, or hand it to the original server.
+enum PlanRoute {
+    Respond(Response),
+    Read { root: Option<std::path::PathBuf>, path: String },
+    Proxy,
+}
+
+/// The plan route's decisions, kept apart from the `Original` state so tests can drive them with a plain request.
+fn plan_route(agent: Option<&Value>, agent_id: &str, request: &Request) -> PlanRoute {
+    if let Some(response) = route_gate_failure(request) {
+        return PlanRoute::Respond(response);
+    }
+    let query = normalized_query(request);
     let issues = optional_execution_enum_issue(
         "status",
         query.get("status"),
@@ -1218,15 +1238,14 @@ pub(super) async fn get_agent_plan(
     ))
     .chain(string_schema_issue("path", query.get("path")))
     .collect();
-    if let Some(response) = invalid_query(issues, &request) {
-        return response;
+    if let Some(response) = invalid_query(issues, request) {
+        return PlanRoute::Respond(response);
     }
-    let registry = registry();
-    let Some(agent) = registry
-        .get("agents")
-        .and_then(|agents| agents.get(&agent_id))
-    else {
-        return not_found(format!("Agent with id {agent_id} not found"), &request);
+    let Some(agent) = agent else {
+        return PlanRoute::Respond(not_found(
+            format!("Agent with id {agent_id} not found"),
+            request,
+        ));
     };
     // The installed plan route checks for submit_plan before validating the path or resolving the workspace.
     let has_plan_capability = agent
@@ -1238,16 +1257,17 @@ pub(super) async fn get_agent_plan(
                 .any(|tool| tool.get("id").and_then(Value::as_str) == Some("submit_plan"))
         });
     if !has_plan_capability {
-        return not_found("Plan capability not found".to_owned(), &request);
+        return PlanRoute::Respond(not_found(
+            "Plan capability not found".to_owned(),
+            request,
+        ));
     }
-    let path = query.get("path").and_then(Value::as_str).unwrap_or_default();
+    let path = query.get("path").and_then(Value::as_str).unwrap_or_default().to_owned();
     match agent.get("workspace") {
-        None => read_plan_file(None, path, request.headers()).await,
+        None => PlanRoute::Read { root: None, path },
         Some(workspace) => match workspace.get("basePath").and_then(Value::as_str) {
-            Some(root) => {
-                read_plan_file(Some(std::path::Path::new(root)), path, request.headers()).await
-            }
-            None => original::proxy(State(original), request).await,
+            Some(root) => PlanRoute::Read { root: Some(std::path::PathBuf::from(root)), path },
+            None => PlanRoute::Proxy,
         },
     }
 }
@@ -1624,17 +1644,99 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[tokio::test]
-    async fn plan_read_matches_recorded_oracle_cases() {
-        use serde_json::json;
+    /// Replays each recorded case through `plan_route` and returns `(query, detail)` for every case whose status,
+    /// content type or body differs from the mounted original's response.
+    async fn paired_diffs(recorded: &str, root: &std::path::Path, agent: &Value) -> Vec<(String, String)> {
+        use axum::body::Body;
         use sha2::{Digest, Sha256};
+
+        let file: Value = serde_json::from_str(recorded).unwrap();
+        let root = root.to_str().unwrap();
+        let mut diffs = Vec::new();
+        for case in file["cases"].as_array().unwrap() {
+            let agent_id = case["agent"].as_str().unwrap();
+            let query = case["query"].as_str().unwrap();
+            let request = axum::http::Request::builder()
+                .uri(format!("/api/agents/{agent_id}/plans/file{query}"))
+                .header("host", "localhost")
+                .body(Body::empty())
+                .unwrap();
+            let agent_value = (agent_id == "code-agent").then_some(agent);
+            let response = match super::plan_route(agent_value, agent_id, &request) {
+                super::PlanRoute::Respond(response) => response,
+                super::PlanRoute::Read { root, path } => {
+                    super::read_plan_file(root.as_deref(), &path, request.headers()).await
+                }
+                super::PlanRoute::Proxy => {
+                    diffs.push((query.to_owned(), "proxied to the original".to_owned()));
+                    continue;
+                }
+            };
+            let status = u64::from(response.status().as_u16());
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body_matches = match case.get("bodyDigest") {
+                Some(digest) => {
+                    let sha256: String = Sha256::digest(&bytes)
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect();
+                    digest["length"].as_u64() == Some(bytes.len() as u64)
+                        && digest["sha256"].as_str() == Some(sha256.as_str())
+                }
+                None => {
+                    let expected = case["body"].as_str().unwrap().replace("@ROOT@", root);
+                    &bytes[..] == expected.as_bytes()
+                }
+            };
+            if status != case["status"].as_u64().unwrap()
+                || content_type.as_deref() != case["contentType"].as_str()
+                || !body_matches
+            {
+                let shown = &bytes[..bytes.len().min(300)];
+                diffs.push((
+                    query.to_owned(),
+                    format!(
+                        "native {status} {content_type:?} {} bytes {:?}",
+                        bytes.len(),
+                        String::from_utf8_lossy(shown)
+                    ),
+                ));
+            }
+        }
+        diffs
+    }
+
+    #[tokio::test]
+    async fn plan_read_matches_mounted_original_over_http() {
+        use serde_json::json;
         use std::io::Write as _;
         use std::process::{Command, Stdio};
         use std::time::{SystemTime, UNIX_EPOCH};
 
-        // The seed and the recording come from the shipped Mastra LocalFilesystem run by oracle.mjs.
+        // Both recordings are the mounted original route served by createHonoServer (record-http.mjs via run-paired.sh).
         const SEED: &str = include_str!("plan-read-oracle/seed.sh");
-        const RECORDED: &str = include_str!("plan-read-oracle/recorded-normalized.json");
+        const LOCAL: &str = include_str!("plan-read-oracle/recorded-http-local.json");
+        const SANDBOX: &str = include_str!("plan-read-oracle/recorded-http-sandbox.json");
+        // Sandbox-only divergence: the original reads through a bwrap shell, so these paths answer with the
+        // shell's errors and visibility rules. The native route reads the host workspace directly.
+        const SANDBOX_DIVERGENT_QUERIES: [&str; 9] = [
+            "?path=.mastracode%2Fplans%2Ffeature.md%2Fx.md",
+            "?path=.mastracode%2Fplans%2Fabsnowhere.md",
+            "?path=.mastracode%2Fplans%2Fescape.md",
+            "?path=.mastracode%2Fplans%2Fescdir%2Fsecret.md",
+            "?path=.mastracode%2Fplans%2Fdangout.md",
+            "?path=.mastracode%2Fplans%2Fabsout.md",
+            "?path=.mastracode%2Fplans%2Floop.md",
+            "?path=.mastracode%2Fplans%2Fping.md",
+            "?path=.mastracode%2Fplans%2Fnoperm.md",
+        ];
 
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1644,7 +1746,7 @@ mod tests {
             .join(format!("scarlett-plan-read-{}-{suffix}", std::process::id()));
         let mut seed = Command::new("bash")
             .arg("-s")
-            .arg(&base)
+            .arg(base.join("root"))
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -1655,55 +1757,23 @@ mod tests {
             .unwrap();
         assert!(seed.wait().unwrap().success(), "plan-read oracle seed failed");
 
-        let workspace = std::fs::canonicalize(base.join("ws")).unwrap();
-        let outside = std::fs::canonicalize(base.join("outside")).unwrap();
-        let cases: Vec<Value> = serde_json::from_str(
-            &RECORDED
-                .replace("@WS@", workspace.to_str().unwrap())
-                .replace("@OUTSIDE@", outside.to_str().unwrap()),
-        )
-        .unwrap();
-        let headers = axum::http::HeaderMap::new();
-        for case in cases {
-            let path = case["path"].as_str().unwrap();
-            let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
-            let response = super::read_plan_file(Some(workspace.as_path()), path, &headers).await;
-            assert_eq!(response.status().as_u16(), status, "status for {path}");
-            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap();
-            let body: Value = serde_json::from_slice(&bytes).unwrap();
-            let expected = &case["body"];
-            match expected["content"].as_object() {
-                Some(digest) => {
-                    let content = body["content"].as_str().unwrap_or_default();
-                    let sha256: String = Sha256::digest(content.as_bytes())
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect();
-                    assert_eq!(body["path"], expected["path"], "path for {path}");
-                    assert_eq!(
-                        Some(content.len() as u64),
-                        digest["length"].as_u64(),
-                        "length for {path}"
-                    );
-                    assert_eq!(
-                        digest["sha256"].as_str(),
-                        Some(sha256.as_str()),
-                        "sha256 for {path}"
-                    );
-                }
-                None => assert_eq!(body, *expected, "body for {path}"),
-            }
-        }
+        let root = std::fs::canonicalize(base.join("root")).unwrap();
+        let workspace = std::fs::canonicalize(root.join("ws")).unwrap();
+        let agent = json!({
+            "tools": {"submit_plan": {"id": "submit_plan"}},
+            "workspace": {"basePath": workspace.to_str().unwrap()},
+        });
 
-        let response = super::read_plan_file(None, ".mastracode/plans/feature.md", &headers).await;
-        assert_eq!(response.status().as_u16(), 404);
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body, json!({"error": "No workspace filesystem configured"}));
+        let local = paired_diffs(LOCAL, &root, &agent).await;
+        assert!(local.is_empty(), "LocalFilesystem mismatches: {local:#?}");
+
+        let sandbox = paired_diffs(SANDBOX, &root, &agent).await;
+        let sandbox_queries: Vec<&str> = sandbox.iter().map(|(query, _)| query.as_str()).collect();
+        assert_eq!(
+            sandbox_queries,
+            SANDBOX_DIVERGENT_QUERIES,
+            "SandboxFilesystem divergence changed: {sandbox:#?}"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

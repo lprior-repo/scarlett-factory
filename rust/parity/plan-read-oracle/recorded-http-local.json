@@ -1,0 +1,281 @@
+{
+ "mode": "local",
+ "cases": [
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Ffeature.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/feature.md\",\"content\":\"# Feature plan\\n\\n- step one\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fsub%2Fdeep.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/sub/deep.md\",\"content\":\"# Deep plan\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Futf8.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/utf8.md\",\"content\":\"héllo 🙂\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Flatin1.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/latin1.md\",\"content\":\"bad �� byte\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fempty.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/empty.md\",\"content\":\"\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fbig.md",
+   "status": 200,
+   "contentType": "application/json",
+   "bodyDigest": {
+    "length": 2000050,
+    "sha256": "6189552855cc2bc0fbd4c1c41852889a75387ed29021bd1ca5cb97ad5e5a768b"
+   }
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fnope.md",
+   "status": 404,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Plan file \\\".mastracode/plans/nope.md\\\" not found\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fdeep%2Fnope%2Fx.md",
+   "status": 404,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Plan file \\\".mastracode/plans/deep/nope/x.md\\\" not found\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fdir.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Path is a directory: .mastracode/plans/dir.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fdirlink.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Path is a directory: .mastracode/plans/dirlink.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Ffeature.md%2Fx.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"ENOTDIR: not a directory, realpath '@ROOT@/ws/.mastracode/plans/feature.md/x.md'\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fabsin.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/absin.md\",\"content\":\"# Feature plan\\n\\n- step one\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fabsdir%2Fdeep.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/absdir/deep.md\",\"content\":\"# Deep plan\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Flinkdir%2Fdeep.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/linkdir/deep.md\",\"content\":\"# Deep plan\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Falias.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/alias.md\",\"content\":\"# Feature plan\\n\\n- step one\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fchain1.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/chain1.md\",\"content\":\"# Feature plan\\n\\n- step one\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Ftoroot.md",
+   "status": 200,
+   "contentType": "application/json",
+   "body": "{\"path\":\".mastracode/plans/toroot.md\",\"content\":\"notes\\n\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fdangle.md",
+   "status": 404,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Plan file \\\".mastracode/plans/dangle.md\\\" not found\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fabsdang.md",
+   "status": 404,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Plan file \\\".mastracode/plans/absdang.md\\\" not found\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fabsnowhere.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Permission denied: access on .mastracode/plans/absnowhere.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fescape.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Permission denied: access on .mastracode/plans/escape.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fescdir%2Fsecret.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Permission denied: access on .mastracode/plans/escdir/secret.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fdangout.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Permission denied: access on .mastracode/plans/dangout.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fabsout.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Permission denied: access on .mastracode/plans/absout.md\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Floop.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"ELOOP: too many symbolic links encountered, realpath '@ROOT@/ws/.mastracode/plans/loop.md'\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fping.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"ELOOP: too many symbolic links encountered, realpath '@ROOT@/ws/.mastracode/plans/ping.md'\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fnoperm.md",
+   "status": 500,
+   "contentType": "application/json",
+   "body": "{\"error\":\"EACCES: permission denied, open '@ROOT@/ws/.mastracode/plans/noperm.md'\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=..%2Foutside%2Fsecret.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=%2Fetc%2Fpasswd.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Ffeature.txt",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fa%5Cb.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fx%00.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2F%2Ffeature.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2F.%2Ffeature.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2F..%2Fplans%2Ffeature.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.mastracode%2Fplans%2Fsub%2F",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "?path=.artifacts%2Fplans%2Ffeature.md",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid plan path\"}"
+  },
+  {
+   "agent": "code-agent",
+   "query": "",
+   "status": 400,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Invalid query parameters\",\"issues\":[{\"field\":\"path\",\"message\":\"Invalid input: expected string, received undefined\"}]}"
+  },
+  {
+   "agent": "missing-agent",
+   "query": "?path=.mastracode%2Fplans%2Ffeature.md",
+   "status": 404,
+   "contentType": "application/json",
+   "body": "{\"error\":\"Agent with id missing-agent not found\"}"
+  }
+ ]
+}
