@@ -26,14 +26,13 @@ export TZ=UTC MASTRA_TELEMETRY_DISABLED=1
 dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null
 createdb -h 127.0.0.1 -p 54339 -U factory scarlett_rust_parity
 LAB=$lab PARITY_DIR=$here OUT_DIR=$out node "$here/factory-legacy-reroute-generate.mjs"
-for artifact in factory-legacy-reroute-schema.sql factory-legacy-reroute-cases.json; do
-    # enteredAt is wall-clock at recording time; the replay masks it as <ts> too.
-    if ! cmp -s <(sed -E 's/"enteredAt": "[^"]*"/"enteredAt": "<ts>"/' "$out/$artifact") \
-        <(sed -E 's/"enteredAt": "[^"]*"/"enteredAt": "<ts>"/' "$here/$artifact"); then
-        printf 'Recorded %s differs from the committed fixture; regenerate and commit it.\n' "$artifact" >&2
-        exit 1
-    fi
-done
+# Only stage_history[*].enteredAt is wall-clock; every other recorded value must match exactly.
+mask='(.cases[].snapshot.work_items[].stage_history[]? | select(has("enteredAt") and (.enteredAt | type) == "string") | .enteredAt) |= "<ts>"'
+if ! cmp -s -- "$out/factory-legacy-reroute-schema.sql" "$here/factory-legacy-reroute-schema.sql" ||
+    ! cmp -s <(jq -S "$mask" "$out/factory-legacy-reroute-cases.json") <(jq -S "$mask" "$here/factory-legacy-reroute-cases.json"); then
+    printf 'Recorded fixtures differ from the committed fixtures; regenerate and commit them.\n' >&2
+    exit 1
+fi
 # The sandbox root is read-only and clears the environment: put the pinned toolchain on PATH and
 # build into the run's own output directory.
 export PATH="/home/lewis/.rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin:$PATH"
