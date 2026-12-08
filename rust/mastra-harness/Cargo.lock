@@ -822,7 +822,15 @@ version = "0.1.0"
 dependencies = [
  "factory-turn",
  "futures-executor",
+ "mastra-sessions",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mastra-sessions"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 
