@@ -256,7 +256,10 @@ fn resolve_in_package(
     } else {
         format!(".{subpath}")
     };
-    if let Some(exports) = manifest.as_ref().and_then(|manifest| manifest.get("exports")) {
+    if let Some(exports) = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("exports"))
+    {
         let has_subpath_keys = exports
             .as_object()
             .is_some_and(|map| map.keys().any(|k| k.starts_with('.')));
@@ -291,7 +294,8 @@ fn resolve_in_package(
         .and_then(Value::as_str);
     legacy_main(package_dir, main).map_or_else(
         || {
-            let missing = main.map_or_else(|| package_dir.join("index.js"), |m| package_dir.join(m));
+            let missing =
+                main.map_or_else(|| package_dir.join("index.js"), |m| package_dir.join(m));
             Err(format!(
                 "Cannot find package '{}' imported from {base}",
                 path_text(&normalize(&missing))
