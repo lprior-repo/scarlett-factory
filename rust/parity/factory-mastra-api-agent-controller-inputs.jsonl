@@ -48,3 +48,10 @@
 {"name":"session-goal-set-non-string-objective","method":"POST","path":"/api/agent-controller/code/sessions/missing-session/goal","body":"{\"objective\":5}"}
 {"name":"session-goal-update-no-body","method":"PUT","path":"/api/agent-controller/code/sessions/missing-session/goal"}
 {"name":"session-goal-clear-then-get","method":"GET","path":"/api/agent-controller/code/sessions/missing-session/goal"}
+{"name":"session-create-happy","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"created-session\",\"resourceId\":\"local\",\"threadId\":\"created-thread\"}"}
+{"name":"session-create-duplicate","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"created-session\",\"resourceId\":\"local\",\"threadId\":\"created-thread\"}"}
+{"name":"session-create-other-resource","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"created-session\",\"resourceId\":\"user-2\"}"}
+{"name":"session-create-reuses-most-recent-thread","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"second-session\",\"resourceId\":\"local\"}"}
+{"name":"session-create-resolves-resource-from-thread-id","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionId\":\"created-thread\"}"}
+{"name":"session-create-removed-session-scope","method":"POST","path":"/api/agent-controller/code/sessions","body":"{\"sessionScope\":\"thread\",\"resourceId\":\"local\"}"}
+{"name":"session-create-unknown-controller","method":"POST","path":"/api/agent-controller/missing/sessions","body":"{\"resourceId\":\"local\"}"}

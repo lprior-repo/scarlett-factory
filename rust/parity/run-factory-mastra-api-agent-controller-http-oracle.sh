@@ -70,7 +70,9 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --setenv TMPDIR "
       start_app "$kind"
       replay >"$LAB/$kind.jsonl"
       stop_app
+      psql -h 127.0.0.1 -p 54339 -U factory -d ${SCARLETT_PARITY_DB:-scarlett_rust_parity} -At -c "select to_jsonb(t) from (select id, \"resourceId\", title, metadata, (\"createdAt\" is not null) as has_created_at, (\"updatedAt\" is not null) as has_updated_at from mastra_threads order by id) t" >"$LAB/$kind.threads"
     done
     diff -u <(jq -cS . "$LAB/original.jsonl") <(jq -cS . "$LAB/native.jsonl")
+    diff -u <(jq -cS . "$LAB/original.threads") <(jq -cS . "$LAB/native.threads")
     printf "Matched %s AgentController discovery HTTP cases against the shipped original.\n" "$(jq -s length "$LAB/original.jsonl")"
   ' bash
