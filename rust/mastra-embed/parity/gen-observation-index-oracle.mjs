@@ -48,7 +48,13 @@ const embedder = {
 };
 
 const statements = [];
-const record = (sql, values) => statements.push({ text: String(sql), values: values ?? [] });
+// Each statement keeps the rows the database answered with, so a replay can
+// feed the same answers back to the Rust port without a database.
+const record = (sql, values) => {
+  const entry = { text: String(sql), values: values ?? [], rows: [] };
+  statements.push(entry);
+  return entry;
+};
 // pg reuses pooled clients, so each client is wrapped exactly once.
 const wrapped = new WeakSet();
 const wrapClient = (client) => {
@@ -57,8 +63,19 @@ const wrapClient = (client) => {
   const query = client.query.bind(client);
   client.query = (sql, ...rest) => {
     const values = typeof rest[0] === "function" ? undefined : rest[0];
-    record(typeof sql === "string" ? sql : sql.text, typeof sql === "string" ? values : sql.values);
-    return query(sql, ...rest);
+    const entry = record(typeof sql === "string" ? sql : sql.text, typeof sql === "string" ? values : sql.values);
+    const done = (res) => {
+      entry.rows = (res?.rows ?? []).map((r) => ({ ...r }));
+      return res;
+    };
+    if (typeof rest[rest.length - 1] === "function") {
+      const cb = rest.pop();
+      return query(sql, ...rest, (err, res) => {
+        if (!err) done(res);
+        cb(err, res);
+      });
+    }
+    return query(sql, ...rest).then(done);
   };
   return client;
 };
