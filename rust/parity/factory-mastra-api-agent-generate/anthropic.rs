@@ -1,9 +1,10 @@
 //! Anthropic Messages generate and stream result builders.
 use super::completion::provider_headers;
-use super::request::{Turn, stored_message, turn_messages};
+use super::request::{Turn, stored_message};
+use super::stream::StreamContext;
 use super::usage::anthropic_usage;
-use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID, native_json, native_raw_json};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use super::{ANTHROPIC_FALLBACK_MAX_OUTPUT_TOKENS, STABLE_UUID, native_json};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
 
@@ -29,38 +30,6 @@ pub(super) fn anthropic_provider_metadata(response: &Value) -> Value {
         "container":response["container"],
         "contextManagement":response["context_management"]
     }})
-}
-
-pub(super) fn anthropic_stream_response(bytes: &[u8]) -> Value {
-    let mut response = json!({});
-    let Ok(raw) = std::str::from_utf8(bytes) else {
-        return response;
-    };
-    let mut text = String::new();
-    for event in raw
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
-    {
-        match event["type"].as_str() {
-            Some("message_start") => response = event["message"].clone(),
-            Some("content_block_delta") => {
-                if let Some(delta) = event["delta"]["text"].as_str() {
-                    text.push_str(delta);
-                }
-            }
-            Some("message_delta") => {
-                response["stop_reason"] = event["delta"]["stop_reason"].clone();
-                response["stop_sequence"] = event["delta"]["stop_sequence"].clone();
-                response["usage"]["output_tokens"] = event["usage"]["output_tokens"].clone();
-            }
-            _ => {}
-        }
-    }
-    if !text.is_empty() {
-        response["content"] = json!([{"type":"text","text":text}]);
-    }
-    response
 }
 
 pub(super) fn anthropic_generate_result(
@@ -163,29 +132,20 @@ pub(super) fn anthropic_generate_result(
     native_json(StatusCode::OK, body, headers)
 }
 
-pub(super) fn anthropic_stream_result(
-    agent_id: &str,
-    model_id: &str,
-    turns: &[Turn<'_>],
+pub(super) fn anthropic_stream_payload(
+    ctx: &StreamContext,
     provider_response: &Value,
-    response_headers: &HeaderMap,
-    headers: &HeaderMap,
-) -> Response {
-    let text = anthropic_text(provider_response);
+    text: &str,
+) -> Value {
     let response_id = provider_response["id"].as_str().unwrap_or(STABLE_UUID);
-    let message_id = STABLE_UUID;
-    let run_id = STABLE_UUID;
-    let timestamp = chrono::Utc::now().timestamp_millis();
-    let timestamp_string = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let usage = anthropic_usage(provider_response);
-    let headers_metadata = provider_headers(response_headers);
     let model_metadata =
-        json!({"modelId":model_id,"modelVersion":"v2","modelProvider":"anthropic"});
+        json!({"modelId":ctx.model_id,"modelVersion":"v2","modelProvider":"anthropic"});
     let content: Vec<Value> = if text.is_empty() {
         Vec::new()
     } else {
         vec![
-            json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":timestamp}}}),
+            json!({"type":"text","text":text,"providerOptions":{"mastra":{"createdAt":ctx.timestamp}}}),
         ]
     };
     let assistant_messages: Vec<Value> = if content.is_empty() {
@@ -195,11 +155,11 @@ pub(super) fn anthropic_stream_result(
     };
     let response_data = json!({
         "id":response_id,
-        "timestamp":timestamp_string,
-        "modelId":model_id,
+        "timestamp":ctx.timestamp_string,
+        "modelId":ctx.model_id,
         "modelVersion":"v2",
         "modelProvider":"anthropic",
-        "headers":headers_metadata,
+        "headers":ctx.provider_headers,
         "messages":assistant_messages
     });
     let output_step = json!({
@@ -214,59 +174,32 @@ pub(super) fn anthropic_stream_result(
         "usage":usage,
         "steps":[output_step]
     });
-    let input_messages = turn_messages(turns, timestamp);
-    let all_messages: Vec<Value> = input_messages
+    let all_messages: Vec<Value> = ctx
+        .input_messages
         .iter()
         .cloned()
         .chain(assistant_messages.iter().cloned())
         .collect();
     let messages = json!({
         "all":all_messages,
-        "user":input_messages,
+        "user":ctx.input_messages,
         "nonUser":assistant_messages
     });
     let metadata = json!({
         "id":response_id,
-        "timestamp":timestamp_string,
-        "modelId":model_id,
+        "timestamp":ctx.timestamp_string,
+        "modelId":ctx.model_id,
         "modelVersion":"v2",
         "modelProvider":"anthropic",
-        "headers":headers_metadata,
+        "headers":ctx.provider_headers,
         "modelMetadata":model_metadata
     });
-    let step_payload = json!({
-        "messageId":message_id,
+    json!({
+        "messageId":STABLE_UUID,
         "stepResult":{"isContinued":false},
         "metadata":metadata,
         "output":output,
         "messages":messages,
         "processorRetryCount":0
-    });
-    let mut finish_payload = step_payload.clone();
-    finish_payload["stopCause"] = json!("model_finished");
-    let mut events = vec![
-        json!({"type":"start","runId":run_id,"from":"AGENT","payload":{"id":agent_id,"messageId":message_id}}),
-        json!({"runId":run_id,"from":"AGENT","type":"step-start","payload":{"warnings":[],"messageId":message_id,"startedAt":timestamp,"modelId":model_id,"provider":"anthropic","request":{}}}),
-    ];
-    if !text.is_empty() {
-        events
-            .push(json!({"type":"text-start","runId":run_id,"from":"AGENT","payload":{"id":"0"}}));
-        events.push(json!({"type":"text-delta","runId":run_id,"from":"AGENT","payload":{"id":"0","text":text}}));
-        events.push(json!({"type":"text-end","runId":run_id,"from":"AGENT","payload":{"type":"text-end","id":"0"}}));
-    }
-    events.push(json!({"type":"step-finish","runId":run_id,"from":"AGENT","payload":step_payload}));
-    events.push(json!({"type":"finish","runId":run_id,"from":"AGENT","payload":finish_payload}));
-    let mut body = String::new();
-    for event in events {
-        body.push_str("data: ");
-        body.push_str(&serde_json::to_string(&event).unwrap_or_default());
-        body.push_str("\n\n");
-    }
-    body.push_str("data: [DONE]\n\n");
-    let mut response = native_raw_json(StatusCode::OK, body, headers);
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/event-stream"),
-    );
-    response
+    })
 }

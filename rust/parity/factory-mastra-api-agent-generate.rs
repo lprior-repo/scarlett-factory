@@ -28,14 +28,16 @@ mod openai;
 mod provider;
 #[path = "factory-mastra-api-agent-generate/request.rs"]
 mod request;
+#[path = "factory-mastra-api-agent-generate/stream.rs"]
+mod stream;
 #[path = "factory-mastra-api-agent-generate/usage.rs"]
 mod usage;
 
-use anthropic::{anthropic_generate_result, anthropic_stream_response, anthropic_stream_result};
+use anthropic::anthropic_generate_result;
 use code_agent::code_agent_stream_error;
 use completion::invalid_request;
+use openai::generate_result;
 pub(super) use openai::output_text;
-use openai::{generate_result, stream_response, stream_result};
 pub(super) use provider::post_responses;
 use provider::{Provider, post_provider};
 use request::{Turns, active_tools_are_inert, parse_turns, provider_message};
@@ -281,6 +283,17 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
+    if is_stream {
+        return stream::relay(
+            provider,
+            stream::response_chunks(response),
+            agent_id,
+            model_id,
+            &turns,
+            &headers,
+        )
+        .await;
+    }
     let provider_headers = response.headers().clone();
     let raw = match response.bytes().await {
         Ok(raw) => raw,
@@ -293,40 +306,16 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             );
         }
     };
-    let mut provider_response = match (provider, is_stream) {
-        (Provider::Anthropic, true) => anthropic_stream_response(&raw),
-        (Provider::OpenAi, true) => match stream_response(&raw) {
-            Some(response) => response,
-            None => {
-                return native_json(
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error":"Invalid streaming response from model provider"}),
-                    &headers,
-                );
-            }
-        },
-        (_, false) => match serde_json::from_slice::<Value>(&raw) {
-            Ok(response) => response,
-            Err(_) => {
-                return native_json(
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error":"Invalid response from model provider"}),
-                    &headers,
-                );
-            }
-        },
+    let Ok(mut provider_response) = serde_json::from_slice::<Value>(&raw) else {
+        return native_json(
+            StatusCode::BAD_GATEWAY,
+            json!({"error":"Invalid response from model provider"}),
+            &headers,
+        );
     };
     js_numbers(&mut provider_response);
-    match (provider, is_stream) {
-        (Provider::OpenAi, true) => stream_result(
-            agent_id,
-            model_id,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        ),
-        (Provider::OpenAi, false) => generate_result(
+    match provider {
+        Provider::OpenAi => generate_result(
             model_id,
             &provider_body,
             &turns,
@@ -334,15 +323,7 @@ pub(super) async fn handle(State(original): State<Original>, request: Request) -
             &provider_headers,
             &headers,
         ),
-        (Provider::Anthropic, true) => anthropic_stream_result(
-            agent_id,
-            model_id,
-            &turns,
-            &provider_response,
-            &provider_headers,
-            &headers,
-        ),
-        (Provider::Anthropic, false) => anthropic_generate_result(
+        Provider::Anthropic => anthropic_generate_result(
             model_id,
             &provider_body,
             &turns,
