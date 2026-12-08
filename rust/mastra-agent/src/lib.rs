@@ -5,6 +5,7 @@
 pub mod environment_repository;
 pub mod js_text;
 pub mod local_catalog;
+pub mod live_model;
 pub mod locale_order;
 pub mod model_catalog;
 pub mod model_reasoning;
