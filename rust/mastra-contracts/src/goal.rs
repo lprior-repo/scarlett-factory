@@ -1,9 +1,8 @@
 //! Pure durable goal-objective contract: the thread-state record, effective
 //! settings precedence, judge prompt and verdict decoding. No I/O.
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 pub const GOAL_STATE_TYPE: &str = "goal";
@@ -34,20 +33,84 @@ pub struct GoalRecord {
     pub objective: String,
     pub status: GoalStatus,
     pub runs_used: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_duration_ms: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_field",
+        skip_serializing_if = "Field::is_absent"
+    )]
+    pub active_duration_ms: Field<f64>,
     pub started_at: i64,
     pub updated_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_runs: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub judge_model_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paused_reason: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_field",
+        skip_serializing_if = "Field::is_absent"
+    )]
+    pub max_runs: Field<u64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_field",
+        skip_serializing_if = "Field::is_absent"
+    )]
+    pub judge_model_id: Field<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_field",
+        skip_serializing_if = "Field::is_absent"
+    )]
+    pub prompt: Field<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_field",
+        skip_serializing_if = "Field::is_absent"
+    )]
+    pub paused_reason: Field<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A stored optional field that keeps an absent key apart from an explicit JSON
+/// `null`, so a read-modify-write writes back what it read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Field<T> {
+    #[default]
+    Absent,
+    Null,
+    Value(T),
+}
+
+impl<T> Field<T> {
+    /// The stored value; `null` and absent both read as missing, like `??`.
+    pub fn get(&self) -> Option<&T> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::Absent | Self::Null => None,
+        }
+    }
+
+    pub fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+}
+
+impl<T: Serialize> Serialize for Field<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Value(value) => value.serialize(serializer),
+            Self::Absent | Self::Null => serializer.serialize_none(),
+        }
+    }
+}
+
+fn deserialize_field<'de, D, T>(deserializer: D) -> Result<Field<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Field::Value(value),
+        None => Field::Null,
+    })
 }
 
 /// Agent-level `goal` config: the fallbacks a record's own fields override.
@@ -75,15 +138,19 @@ pub fn resolve_effective_settings(
     EffectiveGoalSettings {
         judge_model_id: record
             .judge_model_id
-            .clone()
+            .get()
+            .cloned()
             .or_else(|| agent.judge_model_id.clone()),
         max_runs: record
             .max_runs
+            .get()
+            .copied()
             .or(agent.max_runs)
             .unwrap_or(DEFAULT_GOAL_MAX_RUNS),
         prompt: record
             .prompt
-            .clone()
+            .get()
+            .cloned()
             .or_else(|| agent.prompt.clone())
             .unwrap_or_else(|| DEFAULT_GOAL_JUDGE_PROMPT.to_owned()),
         max_steps: agent.max_steps,
@@ -133,39 +200,67 @@ pub fn is_working_memory_tool(name: &str) -> bool {
     )
 }
 
-/// Truncate by UTF-16 code units like the original; a split surrogate pair is dropped.
-pub fn truncate_for_judge(value: &str) -> Cow<'_, str> {
-    if value.encode_utf16().count() <= JUDGE_TEXT_LIMIT_UNITS {
-        return Cow::Borrowed(value);
+/// Truncate to the first 4000 UTF-16 units like the original `slice(0, 4000)`; a
+/// surrogate pair split at the boundary keeps its lone high half.
+pub fn truncate_for_judge(value: &str) -> Vec<u16> {
+    let mut units: Vec<u16> = value
+        .encode_utf16()
+        .take(JUDGE_TEXT_LIMIT_UNITS + 1)
+        .collect();
+    if units.len() > JUDGE_TEXT_LIMIT_UNITS {
+        units.truncate(JUDGE_TEXT_LIMIT_UNITS);
+        units.extend(JUDGE_TEXT_TRUNCATION_MARKER.encode_utf16());
     }
-    let mut units = 0usize;
-    let mut end = 0usize;
-    for (index, character) in value.char_indices() {
-        let width = character.len_utf16();
-        if units + width > JUDGE_TEXT_LIMIT_UNITS {
-            break;
-        }
-        units += width;
-        end = index + character.len_utf8();
-    }
-    Cow::Owned(format!("{}{JUDGE_TEXT_TRUNCATION_MARKER}", &value[..end]))
+    units
 }
 
-/// The judge's user message, byte-for-byte as the original `createPrompt` builds it.
+/// The judge's user message as UTF-16 units, byte-for-byte as the original `createPrompt` builds it.
 pub fn build_judge_prompt(
     objective: &str,
     output: &str,
     latest_user: Option<(&str, usize)>,
-) -> String {
-    let mut prompt = format!("Goal: {objective}");
+) -> Vec<u16> {
+    let mut prompt: Vec<u16> = format!("Goal: {objective}").encode_utf16().collect();
     if let Some((content, steps)) = latest_user {
-        prompt.push_str(&format!(
-            "\n\nLatest user message:\n{}\n\nAssistant steps since that user message: {steps}",
-            truncate_for_judge(content)
-        ));
+        prompt.extend("\n\nLatest user message:\n".encode_utf16());
+        prompt.extend(truncate_for_judge(content));
+        prompt.extend(
+            format!("\n\nAssistant steps since that user message: {steps}").encode_utf16(),
+        );
     }
-    prompt.push_str(&format!("\n\nLatest assistant message:\n{output}"));
+    prompt.extend(format!("\n\nLatest assistant message:\n{output}").encode_utf16());
     prompt
+}
+
+/// `JSON.stringify` of a UTF-16 string: lone surrogates become `\uXXXX` escapes so the
+/// request body stays valid JSON, as the original's.
+pub fn json_string_from_utf16(units: &[u16]) -> String {
+    let mut out = String::with_capacity(units.len() + 2);
+    out.push('"');
+    for decoded in char::decode_utf16(units.iter().copied()) {
+        match decoded {
+            Ok('"') => out.push_str("\\\""),
+            Ok('\\') => out.push_str("\\\\"),
+            Ok('\u{8}') => out.push_str("\\b"),
+            Ok('\u{c}') => out.push_str("\\f"),
+            Ok('\n') => out.push_str("\\n"),
+            Ok('\r') => out.push_str("\\r"),
+            Ok('\t') => out.push_str("\\t"),
+            Ok(c) if u32::from(c) < 0x20 => push_unicode_escape(&mut out, u32::from(c) as u16),
+            Ok(c) => out.push(c),
+            Err(error) => push_unicode_escape(&mut out, error.unpaired_surrogate()),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn push_unicode_escape(out: &mut String, unit: u16) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push_str("\\u");
+    for shift in [12u32, 8, 4, 0] {
+        out.push(char::from(HEX[usize::from((unit >> shift) & 0xf)]));
+    }
 }
 
 static PARTIAL_REASON: LazyLock<Option<Regex>> =
@@ -193,13 +288,13 @@ mod tests {
             objective: "ship".into(),
             status: GoalStatus::Active,
             runs_used: 0,
-            active_duration_ms: None,
+            active_duration_ms: Field::Absent,
             started_at: 1,
             updated_at: 1,
-            max_runs: None,
-            judge_model_id: None,
-            prompt: None,
-            paused_reason: None,
+            max_runs: Field::Absent,
+            judge_model_id: Field::Absent,
+            prompt: Field::Absent,
+            paused_reason: Field::Absent,
             extra: Map::new(),
         }
     }
@@ -207,8 +302,8 @@ mod tests {
     #[test]
     fn record_fields_override_agent_config() {
         let mut rec = record();
-        rec.max_runs = Some(7);
-        rec.judge_model_id = Some("m1".into());
+        rec.max_runs = Field::Value(7);
+        rec.judge_model_id = Field::Value("m1".into());
         let agent = AgentGoalSettings {
             max_runs: Some(3),
             judge_model_id: Some("m2".into()),
@@ -251,12 +346,44 @@ mod tests {
     #[test]
     fn truncation_counts_utf16_units() {
         let long = "a".repeat(4001);
-        assert_eq!(
-            truncate_for_judge(&long),
-            format!("{}{JUDGE_TEXT_TRUNCATION_MARKER}", "a".repeat(4000))
-        );
+        let expected: Vec<u16> = "a"
+            .repeat(4000)
+            .encode_utf16()
+            .chain(JUDGE_TEXT_TRUNCATION_MARKER.encode_utf16())
+            .collect();
+        assert_eq!(truncate_for_judge(&long), expected);
         let exact = "a".repeat(4000);
-        assert_eq!(truncate_for_judge(&exact), exact);
+        assert_eq!(
+            truncate_for_judge(&exact),
+            exact.encode_utf16().collect::<Vec<u16>>()
+        );
+    }
+
+    #[test]
+    fn truncation_keeps_split_surrogate_half() {
+        let text = format!("{}\u{1F600}", "a".repeat(3999));
+        let truncated = truncate_for_judge(&text);
+        assert_eq!(truncated.len(), 4000 + JUDGE_TEXT_TRUNCATION_MARKER.len());
+        assert_eq!(truncated.get(3999), Some(&0xD83D));
+    }
+
+    #[test]
+    fn json_string_escapes_like_json_stringify() {
+        let units: Vec<u16> = "a\"\\\n\u{1}".encode_utf16().chain([0xD83D]).collect();
+        assert_eq!(json_string_from_utf16(&units), "\"a\\\"\\\\\\n\\u0001\\ud83d\"");
+    }
+
+    #[test]
+    fn stored_null_survives_round_trip() -> Result<(), serde_json::Error> {
+        let raw = r#"{"id":"g1","objective":"ship","status":"active","runsUsed":0,"startedAt":1,"updatedAt":1,"maxRuns":null,"pausedReason":null}"#;
+        let rec: GoalRecord = serde_json::from_str(raw)?;
+        assert_eq!(rec.max_runs, Field::Null);
+        assert_eq!(rec.paused_reason, Field::Null);
+        assert_eq!(rec.judge_model_id, Field::Absent);
+        let value = serde_json::to_value(&rec)?;
+        assert_eq!(value["maxRuns"], Value::Null);
+        assert!(value.get("judgeModelId").is_none());
+        Ok(())
     }
 
     #[test]

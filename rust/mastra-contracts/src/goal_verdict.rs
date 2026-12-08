@@ -2,7 +2,7 @@
 //! outcome, with the record update and `goal` chunk payload each produces.
 //! No I/O; the caller persists `Verdict::record` and emits the payload.
 use crate::goal::{
-    AgentGoalSettings, GoalRecord, GoalStatus, budget_paused_reason, is_waiting_score,
+    AgentGoalSettings, Field, GoalRecord, GoalStatus, budget_paused_reason, is_waiting_score,
     resolve_effective_settings,
 };
 use serde::Serialize;
@@ -12,7 +12,8 @@ use serde::Serialize;
 pub struct ScorerOutcome {
     pub score: f64,
     pub passed: bool,
-    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub scorer_id: String,
     pub scorer_name: String,
     pub duration: u64,
@@ -82,7 +83,7 @@ pub fn budget_guard(
     let reason = budget_paused_reason(effective.max_runs);
     let mut parked = record.clone();
     parked.status = GoalStatus::Paused;
-    parked.paused_reason = Some(reason.clone());
+    parked.paused_reason = Field::Value(reason.clone());
     parked.updated_at = now_ms;
     let payload = GoalEvaluationPayload {
         objective: record.objective.clone(),
@@ -145,7 +146,7 @@ pub fn judged_verdict(
     let mut paused_reason: Option<String> = None;
     if let Some(scorer) = errored {
         status = GoalStatus::Paused;
-        paused_reason = Some(scorer.reason.clone());
+        paused_reason = scorer.reason.clone();
     } else if judge.complete {
         status = GoalStatus::Done;
     } else if max_runs_reached && !waiting {
@@ -155,10 +156,9 @@ pub fn judged_verdict(
     let mut updated = current.clone();
     updated.runs_used = runs_used;
     updated.status = status;
-    updated.paused_reason = if status == GoalStatus::Paused {
-        paused_reason.clone()
-    } else {
-        None
+    updated.paused_reason = match paused_reason.clone() {
+        Some(reason) if status == GoalStatus::Paused => Field::Value(reason),
+        _ => Field::Absent,
     };
     updated.updated_at = now_ms;
     let should_continue = !judge.complete && !waiting && !judge_failed && !max_runs_reached;
@@ -237,13 +237,13 @@ mod tests {
             objective: "ship it".into(),
             status: GoalStatus::Active,
             runs_used,
-            active_duration_ms: None,
+            active_duration_ms: Field::Absent,
             started_at: 7,
             updated_at: 7,
-            max_runs: Some(3),
-            judge_model_id: None,
-            prompt: None,
-            paused_reason: None,
+            max_runs: Field::Value(3),
+            judge_model_id: Field::Absent,
+            prompt: Field::Absent,
+            paused_reason: Field::Absent,
             extra: Default::default(),
         }
     }
@@ -252,7 +252,7 @@ mod tests {
         ScorerOutcome {
             score,
             passed: score == 1.0,
-            reason: reason.into(),
+            reason: Some(reason.into()),
             scorer_id: id.into(),
             scorer_name: "Goal (LLM)".into(),
             duration: 4,
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(verdict.record.status, GoalStatus::Paused);
         assert_eq!(verdict.record.runs_used, 1);
         assert_eq!(
-            verdict.record.paused_reason.as_deref(),
+            verdict.record.paused_reason.get().map(String::as_str),
             Some("Scorer threw an error: boom")
         );
         assert_eq!(verdict.payload.judge_failed, Some(true));
