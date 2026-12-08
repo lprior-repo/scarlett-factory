@@ -768,9 +768,6 @@ fn processor_output(
             "name": "TypeError"
         }));
     };
-    if !processor_phase_matches(workflow_id, input) {
-        return Ok(json!({}));
-    }
     let messages = input.get("messages");
     // `processorMessageList = messageList ?? (Array.isArray(messages) ? MessageList : undefined)`
     // (run-registry-CCh16a_c.js:7779); the hook gate tests its truthiness.
@@ -778,6 +775,11 @@ fn processor_output(
         Some(Value::Null) | None => matches!(messages, Some(Value::Array(_))),
         supplied => js_truthy(supplied),
     };
+    if !processor_phase_matches(workflow_id, input) {
+        // A gated-in hook echoes its input. A gated-out hook on a plain object leaves `{}`;
+        // a non-object input (string, array) is echoed (capture-verified in the schema lab).
+        return Ok(if message_list || !input.is_object() { input.clone() } else { json!({}) });
+    }
     if !message_list {
         let processor = step_id.strip_prefix("processor:").unwrap_or(step_id);
         let phase = if workflow_id == "code-agent-input-processor" {
