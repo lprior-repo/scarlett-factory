@@ -192,7 +192,7 @@ run_case() {
     replay-factory-intake-route-again-canonical-jira.sh|replay-factory-work-item-delete.sh)
       bash "$script" "$LAB" "$CANDIDATE" "$@"
       ;;
-    replay-factory-work-item-legacy-delete.sh)
+    replay-factory-work-item-legacy-delete.sh|replay-board-delete-legacy.sh)
       # Legacy (dry-run) mode refuses a database that already holds split cards, so this replay
       # builds its own schema in an empty database instead of using the split-mode template.
       dropdb -h 127.0.0.1 -p 54339 -U factory --if-exists --force scarlett_rust_parity >/dev/null &&

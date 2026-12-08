@@ -29,6 +29,10 @@ const BOARD_REVISION: &str = "SELECT revision::bigint FROM factory_boards \
 // (board-writes.js:182-192, 244-257). The count is a plain count of board rows on the board.
 const CENSUS: &str = "SELECT COUNT(*) FROM factory_board_items \
     WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
+// Legacy dry-run serves work_items: Cards.findMany reads that table (cards.js:228) and the board
+// is item.board ?? "work" (semantics.js:12). Custom keys match only the stored board value.
+const LEGACY_CENSUS: &str = "SELECT COUNT(*) FROM work_items \
+    WHERE org_id = $1 AND factory_project_id = $2 AND board = $3";
 // Cards.findMany joins each board row to its work item and throws on the first orphan in
 // created_at/id descending order (cards.js:57; base.js:1390), for any board in the project.
 const FIRST_ORPHAN: &str = "SELECT b.id::text, b.work_item_id FROM factory_board_items b \
@@ -68,8 +72,9 @@ pub(super) async fn handle(
         .iter()
         .find_map(|(key, value)| (key == "expectedRevision").then_some(value.as_ref()));
     let native = matches!(original, Original::Disabled);
+    let legacy = std::env::var("MASTRA_FACTORY_WORK_ITEM_SPLIT").as_deref() == Ok("dry-run");
     let headers = request.headers();
-    match preflight(pool, "local", project, key, expected, native).await {
+    match preflight(pool, "local", project, key, expected, native, legacy).await {
         Ok(Preflight::Refuse(refusal)) => native_json(refusal.status, refusal.body, headers),
         Ok(Preflight::Ready(expected)) => match delete(pool, "local", project, key, expected).await
         {
@@ -99,6 +104,7 @@ async fn preflight(
     board_key: &str,
     expected_revision: Option<&str>,
     native: bool,
+    legacy: bool,
 ) -> Result<Preflight, sqlx::Error> {
     if !is_uuid(project_id) {
         return Ok(refuse(StatusCode::NOT_FOUND, project_not_found_body()));
@@ -151,18 +157,24 @@ async fn preflight(
             json!({"error":"board_not_found","message":format!("Board \"{board_key}\" does not exist.")}),
         ));
     };
-    let orphan: Option<(String, String)> = sqlx::query_as(FIRST_ORPHAN)
-        .bind(org_id)
-        .bind(project_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    // Split mode only: legacy dry-run has no board rows, so Cards.findMany cannot hit an orphan.
+    let orphan: Option<(String, String)> = if legacy {
+        None
+    } else {
+        sqlx::query_as(FIRST_ORPHAN)
+            .bind(org_id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?
+    };
     if let Some((id, work_item)) = orphan {
         return Ok(refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"internal_error","message":format!("Board item {id} has no work item {work_item}.")}),
         ));
     }
-    let cards: i64 = sqlx::query_scalar(CENSUS)
+    let census = if legacy { LEGACY_CENSUS } else { CENSUS };
+    let cards: i64 = sqlx::query_scalar(census)
         .bind(org_id)
         .bind(project_id)
         .bind(board_key)
