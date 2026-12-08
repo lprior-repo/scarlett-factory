@@ -7,3 +7,4 @@
 {"name":"project-sessions-post","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sessions","headers":{"Accept":"application/json"}}
 {"name":"user-session-foreign-host","method":"GET","path":"/web/user-sessions/scarlett-session-linked-owner","headers":{"Host":"foreign.invalid","Accept":"application/json"}}
 {"name":"user-session-post","method":"POST","path":"/web/user-sessions/scarlett-session-linked-owner","headers":{"Accept":"application/json"}}
+{"name":"transcript-missing-thread","method":"GET","path":"/api/agent-controller/code/sessions/scarlett-parity-transcript/threads/no-such-thread/messages","headers":{"Accept":"application/json"}}

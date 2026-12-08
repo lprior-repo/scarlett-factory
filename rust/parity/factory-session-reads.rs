@@ -18,6 +18,9 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub(super) enum Read {
     /// The session guard's `404 {"error":"Session not found"}`.
     Denied,
+    /// The route's `404 {"error":"Thread not found"}`: the thread is missing or another
+    /// resource owns it.
+    ThreadNotFound,
     Native(Value),
     UseOriginal,
 }
@@ -112,14 +115,14 @@ pub(super) async fn get<'a>(
         return Ok(Read::Denied);
     }
     let Some(thread) = thread_row(pool, thread_id).await? else {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     };
     if thread
         .resource_id
         .as_deref()
         .is_some_and(|owner| owner != resource)
     {
-        return Ok(Read::UseOriginal);
+        return Ok(Read::ThreadNotFound);
     }
 
     let (limit, offset) = match query.per_page {

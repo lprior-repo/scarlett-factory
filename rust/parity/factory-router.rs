@@ -610,6 +610,11 @@ async fn transcript_or_original(
             json!({"error": "Session not found"}),
             request.headers(),
         ),
+        Ok(Read::ThreadNotFound) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "Thread not found"}),
+            request.headers(),
+        ),
         Ok(Read::UseOriginal) => original::proxy(State(original), request).await,
         Err(error) => {
             eprintln!("Native transcript fallback: {error}");
