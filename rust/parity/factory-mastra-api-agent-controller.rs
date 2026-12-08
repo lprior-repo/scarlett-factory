@@ -178,7 +178,6 @@ async fn addressed_create(
     session_id: Option<&str>,
     resource_id: Option<&str>,
     has_thread_id: bool,
-    credentialed: bool,
 ) -> Option<(StatusCode, Value)> {
     let integrations = storage
         .cold_session_integrations
@@ -200,8 +199,7 @@ async fn addressed_create(
             return None;
         }
     }
-    if credentialed
-        && resource_id.is_none()
+    if resource_id.is_none()
         && let Some(session_id) = session_id
     {
         match factory_session_reads::create_ownership_unavailable(
@@ -496,10 +494,6 @@ pub(super) async fn handle(
             };
             return native_json(StatusCode::OK, response, &parts.headers);
         }
-        let credentialed = parts
-            .headers
-            .contains_key(axum::http::header::AUTHORIZATION)
-            || parts.headers.contains_key(axum::http::header::COOKIE);
         let has_thread_id = addressed("threadId").is_some();
         if let Some((status, response)) = addressed_create(
             &storage,
@@ -507,7 +501,6 @@ pub(super) async fn handle(
             session_id,
             resource_id,
             has_thread_id,
-            credentialed,
         )
         .await
         {

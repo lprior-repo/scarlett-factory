@@ -54,12 +54,12 @@ bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --ro-bind / / --b
         [[ -n $line ]] || continue
         name=$(jq -r .name <<<"$line"); method=$(jq -r .method <<<"$line"); path=$(jq -r .path <<<"$line")
         body=$(jq -r ".body // empty" <<<"$line")
-        args=(-sS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w "%{http_code}")
+        args=(-gsS --max-time 10 -X "$method" -D "$LAB/headers" -o "$LAB/body" -w "%{http_code}")
         while IFS= read -r -d "" header; do args+=(-H "$header"); done < <(jq -j "(.headers // {}) | to_entries[] | \"\(.key): \(.value)\\u0000\"" <<<"$line")
         if [[ -n $body ]]; then args+=(-H "content-type: application/json" --data-binary "$body"); fi
         status=$(curl "${args[@]}" "http://127.0.0.1:4127$path")
         jq -nc --arg name "$name" --argjson status "$status" --rawfile headers "$LAB/headers" --rawfile body "$LAB/body" \
-          "{name:\$name,status:\$status,body:(if \$body == \"\" then null else (try (\$body|fromjson) catch \$body) end),headers:(\$headers|split(\"\\n\")|map(sub(\"\\r$\";\"\")|capture(\"^(?<key>[^:]+): *(?<value>.*)$\")|.key|=ascii_downcase|select(.key == \"content-type\" or .key == \"vary\" or (.key|startswith(\"access-control-\"))))|from_entries)}"
+          "{name:\$name,status:\$status,body:(if \$body == \"\" then null else (try (\$body|fromjson|walk(if type == \"string\" then gsub(\"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\";\"<uuid>\") else . end)) catch \$body) end),headers:(\$headers|split(\"\\n\")|map(sub(\"\\r$\";\"\")|capture(\"^(?<key>[^:]+): *(?<value>.*)$\")|.key|=ascii_downcase|select(.key == \"content-type\" or .key == \"vary\" or (.key|startswith(\"access-control-\"))))|from_entries)}"
       done < "$ROOT/factory-mastra-api-agent-controller-inputs.jsonl"
     }
     for kind in original native; do
