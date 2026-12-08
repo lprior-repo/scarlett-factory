@@ -392,7 +392,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::pin!(signal);
     // The original's `loadRegistry` reads the first candidate registry file that parses, and its `startAutoRefresh`
     // rewrites the dist copy while the process runs. Written passes reload the snapshot the model catalog serves.
-    let package_dir = dev::provider_registry_sync::package_root(&generated_original::root());
+    let package_dir = dev::provider_registry_sync::package_root(&launch_root::root());
     let dist_json = package_dir.join("dist/provider-registry.json");
     let registry_candidates =
         dev::provider_registry_sync::load::candidate_paths(&package_dir, &std::env::current_dir()?);

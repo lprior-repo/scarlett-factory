@@ -1091,23 +1091,23 @@ pub fn router(
         )
         .route(
             "/web/config/providers/{provider}/oauth/start",
-            any(factory_web_not_found::handle).post(factory_oauth_routes::start),
+            any(factory_route_registry::fallback).post(factory_oauth_routes::start),
         )
         .route(
             "/web/config/providers/{provider}/oauth/session/{session_id}",
-            any(factory_web_not_found::handle).delete(factory_oauth_routes::cancel_session),
+            any(factory_route_registry::fallback).delete(factory_oauth_routes::cancel_session),
         )
         .route(
             "/web/config/providers/{provider}/oauth/complete",
-            any(factory_web_not_found::handle).post(factory_oauth_routes::complete),
+            any(factory_route_registry::fallback).post(factory_oauth_routes::complete),
         )
         .route(
             "/web/config/providers/{provider}/oauth/poll",
-            any(factory_web_not_found::handle).post(factory_oauth_routes::poll),
+            any(factory_route_registry::fallback).post(factory_oauth_routes::poll),
         )
         .route(
             "/web/config/providers/{provider}/oauth",
-            any(factory_web_not_found::handle).delete(factory_oauth_routes::delete_oauth),
+            any(factory_route_registry::fallback).delete(factory_oauth_routes::delete_oauth),
         )
         .route(
             "/web/config/default-model",

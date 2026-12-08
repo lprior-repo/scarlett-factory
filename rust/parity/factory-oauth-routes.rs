@@ -196,12 +196,7 @@ pub(super) async fn start(
     let provider = match path {
         Ok(Path(provider)) => provider,
         _ => {
-            return super::factory_web_not_found::handle(
-                State(original),
-                Extension(storage),
-                request,
-            )
-            .await;
+            return super::factory_route_registry::fallback(State(original), request).await;
         }
     };
     let auth = match caller(&request) {
