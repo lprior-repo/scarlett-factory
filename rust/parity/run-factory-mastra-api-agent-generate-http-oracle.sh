@@ -30,14 +30,14 @@ run_inner() {
   start_app() {
     local kind=$1 log="$LAB/$1.log" deadline=$((SECONDS + 60))
     if [[ $kind == original ]]; then
-      setsid env -i PATH="$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
+      setsid env -i PATH="$LAB/bin:$PATH" HOME="$LAB/home" PGHOST=127.0.0.1 PGPORT=54339 PGUSER=factory \
         DATABASE_URL="$database_url" SCARLETT_PARITY_DISPOSABLE_DB=yes MASTRA_TELEMETRY_DISABLED=1 \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
         FACTORY_STATE_SECRET=oracle-local-only OPENAI_BASE_URL=http://127.0.0.1:4131/v1 OPENAI_API_KEY=oracle \
         ANTHROPIC_BASE_URL=http://127.0.0.1:4131/v1 ANTHROPIC_API_KEY=oracle \
         PORT=4127 HOST=127.0.0.1 MASTRA_AUTO_REFRESH_PROVIDERS=false npm --prefix "$APP" run dev >"$log" 2>&1 &
     else
-      setsid env -i PATH=/nonexistent HOME="$LAB/home" \
+      setsid env -i PATH="$LAB/bin" HOME="$LAB/home" \
         DATABASE_URL=postgres://factory:factory@127.0.0.1:54339/scarlett_rust_parity \
         SCARLETT_PARITY_DISPOSABLE_DB=yes SCARLETT_PARITY_NATIVE_ONLY=yes \
         FACTORY_CREDENTIAL_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
@@ -90,11 +90,14 @@ run_inner() {
     stop_fake
   done
   if [[ ${ORIGINAL_ONLY:-no} != yes ]]; then
-    jq -cS . "$LAB/original.jsonl" >"$LAB/original.normalized.jsonl"
-    jq -cS . "$LAB/native.jsonl" >"$LAB/native.normalized.jsonl"
+    # Node and npm differ by design (the native PATH has neither), so only their probe tokens are masked. The probe
+    # is COMMON_BINARIES in @mastra/code-sdk/dist/utils/binaries.js:5-26, consumed by agents/instructions.js:35.
+    local probe_norm='walk(if type == "string" then sub("Common binaries: (?<line>[^\n]*)"; "Common binaries: " + (.line | gsub("(?<pre>^|, )(?<tool>node|npm): [^,]*"; "\(.pre)\(.tool): <node-or-npm>"))) else . end)'
+    jq -cS "$probe_norm" "$LAB/original.jsonl" | jq -Rsj -f "$ROOT/factory-oracle-mask-ids.jq" >"$LAB/original.normalized.jsonl"
+    jq -cS "$probe_norm" "$LAB/native.jsonl" | jq -Rsj -f "$ROOT/factory-oracle-mask-ids.jq" >"$LAB/native.normalized.jsonl"
     diff -u "$LAB/original.normalized.jsonl" "$LAB/native.normalized.jsonl"
-    jq -s -cS '[.[] | {method,path,body}]' "$LAB/original.provider.jsonl" >"$LAB/original.provider.json"
-    jq -s -cS '[.[] | {method,path,body}]' "$LAB/native.provider.jsonl" >"$LAB/native.provider.json"
+    jq -s -cS "[.[] | {method,path,body}] | $probe_norm" "$LAB/original.provider.jsonl" | jq -Rsj -f "$ROOT/factory-oracle-mask-ids.jq" >"$LAB/original.provider.json"
+    jq -s -cS "[.[] | {method,path,body}] | $probe_norm" "$LAB/native.provider.jsonl" | jq -Rsj -f "$ROOT/factory-oracle-mask-ids.jq" >"$LAB/native.provider.json"
     diff -u "$LAB/original.provider.json" "$LAB/native.provider.json"
     printf 'Matched %s agent generate/stream HTTP cases and provider requests against the shipped original.\n' \
       "$(jq -s length "$LAB/original.jsonl")"
@@ -122,6 +125,11 @@ else
   chmod 700 "$LAB"
   trap 'rm -rf -- "$LAB"' EXIT
   mkdir -p "$LAB/home" "$LAB/pgsock" "$LAB/mastra" "$LAB/app"
+  # Probe names: COMMON_BINARIES (binaries.js:5-26). node/npm are left off the native PATH on purpose; npx is not probed.
+  mkdir -p "$LAB/bin"
+  for name in python python3 pnpm yarn bun git rg fd fdfind curl wget docker make gcc g++ go rustc cargo; do
+    if path=$(type -P "$name"); then ln -s "$path" "$LAB/bin/$name"; fi
+  done
   tar --exclude=./node_modules --exclude=./.mastra --exclude=./.git --exclude=./.beads --exclude=./tmp \
     -cf - -C "$APP_SOURCE" . | tar -xf - -C "$LAB/app"
   mkdir -p "$LAB/app/.mastra"
