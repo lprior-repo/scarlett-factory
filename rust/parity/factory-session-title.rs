@@ -8,13 +8,20 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sqlx::{Acquire, PgPool};
 
+use mastra_pg::mastra_memory::{self, Order};
+use mastra_pg::memory_threads;
+use super::factory_message_ui::to_aiv4_ui_messages;
 use super::factory_js_text::is_whitespace;
+use super::factory_session_title_generate::{
+    TitleMessage, format_messages_for_title, generated_title, normalize_session_title,
+};
 use super::factory_session_title_threads::{Session, newest_namable_thread};
 use super::{Original, ProjectReads, native_json, original};
 
 const LOCAL: &str = "local";
 const BODY_LIMIT: usize = 4_718_592;
 const TITLE_LIMIT: usize = 80;
+const TITLE_WINDOW: i64 = 20;
 
 #[derive(sqlx::FromRow)]
 struct Ownership {
@@ -215,6 +222,74 @@ async fn unavailable(
         ),
         Err(error) => internal_error(&error, headers),
     }
+}
+
+/// The last 20 messages of a thread, oldest first, as the title transcript formats them.
+/// `Err(NoUserMessage)` when the window holds no user message to name the session from.
+pub(super) async fn title_transcript(pool: &PgPool, thread_id: &str) -> Result<String, TitleError> {
+    let mut messages = mastra_memory::list_messages(pool, thread_id, LOCAL, 0, TITLE_WINDOW, Order::Desc)
+        .await
+        .map_err(TitleError::Memory)?;
+    messages.reverse();
+    let parsed: Vec<TitleMessage> = to_aiv4_ui_messages(&messages).iter().map(title_message).collect();
+    if !parsed.iter().any(|message| message.role == "user") {
+        return Err(TitleError::NoUserMessage);
+    }
+    Ok(format_messages_for_title(&parsed))
+}
+
+fn title_message(message: &Value) -> TitleMessage {
+    TitleMessage {
+        role: message.get("role").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        content: message.get("content").and_then(Value::as_str).map(str::to_owned),
+        parts: message.get("parts").and_then(Value::as_array).cloned().unwrap_or_default(),
+    }
+}
+
+/// The model's reply, cleaned and capped the way the sidebar stores titles. An empty result is
+/// `Err(EmptyTitle)`.
+pub(super) fn title_from_reply(raw: &str) -> Result<String, TitleError> {
+    normalize_session_title(&generated_title(raw)).ok_or(TitleError::EmptyTitle)
+}
+
+/// Pins the generated title on the thread (`titlePinned: false`, so later renames stay manual),
+/// then writes the sidebar title.
+pub(super) async fn save_generated_title(
+    pool: &PgPool,
+    session_id: &str,
+    thread_id: &str,
+    title: &str,
+) -> Result<(), TitleError> {
+    memory_threads::update_thread(
+        pool,
+        thread_id,
+        Some(title),
+        Some(&json!({"titlePinned": false})),
+        None,
+    )
+    .await
+    .map_err(TitleError::Thread)?;
+    sqlx::query(RENAME_SESSION)
+        .bind(session_id)
+        .bind(title)
+        .execute(pool)
+        .await
+        .map_err(TitleError::Store)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum TitleError {
+    #[error("This conversation has no message to name it from yet.")]
+    NoUserMessage,
+    #[error("The model returned an empty title. Try again.")]
+    EmptyTitle,
+    #[error("memory read failed: {0}")]
+    Memory(mastra_pg::mastra_memory::MemoryError),
+    #[error("thread write failed: {0}")]
+    Thread(mastra_pg::memory_threads::MemoryThreadError),
+    #[error("session title write failed: {0}")]
+    Store(sqlx::Error),
 }
 
 pub(super) async fn handle(

@@ -314,6 +314,8 @@ mod factory_session_rows;
 mod factory_session_title;
 #[path = "factory-session-title-threads.rs"]
 mod factory_session_title_threads;
+#[path = "factory-session-title-generate.rs"]
+mod factory_session_title_generate;
 #[path = "factory-skill-catalog.rs"]
 mod factory_skill_catalog;
 #[path = "factory-skill-originals.rs"]
