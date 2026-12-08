@@ -8,6 +8,8 @@ use super::zone_footers::{ZONE_FOOTERS, ZONE_TRANSITIONS};
 
 /// Local time of a rule's transition when the footer gives none: 02:00.
 const DEFAULT_TRANSITION_SECONDS: i64 = 7200;
+/// The largest hour count a POSIX footer may carry: the TZif extended-rule bound.
+const MAX_POSIX_HOURS: i64 = 167;
 
 /// A zone's standard offset and, when it observes daylight time, its daylight offset and transitions.
 #[derive(Debug, PartialEq, Eq)]
@@ -214,9 +216,9 @@ impl<'a> Cursor<'a> {
         if digits == 0 {
             return None;
         }
-        let value = self.rest[..digits]
-            .iter()
-            .fold(0i64, |acc, &byte| acc * 10 + i64::from(byte - b'0'));
+        let value = self.rest[..digits].iter().try_fold(0i64, |acc, &byte| {
+            acc.checked_mul(10)?.checked_add(i64::from(byte - b'0'))
+        })?;
         self.rest = &self.rest[digits..];
         Some(value)
     }
@@ -234,13 +236,25 @@ impl<'a> Cursor<'a> {
             }
             _ => 1,
         };
-        let mut seconds = self.number()? * 3600;
+        let hours = self.number()?;
+        if hours > MAX_POSIX_HOURS {
+            return None;
+        }
+        let mut seconds = hours * 3600;
         if self.peek() == Some(b':') {
             self.bump();
-            seconds += self.number()? * 60;
+            let minutes = self.number()?;
+            if minutes > 59 {
+                return None;
+            }
+            seconds += minutes * 60;
             if self.peek() == Some(b':') {
                 self.bump();
-                seconds += self.number()?;
+                let secs = self.number()?;
+                if secs > 59 {
+                    return None;
+                }
+                seconds += secs;
             }
         }
         Some(sign * seconds)
