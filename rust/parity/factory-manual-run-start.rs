@@ -19,7 +19,7 @@ use super::factory_work_item_split_migration::{
 };
 
 const LOCAL: &str = "local";
-const JOURNAL_ENV: &str = "SCARLETT_RUN_START_CONTROLLER_JOURNAL";
+const JOURNAL_FILE: &str = "run-start-controller.journal";
 /// Scarlett's `contextModels` (src/mastra/index.ts:149).
 const REVIEW_MODEL: &str = "openai/gpt-6-luna";
 /// Scarlett's `workItemModelIds` (src/mastra/work-models.ts:4).
@@ -58,27 +58,36 @@ pub(super) trait RunStartController {
 /// Records every boundary call as one JSON line, so a replay compares them with the calls the
 /// shipped coordinator made. Memory threads are read from the controller's Postgres store.
 pub(super) struct JournalController {
-    path: PathBuf,
+    /// `None` when no app data directory resolves; recording then fails the start.
+    path: Option<PathBuf>,
     pool: PgPool,
 }
 
 impl JournalController {
-    pub(super) fn from_env(pool: &PgPool) -> Option<Self> {
-        let path = std::env::var_os(JOURNAL_ENV).filter(|path| !path.is_empty())?;
-        Some(Self {
-            path: path.into(),
+    pub(super) fn new(pool: &PgPool) -> Self {
+        Self {
+            path: crate::catalog_environment::app_data_dir().map(|dir| dir.join(JOURNAL_FILE)),
             pool: pool.clone(),
-        })
+        }
     }
 
     fn record(&self, call: &str, args: Vec<Value>) -> Result<(), ControllerError> {
+        let path = self.path.as_ref().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no app data directory for the run-start controller journal",
+            )
+        })?;
         let mut line = serde_json::to_vec(&json!({"call": call, "args": args}))
             .map_err(std::io::Error::other)?;
         line.push(b'\n');
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)?
+            .open(path)?
             .write_all(&line)?;
         Ok(())
     }

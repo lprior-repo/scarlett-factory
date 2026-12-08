@@ -200,17 +200,23 @@ pub(super) async fn handle(
         }
     };
     // The shipped start seeds the Work board on its first board load (project-boards.js
-    // #seed); until a Work definition is stored the shipped route must perform that write.
+    // #seed). The native start performs that same load, then continues the start.
     match super::factory_intake_registry::work_definition_ready(&storage.pool, LOCAL, &project)
         .await
     {
         Ok(true) => {}
         Ok(false) => {
-            return original::proxy(
-                State(original),
-                Request::from_parts(parts, Body::from(bytes)),
-            )
-            .await;
+            if let Err(failure) =
+                super::factory_intake_registry::registry_snapshot(&storage.pool, LOCAL, &project)
+                    .await
+            {
+                eprintln!("Native run start board seed failed: {failure}");
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                    &parts.headers,
+                );
+            }
         }
         Err(failure) => {
             eprintln!("Native run start board lookup failed: {failure}");
@@ -221,15 +227,8 @@ pub(super) async fn handle(
             );
         }
     }
-    // The live controller journal is the coordinator's boundary; without it the shipped
-    // route still owns the start (work-items.js:332-355).
-    let Some(controller) = JournalController::from_env(&storage.pool) else {
-        return original::proxy(
-            State(original),
-            Request::from_parts(parts, Body::from(bytes)),
-        )
-        .await;
-    };
+    // The live controller journal records the coordinator's boundary calls for replay.
+    let controller = JournalController::new(&storage.pool);
     let request = StartRequest {
         project: &project,
         session: start.session,

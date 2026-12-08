@@ -46,9 +46,11 @@ sql() { psql "$DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 "$@"; }
 sql <<'SQL'
 BEGIN;
 INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory_project_id,org_id,user_id,branch,base_branch,visibility,created_at,updated_at,resources_migrated_at,visibility_checked_at) VALUES
-    ('e4100000-0000-4000-8000-000000000007','e4200000-0000-4000-8000-000000000007','e1000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','local','local','fixture/run-start-manual','main','org','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
+    ('e4100000-0000-4000-8000-000000000007','e4200000-0000-4000-8000-000000000007','e1000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','local','local','fixture/run-start-manual','main','org','2026-01-01','2026-01-01','2026-01-01','2026-01-01'),
+    ('e4100000-0000-4000-8000-000000000008','e4200000-0000-4000-8000-000000000008','e1000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','local','local','fixture/run-start-unloaded','main','org','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
 INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
-VALUES ('e4200000-0000-4000-8000-000000000007','a1000000-0000-4000-8000-000000000001','Manual start','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
+VALUES ('e4200000-0000-4000-8000-000000000007','a1000000-0000-4000-8000-000000000001','Manual start','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01'),
+    ('e4200000-0000-4000-8000-000000000008','a1000000-0000-4000-8000-000000000001','Unloaded start','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
 COMMIT;
 SQL
 
@@ -58,6 +60,8 @@ jq -cn '
     def post($name;$body): {name:$name,method:"POST",path:(project+"/runs/start"),body:$body,headers:{"Content-Type":"application/json"}};
     def load($name): {name:$name,method:"GET",path:(project+"/boards"),headers:{}};
     def start: {sessionId: "e4200000-0000-4000-8000-000000000007", threadTitle:"Manual start", kickoffKey:"e4300000-0000-4000-8000-000000000007", workItem:{id:"e4400000-0000-4000-8000-000000000006",role:"work",input:{title:"Manual start card",metadata:{repository:"acme/alpha"}}}};
+    def unloaded: {sessionId: "e4200000-0000-4000-8000-000000000008", threadTitle:"Unloaded start", kickoffKey:"e4300000-0000-4000-8000-000000000008", workItem:{id:"e4400000-0000-4000-8000-000000000008",role:"work",input:{title:"Unloaded start card",metadata:{repository:"acme/alpha"}}}};
+    post("unloaded-create"; (unloaded | tojson)),
     load("board-load"),
     post("fresh-create"; (start | tojson)),
     post("replay-same-kickoff"; (start | tojson))
@@ -80,16 +84,19 @@ PORT=43906 "$recorder" app record "$root/recording" --name manual-run-start --ht
      --db-dump "psql \"$DATABASE_URL\" -XAtq -f $root/db-state.sql" \
      --ready 'GET /health' --ready-timeout 120 -- env MASTRA_AUTO_REFRESH_PROVIDERS=false npm run dev
 http=$root/recording/rust/app-cases/http
+grep -Fxq 'status = 202' "$http/unloaded-create.toml"
 grep -Fxq 'status = 202' "$http/fresh-create.toml"
 grep -Fxq 'status = 202' "$http/replay-same-kickoff.toml"
+grep -Fq '"kickoffStatus":"sent"' "$http/unloaded-create.body"
 grep -Fq '"kickoffStatus":"sent"' "$http/fresh-create.body"
 grep -Fq '"replayed":true' "$http/replay-same-kickoff.body"
 
 native=$root/run-without-node
-printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=gitlab SCARLETT_RUN_START_CONTROLLER_JOURNAL=%q\nexec %q "$@"\n' "$root/controller.journal" "$candidate" > "$native"
+printf '#!/bin/bash\nexport PATH=/nonexistent SCARLETT_PARITY_NATIVE_ONLY=yes SCARLETT_PARITY_SOURCE_CONTROL=gitlab\nexec %q "$@"\n' "$candidate" > "$native"
 chmod +x "$native"
 "$recorder" app replay "$root/recording" --build "$native" --json > "$root/replay.json" || {
     jq '{total,passed,fallback,groups}' "$root/replay.json"; exit 1;
 }
-jq -e '.total == 3 and .passed == .total and .fallback.names == []' "$root/replay.json"
-printf 'Both kickoff starts matched the original, with fresh create and same-kickoff replay. Evidence: %s\n' "$root"
+jq -e '.total == 4 and .passed == .total and .fallback.names == []' "$root/replay.json"
+test -s "$root/home/.local/share/mastracode/run-start-controller.journal"
+printf 'Four kickoff starts matched the original, including an unloaded kickoff and same-kickoff replay. Evidence: %s\n' "$root"
