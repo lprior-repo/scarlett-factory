@@ -400,13 +400,16 @@ Module `rust/factory-github/src/github_rest/` ports the GitHub REST reads from `
 - `list_open_issue_states` caps at five pages and applies the same filter and cursor as the shipped loop.
 - `list_pull_requests` and `get_pull_request` translate PR bodies with the shipped `parsePullRequest` field rules. Title and url pass through as `Value`.
 - Auth is supplied by the caller (`Auth`, `Connection`). The adapter mints no tokens.
+- `GithubTransport` is async (`github_rest::GithubRest` awaits `send`), so it never blocks Tokio.
+- Native transport: `parity/github-collaborator.rs` `ReqwestGithubTransport` implements `GithubTransport` over the app's existing `reqwest` client, reusing `GithubAppAuth` for the installation token. `GithubAppAuth::with_api_base` points it at a loopback server in tests; production uses `https://api.github.com`. A send or body-read failure maps to status 500 with message `fetch failed`, matching the shipped path.
+- Tests: `transport_tests` in `parity/github-collaborator.rs` drive the native transport against a loopback `TcpListener`, replaying `issue_state`, the 401 PR list, and a dropped connection from the capture. The request line and headers are asserted against the captured request.
 
 Fixture: `tests/fixtures/github_rest_capture.jsonl` (40 rows). Replay: `tests/github_rest_replay.rs`. Each row's `remaining` count (responses the shipped run queued but never requested, for example after the page cap) is replayed as unreachable sentinel responses, so a request that reaches one fails the row.
 
 Not done (honest):
-- No `GithubRules` port and no tick wiring. The no-tick replay is not a parity pass for the full GitHub integration.
+- No `GithubRules` port and no tick wiring yet. The REST adapter alone is not a parity pass for the full GitHub integration.
 - Non-string `state` query values are not encoded to match JS. Only string states are covered.
-- Route wiring and the live `GithubTransport` (private local server, real HTTP) are adapter-owned and not in this crate.
+- Native token minting is not wired here: it reuses the existing `GithubAppAuth` installation-token path, and reconcile/startup wiring is still to do.
 
 ## factory-integration-core: shared provider-integration helpers
 
