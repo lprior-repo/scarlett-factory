@@ -179,24 +179,30 @@ pub(super) fn provider_request(
     turns: &[Turn<'_>],
     streaming: bool,
 ) -> Result<WireRequest, FactoryError> {
-    let upstream: Vec<(Speaker, Cow<'_, str>)> = turns
+    let upstream: Vec<(Speaker, Vec<Cow<'_, str>>)> = turns
         .iter()
-        .flat_map(|turn| {
-            let who = speaker(turn.role);
-            turn.parts.iter().map(move |part| (who, part.upstream()))
-        })
+        .map(|turn| (speaker(turn.role), turn.parts.iter().map(Part::upstream).collect()))
         .collect();
-    let mut rig_turns = Vec::with_capacity(upstream.len() + 1);
+    let texts: Vec<Vec<&str>> = upstream
+        .iter()
+        .map(|(_, parts)| parts.iter().map(Cow::as_ref).collect())
+        .collect();
+    let mut rig_turns = Vec::with_capacity(texts.len() + 1);
     if !instructions.is_empty() {
         rig_turns.push(RigTurn {
             speaker: Speaker::System,
-            text: instructions,
+            parts: std::slice::from_ref(&instructions),
         });
     }
-    rig_turns.extend(upstream.iter().map(|(who, text)| RigTurn {
-        speaker: *who,
-        text: text.as_ref(),
-    }));
+    rig_turns.extend(
+        upstream
+            .iter()
+            .zip(&texts)
+            .map(|((who, _), parts)| RigTurn {
+                speaker: *who,
+                parts: parts.as_slice(),
+            }),
+    );
     let mode = if streaming {
         Mode::Streaming
     } else {
