@@ -43,10 +43,13 @@ struct Inner<S> {
 enum ResourceStep {
     /// No session is tracked under the id, but deletions of it are in progress: wait for all.
     Wait(Vec<watch::Receiver<bool>>),
-    /// Release the thread lock of the tracked generation, then change its identity.
+    /// Release the thread lock of the tracked generation, then change its identity. Deletions
+    /// of the id still in progress are awaited first, as `setResourceId` awaits the id's
+    /// deletion promise before it inspects the tracked session.
     Release {
         generation: u64,
         thread_id: Option<String>,
+        deletions: Vec<watch::Receiver<bool>>,
     },
 }
 
@@ -81,6 +84,12 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
     /// The lock-only part of `set_resource_id`, kept sync so no guard crosses an await.
     fn begin_resource_change(&self, session_id: &str) -> Result<ResourceStep, String> {
         let guard = self.lock();
+        let deletions: Vec<_> = guard
+            .deleting
+            .iter()
+            .filter(|((id, _), _)| id == session_id)
+            .map(|(_, deletion)| deletion.done.subscribe())
+            .collect();
         match (
             guard.sessions.session(session_id),
             guard.sessions.generation(session_id),
@@ -88,20 +97,10 @@ impl<S: LiveSession, H: SessionHost<S>> NativeLiveSessions<S, H> {
             (Some(session), Some(generation)) => Ok(ResourceStep::Release {
                 generation,
                 thread_id: session.thread_id(),
+                deletions,
             }),
-            _ => {
-                let deletions: Vec<_> = guard
-                    .deleting
-                    .iter()
-                    .filter(|((id, _), _)| id == session_id)
-                    .map(|(_, deletion)| deletion.done.subscribe())
-                    .collect();
-                if deletions.is_empty() {
-                    Err(format!("no live session {session_id}"))
-                } else {
-                    Ok(ResourceStep::Wait(deletions))
-                }
-            }
+            _ if deletions.is_empty() => Err(format!("no live session {session_id}")),
+            _ => Ok(ResourceStep::Wait(deletions)),
         }
     }
 
@@ -177,38 +176,56 @@ where
                 runs.finish_thread(thread_id);
             }
             let mut guard = inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(Deletion { session, done }) = guard.deleting.remove(&key) {
+            // The entry stays registered until the notification has fired, so a setter that
+            // subscribes meanwhile still waits for the deletion as a whole.
+            if let Some(deletion) = guard.deleting.get(&key) {
+                host.session_deleted(&deletion.session);
+            }
+            if let Some(Deletion { done, .. }) = guard.deleting.remove(&key) {
                 done.send_replace(true);
-                host.session_deleted(&session);
             }
             released
         });
         deletion.await.map_err(|error| error.to_string())?
     }
 
-    /// `setResourceId` waits out the deletions in progress when no replacement is tracked.
-    /// Otherwise the thread lock is released first (a release failure is ignored), and only
-    /// then does the identity of the tracked generation change.
+    /// `setResourceId` awaits the deletions in progress for the id, then rechecks the tracked
+    /// generation: a replacement tracked meanwhile takes the change. Otherwise the thread lock
+    /// is released first (a release failure is ignored), and only then does the identity of
+    /// the tracked generation change.
     async fn set_resource_id(&self, session_id: &str, resource_id: &str) -> Result<(), String> {
-        match self.begin_resource_change(session_id)? {
-            ResourceStep::Wait(deletions) => {
-                for mut deletion in deletions {
-                    // `wait_for` errs only once the sender is gone, which a deletion never does
-                    // before it fires.
-                    let _ = deletion.wait_for(|done| *done).await;
+        let mut awaited = false;
+        loop {
+            match self.begin_resource_change(session_id) {
+                Err(_) if awaited => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(ResourceStep::Wait(deletions)) => {
+                    wait_all(deletions).await;
+                    awaited = true;
                 }
-                Ok(())
-            }
-            ResourceStep::Release {
-                generation,
-                thread_id,
-            } => {
-                if let Some(thread_id) = &thread_id {
-                    let _ = self.host.clear_and_release_lock(thread_id).await;
+                Ok(ResourceStep::Release { deletions, .. }) if !deletions.is_empty() => {
+                    wait_all(deletions).await;
+                    awaited = true;
                 }
-                self.finish_resource_change(session_id, generation, resource_id)
+                Ok(ResourceStep::Release {
+                    generation,
+                    thread_id,
+                    ..
+                }) => {
+                    if let Some(thread_id) = &thread_id {
+                        let _ = self.host.clear_and_release_lock(thread_id).await;
+                    }
+                    return self.finish_resource_change(session_id, generation, resource_id);
+                }
             }
         }
+    }
+}
+
+/// Awaits each deletion's done signal. A deletion's sender is never dropped before it fires.
+async fn wait_all(deletions: Vec<watch::Receiver<bool>>) {
+    for mut deletion in deletions {
+        let _ = deletion.wait_for(|done| *done).await;
     }
 }
 
