@@ -125,6 +125,39 @@ fn every_captured_request_is_reproduced() -> TestResult {
     Ok(())
 }
 
+/// The marker for a blank-only conversation is the first candidate, `U+E000 0
+/// U+E000`. A model id holding that text is not user text: restoring the
+/// marker must leave it alone, on both wires.
+#[test]
+fn marker_text_in_model_id_is_left_alone() -> TestResult {
+    let marker = "\u{E000}0\u{E000}";
+    let model = format!("{marker}-model");
+    let turns = [Turn {
+        speaker: Speaker::User,
+        text: "   ",
+    }];
+    let exchange = Exchange {
+        model: &model,
+        max_tokens: Some(CAPTURED_MAX_TOKENS),
+        turns: &turns,
+    };
+
+    let messages = anthropic_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(messages.body["model"], model.as_str(), "messages model");
+    assert_eq!(
+        messages.body["messages"][0]["content"][0]["text"], "   ",
+        "messages user text"
+    );
+
+    let input = responses_body(CAPTURED_KEY, &exchange, Mode::Unary)?;
+    assert_eq!(input.body["model"], model.as_str(), "responses model");
+    assert_eq!(
+        input.body["input"][0]["content"][0]["text"], "   ",
+        "responses user text"
+    );
+    Ok(())
+}
+
 /// A whitespace-only prompt after history: rig drops its text block, so the
 /// boundary must put the prompt back byte-exact, last, after the history.
 #[test]

@@ -192,16 +192,36 @@ impl BlankUsers {
         }
     }
 
-    fn restore(&self, value: &mut Value) {
-        match value {
-            Value::String(text) => {
-                if text.starts_with(self.tag.as_str()) {
-                    *text = text[self.tag.len()..].to_owned();
+    /// Strips the marker from user text in a conversation array (`messages` or
+    /// `input`). Only user text can carry a marker, so the rest of the body,
+    /// such as the model id or tool input, is left as it is.
+    fn restore(&self, body: &mut Value) {
+        for key in ["messages", "input"] {
+            let Some(items) = body.get_mut(key).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for item in items {
+                if item.get("role").and_then(Value::as_str) != Some("user") {
+                    continue;
+                }
+                match item.get_mut("content") {
+                    Some(Value::String(text)) => self.strip(text),
+                    Some(Value::Array(parts)) => {
+                        for part in parts {
+                            if let Some(Value::String(text)) = part.get_mut("text") {
+                                self.strip(text);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
-            Value::Array(items) => items.iter_mut().for_each(|item| self.restore(item)),
-            Value::Object(fields) => fields.values_mut().for_each(|field| self.restore(field)),
-            _ => {}
+        }
+    }
+
+    fn strip(&self, text: &mut String) {
+        if text.starts_with(self.tag.as_str()) {
+            text.drain(..self.tag.len());
         }
     }
 }
