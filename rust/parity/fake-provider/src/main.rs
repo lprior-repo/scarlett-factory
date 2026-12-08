@@ -369,7 +369,30 @@ fn sse_event(events: &mut String, name: &str, data: &Value) {
 }
 
 fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<&Value>) -> String {
-    let full = response_object(request, request_id, text, call);
+    let mut full = response_object(request, request_id, text, call);
+    let terminal = match text {
+        "oracle:[stream-token-limit]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "max_output_tokens"});
+            "response.incomplete"
+        }
+        "oracle:[stream-content-filter]" => {
+            full["status"] = json!("incomplete");
+            full["incomplete_details"] = json!({"reason": "content_filter"});
+            "response.incomplete"
+        }
+        "oracle:[stream-provider-failed]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "server_error", "message": "Provider could not finish"});
+            "response.failed"
+        }
+        "oracle:[stream-invalid-request]" => {
+            full["status"] = json!("failed");
+            full["error"] = json!({"code": "invalid_request_error", "message": "Provider rejected the input"});
+            "response.failed"
+        }
+        _ => "response.completed",
+    };
     let id = full["id"].clone();
     let created = json!({"id": id, "created_at": CREATED_AT, "model": full["model"]});
     let mut events = String::new();
@@ -397,7 +420,7 @@ fn responses_stream(request: &Value, request_id: &str, text: &str, call: Option<
         }
     }
     sse_event(&mut events, "response.output_item.done", &json!({"type": "response.output_item.done", "output_index": 0, "item": item}));
-    sse_event(&mut events, "response.completed", &json!({"type": "response.completed", "response": full}));
+    sse_event(&mut events, terminal, &json!({"type": terminal, "sequence_number": 9, "response": full}));
     events.push_str("data: [DONE]\n\n");
     events
 }
